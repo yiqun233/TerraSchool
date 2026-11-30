@@ -13,6 +13,8 @@ import {
   Toolbar,
 } from "../../shared/ui/Page";
 import { PersistentCsvExportButton } from "../shared/PersistentCsvExportButton";
+import { SchoolAdmissionSettings } from "./SchoolAdmissionSettings";
+import { FormalReceiptDialog } from "./FormalReceiptDialog";
 import {
   ApproveButton,
   EnrollmentBatchCreator,
@@ -76,6 +78,8 @@ export function EnrollmentWorkspace({
   const [creating, setCreating] = useState(false);
   const [creatingBatch, setCreatingBatch] = useState(false);
   const [receivingPrepayment, setReceivingPrepayment] = useState(false);
+  const [showAdmissionSettings, setShowAdmissionSettings] = useState(false);
+  const [prepaymentReceipt, setPrepaymentReceipt] = useState<string>();
   const [detailId, setDetailId] = useState<string | null>(null);
   const [error, setError] = useState("");
   const queryClient = useQueryClient();
@@ -129,6 +133,23 @@ export function EnrollmentWorkspace({
       return data;
     },
   });
+  const classPermissions = useQuery({
+    queryKey: ["enrollment-teaching-capabilities"],
+    enabled:
+      enrollments.data?.items?.some(
+        (item) => item.status === "ACTIVE" && item.oneOnOne,
+      ) === true,
+    queryFn: async ({ signal }) => {
+      const { data, response } = await api.GET("/api/teaching/capabilities", {
+        signal,
+      });
+      if (response.status === 401) onUnauthorized();
+      return response.ok ? (data ?? null) : null;
+    },
+  });
+  const canCreateOneOnOne = classPermissions.data?.schools?.some(
+    (item) => item.id === current && item.maintainable,
+  );
 
   if (capabilities.error)
     return (
@@ -210,6 +231,9 @@ export function EnrollmentWorkspace({
               exportType="ENROLLMENT"
               schoolId={current}
             />
+            <Button onClick={() => setShowAdmissionSettings(true)}>
+              签约与收费规则
+            </Button>
             <PersistentCsvExportButton
               exportType="RECEIPTS"
               schoolId={current}
@@ -324,7 +348,9 @@ export function EnrollmentWorkspace({
                       onDone={() => void enrollments.refetch()}
                       onError={setError}
                     />
-                  ) : row.status === "ACTIVE" ? (
+                  ) : row.status === "ACTIVE" &&
+                    row.oneOnOne &&
+                    canCreateOneOnOne ? (
                     <OneOnOneClassButton
                       enrollment={row}
                       onDone={() => void enrollments.refetch()}
@@ -368,8 +394,9 @@ export function EnrollmentWorkspace({
           open={receivingPrepayment}
           onCancel={() => setReceivingPrepayment(false)}
           onUnauthorized={onUnauthorized}
-          onCreated={(studentId) => {
+          onCreated={(studentId, receiptId) => {
             setReceivingPrepayment(false);
+            if (receiptId) setPrepaymentReceipt(receiptId);
             void queryClient.invalidateQueries({
               queryKey: ["receipts", studentId],
             });
@@ -377,6 +404,20 @@ export function EnrollmentWorkspace({
               queryKey: ["balance", studentId],
             });
           }}
+        />
+      ) : null}
+      {showAdmissionSettings && current ? (
+        <SchoolAdmissionSettings
+          school={current}
+          onClose={() => setShowAdmissionSettings(false)}
+          onUnauthorized={onUnauthorized}
+        />
+      ) : null}
+      {prepaymentReceipt ? (
+        <FormalReceiptDialog
+          id={prepaymentReceipt}
+          onClose={() => setPrepaymentReceipt(undefined)}
+          onUnauthorized={onUnauthorized}
         />
       ) : null}
       {detailId ? (

@@ -14,4 +14,5 @@ public record ClassView(
     boolean groupTraining,
     int memberCount,
     long version,
-    Integer capacity) {}
+    Integer capacity,
+    String classType) {}

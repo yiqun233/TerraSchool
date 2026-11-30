@@ -96,3 +96,16 @@ it("登录落点按能力选择，没有业务权限时去说明页", () => {
   );
   expect(startPath(null)).toBe("/start");
 });
+
+it("教师本人权限可进入教务入口且无法进入全校排课和收入页面", () => {
+  const teacher = {
+    ...permissions(["TEACHING_SELF_READ"]),
+    canReadOrganizations: false,
+  };
+  const paths = visibleNavigation(teacher, false).map((item) => item.path);
+  expect(startPath(teacher)).toBe("/teaching");
+  expect(paths).toContain("/teaching");
+  expect(paths).not.toContain("/timetable");
+  expect(paths).not.toContain("/progress");
+  expect(paths).not.toContain("/revenue");
+});

@@ -285,6 +285,11 @@ class TeachingHttp {
     return commands.confirmLessons(command);
   }
 
+  @PostMapping(value = "/api/teaching/lessons/confirm-batch/preview", consumes = "application/json")
+  BatchAttendancePreview previewBatchAttendance(@RequestBody BatchLessonIds command) {
+    return commands.previewBatchAttendance(command);
+  }
+
   @PostMapping(value = "/api/teaching/classes/{id}/lessons/shift", consumes = "application/json")
   BatchLessonOutcome shiftLessons(@PathVariable UUID id, @RequestBody ShiftLessons command) {
     return commands.shiftLessons(id, command);

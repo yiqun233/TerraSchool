@@ -5,6 +5,7 @@ import java.util.UUID;
 
 public record TeachingCapabilities(
     boolean canRead,
+    boolean canReadMySchedule,
     boolean canMaintain,
     boolean canRecordAttendance,
     boolean canCloseLesson,

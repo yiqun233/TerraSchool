@@ -6,13 +6,16 @@ import java.math.BigDecimal;
 import java.time.LocalDate;
 import java.time.format.DateTimeParseException;
 import java.util.*;
+import java.util.function.Function;
 import org.jooq.DSLContext;
 import org.springframework.security.access.AccessDeniedException;
 import org.springframework.stereotype.Component;
 import org.teraschool.archive.api.StudentAccess;
 import org.teraschool.enrollment.api.EnrollmentAccess;
 import org.teraschool.enrollment.api.EnrollmentQueries;
+import org.teraschool.identity.api.Actor;
 import org.teraschool.identity.api.CurrentActor;
+import org.teraschool.identity.api.ResourceScope;
 import org.teraschool.platform.api.TenantTransactions;
 import org.teraschool.teaching.api.*;
 
@@ -56,12 +59,12 @@ class TeachingReporting {
     var to = workbenchDate(toText);
     if (to.isBefore(from) || to.isAfter(from.plusDays(92)))
       throw new IllegalArgumentException("教师课表范围不能倒置或超过 93 天");
-    var scope = actors.requireResourceScope("TEACHING");
+    var scope = workbenchActor(actors::requireAction);
     return tx.execute(
         scope.tenantId(),
         () -> {
-          var verified = actors.requireResourceScopeInTransaction("TEACHING");
-          var schoolIds = new ArrayList<>(verified.readableSchoolIds());
+          var verified = workbenchActor(actors::requireActionInTransaction);
+          var schoolIds = new ArrayList<>(verified.schools());
           if (schoolIds.isEmpty()) return new TeacherWorkbench(List.of(), List.of());
           var marks = String.join(",", Collections.nCopies(schoolIds.size(), "?"));
           var args = new ArrayList<Object>();
@@ -97,7 +100,8 @@ class TeachingReporting {
                           row.get("room_name", String.class),
                           row.get("topic", String.class),
                           row.get("status", String.class),
-                          row.get("version", Long.class)));
+                          row.get("version", Long.class),
+                          List.of()));
           var grouped = new LinkedHashMap<UUID, TeacherClassView>();
           for (var row : rows) {
             var id = row.get("class_id", UUID.class);
@@ -117,6 +121,24 @@ class TeachingReporting {
         });
   }
 
+  static Actor workbenchActor(Function<String, Actor> authorize) {
+    Actor schoolReader;
+    try {
+      schoolReader = authorize.apply("TEACHING_READ");
+    } catch (AccessDeniedException denied) {
+      return authorize.apply("TEACHING_SELF_READ");
+    }
+    Actor personalReader;
+    try {
+      personalReader = authorize.apply("TEACHING_SELF_READ");
+    } catch (AccessDeniedException denied) {
+      return schoolReader;
+    }
+    var schools = new LinkedHashSet<>(schoolReader.schools());
+    schools.addAll(personalReader.schools());
+    return new Actor(schoolReader.accountId(), schoolReader.tenantId(), schools);
+  }
+
   private static LocalDate workbenchDate(String input) {
     try {
       if (input == null || !input.matches("[0-9]{4}-[0-9]{2}-[0-9]{2}"))
@@ -128,12 +150,19 @@ class TeachingReporting {
   }
 
   public TeacherClassWorkbench myClass(UUID classId) {
-    var scope = actors.requireResourceScope("TEACHING");
+    var scope = workbenchActor(actors::requireAction);
     return tx.execute(
         scope.tenantId(),
         () -> {
-          var verified = actors.requireResourceScopeInTransaction("TEACHING");
-          var classRow = lookups.requireClass(verified, classId);
+          var verified = workbenchActor(actors::requireActionInTransaction);
+          var classScope =
+              new ResourceScope(
+                  verified.accountId(),
+                  verified.tenantId(),
+                  verified.schools(),
+                  Set.of(),
+                  Set.of());
+          var classRow = lookups.requireClass(classScope, classId);
           var schoolId = classRow.get("school_id", UUID.class);
           var teacherId =
               sql.fetchOne(
@@ -180,6 +209,7 @@ class TeachingReporting {
                         row.get("joined_on", LocalDate.class).toString(),
                         Boolean.TRUE.equals(row.get("active", Boolean.class)) ? "ACTIVE" : "LEFT");
                   });
+          var guests = lookups.makeupGuests(lessons.getValues("id", UUID.class));
           var lessonViews =
               lessons.map(
                   row ->
@@ -194,7 +224,8 @@ class TeachingReporting {
                           row.get("room_name", String.class),
                           row.get("topic", String.class),
                           row.get("status", String.class),
-                          row.get("version", Long.class)));
+                          row.get("version", Long.class),
+                          guests.getOrDefault(row.get("id", UUID.class), List.of())));
           var classInfo =
               new TeacherClassView(
                   classId,
@@ -203,8 +234,17 @@ class TeachingReporting {
                   classRow.get("status", String.class),
                   Boolean.TRUE.equals(classRow.get("group_training", Boolean.class)),
                   lessonViews.size());
-          return new TeacherClassWorkbench(classInfo, members, lessonViews);
+          return new TeacherClassWorkbench(
+              classInfo, members, lessonViews, canRecordAttendance(schoolId));
         });
+  }
+
+  private boolean canRecordAttendance(UUID schoolId) {
+    try {
+      return actors.requireActionInTransaction("ATTENDANCE_RECORD").schools().contains(schoolId);
+    } catch (AccessDeniedException denied) {
+      return false;
+    }
   }
 
   public DailyResourceSchedule dailyResourceSchedule(
@@ -222,7 +262,7 @@ class TeachingReporting {
               sql.fetchOne(
                   "select count(*) as total,count(*) filter (where l.teacher_id is null) as missing_teacher,"
                       + "count(*) filter (where l.room_id is null) as missing_room"
-                      + " from teaching.lesson l join teaching.class c on c.id=l.class_id"
+                      + " from teaching.occupied_lesson l join teaching.class c on c.id=l.class_id"
                       + " where c.school_id=? and l.lesson_date=?",
                   schoolId,
                   day);
@@ -230,7 +270,7 @@ class TeachingReporting {
               sql.fetch(
                   "select l.id,c.name as class_name,l.lesson_date,l.starts_at,l.ends_at,"
                       + "coalesce(t.name,l.teacher_name) as teacher_name,coalesce(r.name,l.room_name) as room_name,"
-                      + "l.topic,l.status,l.teacher_id,l.room_id from teaching.lesson l"
+                      + "l.topic,l.status,l.teacher_id,l.room_id from teaching.occupied_lesson l"
                       + " join teaching.class c on c.id=l.class_id"
                       + " left join organization.teacher t on t.id=l.teacher_id"
                       + " left join organization.room r on r.id=l.room_id"
@@ -415,7 +455,7 @@ class TeachingReporting {
                       + "count(a.enrollment_id) filter (where a.status='LEAVE') as leave,"
                       + "count(a.enrollment_id) as recorded from teaching.lesson l"
                       + " join teaching.class c on c.id=l.class_id"
-                      + " left join teaching.attendance a on a.lesson_id=l.id"
+                      + " left join teaching.effective_attendance a on a.lesson_id=l.id"
                       + " where c.school_id=? and l.lesson_date between ? and ?"
                       + " group by l.id,c.name order by l.lesson_date,l.starts_at,c.name,l.id",
                   schoolId,
@@ -481,7 +521,7 @@ class TeachingReporting {
                       + "count(a.enrollment_id) filter (where a.status='ABSENT') as absent,"
                       + "count(a.enrollment_id) filter (where a.status='LEAVE') as leave,"
                       + "count(a.enrollment_id) as recorded "
-                      + "from teaching.attendance a join teaching.lesson l on l.id=a.lesson_id "
+                      + "from teaching.effective_attendance a join teaching.lesson l on l.id=a.lesson_id "
                       + "join teaching.class c on c.id=l.class_id "
                       + "where c.school_id=? and l.lesson_date between ? and ?",
                   schoolId,

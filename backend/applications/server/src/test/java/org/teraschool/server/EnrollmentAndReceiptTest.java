@@ -41,6 +41,8 @@ class EnrollmentAndReceiptTest {
   @Autowired EnrollmentQueries enrollmentQueries;
   @Autowired FundsCommands fundsCommands;
   @Autowired FundsQueries fundsQueries;
+  @Autowired AdmissionPolicy admissionPolicies;
+  @Autowired FormalReceipts formalReceipts;
   @Autowired org.jooq.DSLContext sql;
   @Autowired TenantTransactions tx;
 
@@ -175,6 +177,114 @@ class EnrollmentAndReceiptTest {
     return asActor(
         APPROVER,
         () -> enrollmentCommands.approve(created.id(), new EnrollmentVersion(created.version())));
+  }
+
+  @Test
+  void collectionAndReceiptReviewFollowTheStudentsSchoolPolicy() throws Exception {
+    var strictActor = UUID.randomUUID();
+    var strictStudent = UUID.randomUUID();
+    var encoder =
+        org.springframework.security.crypto.factory.PasswordEncoderFactories
+            .createDelegatingPasswordEncoder();
+    update(
+        "insert into identity.account(id,tenant_id,login,password_hash) values (?,?,?,?)",
+        strictActor,
+        TENANT,
+        "strict-receipt-" + strictActor,
+        encoder.encode(PASSWORD));
+    update(
+        "insert into archive.student(id,tenant_id,student_no,name,sex,school_id) values (?,?,?,?,?,?)",
+        strictStudent,
+        TENANT,
+        "STRICT01",
+        "签约规则样本",
+        "UNKNOWN",
+        OTHER_SCHOOL);
+    for (var action :
+        List.of("ADMISSION_POLICY_MANAGE", "ENROLLMENT_READ", "FUNDS_RECEIPT", "FUNDS_READ"))
+      update(
+          "insert into identity.account_permission(tenant_id,account_id,school_id,action,effect)"
+              + " values (?,?,?,?,'ALLOW')",
+          TENANT,
+          strictActor,
+          OTHER_SCHOOL,
+          action);
+    var current =
+        asActor(
+            strictActor,
+            () ->
+                admissionPolicies.update(
+                    OTHER_SCHOOL,
+                    new AdmissionPolicy.AdmissionPolicyUpdate(0L, false, false, true, List.of())));
+    var deposit =
+        new CreateReceipt(
+            UUID.randomUUID(),
+            OTHER_SCHOOL,
+            strictStudent,
+            "100",
+            "CASH",
+            "2026-02-10",
+            "DEPOSIT",
+            null);
+    var tuition =
+        new CreateReceipt(
+            UUID.randomUUID(),
+            OTHER_SCHOOL,
+            strictStudent,
+            "150",
+            "CASH",
+            "2026-02-10",
+            "TUITION",
+            null);
+    assertThatThrownBy(() -> asActor(strictActor, () -> fundsCommands.createReceipt(deposit)))
+        .isInstanceOf(EnrollmentConflict.class)
+        .hasMessage("SIGNED_CONTRACT_REQUIRED");
+    assertThat(asActor(strictActor, () -> fundsCommands.createReceipt(tuition)).purpose())
+        .isEqualTo("TUITION");
+
+    asActor(
+        strictActor,
+        () ->
+            admissionPolicies.update(
+                OTHER_SCHOOL,
+                new AdmissionPolicy.AdmissionPolicyUpdate(
+                    current.version(), true, true, true, List.of())));
+    assertThatThrownBy(
+            () ->
+                asActor(
+                    strictActor,
+                    () ->
+                        fundsCommands.createReceipt(
+                            new CreateReceipt(
+                                UUID.randomUUID(),
+                                OTHER_SCHOOL,
+                                strictStudent,
+                                "200",
+                                "CASH",
+                                "2026-02-10",
+                                "TUITION",
+                                null))))
+        .isInstanceOf(EnrollmentConflict.class)
+        .hasMessage("SIGNED_CONTRACT_REQUIRED");
+    var confirmed = asActor(strictActor, () -> fundsCommands.createReceipt(deposit));
+    assertThat(asActor(strictActor, () -> fundsCommands.createReceipt(deposit)).id())
+        .isEqualTo(confirmed.id());
+    assertThatThrownBy(
+            () -> asActor(strictActor, () -> formalReceipts.issueReceipt(confirmed.id())))
+        .isInstanceOf(FundsConflict.class)
+        .hasMessage("RECEIPT_REVIEW_REQUIRED");
+    assertThatThrownBy(() -> asActor(strictActor, () -> formalReceipts.review(confirmed.id())))
+        .isInstanceOf(org.springframework.security.access.AccessDeniedException.class);
+    assertThatThrownBy(() -> asActor(CLERK, () -> formalReceipts.receipt(confirmed.id())))
+        .isInstanceOf(org.springframework.security.access.AccessDeniedException.class);
+    var other =
+        asActor(
+            CLERK,
+            () ->
+                fundsCommands.createReceipt(
+                    new CreateReceipt(
+                        UUID.randomUUID(), SCHOOL, freshStudent(), "20", "CASH", "2026-02-10")));
+    assertThat(other.purpose()).isEqualTo("UNSPECIFIED");
   }
 
   Receipt receipt(UUID studentId, String amount) {

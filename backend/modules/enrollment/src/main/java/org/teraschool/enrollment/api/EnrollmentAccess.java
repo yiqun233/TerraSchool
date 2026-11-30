@@ -34,7 +34,8 @@ public interface EnrollmentAccess {
       BigDecimal hours,
       int settlementMode,
       BigDecimal cancelledHours,
-      List<CourseRef> courses) {
+      List<CourseRef> courses,
+      boolean oneOnOne) {
     public EnrollmentRef {
       courses = courses == null ? List.of() : List.copyOf(courses);
     }

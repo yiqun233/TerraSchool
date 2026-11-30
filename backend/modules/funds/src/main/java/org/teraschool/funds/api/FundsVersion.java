@@ -1,4 +1,8 @@
 package org.teraschool.funds.api;
 
-/** 只带版本的撤销/释放动作。 */
-public record FundsVersion(Long expectedVersion) {}
+/** 资金撤销动作。已开正式收据的误录作废须填写原因。 */
+public record FundsVersion(Long expectedVersion, String reason) {
+  public FundsVersion(Long expectedVersion) {
+    this(expectedVersion, null);
+  }
+}

@@ -19,6 +19,9 @@ import {
 import { api, csrf } from "../../shared/http";
 import type { components } from "../../shared/generated/api";
 import { RefundPanel } from "./RefundPanel";
+import { EnrollmentAdmission } from "./EnrollmentAdmission";
+import { FormalReceiptDialog } from "./FormalReceiptDialog";
+import { businessError } from "../shared/commercial";
 import type {
   EnrollmentView,
   StudentSummary,
@@ -43,7 +46,7 @@ export function PrepaymentCreator({
   schoolId: string;
   open: boolean;
   onCancel: () => void;
-  onCreated: (studentId: string) => void;
+  onCreated: (studentId: string, receiptId?: string) => void;
   onUnauthorized: () => void;
 }) {
   const [keyword, setKeyword] = useState("");
@@ -89,6 +92,7 @@ export function PrepaymentCreator({
       amount: String(values.amount),
       method: values.method ?? "CASH",
       occurredOn: values.occurredOn,
+      purpose: "DEPOSIT",
     };
     const fingerprint = JSON.stringify(body);
     if (requestRef.current?.fingerprint !== fingerprint) {
@@ -98,7 +102,11 @@ export function PrepaymentCreator({
     setError("");
     try {
       const token = await csrf();
-      const { response } = await api.POST("/api/funds/receipts", {
+      const {
+        data,
+        error: problem,
+        response,
+      } = await api.POST("/api/funds/receipts", {
         headers: { [token.headerName!]: token.token! },
         body: { ...body, requestId: requestRef.current.requestId },
       });
@@ -111,13 +119,16 @@ export function PrepaymentCreator({
           response.status >= 500
             ? "收款结果暂时未知；保持学员、金额、方式和日期不变后重试，系统将使用同一请求身份防止重复入账。"
             : response.status === 409
-              ? "收款条件或财务期间已变化；核对后修改表单再提交。"
+              ? businessError(
+                  problem,
+                  "该校的签约规则可能需要从报名详情收取定金，请核对条件。",
+                )
               : "预收款登记失败，请核对收款权限、财务期间和金额。",
         );
         return;
       }
       requestRef.current = null;
-      onCreated(studentId);
+      onCreated(studentId, data?.id);
     } catch {
       setError(
         "收款结果暂时未知；保持学员、金额、方式和日期不变后重试，系统将使用同一请求身份防止重复入账。",
@@ -900,7 +911,10 @@ export function EnrollmentCreator({
             </Space>
           </Card>
         ) : null}
-        <Form.Item label="报名校区" extra="留空时取学员档案的校区；进班后须与班级校区一致。">
+        <Form.Item
+          label="报名校区"
+          extra="留空时取学员档案的校区；进班后须与班级校区一致。"
+        >
           <Select
             allowClear
             value={campusId}
@@ -963,6 +977,7 @@ export function EnrollmentDetail({
 }) {
   const [error, setError] = useState("");
   const [receipting, setReceipting] = useState(false);
+  const [documentId, setDocumentId] = useState<string>();
   const [discounting, setDiscounting] = useState(false);
   const [reducing, setReducing] = useState(false);
   const detail = useQuery({
@@ -1072,6 +1087,7 @@ export function EnrollmentDetail({
               {outstanding.data ?? "—"}
             </Descriptions.Item>
           </Descriptions>
+          <EnrollmentAdmission id={id} onUnauthorized={onUnauthorized} />
           <Card
             size="small"
             title={`账户余额：${balance.data?.total ?? "—"}（已分配 ${balance.data?.allocated ?? "—"}）`}
@@ -1108,6 +1124,16 @@ export function EnrollmentDetail({
                 { title: "收款", dataIndex: "amount" },
                 { title: "可用", dataIndex: "availableAmount" },
                 { title: "方式", dataIndex: "method" },
+                {
+                  title: "用途",
+                  dataIndex: "purpose",
+                  render: (value?: string) =>
+                    value === "DEPOSIT"
+                      ? "定金"
+                      : value === "TUITION"
+                        ? "学费"
+                        : "预收或历史收款",
+                },
                 { title: "日期", dataIndex: "occurredOn" },
                 {
                   title: "状态",
@@ -1123,15 +1149,25 @@ export function EnrollmentDetail({
                   title: "操作",
                   key: "actions",
                   render: (_: unknown, receipt: Receipt) => (
-                    <VoidReceiptButton
-                      receipt={receipt}
-                      onDone={() => {
-                        void receipts.refetch();
-                        void balance.refetch();
-                        void outstanding.refetch();
-                      }}
-                      onError={setError}
-                    />
+                    <Space>
+                      {receipt.id ? (
+                        <Button
+                          size="small"
+                          onClick={() => setDocumentId(receipt.id)}
+                        >
+                          正式收据
+                        </Button>
+                      ) : null}
+                      <VoidReceiptButton
+                        receipt={receipt}
+                        onDone={() => {
+                          void receipts.refetch();
+                          void balance.refetch();
+                          void outstanding.refetch();
+                        }}
+                        onError={setError}
+                      />
+                    </Space>
                   ),
                 },
               ]}
@@ -1160,6 +1196,7 @@ export function EnrollmentDetail({
               studentId={studentId!}
               schoolId={detail.data.schoolId!}
               courses={detail.data.courses ?? []}
+              receipts={receipts.data ?? []}
               onUnauthorized={onUnauthorized}
               onChanged={() => {
                 void outstanding.refetch();
@@ -1241,13 +1278,22 @@ export function EnrollmentDetail({
         <ReceiptCreator
           schoolId={detail.data!.schoolId!}
           studentId={studentId}
+          enrollmentId={id}
           onCancel={() => setReceipting(false)}
-          onCreated={() => {
+          onCreated={(receiptId) => {
             setReceipting(false);
+            if (receiptId) setDocumentId(receiptId);
             void receipts.refetch();
             void balance.refetch();
             void outstanding.refetch();
           }}
+        />
+      ) : null}
+      {documentId ? (
+        <FormalReceiptDialog
+          id={documentId}
+          onClose={() => setDocumentId(undefined)}
+          onUnauthorized={onUnauthorized}
         />
       ) : null}
     </Drawer>
@@ -1257,44 +1303,61 @@ export function EnrollmentDetail({
 export function ReceiptCreator({
   schoolId,
   studentId,
+  enrollmentId,
   onCancel,
   onCreated,
 }: {
   schoolId: string;
   studentId: string;
+  enrollmentId?: string;
   onCancel: () => void;
-  onCreated: () => void;
+  onCreated: (receiptId?: string) => void;
 }) {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const [form] = Form.useForm();
+  const request = useRef<{ signature: string; id: string } | null>(null);
 
   async function save() {
-    const values = await form.validateFields();
+    let values;
+    try {
+      values = await form.validateFields();
+    } catch {
+      return;
+    }
+    const body = {
+      schoolId,
+      studentId,
+      amount: String(values.amount),
+      method: values.method ?? "CASH",
+      occurredOn: values.occurredOn,
+      purpose: values.purpose,
+      intendedEnrollmentId: enrollmentId,
+    };
+    const signature = JSON.stringify(body);
+    if (request.current?.signature !== signature)
+      request.current = { signature, id: newRequestId() };
     setBusy(true);
     setError("");
     try {
       const token = await csrf();
-      const { response } = await api.POST("/api/funds/receipts", {
+      const {
+        data,
+        error: problem,
+        response,
+      } = await api.POST("/api/funds/receipts", {
         headers: { [token.headerName!]: token.token! },
-        body: {
-          requestId: newRequestId(),
-          schoolId,
-          studentId,
-          amount: String(values.amount),
-          method: values.method ?? "CASH",
-          occurredOn: values.occurredOn,
-        },
+        body: { ...body, requestId: request.current.id },
       });
       if (!response.ok) {
         setError(
           response.status === 409
-            ? "同一请求已处理过。"
+            ? businessError(problem, "收款条件或财务期间已变化。")
             : "收款确认失败，请核对权限与金额。",
         );
         return;
       }
-      onCreated();
+      onCreated(data?.id);
     } catch {
       setError("无法获取安全令牌或网络中断，请重试。");
     } finally {
@@ -1311,7 +1374,29 @@ export function ReceiptCreator({
       footer={null}
     >
       {error ? <Alert title={error} type="error" /> : null}
-      <Form form={form} layout="vertical" initialValues={{ method: "CASH" }}>
+      <Form
+        form={form}
+        layout="vertical"
+        initialValues={{
+          method: "CASH",
+          purpose: enrollmentId ? "TUITION" : undefined,
+        }}
+      >
+        {enrollmentId ? (
+          <Form.Item
+            label="收款用途"
+            name="purpose"
+            rules={[{ required: true }]}
+          >
+            <Select
+              disabled={busy}
+              options={[
+                { value: "DEPOSIT", label: "定金" },
+                { value: "TUITION", label: "学费" },
+              ]}
+            />
+          </Form.Item>
+        ) : null}
         <Form.Item
           label="收款金额（元）"
           name="amount"
@@ -1508,24 +1593,30 @@ export function VoidReceiptButton({
   onError: (message: string) => void;
 }) {
   const [busy, setBusy] = useState(false);
+  const [open, setOpen] = useState(false);
+  const [reason, setReason] = useState("");
 
   async function voidIt() {
     setBusy(true);
     try {
       const token = await csrf();
-      const { response } = await api.POST("/api/funds/receipts/{id}/void", {
-        params: { path: { id: receipt.id! } },
-        headers: { [token.headerName!]: token.token! },
-        body: { expectedVersion: receipt.version },
-      });
+      const { error: problem, response } = await api.POST(
+        "/api/funds/receipts/{id}/void",
+        {
+          params: { path: { id: receipt.id! } },
+          headers: { [token.headerName!]: token.token! },
+          body: { expectedVersion: receipt.version, reason: reason.trim() },
+        },
+      );
       if (response.status === 409) {
-        onError("该收款已被分配或已变化，无法撤销。");
+        onError(businessError(problem, "该收款已被分配或已变化，无法作废。"));
         return;
       }
       if (!response.ok) {
         onError("撤销失败，请核对权限。");
         return;
       }
+      setOpen(false);
       onDone();
     } catch {
       onError("无法获取安全令牌或网络中断，请重试。");
@@ -1535,14 +1626,38 @@ export function VoidReceiptButton({
   }
 
   return (
-    <Button
-      size="small"
-      danger
-      disabled={busy || receipt.status !== "CONFIRMED"}
-      onClick={() => void voidIt()}
-    >
-      撤销
-    </Button>
+    <>
+      <Button
+        size="small"
+        danger
+        disabled={busy || receipt.status !== "CONFIRMED"}
+        onClick={() => {
+          setReason("");
+          setOpen(true);
+        }}
+      >
+        误录作废
+      </Button>
+      {open ? (
+        <Modal
+          open
+          title="作废误录收款"
+          onCancel={() => setOpen(false)}
+          onOk={() => void voidIt()}
+          okText="确认作废"
+          confirmLoading={busy}
+          okButtonProps={{ danger: true, disabled: !reason.trim() }}
+        >
+          <Input.TextArea
+            aria-label="作废原因"
+            placeholder="填写实际未收到款的原因"
+            value={reason}
+            onChange={(event) => setReason(event.target.value)}
+            maxLength={500}
+          />
+        </Modal>
+      ) : null}
+    </>
   );
 }
 

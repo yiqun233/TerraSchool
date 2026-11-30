@@ -1,0 +1,67 @@
+import { SessionExpired } from "../../shared/http";
+
+const problems: Record<string, string> = {
+  PAYMENT_PURPOSE_REQUIRED: "请选定金或学费，再确认收款。",
+  SIGNED_CONTRACT_REQUIRED: "这所学校要求先归档本报名的已签合同。",
+  PAYMENT_REQUIRED_HOLD: "当前实付或可用定金未达到留位门槛。",
+  PAYMENT_REQUIRED_JOIN: "当前实付未达到入班或正式约课门槛。",
+  PAYMENT_REQUIRED_START: "有到课学员未达到上课付款门槛，且无可用放行。",
+  RECEIPT_REVIEW_REQUIRED: "该校要求财务先审核这笔实收。",
+  RECEIPT_VOID_REASON_REQUIRED: "收款已开正式收据，请填写作废原因。",
+  RECEIPT_HAS_REFUNDS: "原收款已有退款记录，请核对退款流水。",
+  REFUND_SOURCE_REQUIRED: "有多张关联收据，请先选择本笔退款对应的原收款。",
+  REFUND_SOURCE_INSUFFICIENT: "这笔收款可退金额不足，请选正确来源或分笔退款。",
+  BUSINESS_DOCUMENT_UNAVAILABLE: "PDF 渲染或原件存储暂不可用，请稍后重试。",
+  VERSION_CONFLICT: "数据已更新，请刷新后重新操作。",
+  CONTRACT_ALREADY_SIGNED:
+    "已签合同已归档，请为新的签署内容生成或登记另一份合同。",
+  SEAT_ALREADY_HELD: "该报名已经留位。调整期限前请先释放原留位。",
+  CLASS_CAPACITY_REACHED: "当前在班及有效留位已占满名额。",
+  CANCELLATION_PREVIEW_CHANGED: "名单或取消情形已经变化，请重新预览。",
+  LESSON_ALREADY_STARTED: "课次已到开始时间，请通过考勤处理缺勤或请假。",
+  LESSON_ALREADY_HAS_ATTENDANCE: "课次已有考勤记录，请先核对考勤。",
+  LESSON_NOT_PUBLISHED: "课次当前不处于已发布状态，请刷新后操作。",
+  GROUP_LEARNER_USE_ATTENDANCE: "班课单个学员请假请通过考勤处理。",
+  MAKEUP_USE_ORIGINAL_LESSON: "请从原课次重新安排补课。",
+  LESSON_HOURS_EXCEED_REMAINING:
+    "学员剩余课时不足，请核对课时对账后再确认扣课。",
+  CORRECTION_ALREADY_PENDING: "本课次已有待复核的更正申请。",
+  CORRECTION_REVIEW_MAKEUP_FIRST:
+    "这名学员已经参加关联补课，请先核对补课记录。",
+  CORRECTION_PREVIEW_CHANGED:
+    "课次或报名已变化，请重新预览。已提交的更正申请可由财务退回后重提。",
+  CORRECTION_ALREADY_REVIEWED: "该更正已处理，请刷新记录。",
+  CORRECTION_NO_CHANGE: "没有可更正的考勤或可冲回的取消扣课。",
+  LESSON_PRICING_UNAVAILABLE: "缺少适用的计价依据，请核对报名课程与课时。",
+  PERIOD_LOCKED: "原课次所属月份已锁定，请先通过财务期间流程办理解锁。",
+  MAKEUP_TARGET_NOT_AVAILABLE:
+    "目标须是同课程、未开始且尚未录考勤的已发布班课。",
+  MAKEUP_TARGET_ALREADY_MEMBER: "该学员已在目标课次的考勤名单内。",
+  MAKEUP_TARGET_CAPACITY_REACHED: "目标课次的班级或教室已满。",
+  MAKEUP_ATTENDANCE_NOT_ELIGIBLE:
+    "该学员的原课补课资格已变化，请刷新后重新核对。",
+  STUDENT_CLASH: "学员在目标时段已有其他课次。",
+};
+
+export function businessError(problem: unknown, fallback: string) {
+  const code = (problem as { code?: string } | undefined)?.code;
+  return (code && problems[code]) || fallback;
+}
+
+interface Outcome<T> {
+  response: Response;
+  data?: T;
+  error?: unknown;
+}
+
+export function checked<T>(result: Outcome<T>, fallback: string): T {
+  if (result.response.status === 401) throw new SessionExpired();
+  if (!result.response.ok || result.data == null)
+    throw new Error(businessError(result.error, fallback));
+  return result.data;
+}
+
+export function errorMessage(failure: unknown, onUnauthorized: () => void) {
+  if (failure instanceof SessionExpired) onUnauthorized();
+  return failure instanceof Error ? failure.message : "操作未完成，请重试。";
+}

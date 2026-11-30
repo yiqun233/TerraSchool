@@ -19,7 +19,7 @@ import {
   Tag,
   Typography,
 } from "antd";
-import { api } from "../../shared/http";
+import { api, csrf } from "../../shared/http";
 import {
   LoadingBlock,
   Page,
@@ -122,6 +122,7 @@ const STATUS_COLOR: Record<string, string> = {
 /** 顶栏通知：站内信首版学校级，调课/改派成功后自动落一条。 */
 function NotificationBell({ schoolId }: { schoolId?: string }) {
   const [open, setOpen] = useState(false);
+  const [readError, setReadError] = useState("");
   const list = useQuery({
     queryKey: ["teaching-notifications", schoolId],
     enabled: Boolean(schoolId),
@@ -144,11 +145,16 @@ function NotificationBell({ schoolId }: { schoolId?: string }) {
       <Drawer
         open={open}
         onClose={() => setOpen(false)}
-        title="调课通知"
+        title="课次通知"
         width={420}
         destroyOnHidden
       >
-        {rows.length === 0 ? (
+        {readError || list.error ? (
+          <Alert type="error" title={readError || list.error?.message} />
+        ) : null}
+        {list.isLoading ? (
+          <Typography.Text type="secondary">正在读取通知…</Typography.Text>
+        ) : list.error ? null : rows.length === 0 ? (
           <Typography.Text type="secondary">暂无通知</Typography.Text>
         ) : (
           <List
@@ -158,10 +164,18 @@ function NotificationBell({ schoolId }: { schoolId?: string }) {
                 style={{ cursor: item.read ? "default" : "pointer" }}
                 onClick={async () => {
                   if (item.read || !item.id) return;
-                  await api.POST("/api/teaching/notifications/{id}/read", {
-                    params: { path: { id: item.id } },
-                  });
-                  void list.refetch();
+                  setReadError("");
+                  try {
+                    const token = await csrf();
+                    const { response } = await api.POST("/api/teaching/notifications/{id}/read", {
+                      params: { path: { id: item.id } },
+                      headers: { [token.headerName!]: token.token! },
+                    });
+                    if (!response.ok) throw new Error("无法标记通知为已读");
+                    void list.refetch();
+                  } catch {
+                    setReadError("无法标记通知为已读，请刷新后重试。");
+                  }
                 }}
               >
                 <List.Item.Meta

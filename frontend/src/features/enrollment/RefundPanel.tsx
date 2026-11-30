@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useRef, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import {
   Alert,
@@ -16,6 +16,8 @@ import {
 } from "antd";
 import { api, csrf, SessionExpired } from "../../shared/http";
 import type { components } from "../../shared/generated/api";
+import { FormalReceiptDialog } from "./FormalReceiptDialog";
+import { businessError } from "../shared/commercial";
 import { newRequestId } from "../../shared/ids";
 
 type CashRefundView = components["schemas"]["CashRefundView"];
@@ -37,6 +39,7 @@ export function RefundPanel({
   studentId,
   schoolId,
   courses,
+  receipts = [],
   onUnauthorized,
   onChanged,
 }: {
@@ -44,6 +47,7 @@ export function RefundPanel({
   studentId: string;
   schoolId: string;
   courses: components["schemas"]["CourseView"][];
+  receipts?: components["schemas"]["Receipt"][];
   onUnauthorized: () => void;
   onChanged: () => void;
 }) {
@@ -51,6 +55,7 @@ export function RefundPanel({
   const [cancelling, setCancelling] = useState(false);
   const [preparing, setPreparing] = useState(false);
   const [paying, setPaying] = useState<CashRefundView | null>(null);
+  const [documentId, setDocumentId] = useState<string>();
 
   const balance = useQuery({
     queryKey: ["refund-balance", studentId],
@@ -191,6 +196,10 @@ export function RefundPanel({
                     取消
                   </Button>
                 </Space>
+              ) : refund.status === "PAID" && refund.id ? (
+                <Button size="small" onClick={() => setDocumentId(refund.id)}>
+                  退款凭证
+                </Button>
               ) : null,
           },
         ]}
@@ -215,6 +224,7 @@ export function RefundPanel({
         <PrepareRefundModal
           enrollmentId={enrollmentId}
           schoolId={schoolId}
+          receipts={receipts}
           available={balance.data?.available ?? "0.00"}
           onCancel={() => setPreparing(false)}
           onDone={() => {
@@ -224,6 +234,14 @@ export function RefundPanel({
             onChanged();
           }}
           onError={setError}
+        />
+      ) : null}
+      {documentId ? (
+        <FormalReceiptDialog
+          id={documentId}
+          refund
+          onClose={() => setDocumentId(undefined)}
+          onUnauthorized={onUnauthorized}
         />
       ) : null}
       {paying ? (
@@ -400,6 +418,7 @@ export function PrepareRefundModal({
   enrollmentId,
   schoolId,
   available,
+  receipts = [],
   onCancel,
   onDone,
   onError,
@@ -407,12 +426,15 @@ export function PrepareRefundModal({
   enrollmentId: string;
   schoolId?: string;
   available: string;
+  receipts?: components["schemas"]["Receipt"][];
   onCancel: () => void;
   onDone: () => void;
   onError: (message: string) => void;
 }) {
   const [busy, setBusy] = useState(false);
   const [approvalId, setApprovalId] = useState<string>();
+  const [sourceReceiptId, setSourceReceiptId] = useState<string>();
+  const request = useRef<{ key: string; id: string } | null>(null);
   const [form] = Form.useForm();
   const approvals = useQuery({
     queryKey: ["cash-approvals", schoolId, enrollmentId],
@@ -442,23 +464,32 @@ export function PrepareRefundModal({
     setBusy(true);
     try {
       const token = await csrf();
-      const { response } = await api.POST("/api/funds/refunds", {
-        headers: { [token.headerName!]: token.token! },
-        body: {
-          requestId: newRequestId(),
-          enrollmentId,
-          amount: String(values.amount),
-          approvalId: approvalId ?? undefined,
+      const amount = String(values.amount);
+      const key = JSON.stringify([amount, approvalId, sourceReceiptId]);
+      if (request.current?.key !== key)
+        request.current = { key, id: newRequestId() };
+      const { response, error: problem } = await api.POST(
+        "/api/funds/refunds",
+        {
+          headers: { [token.headerName!]: token.token! },
+          body: {
+            requestId: request.current.id,
+            enrollmentId,
+            amount,
+            approvalId,
+            sourceReceiptId,
+          },
         },
-      });
+      );
       if (response.status === 409) {
-        const problem = (await response.json().catch(() => null)) as {
+        const details = (problem ??
+          (await response.json().catch(() => null))) as {
           code?: string;
         } | null;
         onError(
-          problem?.code === "APPROVAL_REQUIRED"
+          details?.code === "APPROVAL_REQUIRED"
             ? "该金额超过免批额度：请先申请并取得审批，再引用审批单准备退款。"
-            : "可用余额不足或请求重复，请核对后重试。",
+            : businessError(details, "可用余额不足或请求重复，请核对后重试。"),
         );
         return;
       }
@@ -498,6 +529,27 @@ export function PrepareRefundModal({
             disabled={busy}
           />
         </Form.Item>
+        {receipts.length ? (
+          <Form.Item label="原收款">
+            <Select
+              allowClear
+              value={sourceReceiptId}
+              onChange={setSourceReceiptId}
+              options={receipts
+                .filter(
+                  (item) =>
+                    item.status === "CONFIRMED" &&
+                    Number(item.availableAmount) > 0,
+                )
+                .map((item) => ({
+                  value: item.id,
+                  label: `${item.occurredOn} · 实收 ${item.amount} 元 · 可退 ${item.availableAmount} 元`,
+                }))}
+              placeholder="有多笔关联收据时请选择来源"
+              disabled={busy}
+            />
+          </Form.Item>
+        ) : null}
         <Form.Item label="已批准的审批单（策略要求时必填）">
           <Select
             allowClear

@@ -23,12 +23,16 @@ public interface TeachingQueries {
       String roomName,
       String topic,
       String status,
-      long version) {}
+      long version,
+      List<ClassMemberView> makeupGuests) {}
 
   record TeacherWorkbench(List<TeacherClassView> classes, List<TeacherLessonView> lessons) {}
 
   record TeacherClassWorkbench(
-      TeacherClassView classInfo, List<ClassMemberView> members, List<TeacherLessonView> lessons) {
+      TeacherClassView classInfo,
+      List<ClassMemberView> members,
+      List<TeacherLessonView> lessons,
+      boolean canRecordAttendance) {
     public TeacherClassWorkbench {
       members = List.copyOf(members);
       lessons = List.copyOf(lessons);

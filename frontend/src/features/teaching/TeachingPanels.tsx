@@ -16,6 +16,7 @@ export const LESSON_STATUS: Record<string, string> = {
   PUBLISHED: "已发布",
   CONFIRMED: "已确认",
   CLOSED: "已关闭",
+  CANCELLED: "已取消",
 };
 
 /**

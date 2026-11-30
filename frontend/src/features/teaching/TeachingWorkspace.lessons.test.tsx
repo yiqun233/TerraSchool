@@ -11,6 +11,8 @@ import {
   SwapLessonModal,
   TeachingWorkspace,
 } from "./TeachingWorkspace";
+import { LessonCancellationDialog } from "./LessonExceptionDialogs";
+import { LessonCorrectionDialog } from "./LessonCorrectionDialogs";
 
 const { get, post, csrf } = vi.hoisted(() => ({
   get: vi.fn(),
@@ -86,6 +88,131 @@ function renderWithClient(ui: React.ReactElement) {
     </QueryClientProvider>,
   );
 }
+
+it("财务复核时能看到差额，锁月期间仅可退回更正申请", async () => {
+  vi.clearAllMocks();
+  const user = userEvent.setup({ pointerEventsCheck: 0 });
+  get.mockResolvedValue({
+    response: { ok: true, status: 200 },
+    data: {
+      lessonVersion: 6,
+      canRequest: false,
+      history: [
+        {
+          id: "correction-1",
+          studentName: "学员甲",
+          status: "PENDING",
+          requestReason: "漏录请假",
+          submittedAt: "2026-11-30T00:00:00Z",
+          canReview: true,
+          impact: {
+            period: "2026-11",
+            periodLocked: true,
+            beforeStatus: "PRESENT",
+            afterStatus: "LEAVE",
+            beforeHours: "1.00",
+            afterHours: "0.50",
+            hoursDelta: "-0.50",
+            beforeAmount: "100.00",
+            afterAmount: "50.00",
+            amountDelta: "-50.00",
+            beforeMakeup: false,
+            afterMakeup: true,
+          },
+        },
+      ],
+    },
+  });
+  csrf.mockResolvedValue({ headerName: "X-CSRF-TOKEN", token: "test" });
+  post.mockResolvedValue({
+    response: { ok: true, status: 200 },
+    data: { id: "correction-1", status: "REJECTED" },
+  });
+  renderWithClient(
+    <LessonCorrectionDialog
+      lessonId="lesson-1"
+      onClose={vi.fn()}
+      onChanged={vi.fn()}
+      onUnauthorized={vi.fn()}
+    />,
+  );
+  expect(await screen.findByText(/2026-11 已锁月/)).toBeTruthy();
+  expect(screen.getByText(/差额 -50.00 元/)).toBeTruthy();
+  fillText(screen.getByRole("textbox", { name: "复核意见" }), "请补充请假凭据");
+  expect(
+    (screen.getByRole("button", { name: "复核并入账" }) as HTMLButtonElement)
+      .disabled,
+  ).toBe(true);
+  await user.click(screen.getByRole("button", { name: "退回申请" }));
+  await waitFor(() =>
+    expect(post).toHaveBeenCalledWith(
+      "/api/teaching/lessons/{id}/corrections/{correctionId}/review",
+      expect.objectContaining({
+        params: { path: { id: "lesson-1", correctionId: "correction-1" } },
+        body: { action: "REJECT", reason: "请补充请假凭据" },
+      }),
+    ),
+  );
+});
+
+it("教务先看到预约时规则和扣课结果，再提交原预览确认取消", async () => {
+  vi.clearAllMocks();
+  const user = userEvent.setup({ pointerEventsCheck: 0 });
+  const changed = vi.fn();
+  get.mockResolvedValueOnce({
+    response: { ok: true, status: 200 },
+    data: {
+      lessonVersion: 3,
+      ruleRevision: 1,
+      previewToken: "test-preview",
+      effects: [
+        {
+          enrollmentId: "enrollment-1",
+          studentName: "学员甲",
+          event: "SCHOOL_CANCEL",
+          chargeHours: "0.50",
+          makeupAllowed: true,
+        },
+      ],
+    },
+  });
+  csrf.mockResolvedValue({ headerName: "X-CSRF-TOKEN", token: "test" });
+  post.mockResolvedValue({ response: { ok: true, status: 200 }, data: {} });
+  renderWithClient(
+    <LessonCancellationDialog
+      lesson={{ ...lesson, status: "PUBLISHED", version: 3 }}
+      oneOnOne={false}
+      onClose={vi.fn()}
+      onChanged={changed}
+      onUnauthorized={vi.fn()}
+    />,
+  );
+  fillText(screen.getByRole("textbox", { name: "取消原因" }), "教师排期调整");
+  expect(
+    (screen.getByRole("button", { name: /确认取消/ }) as HTMLButtonElement)
+      .disabled,
+  ).toBe(true);
+  await user.click(screen.getByRole("button", { name: /预览影响/ }));
+  expect(await screen.findByText("预约时规则 · 第 1 版")).toBeTruthy();
+  expect(screen.getByText("0.50")).toBeTruthy();
+  expect(screen.getByText("可补课")).toBeTruthy();
+  expect(post).not.toHaveBeenCalled();
+  await user.click(screen.getByRole("button", { name: /确认取消/ }));
+  await waitFor(() => expect(changed).toHaveBeenCalledTimes(1));
+  expect(post).toHaveBeenCalledWith(
+    "/api/teaching/lessons/{id}/cancellation",
+    expect.objectContaining({
+      params: { path: { id: "lesson-1" } },
+      body: {
+        requestId: expect.any(String),
+        expectedVersion: 3,
+        cause: "SCHOOL",
+        reason: "教师排期调整",
+        previewToken: "test-preview",
+      },
+    }),
+  );
+});
 
 it("空班取消需填写原因并提交版本及幂等身份", async () => {
   vi.clearAllMocks();
@@ -278,10 +405,26 @@ it("补课表单提交原课次与日期时段原因", async () => {
   });
 });
 
-it("考勤确认提交全部在班报名，关闭课次单独提交版本", async () => {
+it("考勤确认带入顾问已保存的部分出勤，关闭课次单独提交版本", async () => {
   vi.clearAllMocks();
   csrf.mockResolvedValue({ headerName: "X-CSRF-TOKEN", token: "test" });
-  post.mockResolvedValue({ response: { ok: true, status: 200 }, data: {} });
+  post
+    .mockResolvedValueOnce({
+      response: { ok: true, status: 200 },
+      data: {
+        ruleRevision: 1,
+        effects: [
+          {
+            enrollmentId: "enrollment-2",
+            studentName: "学员乙",
+            event: "ABSENT",
+            chargeHours: "0.50",
+            makeupAllowed: true,
+          },
+        ],
+      },
+    })
+    .mockResolvedValue({ response: { ok: true, status: 200 }, data: {} });
   const done = vi.fn();
   const user = userEvent.setup({ pointerEventsCheck: 0 });
   renderWithClient(
@@ -296,6 +439,13 @@ it("考勤确认提交全部在班报名，关闭课次单独提交版本", asyn
         } as never
       }
       members={members as never}
+      records={[
+        {
+          enrollmentId: "enrollment-1",
+          status: "PARTIAL",
+          attendedMinutes: 30,
+        },
+      ]}
       onCancel={vi.fn()}
       onDone={done}
       onError={vi.fn()}
@@ -303,12 +453,19 @@ it("考勤确认提交全部在班报名，关闭课次单独提交版本", asyn
   );
   await user.click(screen.getByLabelText("出勤-学员乙"));
   await user.click(screen.getAllByText("缺勤")[1]);
-  await user.click(screen.getAllByText("部分缺勤")[0]);
-  fillText(screen.getByLabelText("实际出勤分钟-学员甲"), "30");
+  expect(
+    (screen.getByLabelText("实际出勤分钟-学员甲") as HTMLInputElement).value,
+  ).toBe("30");
+  await user.click(screen.getByRole("button", { name: /预览考勤影响/ }));
+  expect(await screen.findByText("0.50")).toBeTruthy();
+  expect(post.mock.calls[0][0]).toBe(
+    "/api/teaching/lessons/{id}/attendance/preview",
+  );
+  expect(done).not.toHaveBeenCalled();
   await user.click(screen.getByRole("button", { name: /确认考勤/ }));
-  await waitFor(() => expect(post).toHaveBeenCalledTimes(1));
-  const payload = post.mock.calls[0][1].body;
-  expect(post.mock.calls[0][0]).toBe("/api/teaching/lessons/{id}/attendance");
+  await waitFor(() => expect(post).toHaveBeenCalledTimes(2));
+  const payload = post.mock.calls[1][1].body;
+  expect(post.mock.calls[1][0]).toBe("/api/teaching/lessons/{id}/attendance");
   expect(payload.expectedVersion).toBe(3);
   expect(payload.records).toHaveLength(2);
   expect(

@@ -12,4 +12,5 @@ public record CashRefundView(
     String reference,
     String preparedAt,
     String paidAt,
-    long version) {}
+    long version,
+    UUID sourceReceiptId) {}

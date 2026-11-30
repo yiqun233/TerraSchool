@@ -65,6 +65,9 @@ public final class StartingRoleTemplates {
                   "REFUND_READ",
                   "REFUND_APPLY",
                   "REFUND_PAY",
+                  "ADMISSION_POLICY_MANAGE",
+                  "PAYMENT_EXCEPTION_GRANT",
+                  "RECEIPT_REVIEW",
                   "TEACHING_READ",
                   "TEACHING_MAINTAIN",
                   "ATTENDANCE_RECORD",
@@ -94,7 +97,7 @@ public final class StartingRoleTemplates {
           new Template(
               "START_FINANCE",
               "财务",
-              "收款、分配、退款、锁月与对账；不含无校验点的退款查看",
+              "收款、分配、关课结算、退款、锁月与对账",
               List.of(
                   "ORGANIZATION_READ",
                   "STUDENT_READ",
@@ -104,6 +107,10 @@ public final class StartingRoleTemplates {
                   "FUNDS_ALLOCATE",
                   "REFUND_APPLY",
                   "REFUND_PAY",
+                  "PAYMENT_EXCEPTION_GRANT",
+                  "RECEIPT_REVIEW",
+                  "TEACHING_READ",
+                  "LESSON_CLOSE",
                   "APPROVAL_READ",
                   "APPROVAL_DECIDE",
                   "PERIOD_READ",
@@ -181,7 +188,7 @@ public final class StartingRoleTemplates {
           new Template(
               "START_ACADEMIC",
               "教务",
-              "班级、排课、教师/教室、考勤与关课",
+              "班级、排课、教师和教室、考勤与授课确认",
               List.of(
                   "ORGANIZATION_READ",
                   "EMPLOYEE_READ",
@@ -196,10 +203,9 @@ public final class StartingRoleTemplates {
                   "TEACHING_READ",
                   "TEACHING_MAINTAIN",
                   "ATTENDANCE_RECORD",
-                  "LESSON_CLOSE",
+                  "ENROLLMENT_APPROVE",
                   "APPROVAL_READ")),
-          new Template(
-              "START_TEACHER", "教师", "本人课表与考勤", List.of("TEACHING_READ", "ATTENDANCE_RECORD")),
+          new Template("START_TEACHER", "教师", "本人课表和任课班级名册", List.of("TEACHING_SELF_READ")),
           new Template(
               "START_HR",
               "人力",

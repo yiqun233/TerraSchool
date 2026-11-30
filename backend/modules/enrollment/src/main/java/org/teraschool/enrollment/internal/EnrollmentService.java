@@ -210,7 +210,7 @@ public class EnrollmentService implements EnrollmentQueries, EnrollmentCommands,
     if (enrollmentId == null) throw new IllegalArgumentException("需要报名");
     var row =
         sql.fetchOne(
-            "select id,school_id,student_id,campus_id,valid_until,status,price,service_fee,hours,settlement_mode"
+            "select id,school_id,student_id,campus_id,valid_until,status,price,service_fee,hours,settlement_mode,one_on_one"
                 + " from enrollment.enrollment where id=?",
             enrollmentId);
     if (row == null) throw new AccessDeniedException("报名不存在或不可访问");
@@ -229,7 +229,8 @@ public class EnrollmentService implements EnrollmentQueries, EnrollmentCommands,
         row.get("hours", java.math.BigDecimal.class),
         row.get("settlement_mode", Integer.class),
         cancelledHours(enrollmentId),
-        courseRefs(enrollmentId));
+        courseRefs(enrollmentId),
+        Boolean.TRUE.equals(row.get("one_on_one", Boolean.class)));
   }
 
   private List<EnrollmentAccess.CourseRef> courseRefs(UUID enrollmentId) {

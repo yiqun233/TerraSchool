@@ -87,7 +87,9 @@ export const TENANT_NAV: NavItem[] = [
     group: "教务",
     enabled: true,
     title: "教务与考勤",
-    visible: (permissions) => granted(permissions, "TEACHING_READ"),
+    visible: (permissions) =>
+      granted(permissions, "TEACHING_READ") ||
+      granted(permissions, "TEACHING_SELF_READ"),
   },
   {
     path: "/timetable",
@@ -259,6 +261,7 @@ export function startPath(permissions: CurrentPermissions | null): string {
   )
     return "/organization";
   if (granted(permissions, "STUDENT_READ")) return "/students";
+  if (granted(permissions, "TEACHING_SELF_READ")) return "/teaching";
   if (permissions?.canReadOrganizations) return "/organization";
   return "/start";
 }

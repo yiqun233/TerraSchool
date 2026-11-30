@@ -1,0 +1,508 @@
+import { useRef, useState } from "react";
+import { useQuery } from "@tanstack/react-query";
+import {
+  Alert,
+  Button,
+  Card,
+  Form,
+  Input,
+  InputNumber,
+  Modal,
+  Select,
+  Space,
+  Table,
+  Tag,
+} from "antd";
+import { api, csrf, SessionExpired } from "../../shared/http";
+import type { components } from "../../shared/generated/api";
+import { newRequestId } from "../../shared/ids";
+import { businessError, checked, errorMessage } from "../shared/commercial";
+
+type Context = components["schemas"]["ContractContext"];
+type Contract = components["schemas"]["ContractSummary"];
+type Exception = components["schemas"]["PaymentExceptionInput"];
+type ExceptionRow = components["schemas"]["PaymentExceptionView"];
+const stageLabels: Record<string, string> = {
+  HOLD: "留位",
+  JOIN: "入班或约课",
+  START: "上课",
+};
+
+export function EnrollmentAdmission({
+  id,
+  onUnauthorized,
+}: {
+  id: string;
+  onUnauthorized: () => void;
+}) {
+  const [contractMode, setContractMode] = useState<
+    "generate" | "external" | Contract
+  >();
+  const [exceptionOpen, setExceptionOpen] = useState(false);
+  const [error, setError] = useState("");
+  const contracts = useQuery({
+    queryKey: ["enrollment-contracts", id],
+    queryFn: async ({ signal }) =>
+      checked(
+        await api.GET("/api/enrollment/enrollments/{id}/contracts", {
+          params: { path: { id } },
+          signal,
+        }),
+        "无法读取合同",
+      ),
+  });
+  const rules = useQuery({
+    queryKey: ["enrollment-payment-rules", id],
+    queryFn: async ({ signal }) =>
+      checked(
+        await api.GET("/api/enrollment/enrollments/{id}/payment-rules", {
+          params: { path: { id } },
+          signal,
+        }),
+        "无法读取报名付款放行记录",
+      ),
+  });
+
+  async function revoke(exceptionId: string) {
+    setError("");
+    try {
+      const token = await csrf();
+      const { response, error: problem } = await api.DELETE(
+        "/api/enrollment/enrollments/{id}/payment-exceptions/{exceptionId}",
+        {
+          params: { path: { id, exceptionId } },
+          headers: { [token.headerName!]: token.token! },
+        },
+      );
+      if (response.status === 401) throw new SessionExpired();
+      if (!response.ok) throw new Error(businessError(problem, "撤销放行失败"));
+      await rules.refetch();
+    } catch (failure) {
+      setError(errorMessage(failure, onUnauthorized));
+    }
+  }
+
+  return (
+    <Card title="合同与付款放行" size="small" style={{ marginTop: 16 }}>
+      {error || contracts.error || rules.error ? (
+        <Alert
+          type="error"
+          title={error || contracts.error?.message || rules.error?.message}
+        />
+      ) : null}
+      <Space wrap>
+        {rules.data ? (
+          <Tag color={rules.data.signed ? "green" : "default"}>
+            {rules.data.signed ? "已签约" : "待签约"}
+          </Tag>
+        ) : null}
+        {contracts.data?.canWrite ? (
+          <>
+            <Button
+              onClick={() => setContractMode("generate")}
+              disabled={!contracts.data.templateRevision}
+            >
+              生成合同
+            </Button>
+            <Button onClick={() => setContractMode("external")}>
+              关联外部已签合同
+            </Button>
+          </>
+        ) : null}
+        {rules.data?.canGrant ? (
+          <Button onClick={() => setExceptionOpen(true)}>登记或调整放行</Button>
+        ) : null}
+      </Space>
+      <Table
+        size="small"
+        rowKey="id"
+        pagination={false}
+        loading={contracts.isPending}
+        dataSource={contracts.data?.contracts ?? []}
+        locale={{ emptyText: "该报名尚无合同" }}
+        columns={[
+          { title: "合同编号", dataIndex: "number" },
+          {
+            title: "覆盖报名",
+            render: (_: unknown, row: Contract) =>
+              row.covered?.map((item) => item.productName).join("、"),
+          },
+          {
+            title: "签署日期",
+            dataIndex: "signedOn",
+            render: (date?: string) => date || "待签",
+          },
+          {
+            title: "原件",
+            render: (_: unknown, row: Contract) => (
+              <Space wrap>
+                {row.generated ? (
+                  <Button
+                    type="link"
+                    href={`/api/enrollment/contracts/${row.id}/original`}
+                    target="_blank"
+                    rel="noreferrer"
+                  >
+                    预览打印
+                  </Button>
+                ) : null}
+                {row.signedOn ? (
+                  <Button
+                    type="link"
+                    href={`/api/enrollment/contracts/${row.id}/original?signed=true`}
+                  >
+                    下载签署原件
+                  </Button>
+                ) : contracts.data?.canWrite && row.generated ? (
+                  <Button size="small" onClick={() => setContractMode(row)}>
+                    上传已签原件
+                  </Button>
+                ) : null}
+              </Space>
+            ),
+          },
+        ]}
+      />
+      {rules.data?.exceptions?.length ? (
+        <Table
+          size="small"
+          rowKey="id"
+          pagination={false}
+          dataSource={rules.data.exceptions}
+          columns={[
+            {
+              title: "放行环节",
+              render: (_: unknown, row: ExceptionRow) =>
+                `${row.classKind === "ONE_ON_ONE" ? "一对一" : "多人班"} · ${stageLabels[row.checkpoint ?? ""]}`,
+            },
+            { title: "截止日", dataIndex: "expiresOn" },
+            {
+              title: "已用/允许课次",
+              render: (_: unknown, row: ExceptionRow) =>
+                row.lessonLimit == null
+                  ? "—"
+                  : `${row.used ?? 0} / ${row.lessonLimit}`,
+            },
+            { title: "原因", dataIndex: "reason" },
+            {
+              title: "状态",
+              render: (_: unknown, row: ExceptionRow) =>
+                row.active ? (
+                  <Space>
+                    <Tag color="green">有效</Tag>
+                    {rules.data?.canGrant && row.id ? (
+                      <Button size="small" onClick={() => void revoke(row.id!)}>
+                        撤销
+                      </Button>
+                    ) : null}
+                  </Space>
+                ) : (
+                  <Tag>已结束</Tag>
+                ),
+            },
+          ]}
+        />
+      ) : null}
+      {contractMode && contracts.data ? (
+        <ContractForm
+          id={id}
+          mode={contractMode}
+          context={contracts.data}
+          onClose={() => setContractMode(undefined)}
+          onUnauthorized={onUnauthorized}
+          onDone={() => {
+            setContractMode(undefined);
+            void contracts.refetch();
+            void rules.refetch();
+          }}
+        />
+      ) : null}
+      {exceptionOpen ? (
+        <ExceptionForm
+          id={id}
+          onClose={() => setExceptionOpen(false)}
+          onUnauthorized={onUnauthorized}
+          onDone={() => {
+            setExceptionOpen(false);
+            void rules.refetch();
+          }}
+        />
+      ) : null}
+    </Card>
+  );
+}
+
+function ContractForm({
+  id,
+  mode,
+  context,
+  onClose,
+  onDone,
+  onUnauthorized,
+}: {
+  id: string;
+  mode: "generate" | "external" | Contract;
+  context: Context;
+  onClose: () => void;
+  onDone: () => void;
+  onUnauthorized: () => void;
+}) {
+  const [form] = Form.useForm();
+  const [file, setFile] = useState<File>();
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState("");
+  const request = useRef(newRequestId());
+  const existing = typeof mode === "object" ? mode : undefined;
+  const generating = mode === "generate";
+
+  async function save(input: {
+    enrollmentIds?: string[];
+    signedOn?: string;
+    externalNumber?: string;
+  }) {
+    if (!generating && !file) {
+      setError("请选择已签署的合同 PDF。");
+      return;
+    }
+    setError("");
+    setBusy(true);
+    try {
+      const token = await csrf();
+      const headers = { [token.headerName!]: token.token! };
+      const enrollmentIds = [...new Set([id, ...(input.enrollmentIds ?? [])])];
+      if (generating) {
+        checked(
+          await api.POST("/api/enrollment/enrollments/{id}/contracts", {
+            params: { path: { id } },
+            headers,
+            body: {
+              requestId: request.current,
+              enrollmentIds,
+              templateRevision: context.templateRevision,
+            },
+          }),
+          "生成合同失败",
+        );
+      } else {
+        const body = new FormData();
+        body.append("pdf", file!);
+        body.append("signedOn", input.signedOn!);
+        if (!existing) {
+          body.append("requestId", request.current);
+          body.append("externalNumber", input.externalNumber!);
+          for (const enrollmentId of enrollmentIds)
+            body.append("enrollmentIds", enrollmentId);
+        }
+        const route = existing
+          ? `/api/enrollment/contracts/${encodeURIComponent(existing.id!)}/signature`
+          : `/api/enrollment/enrollments/${encodeURIComponent(id)}/external-contract`;
+        const response = await fetch(route, {
+          method: "POST",
+          body,
+          headers,
+          credentials: "same-origin",
+        });
+        if (response.status === 401) throw new SessionExpired();
+        if (!response.ok)
+          throw new Error(
+            businessError(
+              await response.json().catch(() => null),
+              "归档已签原件失败",
+            ),
+          );
+      }
+      onDone();
+    } catch (failure) {
+      setError(errorMessage(failure, onUnauthorized));
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  return (
+    <Modal
+      open
+      title={
+        existing ? "上传已签原件" : generating ? "生成合同" : "关联外部已签合同"
+      }
+      onCancel={onClose}
+      onOk={() => form.submit()}
+      okText={generating ? "生成合同" : "归档原件"}
+      confirmLoading={busy}
+    >
+      {error ? <Alert type="error" title={error} /> : null}
+      <Form
+        form={form}
+        layout="vertical"
+        initialValues={{ enrollmentIds: [id] }}
+        onFinish={(input) => void save(input)}
+      >
+        {!existing ? (
+          <Form.Item
+            name="enrollmentIds"
+            label="合同覆盖的报名"
+            rules={[{ required: true }]}
+          >
+            <Select
+              mode="multiple"
+              options={context.options?.map((item) => ({
+                value: item.id,
+                label: `${item.productName} · ${item.enrollmentDate} · ${item.amount} 元`,
+                disabled: item.id === id,
+              }))}
+            />
+          </Form.Item>
+        ) : null}
+        {mode === "external" ? (
+          <Form.Item
+            name="externalNumber"
+            label="外部合同编号"
+            rules={[{ required: true }]}
+          >
+            <Input maxLength={120} />
+          </Form.Item>
+        ) : null}
+        {!generating ? (
+          <>
+            <Form.Item
+              name="signedOn"
+              label="签署日期"
+              rules={[{ required: true }]}
+            >
+              <Input type="date" />
+            </Form.Item>
+            <Form.Item label="已签合同 PDF（不超过 5 MB）">
+              <Input
+                type="file"
+                accept="application/pdf,.pdf"
+                onChange={(event) => {
+                  const picked = event.target.files?.[0];
+                  if (picked && picked.size > 5 * 1024 * 1024) {
+                    setFile(undefined);
+                    setError("合同 PDF 不能超过 5 MB。");
+                  } else {
+                    setFile(picked);
+                    setError("");
+                  }
+                }}
+              />
+            </Form.Item>
+          </>
+        ) : null}
+      </Form>
+    </Modal>
+  );
+}
+
+function ExceptionForm({
+  id,
+  onClose,
+  onDone,
+  onUnauthorized,
+}: {
+  id: string;
+  onClose: () => void;
+  onDone: () => void;
+  onUnauthorized: () => void;
+}) {
+  const [form] = Form.useForm<Exception>();
+  const checkpoint = Form.useWatch("checkpoint", form) ?? "START";
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState("");
+
+  async function save(input: Exception) {
+    setBusy(true);
+    setError("");
+    try {
+      const token = await csrf();
+      checked(
+        await api.POST("/api/enrollment/enrollments/{id}/payment-exceptions", {
+          params: { path: { id } },
+          headers: { [token.headerName!]: token.token! },
+          body: {
+            ...input,
+            lessonLimit:
+              input.checkpoint === "START" ? input.lessonLimit : undefined,
+          },
+        }),
+        "保存放行失败",
+      );
+      onDone();
+    } catch (failure) {
+      setError(errorMessage(failure, onUnauthorized));
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  return (
+    <Modal
+      open
+      title="报名付款放行"
+      onCancel={onClose}
+      onOk={() => form.submit()}
+      okText="确认授权"
+      confirmLoading={busy}
+    >
+      {error ? <Alert type="error" title={error} /> : null}
+      <Form
+        form={form}
+        layout="vertical"
+        initialValues={{
+          classKind: "GROUP",
+          checkpoint: "START",
+          lessonLimit: 2,
+        }}
+        onFinish={(input) => void save(input)}
+      >
+        <Form.Item
+          name="classKind"
+          label="适用班型"
+          rules={[{ required: true }]}
+        >
+          <Select
+            options={[
+              { value: "GROUP", label: "多人班" },
+              { value: "ONE_ON_ONE", label: "一对一" },
+            ]}
+          />
+        </Form.Item>
+        <Form.Item
+          name="checkpoint"
+          label="放行环节"
+          rules={[{ required: true }]}
+        >
+          <Select
+            options={Object.entries(stageLabels).map(([value, label]) => ({
+              value,
+              label,
+            }))}
+          />
+        </Form.Item>
+        <Form.Item
+          name="expiresOn"
+          label="放行截止日"
+          rules={[{ required: true }]}
+        >
+          <Input type="date" />
+        </Form.Item>
+        {checkpoint === "START" ? (
+          <Form.Item
+            name="lessonLimit"
+            label="最多放行课次"
+            rules={[{ required: true }]}
+          >
+            <InputNumber min={1} max={100} precision={0} />
+          </Form.Item>
+        ) : null}
+        <Form.Item
+          name="reason"
+          label="授权原因"
+          rules={[{ required: true, whitespace: true }]}
+        >
+          <Input.TextArea maxLength={500} />
+        </Form.Item>
+      </Form>
+    </Modal>
+  );
+}

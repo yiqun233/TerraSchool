@@ -17,9 +17,11 @@ import {
   Typography,
 } from "antd";
 import { api, csrf } from "../../shared/http";
+import { businessError } from "../shared/commercial";
 import type { components } from "../../shared/generated/api";
 import type { LessonView, ClassMemberView, Curriculum } from "./teachingTypes";
 import { newRequestId } from "../../shared/ids";
+import { LessonExceptionEffects } from "./LessonExceptionDialogs";
 
 /**
  * 教务工作台的弹窗与面板：发布/关闭课次、调课、换课、补课、考勤、名额、建班、对账。
@@ -51,7 +53,7 @@ export function PublishLessonButton({
     setBusy(true);
     try {
       const token = await csrf();
-      const { response } = await api.POST(
+      const { error: problem, response } = await api.POST(
         "/api/teaching/lessons/{id}/publish",
         {
           params: { path: { id: lesson.id! } },
@@ -60,7 +62,7 @@ export function PublishLessonButton({
         },
       );
       if (response.status === 409) {
-        onError("课次状态已变化，请刷新后再发布。");
+        onError(businessError(problem, "课次状态已变化，请刷新后再发布。"));
         onDone();
         return;
       }
@@ -98,13 +100,16 @@ export function CloseLessonButton({
     setBusy(true);
     try {
       const token = await csrf();
-      const { response } = await api.POST("/api/teaching/lessons/{id}/close", {
-        params: { path: { id: lesson.id! } },
-        headers: { [token.headerName!]: token.token! },
-        body: { expectedVersion: lesson.version },
-      });
+      const { error: problem, response } = await api.POST(
+        "/api/teaching/lessons/{id}/close",
+        {
+          params: { path: { id: lesson.id! } },
+          headers: { [token.headerName!]: token.token! },
+          body: { expectedVersion: lesson.version },
+        },
+      );
       if (response.status === 409) {
-        onError("课次状态已变化，请刷新后再关闭。");
+        onError(businessError(problem, "课次状态已变化，请刷新后再关闭。"));
         onDone();
         return;
       }
@@ -122,7 +127,7 @@ export function CloseLessonButton({
 
   return (
     <Button size="small" danger disabled={busy} onClick={() => void close()}>
-      关闭课次
+      {lesson.cancellationSettlementPending ? "确认取消扣课" : "关闭课次"}
     </Button>
   );
 }
@@ -481,31 +486,55 @@ export function MakeupLessonModal({
 export function AttendanceModal({
   lesson,
   members,
+  records = [],
+  draftOnly = false,
   onCancel,
   onDone,
   onError,
 }: {
   lesson: LessonView;
   members: ClassMemberView[];
+  records?: components["schemas"]["AttendanceInput"][];
+  draftOnly?: boolean;
   onCancel: () => void;
   onDone: () => void;
   onError: (message: string) => void;
 }) {
   const [busy, setBusy] = useState(false);
+  const [exceptionPreview, setExceptionPreview] =
+    useState<components["schemas"]["LessonAttendancePreview"]>();
+  const [previewError, setPreviewError] = useState("");
+  const draftRequest = useRef<string | null>(null);
   const [statuses, setStatuses] = useState<Record<string, string>>(() =>
     Object.fromEntries(
-      members.map((item) => [
-        item.enrollmentId!,
-        lesson.makeupSourceLessonId &&
-        !(lesson.makeupEnrollmentIds ?? []).includes(item.enrollmentId!)
-          ? "ABSENT"
-          : "PRESENT",
-      ]),
+      members
+        .map((item) => {
+          const existing = records.find(
+            (row) => row.enrollmentId === item.enrollmentId,
+          );
+          const outsideMakeup =
+            lesson.makeupSourceLessonId &&
+            !(lesson.makeupEnrollmentIds ?? []).includes(item.enrollmentId!);
+          if (draftOnly && !existing?.status) return [];
+          return [
+            item.enrollmentId!,
+            existing?.status ?? (outsideMakeup ? "ABSENT" : "PRESENT"),
+          ];
+        })
+        .filter((entry) => entry.length === 2),
     ),
   );
   const [attendedMinutes, setAttendedMinutes] = useState<
     Record<string, number>
-  >({});
+  >(() =>
+    Object.fromEntries(
+      records.flatMap((row) =>
+        row.enrollmentId && row.attendedMinutes != null
+          ? [[row.enrollmentId, row.attendedMinutes]]
+          : [],
+      ),
+    ),
+  );
 
   async function submit() {
     const duration = lessonDurationMinutes(lesson);
@@ -524,31 +553,74 @@ export function AttendanceModal({
       return;
     }
     setBusy(true);
+    setPreviewError("");
     try {
       const token = await csrf();
-      const { response } = await api.POST(
-        "/api/teaching/lessons/{id}/attendance",
-        {
-          params: { path: { id: lesson.id! } },
-          headers: { [token.headerName!]: token.token! },
-          body: {
-            expectedVersion: lesson.version,
-            records: members.map((item) => ({
-              enrollmentId: item.enrollmentId,
-              status: statuses[item.enrollmentId!] ?? "PRESENT",
-              ...(statuses[item.enrollmentId!] === "PARTIAL"
-                ? { attendedMinutes: attendedMinutes[item.enrollmentId!] }
-                : {}),
-            })),
+      const request = {
+        params: { path: { id: lesson.id! } },
+        headers: { [token.headerName!]: token.token! },
+      };
+      const attendance = members.flatMap((item) => {
+        const status = statuses[item.enrollmentId!];
+        if (draftOnly && !status) return [];
+        return [
+          {
+            enrollmentId: item.enrollmentId,
+            status: status ?? "PRESENT",
+            ...(status === "PARTIAL"
+              ? { attendedMinutes: attendedMinutes[item.enrollmentId!] }
+              : {}),
           },
-        },
-      );
+        ];
+      });
+      if (
+        !draftOnly &&
+        !lesson.makeupSourceLessonId &&
+        !exceptionPreview &&
+        attendance.some(
+          ({ status }) => status === "ABSENT" || status === "LEAVE",
+        )
+      ) {
+        const result = await api.POST(
+          "/api/teaching/lessons/{id}/attendance/preview",
+          {
+            ...request,
+            body: { expectedVersion: lesson.version, records: attendance },
+          },
+        );
+        if (!result.response.ok || !result.data) {
+          setPreviewError(
+            businessError(result.error, "无法预览考勤影响，请刷新后重试。"),
+          );
+          return;
+        }
+        setExceptionPreview(result.data);
+        return;
+      }
+      const { error: problem, response } = draftOnly
+        ? await api.POST("/api/teaching/lessons/{id}/attendance-draft", {
+            ...request,
+            body: {
+              requestId: (draftRequest.current ??= newRequestId()),
+              records: attendance,
+            },
+          })
+        : await api.POST("/api/teaching/lessons/{id}/attendance", {
+            ...request,
+            body: { expectedVersion: lesson.version, records: attendance },
+          });
       if (response.status === 409) {
-        onError("课次状态或名单已变化，请刷新后重新登记。");
+        onError(
+          businessError(problem, "课次状态或名单已变化，请刷新后重新登记。"),
+        );
         return;
       }
       if (!response.ok) {
-        onError("考勤确认失败，请核对考勤登记权限。");
+        onError(
+          draftOnly
+            ? "考勤保存失败，请核对登记权限。"
+            : "考勤确认失败，请核对授课确认权限。",
+        );
         return;
       }
       onDone();
@@ -561,7 +633,7 @@ export function AttendanceModal({
 
   return (
     <Modal
-      title={`考勤确认：${lesson.lessonDate}`}
+      title={`${draftOnly ? "登记考勤" : "考勤确认"} · ${lesson.lessonDate}`}
       open
       onCancel={onCancel}
       mask={{ closable: !busy }}
@@ -569,7 +641,12 @@ export function AttendanceModal({
     >
       {lesson.makeupSourceLessonId ? (
         <Typography.Paragraph type="secondary">
-          补课默认只勾选原课次缺勤或请假学员，其他学员保持未出勤，避免重复扣课时。
+          补课默认勾选原课次有补课资格的学员，结算时扣除原课次已收取的课时。
+        </Typography.Paragraph>
+      ) : null}
+      {lesson.makeupGuests?.length ? (
+        <Typography.Paragraph type="secondary">
+          名单包含本节借班补课学员，实到后按原课已扣的课时抵扣。
         </Typography.Paragraph>
       ) : null}
       <Table
@@ -589,12 +666,14 @@ export function AttendanceModal({
                   <Radio.Group
                     aria-label={`出勤-${member.studentName}`}
                     value={statuses[id]}
-                    onChange={(event) =>
+                    disabled={busy}
+                    onChange={(event) => {
+                      setExceptionPreview(undefined);
                       setStatuses((current) => ({
                         ...current,
                         [id]: event.target.value,
-                      }))
-                    }
+                      }));
+                    }}
                     options={[
                       { value: "PRESENT", label: "出勤" },
                       { value: "PARTIAL", label: "部分缺勤" },
@@ -610,12 +689,14 @@ export function AttendanceModal({
                         max={Math.max(1, lessonDurationMinutes(lesson) - 1)}
                         precision={0}
                         value={attendedMinutes[id]}
-                        onChange={(value) =>
+                        disabled={busy}
+                        onChange={(value) => {
+                          setExceptionPreview(undefined);
                           setAttendedMinutes((current) => ({
                             ...current,
                             [id]: typeof value === "number" ? value : 0,
-                          }))
-                        }
+                          }));
+                        }}
                       />
                       <Typography.Text>分钟</Typography.Text>
                     </Space>
@@ -627,14 +708,33 @@ export function AttendanceModal({
         ]}
         locale={{ emptyText: "该班级没有在班报名" }}
       />
+      {previewError ? <Alert type="error" title={previewError} /> : null}
+      {exceptionPreview ? (
+        <LessonExceptionEffects
+          revision={exceptionPreview.ruleRevision}
+          effects={exceptionPreview.effects}
+        />
+      ) : null}
       <Button
         type="primary"
         style={{ marginTop: 12 }}
         onClick={() => void submit()}
         loading={busy}
-        disabled={busy || members.length === 0}
+        disabled={
+          busy ||
+          members.length === 0 ||
+          (draftOnly && Object.keys(statuses).length === 0)
+        }
       >
-        确认考勤
+        {draftOnly
+          ? "保存考勤"
+          : exceptionPreview ||
+              !Object.values(statuses).some(
+                (status) => status === "ABSENT" || status === "LEAVE",
+              ) ||
+              lesson.makeupSourceLessonId
+            ? "确认考勤"
+            : "预览考勤影响"}
       </Button>
     </Modal>
   );
@@ -850,7 +950,10 @@ export function ClassCreator({
         >
           <Input maxLength={100} disabled={busy} />
         </Form.Item>
-        <Form.Item label="所属校区" extra="留空表示校区待定；报名进班时要求与班级校区一致。">
+        <Form.Item
+          label="所属校区"
+          extra="留空表示校区待定；报名进班时要求与班级校区一致。"
+        >
           <Select
             allowClear
             value={campusId}
@@ -955,22 +1058,27 @@ export function LessonCreator({
     setError("");
     try {
       const token = await csrf();
-      const { response } = await api.POST("/api/teaching/lessons", {
-        headers: { [token.headerName!]: token.token! },
-        body: {
-          requestId: newRequestId(),
-          classId,
-          lessonDate: values.lessonDate,
-          startsAt: values.startsAt,
-          endsAt: values.endsAt,
-          teacherName: values.teacherName || undefined,
-          roomName: values.roomName || undefined,
-          topic: values.topic || undefined,
-          hours: values.hours == null ? undefined : String(values.hours),
+      const { error: problem, response } = await api.POST(
+        "/api/teaching/lessons",
+        {
+          headers: { [token.headerName!]: token.token! },
+          body: {
+            requestId: newRequestId(),
+            classId,
+            lessonDate: values.lessonDate,
+            startsAt: values.startsAt,
+            endsAt: values.endsAt,
+            teacherName: values.teacherName || undefined,
+            roomName: values.roomName || undefined,
+            topic: values.topic || undefined,
+            hours: values.hours == null ? undefined : String(values.hours),
+          },
         },
-      });
+      );
       if (!response.ok) {
-        setError("课次创建失败，请核对日期、时间与课时。");
+        setError(
+          businessError(problem, "课次创建失败，请核对日期、时间与课时。"),
+        );
         return;
       }
       onCreated();
@@ -1107,6 +1215,16 @@ export function ReconciliationDrawer({
             pagination={false}
             columns={[
               { title: "课次日期", dataIndex: "lessonDate" },
+              {
+                title: "记录",
+                dataIndex: "source",
+                render: (source: string) =>
+                  source === "CORRECTION"
+                    ? "课次更正"
+                    : source === "OPENING"
+                      ? "期初消费"
+                      : "原消费",
+              },
               { title: "课时", dataIndex: "hours" },
               { title: "金额", dataIndex: "amount" },
               { title: "单价快照", dataIndex: "priceSnapshot" },

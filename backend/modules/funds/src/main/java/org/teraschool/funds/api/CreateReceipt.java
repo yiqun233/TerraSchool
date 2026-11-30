@@ -13,4 +13,16 @@ public record CreateReceipt(
     UUID studentId,
     String amount,
     String method,
-    String occurredOn) {}
+    String occurredOn,
+    String purpose,
+    UUID intendedEnrollmentId) {
+  public CreateReceipt(
+      UUID requestId,
+      UUID schoolId,
+      UUID studentId,
+      String amount,
+      String method,
+      String occurredOn) {
+    this(requestId, schoolId, studentId, amount, method, occurredOn, null, null);
+  }
+}

@@ -17,6 +17,11 @@ class Errors {
     return problem(503, "AUDIT_UNAVAILABLE");
   }
 
+  @ExceptionHandler(org.teraschool.platform.api.DocumentUnavailable.class)
+  ResponseEntity<ProblemDetail> documentUnavailable() {
+    return problem(503, "BUSINESS_DOCUMENT_UNAVAILABLE");
+  }
+
   @ExceptionHandler(org.teraschool.platform.api.ExportLimitExceeded.class)
   ResponseEntity<ProblemDetail> exportLimitExceeded() {
     return problem(409, "EXPORT_LIMIT_EXCEEDED");

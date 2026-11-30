@@ -18,7 +18,10 @@ final class ExportPdf {
   }
 
   static byte[] fromCsv(String csv, String executablePath) {
-    String html = html(csv);
+    return renderHtml(html(csv), executablePath);
+  }
+
+  static byte[] renderHtml(String html, String executablePath) {
     try (Playwright playwright = Playwright.create()) {
       var launchOptions = new BrowserType.LaunchOptions();
       if (executablePath != null && !executablePath.isBlank())
@@ -27,6 +30,7 @@ final class ExportPdf {
           BrowserContext context =
               browser.newContext(new Browser.NewContextOptions().setJavaScriptEnabled(false));
           Page page = context.newPage()) {
+        page.route("**/*", route -> route.abort());
         page.setDefaultTimeout(15_000);
         page.setContent(
             html,
@@ -62,7 +66,7 @@ final class ExportPdf {
     return html.append("</tbody></table></html>").toString();
   }
 
-  private static String escape(String value) {
+  static String escape(String value) {
     return value
         .replace("&", "&amp;")
         .replace("<", "&lt;")

@@ -57,6 +57,9 @@ public interface TeachingCommands {
   /** 批量确认上课：只确认已按在班名单录好考勤的已发布课次，缺考勤的跳过。 */
   BatchLessonOutcome confirmLessons(BatchLessonIds command);
 
+  /** 批量确认前读取考勤事实、课次版本及规则产生的扣课影响。 */
+  BatchAttendancePreview previewBatchAttendance(BatchLessonIds command);
+
   /** 删除草稿课次；已发布的课次需先撤回，不在此处放宽。 */
   void deleteLesson(UUID id, long expectedVersion);
 

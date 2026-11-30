@@ -4,13 +4,17 @@ import java.math.BigDecimal;
 import java.math.RoundingMode;
 import java.time.LocalDate;
 import java.time.LocalTime;
+import java.util.Collection;
+import java.util.HashMap;
 import java.util.List;
+import java.util.Map;
 import java.util.UUID;
 import org.jooq.DSLContext;
 import org.jooq.Record;
 import org.springframework.security.access.AccessDeniedException;
 import org.springframework.stereotype.Component;
 import org.teraschool.identity.api.ResourceScope;
+import org.teraschool.teaching.api.ClassMemberView;
 import org.teraschool.teaching.api.LessonView;
 
 /**
@@ -48,19 +52,23 @@ class TeachingLookups {
   }
 
   LessonView lessonView(Record row) {
+    return lessonView(row, makeupGuests(List.of(row.get("id", UUID.class))));
+  }
+
+  LessonView lessonView(Record row, Map<UUID, List<ClassMemberView>> guests) {
     var id = row.get("id", UUID.class);
     var makeup =
         sql.fetchOne(
             "select source_lesson_id from teaching.lesson_makeup where makeup_lesson_id=?", id);
     var makeupSourceId = makeup == null ? null : makeup.get("source_lesson_id", UUID.class);
     var makeupEnrollmentIds =
+        makeupSourceId == null ? List.<UUID>of() : makeupEligible(makeupSourceId, id);
+    var status = row.get("status", String.class);
+    var pending = "CANCELLED".equals(status) && row.get("closed_at") == null;
+    var makeupAvailable =
         makeupSourceId == null
-            ? List.<UUID>of()
-            : sql.fetch(
-                    "select enrollment_id from teaching.attendance where lesson_id=?"
-                        + " and status in ('ABSENT','LEAVE') order by enrollment_id",
-                    makeupSourceId)
-                .map(item -> item.get("enrollment_id", UUID.class));
+            && ("CLOSED".equals(status) || ("CANCELLED".equals(status) && !pending))
+            && !makeupEligible(id, null).isEmpty();
     return new LessonView(
         id,
         row.get("class_id", UUID.class),
@@ -71,7 +79,7 @@ class TeachingLookups {
         row.get("room_name", String.class),
         row.get("topic", String.class),
         hours(row.get("hours", BigDecimal.class)),
-        row.get("status", String.class),
+        status,
         row.get("version", Long.class),
         row.get("attendance_count", Integer.class),
         row.get("teacher_id", UUID.class),
@@ -82,7 +90,101 @@ class TeachingLookups {
         row.get("actual_room_id", UUID.class),
         row.get("actual_teacher_name", String.class),
         row.get("actual_room_name", String.class),
-        row.get("memo", String.class));
+        row.get("memo", String.class),
+        pending,
+        makeupAvailable,
+        guests.getOrDefault(id, List.of()));
+  }
+
+  List<UUID> makeupEligible(UUID source, UUID currentMakeup) {
+    return sql.fetch(
+            "with latest as (select distinct on (enrollment_id) enrollment_id,after_makeup"
+                + " from teaching.lesson_correction where lesson_id=? and status='APPLIED'"
+                + " order by enrollment_id,reviewed_at desc,id desc), original as ("
+                + " select i.enrollment_id from teaching.lesson_exception_impact i"
+                + " where i.lesson_id=? and i.makeup_allowed"
+                + " union select a.enrollment_id from teaching.effective_attendance a where a.lesson_id=?"
+                + " and a.status in ('ABSENT','LEAVE') and not exists"
+                + " (select 1 from teaching.lesson_exception_impact i where i.lesson_id=a.lesson_id"
+                + " and i.enrollment_id=a.enrollment_id))"
+                + " select eligible.enrollment_id from (select original.enrollment_id from original"
+                + " where not exists(select 1 from latest where latest.enrollment_id=original.enrollment_id)"
+                + " union select enrollment_id from latest where after_makeup) eligible"
+                + " where exists (select 1 from teaching.lesson origin"
+                + " join teaching.enrollment_class ec on ec.class_id=origin.class_id"
+                + " where origin.id=? and ec.enrollment_id=eligible.enrollment_id and ec.active)"
+                + " and not exists (select 1 from teaching.lesson_makeup_assignment m"
+                + " join teaching.lesson l on l.id=m.target_lesson_id"
+                + " left join teaching.effective_attendance a on a.lesson_id=l.id and a.enrollment_id=eligible.enrollment_id"
+                + " where m.source_lesson_id=? and (cast(? as uuid) is null or l.id<>?)"
+                + " and (m.enrollment_id is null or m.enrollment_id=eligible.enrollment_id)"
+                + " and ((l.status in ('CONFIRMED','CLOSED') and a.status in ('PRESENT','PARTIAL'))"
+                + " or (l.status='PUBLISHED' and m.enrollment_id is not null))) order by eligible.enrollment_id",
+            source,
+            source,
+            source,
+            source,
+            source,
+            currentMakeup,
+            currentMakeup)
+        .getValues("enrollment_id", UUID.class);
+  }
+
+  List<ClassMemberView> makeupGuests(UUID lessonId) {
+    return makeupGuests(List.of(lessonId)).getOrDefault(lessonId, List.of());
+  }
+
+  Map<UUID, List<ClassMemberView>> makeupGuests(Collection<UUID> lessons) {
+    if (lessons.isEmpty()) return Map.of();
+    return sql.fetch(
+            "select g.target_lesson_id,g.enrollment_id,s.name,g.created_at::date as joined_on"
+                + " from teaching.lesson_makeup_guest g"
+                + " join enrollment.enrollment e on e.id=g.enrollment_id join archive.student s on s.id=e.student_id"
+                + " where g.target_lesson_id=any(cast(? as uuid[])) order by s.name,g.enrollment_id",
+            (Object) lessons.toArray(UUID[]::new))
+        .intoGroups(
+            row -> row.get("target_lesson_id", UUID.class),
+            row ->
+                new ClassMemberView(
+                    row.get("enrollment_id", UUID.class),
+                    row.get("name", String.class),
+                    date(row.get("joined_on", LocalDate.class)),
+                    "ACTIVE"));
+  }
+
+  List<UUID> attendanceRoster(UUID lessonId) {
+    return sql.fetch(
+            "select enrollment_id from teaching.attendance_roster where lesson_id=? order by enrollment_id",
+            lessonId)
+        .getValues("enrollment_id", UUID.class);
+  }
+
+  record OriginalLesson(UUID id, UUID classId, BigDecimal hours) {}
+
+  record MakeupSources(OriginalLesson wholeClass, Map<UUID, OriginalLesson> guests) {
+    OriginalLesson forEnrollment(UUID enrollmentId) {
+      return guests.getOrDefault(enrollmentId, wholeClass);
+    }
+  }
+
+  MakeupSources makeupSources(UUID lessonId) {
+    var guests = new HashMap<UUID, OriginalLesson>();
+    OriginalLesson wholeClass = null;
+    for (var row :
+        sql.fetch(
+            "select m.enrollment_id,l.id,l.class_id,l.hours from teaching.lesson_makeup_assignment m"
+                + " join teaching.lesson l on l.id=m.source_lesson_id where m.target_lesson_id=?",
+            lessonId)) {
+      var source =
+          new OriginalLesson(
+              row.get("id", UUID.class),
+              row.get("class_id", UUID.class),
+              row.get("hours", BigDecimal.class));
+      var member = row.get("enrollment_id", UUID.class);
+      if (member == null) wholeClass = source;
+      else guests.put(member, source);
+    }
+    return new MakeupSources(wholeClass, guests);
   }
 
   BigDecimal consumedHours(UUID enrollmentId) {

@@ -12,4 +12,6 @@ public record ConsumptionView(
     String amount,
     int settlementMode,
     String priceSnapshot,
-    String hoursSnapshot) {}
+    String hoursSnapshot,
+    String source,
+    UUID correctionId) {}

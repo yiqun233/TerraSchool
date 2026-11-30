@@ -40,13 +40,19 @@ public class SchedulingService implements org.teraschool.teaching.api.Scheduling
   private final TenantTransactions tx;
   private final DSLContext sql;
   private final SchoolAccess schools;
+  private final TeachingAdmission admission;
 
   public SchedulingService(
-      CurrentActor actors, TenantTransactions tx, DSLContext sql, SchoolAccess schools) {
+      CurrentActor actors,
+      TenantTransactions tx,
+      DSLContext sql,
+      SchoolAccess schools,
+      TeachingAdmission admission) {
     this.actors = actors;
     this.tx = tx;
     this.sql = sql;
     this.schools = schools;
+    this.admission = admission;
   }
 
   public SchedulePreview preview(UUID classId, ScheduleRule rule) {
@@ -72,6 +78,10 @@ public class SchedulingService implements org.teraschool.teaching.api.Scheduling
                 skipped.add(slot.lessonDate() + ":" + slot.reason());
                 continue;
               }
+              admission.requireAppointment(
+                  classId,
+                  org.teraschool.enrollment.api.AdmissionGate.Checkpoint.HOLD,
+                  LocalDate.parse(slot.lessonDate()));
               sql.execute(
                   "insert into teaching.lesson(tenant_id,class_id,lesson_date,starts_at,ends_at,"
                       + "teacher_name,room_name,topic,hours,teacher_id,room_id,curriculum_id)"
@@ -150,6 +160,10 @@ public class SchedulingService implements org.teraschool.teaching.api.Scheduling
                   skippedDates.add(slot.lessonDate() + ":" + slot.reason());
                   continue;
                 }
+                admission.requireAppointment(
+                    item.classId(),
+                    org.teraschool.enrollment.api.AdmissionGate.Checkpoint.HOLD,
+                    LocalDate.parse(slot.lessonDate()));
                 sql.execute(
                     "insert into teaching.lesson(tenant_id,class_id,lesson_date,starts_at,ends_at,"
                         + "teacher_name,room_name,topic,hours,teacher_id,room_id,curriculum_id)"
@@ -791,7 +805,7 @@ public class SchedulingService implements org.teraschool.teaching.api.Scheduling
     var ends = Time.valueOf(endsAt);
     var duplicate =
         sql.fetchOne(
-            "select id from teaching.lesson where class_id=? and lesson_date=? and starts_at=?"
+            "select id from teaching.occupied_lesson where class_id=? and lesson_date=? and starts_at=?"
                 + " and ends_at=? limit 1",
             classId,
             date,
@@ -818,7 +832,7 @@ public class SchedulingService implements org.teraschool.teaching.api.Scheduling
     }
     var classClash =
         sql.fetchOne(
-            "select id from teaching.lesson where class_id=? and lesson_date=? and starts_at<?"
+            "select id from teaching.occupied_lesson where class_id=? and lesson_date=? and starts_at<?"
                 + " and ends_at>? limit 1",
             classId,
             date,
@@ -828,7 +842,7 @@ public class SchedulingService implements org.teraschool.teaching.api.Scheduling
     if (teacherId != null || teacherName != null) {
       var teacherClash =
           sql.fetchOne(
-              "select id from teaching.lesson where lesson_date=? and starts_at<? and ends_at>?"
+              "select id from teaching.occupied_lesson where lesson_date=? and starts_at<? and ends_at>?"
                   + " and (teacher_id=? or teacher_name=?) limit 1",
               date,
               ends,
@@ -843,7 +857,7 @@ public class SchedulingService implements org.teraschool.teaching.api.Scheduling
         var gapEnds = Time.valueOf(endsAt.plusMinutes(policy.minGapMinutes()));
         var gapClash =
             sql.fetchOne(
-                "select id from teaching.lesson where lesson_date=?"
+                "select id from teaching.occupied_lesson where lesson_date=?"
                     + " and (teacher_id=? or teacher_name=?) and ends_at>? and starts_at<? limit 1",
                 date,
                 teacherId,
@@ -866,7 +880,7 @@ public class SchedulingService implements org.teraschool.teaching.api.Scheduling
     if (roomId != null || roomName != null) {
       var roomClash =
           sql.fetchOne(
-              "select id from teaching.lesson where lesson_date=? and starts_at<? and ends_at>?"
+              "select id from teaching.occupied_lesson where lesson_date=? and starts_at<? and ends_at>?"
                   + " and (room_id=? or room_name=?) limit 1",
               date,
               ends,

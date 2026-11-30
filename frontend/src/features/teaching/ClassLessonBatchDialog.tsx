@@ -1,16 +1,32 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { App as AntApp, Button, Input, InputNumber, Modal, Select, Space, Table, Tag, Typography } from "antd";
+import {
+  Alert,
+  App as AntApp,
+  Button,
+  Input,
+  InputNumber,
+  Modal,
+  Select,
+  Space,
+  Table,
+  Tag,
+  Typography,
+} from "antd";
 import { useEffect, useState } from "react";
-import { api } from "../../shared/http";
+import { api, csrf } from "../../shared/http";
 import type { components } from "../../shared/generated/api";
+import { LessonExceptionEffects } from "./LessonExceptionDialogs";
 
 type LessonView = components["schemas"]["LessonView"];
+type AttendancePreview = components["schemas"]["BatchAttendancePreview"];
+type LessonAttendance = components["schemas"]["LessonPreview"];
 
 const STATUS_LABEL: Record<string, string> = {
   DRAFT: "草稿",
   PUBLISHED: "已发布",
   CONFIRMED: "已确认",
   CLOSED: "已关闭",
+  CANCELLED: "已取消",
 };
 
 const STATUS_COLOR: Record<string, string> = {
@@ -35,9 +51,13 @@ const SKIP_LABEL: Record<string, string> = {
   LESSON_IN_PAST: "日期已过去",
   LESSON_TIME_OUT_OF_RANGE: "平移后超出当天时间",
   VERSION_CONFLICT: "版本已变化，请刷新",
+  BATCH_ATTENDANCE_PREVIEW_REQUIRED: "先预览考勤",
+  BATCH_ATTENDANCE_PREVIEW_CHANGED: "考勤或名单变更，请重新预览",
+  BATCH_MAKEUP_ATTENDANCE_REQUIRED: "请先逐个登记借班补课学员的考勤",
 };
 
-const skipText = (code?: string) => (code ? (SKIP_LABEL[code] ?? code) : "未知原因");
+const skipText = (code?: string) =>
+  code ? (SKIP_LABEL[code] ?? code) : "未知原因";
 
 const DATE_RE = /^\d{4}-\d{2}-\d{2}$/;
 
@@ -72,10 +92,13 @@ export function ClassLessonBatchDialog({
   const [shiftFrom, setShiftFrom] = useState<string>(weekStart);
   const [shiftTo, setShiftTo] = useState<string>(weekEnd);
   const [copyWeek, setCopyWeek] = useState<string>(weekStart);
+  const [attendancePreview, setAttendancePreview] =
+    useState<AttendancePreview>();
 
   useEffect(() => {
     if (!open) {
       setSelected([]);
+      setAttendancePreview(undefined);
       return;
     }
     setClassId((current) => current ?? classes[0]?.id);
@@ -107,10 +130,32 @@ export function ClassLessonBatchDialog({
 
   const refresh = () => {
     setSelected([]);
+    setAttendancePreview(undefined);
     void queryClient.invalidateQueries({ queryKey: ["teaching"] });
     void lessons.refetch();
     onDone();
   };
+
+  const previewAttendance = useMutation({
+    mutationFn: async () => {
+      const token = await csrf();
+      const result = await api.POST(
+        "/api/teaching/lessons/confirm-batch/preview",
+        {
+          body: { requestId: crypto.randomUUID(), lessonIds: selected },
+          headers: { [token.headerName!]: token.token! },
+        },
+      );
+      if (result.response.status === 401) {
+        onUnauthorized();
+        throw new Error("登录已失效");
+      }
+      if (!result.data) throw new Error("批量考勤预览失败");
+      return result.data;
+    },
+    onSuccess: setAttendancePreview,
+    onError: (failure: Error) => message.error(failure.message),
+  });
 
   const run = useMutation({
     mutationFn: async (kind: "publish" | "confirm" | "close") => {
@@ -120,8 +165,23 @@ export function ClassLessonBatchDialog({
           : kind === "confirm"
             ? "/api/teaching/lessons/confirm-batch"
             : "/api/teaching/lessons/close-batch";
+      const checkedLessons = attendancePreview?.lessons ?? [];
+      const token = await csrf();
       const result = await api.POST(path, {
-        body: { requestId: crypto.randomUUID(), lessonIds: selected },
+        headers: { [token.headerName!]: token.token! },
+        body: {
+          requestId: crypto.randomUUID(),
+          lessonIds:
+            kind === "confirm"
+              ? checkedLessons.map((item) => item.lessonId!)
+              : selected,
+          previewTokens:
+            kind === "confirm"
+              ? Object.fromEntries(
+                  checkedLessons.map((item) => [item.lessonId!, item.token!]),
+                )
+              : undefined,
+        },
       });
       if (result.response.status === 401) {
         onUnauthorized();
@@ -131,11 +191,14 @@ export function ClassLessonBatchDialog({
       return result.data;
     },
     onSuccess: (data, kind) => {
-      const title = kind === "publish" ? "发布" : kind === "confirm" ? "确认" : "关课";
+      const title =
+        kind === "publish" ? "发布" : kind === "confirm" ? "确认" : "关课";
       const skipped = data.skipped ?? [];
       if (skipped.length) {
         const codes = [...new Set(skipped.map((item) => skipText(item.code)))];
-        message.warning(`${title}完成 ${data.done} 个，跳过 ${skipped.length} 个（${codes.join("、")}）`);
+        message.warning(
+          `${title}完成 ${data.done} 个，跳过 ${skipped.length} 个（${codes.join("、")}）`,
+        );
       } else {
         message.success(`${title}完成 ${data.done} 个`);
       }
@@ -149,10 +212,18 @@ export function ClassLessonBatchDialog({
       if (!classId) throw new Error("请先选择班级");
       if (!DATE_RE.test(shiftFrom) || !DATE_RE.test(shiftTo))
         throw new Error("日期格式应为 YYYY-MM-DD");
-      const result = await api.POST("/api/teaching/classes/{id}/lessons/shift", {
-        params: { path: { id: classId } },
-        body: { requestId: crypto.randomUUID(), fromDate: shiftFrom, toDate: shiftTo, minutes: shiftMinutes },
-      });
+      const result = await api.POST(
+        "/api/teaching/classes/{id}/lessons/shift",
+        {
+          params: { path: { id: classId } },
+          body: {
+            requestId: crypto.randomUUID(),
+            fromDate: shiftFrom,
+            toDate: shiftTo,
+            minutes: shiftMinutes,
+          },
+        },
+      );
       if (result.response.status === 401) {
         onUnauthorized();
         throw new Error("登录已失效");
@@ -164,7 +235,9 @@ export function ClassLessonBatchDialog({
       const skipped = data.skipped ?? [];
       if (skipped.length) {
         const codes = [...new Set(skipped.map((item) => skipText(item.code)))];
-        message.warning(`平移完成 ${data.done} 个，跳过 ${skipped.length} 个（${codes.join("、")}）`);
+        message.warning(
+          `平移完成 ${data.done} 个，跳过 ${skipped.length} 个（${codes.join("、")}）`,
+        );
       } else {
         message.success(`已平移 ${data.done} 个课次`);
       }
@@ -177,10 +250,13 @@ export function ClassLessonBatchDialog({
     mutationFn: async () => {
       if (!classId) throw new Error("请先选择班级");
       if (!DATE_RE.test(copyWeek)) throw new Error("日期格式应为 YYYY-MM-DD");
-      const result = await api.POST("/api/teaching/classes/{id}/lessons/copy-week", {
-        params: { path: { id: classId } },
-        body: { requestId: crypto.randomUUID(), sourceWeekStart: copyWeek },
-      });
+      const result = await api.POST(
+        "/api/teaching/classes/{id}/lessons/copy-week",
+        {
+          params: { path: { id: classId } },
+          body: { requestId: crypto.randomUUID(), sourceWeekStart: copyWeek },
+        },
+      );
       if (result.response.status === 401) {
         onUnauthorized();
         throw new Error("登录已失效");
@@ -190,7 +266,10 @@ export function ClassLessonBatchDialog({
     },
     onSuccess: (data) => {
       const skipped = (data.skipped ?? []).length;
-      if (skipped) message.warning(`已复制 ${data.created} 节，跳过 ${skipped} 节（${(data.skipped ?? []).join("；")}）`);
+      if (skipped)
+        message.warning(
+          `已复制 ${data.created} 节，跳过 ${skipped} 节（${(data.skipped ?? []).join("；")}）`,
+        );
       else message.success(`已复制 ${data.created} 节课到下周（草稿）`);
       refresh();
     },
@@ -214,12 +293,25 @@ export function ClassLessonBatchDialog({
             批量发布
           </Button>
           <Button
-            onClick={() => run.mutate("confirm")}
-            loading={run.isPending && run.variables === "confirm"}
-            disabled={!selected.length}
+            onClick={() => {
+              setAttendancePreview(undefined);
+              previewAttendance.mutate();
+            }}
+            loading={previewAttendance.isPending}
+            disabled={!selected.length || run.isPending}
           >
-            确认上课（全勤）
+            预览批量考勤
           </Button>
+          {attendancePreview?.lessons?.length ? (
+            <Button
+              type="primary"
+              onClick={() => run.mutate("confirm")}
+              loading={run.isPending && run.variables === "confirm"}
+              disabled={previewAttendance.isPending}
+            >
+              确认预览中的课次
+            </Button>
+          ) : null}
           <Button
             danger
             onClick={() => run.mutate("close")}
@@ -240,8 +332,12 @@ export function ClassLessonBatchDialog({
             onChange={(value) => {
               setClassId(value);
               setSelected([]);
+              setAttendancePreview(undefined);
             }}
-            options={classes.map((item) => ({ value: item.id, label: item.name }))}
+            options={classes.map((item) => ({
+              value: item.id,
+              label: item.name,
+            }))}
           />
           <Typography.Text type="secondary">
             {weekStart} 至 {weekEnd}
@@ -259,7 +355,13 @@ export function ClassLessonBatchDialog({
           scroll={{ y: 260 }}
           rowSelection={{
             selectedRowKeys: selected,
-            onChange: (keys) => setSelected(keys.map(String)),
+            onChange: (keys) => {
+              setSelected(keys.map(String));
+              setAttendancePreview(undefined);
+            },
+            getCheckboxProps: () => ({
+              disabled: previewAttendance.isPending || run.isPending,
+            }),
           }}
           locale={{ emptyText: "本周该班没有课次" }}
           columns={[
@@ -275,14 +377,19 @@ export function ClassLessonBatchDialog({
               title: "教师",
               dataIndex: "teacherName",
               width: 100,
-              render: (value) => value || <Typography.Text type="danger">未安排</Typography.Text>,
+              render: (value) =>
+                value || (
+                  <Typography.Text type="danger">未安排</Typography.Text>
+                ),
             },
             {
               title: "状态",
               dataIndex: "status",
               width: 90,
               render: (value: string) => (
-                <Tag color={STATUS_COLOR[value]}>{STATUS_LABEL[value] ?? value}</Tag>
+                <Tag color={STATUS_COLOR[value]}>
+                  {STATUS_LABEL[value] ?? value}
+                </Tag>
               ),
             },
             {
@@ -293,6 +400,58 @@ export function ClassLessonBatchDialog({
             },
           ]}
         />
+        {attendancePreview ? (
+          <Space orientation="vertical" style={{ width: "100%" }}>
+            <Typography.Title level={5}>批量考勤预览</Typography.Title>
+            {attendancePreview.skipped?.length ? (
+              <Alert
+                type="warning"
+                title={`跳过 ${attendancePreview.skipped.length} 节课`}
+                description={attendancePreview.skipped
+                  .map((item) => {
+                    const row = rows.find(
+                      (lesson) => lesson.id === item.lessonId,
+                    );
+                    return `${row?.lessonDate ?? ""} ${row?.startsAt ?? ""} ${skipText(item.code)}`;
+                  })
+                  .join("；")}
+              />
+            ) : null}
+            <Table<LessonAttendance>
+              rowKey={(item) => item.lessonId!}
+              size="small"
+              dataSource={attendancePreview.lessons ?? []}
+              pagination={{ pageSize: 10, hideOnSinglePage: true }}
+              locale={{ emptyText: "当前没有可批量确认的课次" }}
+              columns={[
+                {
+                  title: "课次",
+                  render: (_, row) => `${row.lessonDate} ${row.startsAt}`,
+                },
+                { title: "人数", dataIndex: "members", align: "right" },
+                {
+                  title: "考勤依据",
+                  render: (_, row) =>
+                    row.usesDraft ? "登记的考勤" : "默认全勤",
+                },
+                {
+                  title: "缺勤或请假",
+                  render: (_, row) => row.impact?.effects?.length ?? 0,
+                  align: "right",
+                },
+              ]}
+              expandable={{
+                rowExpandable: (row) => Boolean(row.impact?.effects?.length),
+                expandedRowRender: (row) => (
+                  <LessonExceptionEffects
+                    revision={row.impact?.ruleRevision}
+                    effects={row.impact?.effects}
+                  />
+                ),
+              }}
+            />
+          </Space>
+        ) : null}
         <Space wrap align="center">
           <Typography.Text strong>整班平移</Typography.Text>
           <Input
@@ -316,10 +475,16 @@ export function ClassLessonBatchDialog({
             addonAfter="分钟"
             style={{ width: 150 }}
           />
-          <Button onClick={() => shift.mutate()} loading={shift.isPending} disabled={!classId || shiftMinutes === 0}>
+          <Button
+            onClick={() => shift.mutate()}
+            loading={shift.isPending}
+            disabled={!classId || shiftMinutes === 0}
+          >
             平移时段
           </Button>
-          <Typography.Text type="secondary">正数往后移，负数往前移；只动草稿与已发布课次。</Typography.Text>
+          <Typography.Text type="secondary">
+            正数往后移，负数往前移；只动草稿与已发布课次。
+          </Typography.Text>
         </Space>
         <Space wrap align="center">
           <Typography.Text strong>复制到下周</Typography.Text>
@@ -329,10 +494,16 @@ export function ClassLessonBatchDialog({
             style={{ width: 130 }}
             placeholder="该周周一日期"
           />
-          <Button onClick={() => copy.mutate()} loading={copy.isPending} disabled={!classId}>
+          <Button
+            onClick={() => copy.mutate()}
+            loading={copy.isPending}
+            disabled={!classId}
+          >
             复制该周课表到下一周
           </Button>
-          <Typography.Text type="secondary">新生成的课次是草稿，冲突或超出班级起止日期会跳过。</Typography.Text>
+          <Typography.Text type="secondary">
+            新生成的课次是草稿，冲突或超出班级起止日期会跳过。
+          </Typography.Text>
         </Space>
       </Space>
     </Modal>

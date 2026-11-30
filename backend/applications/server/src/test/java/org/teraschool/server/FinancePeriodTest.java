@@ -375,11 +375,12 @@ class FinancePeriodTest {
         CURRICULUM,
         "概况班级-" + classId.toString().substring(0, 8));
     update(
-        "insert into teaching.lesson(id,tenant_id,class_id,lesson_date,starts_at,ends_at,hours,status)"
-            + " values (?,?,?,?,'09:00','10:00',1.00,'CLOSED')",
+        "insert into teaching.lesson(id,tenant_id,class_id,curriculum_id,lesson_date,starts_at,ends_at,hours,status)"
+            + " values (?,?,?,?,?,'09:00','10:00',1.00,'CLOSED')",
         lessonId,
         TENANT,
         classId,
+        CURRICULUM,
         java.time.LocalDate.parse(day));
     update(
         "insert into teaching.attendance(tenant_id,lesson_id,enrollment_id,status) values (?,?,?,'PRESENT')",
@@ -417,11 +418,12 @@ class FinancePeriodTest {
         "消费汇总班级-" + classId.toString().substring(0, 8));
     for (var lesson : List.of(firstLesson, secondLesson))
       update(
-          "insert into teaching.lesson(id,tenant_id,class_id,lesson_date,starts_at,ends_at,hours,status)"
-              + " values (?,?,?,?,'09:00','10:00',1.00,'CLOSED')",
+          "insert into teaching.lesson(id,tenant_id,class_id,curriculum_id,lesson_date,starts_at,ends_at,hours,status)"
+              + " values (?,?,?,?,?,'09:00','10:00',1.00,'CLOSED')",
           lesson,
           TENANT,
           classId,
+          CURRICULUM,
           java.time.LocalDate.parse(day));
     update(
         "insert into teaching.consumption(tenant_id,enrollment_id,lesson_id,hours,amount,settlement_mode,price_snapshot,hours_snapshot)"

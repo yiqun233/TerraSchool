@@ -16,6 +16,7 @@ import org.springframework.security.access.AccessDeniedException;
 import org.springframework.stereotype.Service;
 import org.teraschool.approval.api.ApprovalGate;
 import org.teraschool.archive.api.StudentAccess;
+import org.teraschool.enrollment.api.AdmissionGate.Checkpoint;
 import org.teraschool.enrollment.api.EnrollmentAccess;
 import org.teraschool.enrollment.api.EnrollmentQueries;
 import org.teraschool.finance.api.PeriodGate;
@@ -51,6 +52,10 @@ public class TeachingService implements TeachingQueries, TeachingCommands, Consu
   private final PeriodGate periods;
   private final TeachingLookups lookups;
   private final TeachingReporting reporting;
+  private final TeachingAdmission admission;
+  private final LessonExceptions exceptions;
+  private final LessonPricing pricing;
+  private final TeachingNotices notices;
 
   public TeachingService(
       CurrentActor actors,
@@ -64,7 +69,11 @@ public class TeachingService implements TeachingQueries, TeachingCommands, Consu
       ApprovalGate approvals,
       PeriodGate periods,
       TeachingLookups lookups,
-      TeachingReporting reporting) {
+      TeachingReporting reporting,
+      TeachingAdmission admission,
+      LessonExceptions exceptions,
+      LessonPricing pricing,
+      TeachingNotices notices) {
     this.actors = actors;
     this.tx = tx;
     this.sql = sql;
@@ -77,15 +86,23 @@ public class TeachingService implements TeachingQueries, TeachingCommands, Consu
     this.periods = periods;
     this.lookups = lookups;
     this.reporting = reporting;
+    this.admission = admission;
+    this.exceptions = exceptions;
+    this.pricing = pricing;
+    this.notices = notices;
   } // ---------------------------------------------------------------- 查询
 
   @Override
   public TeachingCapabilities capabilities() {
+    if (!actors.permissions().grantedActions().contains("TEACHING_READ")) {
+      actors.requireAction("TEACHING_SELF_READ");
+      return new TeachingCapabilities(false, true, false, false, false, List.of());
+    }
     var scope = actors.requireResourceScope("TEACHING");
     var attendanceSchools = schoolsOf("ATTENDANCE_RECORD");
     var closeSchools = schoolsOf("LESSON_CLOSE");
     if (scope.readableSchoolIds().isEmpty())
-      return new TeachingCapabilities(true, false, false, false, List.of());
+      return new TeachingCapabilities(true, true, false, false, false, List.of());
     return tx.execute(
         scope.tenantId(),
         () -> {
@@ -105,6 +122,7 @@ public class TeachingService implements TeachingQueries, TeachingCommands, Consu
                               closeSchools.contains(key)))
                   .toList();
           return new TeachingCapabilities(
+              true,
               true,
               options.stream().anyMatch(TeachingCapabilities.TeachingSchoolOption::maintainable),
               options.stream()
@@ -277,7 +295,7 @@ public class TeachingService implements TeachingQueries, TeachingCommands, Consu
         () -> {
           var schoolName = schools.require(schoolId).name();
           return sql.fetch(
-                  "select c.id,c.school_id,c.curriculum_id,c.name,c.status,c.version,c.group_training,c.capacity,"
+                  "select c.id,c.school_id,c.curriculum_id,c.name,c.status,c.version,c.group_training,c.capacity,c.class_type,"
                       + "cur.name as curriculum_name,"
                       + "(select count(*) from teaching.enrollment_class m where m.class_id=c.id and m.active)"
                       + " as member_count from teaching.class c"
@@ -340,7 +358,7 @@ public class TeachingService implements TeachingQueries, TeachingCommands, Consu
                   || Boolean.TRUE.equals(policy.get("block_teacher_unavailable", Boolean.class));
           var busy =
               sql.fetch(
-                      "select distinct teacher_id from teaching.lesson"
+                      "select distinct teacher_id from teaching.occupied_lesson"
                           + " where lesson_date=? and starts_at<? and ends_at>? and teacher_id is not null",
                       day,
                       endsAt,
@@ -425,7 +443,7 @@ public class TeachingService implements TeachingQueries, TeachingCommands, Consu
                   || Boolean.TRUE.equals(policy.get("block_room_unavailable", Boolean.class));
           var busy =
               sql.fetch(
-                      "select distinct room_id from teaching.lesson"
+                      "select distinct room_id from teaching.occupied_lesson"
                           + " where lesson_date=? and starts_at<? and ends_at>? and room_id is not null",
                       day,
                       endsAt,
@@ -522,27 +540,41 @@ public class TeachingService implements TeachingQueries, TeachingCommands, Consu
         scope.tenantId(),
         () -> {
           requireClass(scope, classId);
-          return sql.fetch(
+          var rows =
+              sql.fetch(
                   "select l.id,l.class_id,l.lesson_date,l.starts_at,l.ends_at,l.teacher_name,"
-                      + "l.room_name,l.topic,l.hours,l.status,l.version,l.teacher_id,l.room_id,"
+                      + "l.room_name,l.topic,l.hours,l.status,l.version,l.teacher_id,l.room_id,l.closed_at,"
                       + "l.actual_teacher_id,l.actual_room_id,l.actual_teacher_name,l.actual_room_name,l.memo,"
                       + "(select count(*) from teaching.attendance a where a.lesson_id=l.id)"
                       + " as attendance_count from teaching.lesson l where l.class_id=?"
                       + " order by l.lesson_date, l.starts_at, l.id limit 200",
-                  classId)
-              .map(this::lessonView);
+                  classId);
+          var guests = lookups.makeupGuests(rows.getValues("id", UUID.class));
+          return rows.map(row -> lookups.lessonView(row, guests));
         });
   }
 
   @Override
   public List<AttendanceInput> attendance(UUID lessonId) {
-    var scope = actors.requireResourceScope("TEACHING");
+    var reader = TeachingReporting.workbenchActor(actors::requireAction);
     return tx.execute(
-        scope.tenantId(),
+        reader.tenantId(),
         () -> {
-          requireLesson(scope, lessonId);
+          var verified = TeachingReporting.workbenchActor(actors::requireActionInTransaction);
+          var scope =
+              new ResourceScope(
+                  verified.accountId(),
+                  verified.tenantId(),
+                  verified.schools(),
+                  Set.of(),
+                  Set.of());
+          var lesson = requireLesson(scope, lessonId);
+          var schoolId = classSchool(lesson.get("class_id", UUID.class));
+          if (!hasSchoolTeachingRead(schoolId)
+              && !isAssignedTeacher(verified.accountId(), schoolId, lesson))
+            throw new AccessDeniedException("只能查看本人任课的考勤");
           return sql.fetch(
-                  "select enrollment_id,status,attended_minutes from teaching.attendance where lesson_id=?"
+                  "select enrollment_id,status,attended_minutes from teaching.effective_attendance where lesson_id=?"
                       + " order by enrollment_id",
                   lessonId)
               .map(
@@ -566,9 +598,9 @@ public class TeachingService implements TeachingQueries, TeachingCommands, Consu
           var consumptions =
               sql.fetch(
                       "select c.id,c.enrollment_id,c.lesson_id,l.lesson_date,c.hours,c.amount,"
-                          + "c.settlement_mode,c.price_snapshot,c.hours_snapshot" // 期初消耗没有课次（lesson_id 为空），必须用左连接，否则会被过滤掉。
+                          + "c.settlement_mode,c.price_snapshot,c.hours_snapshot,c.source,c.correction_id" // 期初消耗没有课次（lesson_id 为空），必须用左连接，否则会被过滤掉。
                           + " from teaching.consumption c left join teaching.lesson l on l.id=c.lesson_id"
-                          + " where c.enrollment_id=? order by l.lesson_date nulls first, c.id",
+                          + " where c.enrollment_id=? order by l.lesson_date nulls first, c.posted_at,c.id",
                       enrollmentId)
                   .map(
                       row ->
@@ -581,7 +613,9 @@ public class TeachingService implements TeachingQueries, TeachingCommands, Consu
                               money(row.get("amount", BigDecimal.class)),
                               row.get("settlement_mode", Integer.class),
                               money(row.get("price_snapshot", BigDecimal.class)),
-                              hours(row.get("hours_snapshot", BigDecimal.class))));
+                              hours(row.get("hours_snapshot", BigDecimal.class)),
+                              row.get("source", String.class),
+                              row.get("correction_id", UUID.class)));
           var consumedHours =
               consumptions.stream()
                   .map(item -> new BigDecimal(item.hours()))
@@ -648,8 +682,9 @@ public class TeachingService implements TeachingQueries, TeachingCommands, Consu
             if (sql.fetchExists(
                 sql.selectOne()
                     .from("teaching.lesson")
-                    .where("class_id=? and status<>'CLOSED'", classId)))
-              throw new TeachingConflict("CLASS_HAS_OPEN_LESSONS");
+                    .where(
+                        "class_id=? and status<>'CLOSED' and (status<>'CANCELLED' or closed_at is null)",
+                        classId))) throw new TeachingConflict("CLASS_HAS_OPEN_LESSONS");
             int changed =
                 sql.execute(
                     "update teaching.class set status='CLOSED',version=version+1 where id=? and version=? and status='ACTIVE'",
@@ -659,6 +694,7 @@ public class TeachingService implements TeachingQueries, TeachingCommands, Consu
             sql.execute(
                 "update teaching.enrollment_class set active=false where class_id=? and active",
                 classId);
+            admission.endClassHolds(classId, verified.accountId());
             audit(verified, "CLASS_CLOSED", classId, schoolId, "members-ended");
             return classView(requireClass(verified, classId), schools.require(schoolId).name());
           });
@@ -711,7 +747,8 @@ public class TeachingService implements TeachingQueries, TeachingCommands, Consu
             if (!current.get("version", Long.class).equals(command.expectedVersion()))
               throw new TeachingConflict("VERSION_CONFLICT");
             var members = current.get("member_count", Long.class).intValue();
-            if (command.capacity() != null && command.capacity() < members)
+            if (command.capacity() != null
+                && command.capacity() < members + admission.reserved(classId, null))
               throw new TeachingConflict("CAPACITY_BELOW_MEMBER_COUNT");
             if (Objects.equals(command.capacity(), current.get("capacity", Integer.class)))
               throw new TeachingConflict("CLASS_CAPACITY_UNCHANGED");
@@ -783,6 +820,7 @@ public class TeachingService implements TeachingQueries, TeachingCommands, Consu
                     command.expectedVersion());
             if (changed != 1) throw new TeachingConflict("VERSION_CONFLICT");
             rememberRequest(scope, command.requestId(), "CLASS", classId, fingerprint);
+            admission.endClassHolds(classId, verified.accountId());
             audit(scope, "CLASS_CANCELLED", classId, schoolId, "reason=" + reason);
             return classView(requireClass(verified, classId), school.name());
           });
@@ -895,6 +933,8 @@ public class TeachingService implements TeachingQueries, TeachingCommands, Consu
                   enrollmentId);
           if (existing != null)
             return classView(requireClass(verified, existing.get("id", UUID.class)), school.name());
+          // 使用报名时的产品快照。历史已成班记录继续按原班级返回。
+          if (!enrollment.oneOnOne()) throw new TeachingConflict("ENROLLMENT_NOT_ONE_ON_ONE");
           var course = enrollment.courses().getFirst();
           var curriculum = curricula.require(course.curriculumId());
           var studentName =
@@ -1051,9 +1091,11 @@ public class TeachingService implements TeachingQueries, TeachingCommands, Consu
                         classId)
                     != null;
             if (!alreadyMember) {
+              admission.requireSeat(enrollment, target.get("class_type", String.class));
               var capacity = target.get("capacity", Integer.class);
               var memberCount = target.get("member_count", Integer.class);
-              if (capacity != null && memberCount >= capacity)
+              if (capacity != null
+                  && memberCount + admission.reserved(classId, enrollment.id()) >= capacity)
                 throw new TeachingConflict("CLASS_CAPACITY_REACHED");
               sql.execute(
                   "insert into teaching.enrollment_class(tenant_id,enrollment_id,class_id,joined_on)"
@@ -1061,6 +1103,7 @@ public class TeachingService implements TeachingQueries, TeachingCommands, Consu
                   scope.tenantId(),
                   command.enrollmentId(),
                   classId);
+              admission.joined(classId, enrollment.id(), verified.accountId());
               audit(scope, "CLASS_MEMBER_ADDED", classId, schoolId, "members");
             }
             result.add(classView(requireClass(verified, classId), schoolName));
@@ -1144,14 +1187,17 @@ public class TeachingService implements TeachingQueries, TeachingCommands, Consu
             if (targetMembership != null) throw new TeachingConflict("TARGET_CLASS_ALREADY_ACTIVE");
             var targetCapacity = target.get("capacity", Integer.class);
             var targetMembers = target.get("member_count", Integer.class);
-            if (targetCapacity != null && targetMembers >= targetCapacity)
-              throw new TeachingConflict("CLASS_CAPACITY_REACHED");
+            admission.requireSeat(enrollment, target.get("class_type", String.class));
+            if (targetCapacity != null
+                && targetMembers + admission.reserved(command.toClassId(), enrollmentId)
+                    >= targetCapacity) throw new TeachingConflict("CLASS_CAPACITY_REACHED");
             approvals.consume(
                 "ENROLLMENT_TRANSFER",
                 schoolId,
                 enrollmentId,
                 BigDecimal.ZERO,
                 command.approvalId());
+            admission.joined(command.toClassId(), enrollmentId, verified.accountId());
             sql.execute(
                 "update teaching.enrollment_class set active=false where enrollment_id=?"
                     + " and class_id=? and active",
@@ -1331,6 +1377,7 @@ public class TeachingService implements TeachingQueries, TeachingCommands, Consu
                   lessonHours.toPlainString());
           var previous = previousRequest(scope, command.requestId(), "LESSON", fingerprint);
           if (previous != null) return lessonView(requireLesson(verified, previous));
+          admission.requireAppointment(command.classId(), Checkpoint.HOLD, date);
           var teacher = resource(command.teacherId(), "TEACHER", schoolId, command.teacherName());
           var room =
               resource(
@@ -1477,7 +1524,7 @@ public class TeachingService implements TeachingQueries, TeachingCommands, Consu
                 id,
                 digest);
             audit(verified, "LESSON_RESCHEDULED", id, schoolId, "schedule");
-            notifySchool(
+            notices.send(
                 verified,
                 schoolId,
                 "LESSON_RESCHEDULED",
@@ -1544,7 +1591,7 @@ public class TeachingService implements TeachingQueries, TeachingCommands, Consu
             if (teacherId != null
                 && sql.fetchExists(
                     sql.selectOne()
-                        .from("teaching.lesson")
+                        .from("teaching.occupied_lesson")
                         .where(
                             "id<>? and lesson_date=? and starts_at<? and ends_at>? and teacher_id=?",
                             id,
@@ -1555,7 +1602,7 @@ public class TeachingService implements TeachingQueries, TeachingCommands, Consu
             if (roomId != null
                 && sql.fetchExists(
                     sql.selectOne()
-                        .from("teaching.lesson")
+                        .from("teaching.occupied_lesson")
                         .where(
                             "id<>? and lesson_date=? and starts_at<? and ends_at>? and room_id=?",
                             id,
@@ -1656,7 +1703,7 @@ public class TeachingService implements TeachingQueries, TeachingCommands, Consu
               continue;
             }
             if (sql.fetchOne(
-                    "select 1 from teaching.lesson where class_id=? and lesson_date=?"
+                    "select 1 from teaching.occupied_lesson where class_id=? and lesson_date=?"
                         + " and starts_at<? and ends_at>?",
                     command.classId(),
                     date,
@@ -1667,6 +1714,7 @@ public class TeachingService implements TeachingQueries, TeachingCommands, Consu
               continue;
             }
             try {
+              admission.requireAppointment(command.classId(), Checkpoint.HOLD, date);
               assertSlotFree(
                   command.classId(),
                   schoolId,
@@ -1767,6 +1815,7 @@ public class TeachingService implements TeachingQueries, TeachingCommands, Consu
             var newStart = LocalTime.of(newStartMinute / 60, newStartMinute % 60);
             var newEnd = LocalTime.of(newEndMinute / 60, newEndMinute % 60);
             try {
+              admission.requireAppointment(classId, Checkpoint.HOLD, date);
               assertSlotFree(
                   classId,
                   schoolId,
@@ -1827,7 +1876,7 @@ public class TeachingService implements TeachingQueries, TeachingCommands, Consu
           for (var lesson :
               sql.fetch(
                   "select lesson_date,starts_at,ends_at,teacher_id,teacher_name,room_id,room_name,"
-                      + "topic,hours,curriculum_id from teaching.lesson where class_id=?"
+                      + "topic,hours,curriculum_id from teaching.occupied_lesson where class_id=?"
                       + " and lesson_date>=? and lesson_date<=? order by lesson_date,starts_at",
                   classId,
                   source,
@@ -1845,7 +1894,7 @@ public class TeachingService implements TeachingQueries, TeachingCommands, Consu
               continue;
             }
             if (sql.fetchOne(
-                    "select 1 from teaching.lesson where class_id=? and lesson_date=?"
+                    "select 1 from teaching.occupied_lesson where class_id=? and lesson_date=?"
                         + " and starts_at<? and ends_at>?",
                     classId,
                     date,
@@ -1939,7 +1988,7 @@ public class TeachingService implements TeachingQueries, TeachingCommands, Consu
     if (campusId == null) return;
     for (var row :
         sql.fetch(
-            "select l.starts_at,l.ends_at,c.campus_id from teaching.lesson l"
+            "select l.starts_at,l.ends_at,c.campus_id from teaching.occupied_lesson l"
                 + " join teaching.class c on c.id=l.class_id"
                 + " where l.teacher_id=? and l.lesson_date=? and l.id<>?",
             teacherId,
@@ -2034,7 +2083,7 @@ public class TeachingService implements TeachingQueries, TeachingCommands, Consu
           var out = new ArrayList<LessonConflict>();
           for (var other :
               sql.fetch(
-                  "select l.id,c.name as class_name,l.lesson_date,l.starts_at from teaching.lesson l"
+                  "select l.id,c.name as class_name,l.lesson_date,l.starts_at from teaching.occupied_lesson l"
                       + " join teaching.class c on c.id=l.class_id"
                       + " where l.class_id=? and l.id<>? and l.lesson_date=?"
                       + " and l.starts_at<? and l.ends_at>? order by l.starts_at",
@@ -2048,7 +2097,7 @@ public class TeachingService implements TeachingQueries, TeachingCommands, Consu
           if (teacherId != null) {
             for (var other :
                 sql.fetch(
-                    "select l.id,c.name as class_name,l.lesson_date,l.starts_at from teaching.lesson l"
+                    "select l.id,c.name as class_name,l.lesson_date,l.starts_at from teaching.occupied_lesson l"
                         + " join teaching.class c on c.id=l.class_id"
                         + " where l.teacher_id=? and l.id<>? and l.lesson_date=?"
                         + " and l.starts_at<? and l.ends_at>? order by l.starts_at",
@@ -2063,7 +2112,7 @@ public class TeachingService implements TeachingQueries, TeachingCommands, Consu
           if (roomId != null) {
             for (var other :
                 sql.fetch(
-                    "select l.id,c.name as class_name,l.lesson_date,l.starts_at from teaching.lesson l"
+                    "select l.id,c.name as class_name,l.lesson_date,l.starts_at from teaching.occupied_lesson l"
                         + " join teaching.class c on c.id=l.class_id"
                         + " where l.room_id=? and l.id<>? and l.lesson_date=?"
                         + " and l.starts_at<? and l.ends_at>? order by l.starts_at",
@@ -2081,7 +2130,7 @@ public class TeachingService implements TeachingQueries, TeachingCommands, Consu
                       + " from teaching.enrollment_class mine"
                       + " join teaching.enrollment_class theirs on theirs.enrollment_id=mine.enrollment_id"
                       + "   and theirs.active and theirs.class_id<>mine.class_id"
-                      + " join teaching.lesson l on l.class_id=theirs.class_id"
+                      + " join teaching.occupied_lesson l on l.class_id=theirs.class_id"
                       + "   and l.lesson_date=? and l.starts_at<? and l.ends_at>? and l.id<>?"
                       + " join teaching.class c on c.id=l.class_id"
                       + " where mine.class_id=? and mine.active order by l.starts_at",
@@ -2106,7 +2155,7 @@ public class TeachingService implements TeachingQueries, TeachingCommands, Consu
               for (var other :
                   sql.fetch(
                       "select l.id aid,c.name aname,l.lesson_date adate,l.starts_at astart"
-                          + ",l.ends_at aend,c.campus_id acampus from teaching.lesson l"
+                          + ",l.ends_at aend,c.campus_id acampus from teaching.occupied_lesson l"
                           + " join teaching.class c on c.id=l.class_id"
                           + " where l.teacher_id=? and l.lesson_date=? and l.id<>?"
                           + " order by l.starts_at",
@@ -2203,9 +2252,9 @@ public class TeachingService implements TeachingQueries, TeachingCommands, Consu
                       + " a.starts_at astart,a.ends_at aend,ac.name aname,"
                       + " b.id bid,b.class_id bclass,b.lesson_date bdate,b.starts_at bstart,"
                       + " b.teacher_id bteacher,b.room_id broom,bc.name bname"
-                      + " from teaching.lesson a"
+                      + " from teaching.occupied_lesson a"
                       + " join teaching.class ac on ac.id=a.class_id"
-                      + " join teaching.lesson b on b.id<>a.id and b.lesson_date=a.lesson_date"
+                      + " join teaching.occupied_lesson b on b.id<>a.id and b.lesson_date=a.lesson_date"
                       + "   and b.starts_at<a.ends_at and b.ends_at>a.starts_at"
                       + " join teaching.class bc on bc.id=b.class_id"
                       + " where ac.school_id=? and a.lesson_date between ? and ? and a.id<b.id"
@@ -2229,12 +2278,12 @@ public class TeachingService implements TeachingQueries, TeachingCommands, Consu
                       + " a.lesson_date adate,a.starts_at astart,a.ends_at aend,ac.name aname,"
                       + " b.id bid,b.class_id bclass,b.lesson_date bdate,b.starts_at bstart,"
                       + " bc.name bname,s.name student_name"
-                      + " from teaching.lesson a"
+                      + " from teaching.occupied_lesson a"
                       + " join teaching.class ac on ac.id=a.class_id"
                       + " join teaching.enrollment_class ea on ea.class_id=a.class_id and ea.active"
                       + " join teaching.enrollment_class eb on eb.enrollment_id=ea.enrollment_id"
                       + "   and eb.active and eb.class_id<>a.class_id"
-                      + " join teaching.lesson b on b.class_id=eb.class_id and b.lesson_date=a.lesson_date"
+                      + " join teaching.occupied_lesson b on b.class_id=eb.class_id and b.lesson_date=a.lesson_date"
                       + "   and b.starts_at<a.ends_at and b.ends_at>a.starts_at"
                       + " join teaching.class bc on bc.id=b.class_id"
                       + " join enrollment.enrollment en on en.id=ea.enrollment_id"
@@ -2255,7 +2304,7 @@ public class TeachingService implements TeachingQueries, TeachingCommands, Consu
               sql.fetch(
                   "select l.id aid,l.class_id aclass,l.teacher_name atname,l.room_name arname,"
                       + " l.lesson_date adate,l.starts_at astart,l.ends_at aend,c.name aname,sc.reason"
-                      + " from teaching.lesson l"
+                      + " from teaching.occupied_lesson l"
                       + " join teaching.class c on c.id=l.class_id"
                       + " join teaching.school_closure sc"
                       + "   on sc.school_id=c.school_id and sc.closed_on=l.lesson_date and sc.active"
@@ -2273,7 +2322,7 @@ public class TeachingService implements TeachingQueries, TeachingCommands, Consu
                       + " l.lesson_date adate,l.starts_at astart,l.ends_at aend,c.name aname,rb.reason,"
                       + " case when rb.teacher_id is not null then 'TEACHER_UNAVAILABLE'"
                       + "      else 'ROOM_UNAVAILABLE' end as type"
-                      + " from teaching.lesson l"
+                      + " from teaching.occupied_lesson l"
                       + " join teaching.class c on c.id=l.class_id"
                       + " join teaching.resource_block rb on rb.block_date=l.lesson_date"
                       + "   and rb.starts_at<l.ends_at and rb.ends_at>l.starts_at"
@@ -2340,7 +2389,7 @@ public class TeachingService implements TeachingQueries, TeachingCommands, Consu
             + " e.id enrollment_id,e.product_name,"
             + " ec.curriculum_id,cur.name curriculum_name,ec.hours total_hours,"
             + " coalesce(sum(cs.hours),0) consumed_hours,"
-            + " (select count(*) from teaching.attendance a"
+            + " (select count(*) from teaching.effective_attendance a"
             + "   where a.enrollment_id=e.id and a.status='PRESENT'"
             + "     and a.lesson_id in (select l.id from teaching.lesson l"
             + "       join teaching.enrollment_class x on x.class_id=l.class_id"
@@ -2422,8 +2471,9 @@ public class TeachingService implements TeachingQueries, TeachingCommands, Consu
           requireReadable(scope, schoolId);
           return sql.fetch(
                   "select c.id class_id,c.name class_name,cur.id curriculum_id,cur.name curriculum_name,"
-                      + " count(*) lessons,coalesce(sum(cs.hours),0) hours,coalesce(sum(cs.amount),0) amount"
-                      + " from teaching.consumption cs"
+                      + " count(*) filter (where cs.hours>0) lessons,coalesce(sum(cs.hours),0) hours,coalesce(sum(cs.amount),0) amount"
+                      + " from (select lesson_id,enrollment_id,curriculum_id,sum(hours) as hours,sum(amount) as amount"
+                      + " from teaching.consumption where lesson_id is not null group by lesson_id,enrollment_id,curriculum_id) cs"
                       + " join teaching.lesson l on l.id=cs.lesson_id"
                       + " join teaching.class c on c.id=l.class_id"
                       + " left join product.curriculum cur on cur.id=cs.curriculum_id"
@@ -2460,7 +2510,7 @@ public class TeachingService implements TeachingQueries, TeachingCommands, Consu
           requireReadable(scope, schoolId);
           return sql.fetch(
                   "select cs.lesson_id,l.lesson_date,c.name class_name,s.name student_name,"
-                      + " cur.name curriculum_name,cs.hours,cs.amount"
+                      + " cur.name curriculum_name,cs.hours,cs.amount,cs.source,cs.id as consumption_id"
                       + " from teaching.consumption cs"
                       + " join teaching.lesson l on l.id=cs.lesson_id"
                       + " join teaching.class c on c.id=l.class_id"
@@ -2468,7 +2518,7 @@ public class TeachingService implements TeachingQueries, TeachingCommands, Consu
                       + " join archive.student s on s.id=e.student_id"
                       + " left join product.curriculum cur on cur.id=cs.curriculum_id"
                       + " where c.school_id=? and c.id=? and l.lesson_date between ? and ?"
-                      + " order by l.lesson_date,l.starts_at,s.name limit 500",
+                      + " order by l.lesson_date,l.starts_at,s.name,cs.posted_at,cs.id limit 500",
                   schoolId,
                   classId,
                   begin,
@@ -2482,7 +2532,9 @@ public class TeachingService implements TeachingQueries, TeachingCommands, Consu
                           r.get("student_name", String.class),
                           r.get("curriculum_name", String.class),
                           r.get("hours", BigDecimal.class),
-                          r.get("amount", BigDecimal.class)));
+                          r.get("amount", BigDecimal.class),
+                          r.get("source", String.class),
+                          r.get("consumption_id", UUID.class)));
         });
   }
 
@@ -2519,6 +2571,11 @@ public class TeachingService implements TeachingQueries, TeachingCommands, Consu
     tx.execute(
         scope.tenantId(),
         () -> {
+          var notice = sql.fetchOne("select school_id from teaching.notification where id=?", id);
+          if (notice == null) throw new TeachingConflict("NOTIFICATION_NOT_FOUND");
+          requireReadable(
+              actors.requireResourceScopeInTransaction("TEACHING"),
+              notice.get("school_id", UUID.class));
           var changed =
               sql.execute(
                   "update teaching.notification set read_at=coalesce(read_at,now()) where id=?",
@@ -2604,7 +2661,7 @@ public class TeachingService implements TeachingQueries, TeachingCommands, Consu
               done.add(id);
             }
             if (!done.isEmpty())
-              notifySchool(
+              notices.send(
                   verified,
                   school,
                   "TEACHER_REASSIGNED",
@@ -2619,22 +2676,6 @@ public class TeachingService implements TeachingQueries, TeachingCommands, Consu
   private void auditLessonsReassigned(
       Actor actor, UUID lessonId, UUID schoolId, String teacherName) {
     audit(actor, "LESSONS_REASSIGNED", lessonId, schoolId, "teacher=" + teacherName);
-  }
-
-  private void notifySchool(
-      Actor actor, UUID schoolId, String kind, String title, String body, UUID refId) {
-    sql.execute(
-        "insert into teaching.notification(id,tenant_id,school_id,kind,title,body,ref_type,ref_id)"
-            + " values (?,?,?,?,?,?,?,?)",
-        UUID.randomUUID(),
-        actor.tenantId(),
-        schoolId,
-        kind,
-        title,
-        body,
-        "LESSON",
-        refId);
-    audit(actor, "NOTIFICATION_CREATED", refId, schoolId, kind);
   }
 
   /** 冲突中心按“类型 + 课次对”去重；两节课的先后不影响去重键。 */
@@ -2739,7 +2780,7 @@ public class TeachingService implements TeachingQueries, TeachingCommands, Consu
           var own = new HashMap<LocalDate, List<LocalTime[]>>();
           for (var row :
               sql.fetch(
-                  "select lesson_date,starts_at,ends_at from teaching.lesson"
+                  "select lesson_date,starts_at,ends_at from teaching.occupied_lesson"
                       + " where class_id=? and id<>? and lesson_date between ? and ?",
                   classId,
                   lessonId,
@@ -2755,7 +2796,7 @@ public class TeachingService implements TeachingQueries, TeachingCommands, Consu
               teacherId == null
                   ? Map.<LocalDate, List<LocalTime[]>>of()
                   : busyByDate(
-                      "select lesson_date,starts_at,ends_at from teaching.lesson"
+                      "select lesson_date,starts_at,ends_at from teaching.occupied_lesson"
                           + " where teacher_id=? and id<>? and lesson_date between ? and ?",
                       teacherId,
                       lessonId,
@@ -2765,7 +2806,7 @@ public class TeachingService implements TeachingQueries, TeachingCommands, Consu
               roomId == null
                   ? Map.<LocalDate, List<LocalTime[]>>of()
                   : busyByDate(
-                      "select lesson_date,starts_at,ends_at from teaching.lesson"
+                      "select lesson_date,starts_at,ends_at from teaching.occupied_lesson"
                           + " where room_id=? and id<>? and lesson_date between ? and ?",
                       roomId,
                       lessonId,
@@ -2777,7 +2818,7 @@ public class TeachingService implements TeachingQueries, TeachingCommands, Consu
                       + " from teaching.enrollment_class mine"
                       + " join teaching.enrollment_class theirs on theirs.enrollment_id=mine.enrollment_id"
                       + "   and theirs.active and theirs.class_id<>mine.class_id"
-                      + " join teaching.lesson l on l.class_id=theirs.class_id"
+                      + " join teaching.occupied_lesson l on l.class_id=theirs.class_id"
                       + "   and l.lesson_date between ? and ? and l.id<>?"
                       + " where mine.class_id=? and mine.active",
                   start,
@@ -2792,7 +2833,7 @@ public class TeachingService implements TeachingQueries, TeachingCommands, Consu
           if (teacherId != null) {
             for (var row :
                 sql.fetch(
-                    "select l.lesson_date,l.starts_at,l.ends_at,c.campus_id from teaching.lesson l"
+                    "select l.lesson_date,l.starts_at,l.ends_at,c.campus_id from teaching.occupied_lesson l"
                         + " join teaching.class c on c.id=l.class_id"
                         + " where l.teacher_id=? and l.id<>? and l.lesson_date between ? and ?",
                     teacherId,
@@ -3520,18 +3561,21 @@ public class TeachingService implements TeachingQueries, TeachingCommands, Consu
               throw new AccessDeniedException("无该学校的教务维护权限");
             if (!schools.require(schoolId).active())
               throw new AccessDeniedException("学校已停用，不能安排补课");
-            if (!"CLOSED".equals(source.get("status", String.class)))
+            if (!"CLOSED".equals(source.get("status", String.class))
+                && !("CANCELLED".equals(source.get("status", String.class))
+                    && source.get("closed_at") != null))
               throw new TeachingConflict("MAKEUP_SOURCE_NOT_CLOSED");
             if (!date.isAfter(source.get("lesson_date", LocalDate.class)))
               throw new TeachingConflict("MAKEUP_DATE_MUST_FOLLOW_SOURCE");
-            if (!sql.fetchExists(
-                sql.selectOne()
-                    .from("teaching.attendance")
-                    .where("lesson_id=? and status in ('ABSENT','LEAVE')", sourceLessonId)))
+            if (sql.fetchOne(
+                    "select 1 from teaching.lesson_makeup where makeup_lesson_id=?", sourceLessonId)
+                != null) throw new TeachingConflict("MAKEUP_USE_ORIGINAL_LESSON");
+            if (lookups.makeupEligible(sourceLessonId, null).isEmpty())
               throw new TeachingConflict("MAKEUP_REQUIRES_ABSENCE");
             var classRow = sql.fetchOne("select status from teaching.class where id=?", classId);
             if (classRow == null || !"ACTIVE".equals(classRow.get("status", String.class)))
               throw new TeachingConflict("CLASS_NOT_ACTIVE");
+            admission.requireAppointment(classId, Checkpoint.HOLD, date);
             ensureLessonSlotAvailable(source, schoolId, date, startsAt, endsAt);
             var makeupId = UUID.randomUUID();
             var sourceTopic = source.get("topic", String.class);
@@ -3602,7 +3646,7 @@ public class TeachingService implements TeachingQueries, TeachingCommands, Consu
     if (planned == null || planned.signum() <= 0) return;
     var used =
         sql.fetchOne(
-                "select coalesce(sum(hours),0) as total from teaching.lesson"
+                "select coalesce(sum(hours),0) as total from teaching.occupied_lesson"
                     + " where class_id=? and curriculum_id=?",
                 classId,
                 curriculumId)
@@ -3647,7 +3691,7 @@ public class TeachingService implements TeachingQueries, TeachingCommands, Consu
     }
     if (sql.fetchExists(
         sql.selectOne()
-            .from("teaching.lesson")
+            .from("teaching.occupied_lesson")
             .where(
                 "class_id=? and id<>? and lesson_date=? and starts_at<? and ends_at>?",
                 classId,
@@ -3667,7 +3711,7 @@ public class TeachingService implements TeachingQueries, TeachingCommands, Consu
       var clash =
           sql.fetchExists(
               sql.selectOne()
-                  .from("teaching.lesson")
+                  .from("teaching.occupied_lesson")
                   .where(
                       "id<>? and lesson_date=? and starts_at<? and ends_at>? and (teacher_id=? or teacher_name=?)",
                       self,
@@ -3681,7 +3725,7 @@ public class TeachingService implements TeachingQueries, TeachingCommands, Consu
         var gapClash =
             sql.fetchExists(
                 sql.selectOne()
-                    .from("teaching.lesson")
+                    .from("teaching.occupied_lesson")
                     .where(
                         "id<>? and lesson_date=? and (teacher_id=? or teacher_name=?) and ends_at>? and starts_at<?",
                         self,
@@ -3707,7 +3751,7 @@ public class TeachingService implements TeachingQueries, TeachingCommands, Consu
     if (roomId != null || roomName != null) {
       if (sql.fetchExists(
           sql.selectOne()
-              .from("teaching.lesson")
+              .from("teaching.occupied_lesson")
               .where(
                   "id<>? and lesson_date=? and starts_at<? and ends_at>? and (room_id=? or room_name=?)",
                   self,
@@ -3745,21 +3789,18 @@ public class TeachingService implements TeachingQueries, TeachingCommands, Consu
         () -> {
           schools.lockTenant(record.tenantId());
           var verified = actors.requireActionInTransaction("ATTENDANCE_RECORD");
+          var teaching = actors.requireResourceScopeInTransaction("TEACHING");
           var row = requireLessonForUpdate(id);
           var schoolId = classSchool(row.get("class_id", UUID.class));
-          if (!verified.schools().contains(schoolId))
-            throw new AccessDeniedException("无该学校的考勤登记权限");
+          if (!verified.schools().contains(schoolId)
+              || !teaching.maintainableSchoolIds().contains(schoolId))
+            throw new AccessDeniedException("无该学校的授课确认权限");
           if (!schools.require(schoolId).active()) throw new AccessDeniedException("学校已停用，不能登记考勤");
           if (!"PUBLISHED".equals(row.get("status", String.class)))
             throw new TeachingConflict("LESSON_NOT_PUBLISHED");
           if (!row.get("version", Long.class).equals(command.expectedVersion()))
             throw new TeachingConflict("VERSION_CONFLICT");
-          var members =
-              sql.fetch(
-                      "select enrollment_id from teaching.enrollment_class where class_id=? and active"
-                          + " order by enrollment_id",
-                      row.get("class_id", UUID.class))
-                  .map(item -> item.get("enrollment_id", UUID.class));
+          var members = lookups.attendanceRoster(id);
           if (members.isEmpty()) throw new TeachingConflict("CLASS_HAS_NO_MEMBER");
           var provided = new HashMap<UUID, AttendanceInput>();
           for (var input : command.records()) {
@@ -3791,25 +3832,6 @@ public class TeachingService implements TeachingQueries, TeachingCommands, Consu
           }
           if (!provided.keySet().equals(new HashSet<>(members)))
             throw new TeachingConflict("ATTENDANCE_MUST_COVER_MEMBERS");
-          var makeup =
-              sql.fetchOne(
-                  "select source_lesson_id from teaching.lesson_makeup where makeup_lesson_id=?",
-                  id);
-          if (makeup != null) {
-            var eligible =
-                new HashSet<UUID>(
-                    sql.fetch(
-                            "select enrollment_id from teaching.attendance where lesson_id=?"
-                                + " and status in ('ABSENT','LEAVE')",
-                            makeup.get("source_lesson_id", UUID.class))
-                        .map(item -> item.get("enrollment_id", UUID.class)));
-            if (provided.values().stream()
-                .anyMatch(
-                    item ->
-                        ("PRESENT".equals(item.status()) || "PARTIAL".equals(item.status()))
-                            && !eligible.contains(item.enrollmentId())))
-              throw new TeachingConflict("MAKEUP_ATTENDANCE_NOT_ELIGIBLE");
-          } // 实际教师/教室只在确认时落一次；为空表示与排课值相同，用 coalesce 固化快照。
           var actualTeacher =
               command.actualTeacherId() == null
                   ? null
@@ -3818,7 +3840,26 @@ public class TeachingService implements TeachingQueries, TeachingCommands, Consu
               command.actualRoomId() == null
                   ? null
                   : resource(command.actualRoomId(), "ROOM", schoolId, null);
-          for (var entry : provided.entrySet())
+          var sources = lookups.makeupSources(id);
+          for (var entry : provided.entrySet()) {
+            var source = sources.forEnrollment(entry.getKey());
+            if (billableAttendance(entry.getValue())) {
+              if (source != null
+                  && !lookups.makeupEligible(source.id(), id).contains(entry.getKey()))
+                throw new TeachingConflict("MAKEUP_ATTENDANCE_NOT_ELIGIBLE");
+              admission.requireLessonPayment(
+                  source == null ? row.get("class_id", UUID.class) : source.classId(),
+                  entry.getKey(),
+                  row.get("lesson_date", LocalDate.class),
+                  id);
+            }
+            if (source == null)
+              exceptions.recordAbsence(
+                  verified.tenantId(),
+                  id,
+                  row.get("exception_rule_id", UUID.class),
+                  row.get("hours", BigDecimal.class),
+                  entry.getValue());
             sql.execute(
                 "insert into teaching.attendance(tenant_id,lesson_id,enrollment_id,status,attended_minutes)"
                     + " values (?,?,?,?,?) on conflict (lesson_id,enrollment_id)"
@@ -3829,6 +3870,7 @@ public class TeachingService implements TeachingQueries, TeachingCommands, Consu
                 entry.getKey(),
                 entry.getValue().status(),
                 entry.getValue().attendedMinutes());
+          }
           int updated =
               sql.execute(
                   "update teaching.lesson set status='CONFIRMED',confirmed_at=CURRENT_TIMESTAMP,"
@@ -3870,16 +3912,16 @@ public class TeachingService implements TeachingQueries, TeachingCommands, Consu
           var schoolId = classSchool(row.get("class_id", UUID.class));
           if (!verified.schools().contains(schoolId))
             throw new AccessDeniedException("无该学校的考勤登记权限");
+          if (!hasSchoolTeachingRead(schoolId)) {
+            var personal = actors.requireActionInTransaction("TEACHING_SELF_READ");
+            if (!personal.schools().contains(schoolId)
+                || !isAssignedTeacher(verified.accountId(), schoolId, row))
+              throw new AccessDeniedException("只能登记本人任课的考勤");
+          }
           if (!schools.require(schoolId).active()) throw new AccessDeniedException("学校已停用，不能登记考勤");
           if (!"PUBLISHED".equals(row.get("status", String.class)))
             throw new TeachingConflict("LESSON_NOT_PUBLISHED");
-          var members =
-              new HashSet<>(
-                  sql.fetch(
-                          "select enrollment_id from teaching.enrollment_class"
-                              + " where class_id=? and active",
-                          row.get("class_id", UUID.class))
-                      .map(item -> item.get("enrollment_id", UUID.class)));
+          var members = new HashSet<>(lookups.attendanceRoster(id));
           if (members.isEmpty()) throw new TeachingConflict("CLASS_HAS_NO_MEMBER");
           var inputs = command.records() == null ? List.<AttendanceInput>of() : command.records();
           if (inputs.isEmpty()) throw new IllegalArgumentException("需要至少一条考勤");
@@ -3906,7 +3948,15 @@ public class TeachingService implements TeachingQueries, TeachingCommands, Consu
             if (provided.put(input.enrollmentId(), input) != null)
               throw new IllegalArgumentException("同一次考勤出现重复报名");
           }
-          for (var entry : provided.entrySet())
+          var sources = lookups.makeupSources(id);
+          for (var entry : provided.entrySet()) {
+            var source = sources.forEnrollment(entry.getKey());
+            if (billableAttendance(entry.getValue()))
+              admission.requireLessonPayment(
+                  source == null ? row.get("class_id", UUID.class) : source.classId(),
+                  entry.getKey(),
+                  row.get("lesson_date", LocalDate.class),
+                  null);
             sql.execute(
                 "insert into teaching.attendance(tenant_id,lesson_id,enrollment_id,status,attended_minutes)"
                     + " values (?,?,?,?,?) on conflict (lesson_id,enrollment_id)"
@@ -3917,6 +3967,7 @@ public class TeachingService implements TeachingQueries, TeachingCommands, Consu
                 entry.getKey(),
                 entry.getValue().status(),
                 entry.getValue().attendedMinutes());
+          }
           audit(record, "ATTENDANCE_SAVED", id, schoolId, "records=" + provided.size());
           return lessonView(requireLessonForUpdate(id));
         });
@@ -3986,7 +4037,9 @@ public class TeachingService implements TeachingQueries, TeachingCommands, Consu
           if (!verified.schools().contains(schoolId))
             throw new AccessDeniedException("无该学校的课次关闭权限");
           if (!schools.require(schoolId).active()) throw new AccessDeniedException("学校已停用，不能关闭课次");
-          if (!"CONFIRMED".equals(row.get("status", String.class)))
+          var status = row.get("status", String.class);
+          if (!"CONFIRMED".equals(status)
+              && !("CANCELLED".equals(status) && row.get("closed_at") == null))
             throw new TeachingConflict(
                 "LESSON_NOT_CONFIRMED"); // 结算模式防护：历史数据若是未实现的模式，宁可拒绝消费也不按模式 1 静默计算。
           // 出勤名单在下面读取，这里先做一次同源校验。
@@ -3996,104 +4049,63 @@ public class TeachingService implements TeachingQueries, TeachingCommands, Consu
             throw new TeachingConflict("VERSION_CONFLICT");
           var lessonHours = row.get("hours", BigDecimal.class);
           var lessonDate = row.get("lesson_date", LocalDate.class);
-          var attending =
+          var settlementItems =
               sql.fetch(
-                  "select a.enrollment_id,a.status,a.attended_minutes from teaching.attendance a"
-                      + " where a.lesson_id=? and a.status in ('PRESENT','PARTIAL')",
-                  id);
+                  "select a.enrollment_id,a.status,a.attended_minutes,i.charge_hours as exception_hours"
+                      + " from teaching.attendance a left join teaching.lesson_exception_impact i"
+                      + " on i.lesson_id=a.lesson_id and i.enrollment_id=a.enrollment_id where a.lesson_id=?"
+                      + " union all select i.enrollment_id,i.event_kind,null,i.charge_hours"
+                      + " from teaching.lesson_exception_impact i where i.lesson_id=? and ?='CANCELLED'",
+                  id,
+                  id,
+                  status);
           var lessonDurationMinutes =
               java.time.Duration.between(
                       row.get("starts_at", LocalTime.class), row.get("ends_at", LocalTime.class))
-                  .toMinutes(); // 课次课程：多课程班里每节课可能属于不同课程，必须按课次自身取，不能回退到班主课程。
+                  .toMinutes();
           var lessonCurriculum = row.get("curriculum_id", UUID.class);
-          for (var item : attending) {
+          var sources = lookups.makeupSources(id);
+          for (var item : settlementItems) {
             var enrollmentId = item.get("enrollment_id", UUID.class);
-            var consumedLessonHours = lessonHours;
-            if ("PARTIAL".equals(item.get("status", String.class))) {
+            var exceptionHours = item.get("exception_hours", BigDecimal.class);
+            var consumedLessonHours =
+                switch (item.get("status", String.class)) {
+                  case "PRESENT" -> lessonHours;
+                  case "PARTIAL" ->
+                      lessonHours
+                          .multiply(BigDecimal.valueOf(item.get("attended_minutes", Integer.class)))
+                          .divide(
+                              BigDecimal.valueOf(lessonDurationMinutes), 2, RoundingMode.HALF_UP);
+                  default -> exceptionHours == null ? BigDecimal.ZERO : exceptionHours;
+                };
+            if ("PARTIAL".equals(item.get("status", String.class))
+                && consumedLessonHours.signum() <= 0)
+              throw new TeachingConflict("PARTIAL_ATTENDANCE_TOO_SHORT_TO_BILL");
+            var source = sources.forEnrollment(enrollmentId);
+            if (source != null && consumedLessonHours.signum() > 0)
               consumedLessonHours =
-                  lessonHours
-                      .multiply(BigDecimal.valueOf(item.get("attended_minutes", Integer.class)))
-                      .divide(BigDecimal.valueOf(lessonDurationMinutes), 2, RoundingMode.HALF_UP);
-              if (consumedLessonHours.signum() <= 0)
-                throw new TeachingConflict("PARTIAL_ATTENDANCE_TOO_SHORT_TO_BILL");
-            }
+                  consumedLessonHours
+                      .min(source.hours())
+                      .subtract(pricing.lessonHours(source.id(), enrollmentId))
+                      .max(BigDecimal.ZERO);
             var enrollment = enrollments.require(enrollmentId);
-            var mode = enrollment.settlementMode();
+            var basis = pricing.currentBasis(enrollment, lessonCurriculum);
+            if (basis != null) pricing.remember(close.tenantId(), id, enrollmentId, basis);
+            if (consumedLessonHours.signum() == 0) continue;
             if (enrollment.validUntil() != null && lessonDate.isAfter(enrollment.validUntil()))
               throw new TeachingConflict("ENROLLMENT_TERM_EXPIRED");
-            if (mode < 1 || mode > 5)
-              throw new TeachingConflict(
-                  "SETTLEMENT_MODE_UNSUPPORTED"); // 课程维度模式：2/3/5 只对「报名的课程」计价，课次课程不在明细内则本期不产生消耗。
-            var perCourse = mode == 2 || mode == 3 || mode == 5;
-            UUID consumedCurriculum = null;
-            BigDecimal fee = enrollment.price();
-            BigDecimal feeHours = enrollment.hours();
-            BigDecimal capHours = enrollment.hours().subtract(enrollment.cancelledHours());
-            BigDecimal courseRefund = BigDecimal.ZERO;
-            if (perCourse) {
-              var line =
-                  enrollment.courses().stream()
-                      .filter(course -> course.curriculumId().equals(lessonCurriculum))
-                      .findFirst()
-                      .orElse(null);
-              if (line == null) continue;
-              consumedCurriculum = line.curriculumId();
-              fee = line.amount();
-              feeHours = line.hours();
-              courseRefund = line.cancelledAmount();
-              if (mode == 3 || mode == 5) capHours = line.hours().subtract(line.cancelledHours());
-            } // 模式 4/5 是"退课后实际费用"变体：先扣掉已退费用与已退课时，再算单价。
-            // 模式 1（平均价格）在旧系统里就是"总价 − 优惠"再除以总课时
-            // （FClassStudent#getConsumeEHM: fee = getTotalPrice() - getPriceDiscount()），这里对齐。
-            if (mode == 1) {
-              fee = fee.subtract(discountTotal(enrollment));
-              if (fee.signum() < 0) fee = BigDecimal.ZERO;
-            } // 模式 4/5 是"退课后实际费用"变体：先扣优惠，再扣已退费用与已退课时。
-            // 优惠只减少应收，不摊进服务费（服务费按既有口径不摊销）。
-            if (mode == 4) {
-              fee = fee.subtract(discountTotal(enrollment)).subtract(cancelledAmount(enrollmentId));
-              feeHours = feeHours.subtract(enrollment.cancelledHours());
-            } else if (mode == 5
-                && consumedCurriculum
-                    != null) { // 旧系统模式 5 只减已退费用、不减优惠（FClassStudent#getConsumeEHM），先照旧系统。
-              // 这会带来"课程模式消耗可能超过折后应收"的疑点，已登记为 Q35 待确认。
-              for (var course : enrollment.courses())
-                if (course.curriculumId().equals(consumedCurriculum)) {
-                  fee = fee.subtract(course.cancelledAmount());
-                  feeHours = feeHours.subtract(course.cancelledHours());
-                  break;
-                }
-            } // 优惠可能把应收压到 0（甚至因数据问题变负）：不能算出负数单价。
-            if (fee.signum() < 0) fee = BigDecimal.ZERO;
-            if (feeHours.signum() <= 0) continue;
-            var totalConsumed = consumedHours(enrollmentId);
-            var courseConsumed =
-                consumedHours(
-                    enrollmentId, consumedCurriculum); // 封顶：模式 3/5 按（净）课程课时，模式 1/2/4 按（净）总课时。
-            var byCourse = mode == 3 || mode == 5;
-            var consumed =
-                byCourse ? courseConsumed : totalConsumed; // 计价分母与封顶上限分别表达：模式 2 取课程单价，仍按报名净总课时封顶。
-            var totalRemaining =
-                enrollment.hours().subtract(enrollment.cancelledHours()).subtract(totalConsumed);
-            var remaining = capHours.subtract(consumed).min(totalRemaining);
-            if (remaining.signum() <= 0) continue; // 拼接/截断规则未确认前明确拒绝跨界，整个关课事务回滚，不能整节超耗。
-            if (consumedLessonHours.compareTo(remaining) > 0)
-              throw new TeachingConflict("LESSON_HOURS_EXCEED_REMAINING");
-            var unit = fee.divide(feeHours, 6, RoundingMode.HALF_UP);
+            if (enrollment.settlementMode() < 1 || enrollment.settlementMode() > 5)
+              throw new TeachingConflict("SETTLEMENT_MODE_UNSUPPORTED");
+            if (basis == null) continue;
             var amount =
-                unit.multiply(consumedLessonHours)
-                    .setScale(2, RoundingMode.HALF_UP); // 尾差修正：最后一段课时消耗时补齐到该范围内的应收总额。
-            var trailingFee =
-                mode == 1
-                    ? fee.subtract(cancelledAmount(enrollmentId))
-                    : mode == 3 ? fee.subtract(courseRefund) : fee;
-            if (byCourse && courseConsumed.add(consumedLessonHours).compareTo(capHours) == 0)
-              amount = trailingFee.subtract(consumedAmount(enrollmentId, consumedCurriculum));
-            else if (mode != 2
-                && !byCourse
-                && totalConsumed.add(consumedLessonHours).compareTo(capHours) == 0)
-              amount = trailingFee.subtract(consumedAmount(enrollmentId, null));
-            if (amount.signum() < 0) amount = BigDecimal.ZERO;
+                pricing.amount(
+                    enrollment,
+                    basis,
+                    consumedLessonHours,
+                    BigDecimal.ZERO,
+                    BigDecimal.ZERO,
+                    exceptionHours != null);
+            if (amount == null) continue;
             sql.execute(
                 "insert into teaching.consumption(tenant_id,enrollment_id,lesson_id,hours,amount,"
                     + "settlement_mode,price_snapshot,hours_snapshot,curriculum_id)"
@@ -4104,17 +4116,18 @@ public class TeachingService implements TeachingQueries, TeachingCommands, Consu
                 id,
                 consumedLessonHours,
                 amount,
-                mode,
-                fee,
-                feeHours,
-                consumedCurriculum);
+                basis.mode(),
+                basis.price(),
+                basis.hours(),
+                basis.curriculum());
           }
           int updated =
               sql.execute(
-                  "update teaching.lesson set status='CLOSED',closed_at=CURRENT_TIMESTAMP,"
-                      + "version=version+1 where id=? and version=? and status='CONFIRMED'",
+                  "update teaching.lesson set status=case when status='CANCELLED' then status else 'CLOSED' end,"
+                      + "closed_at=CURRENT_TIMESTAMP,version=version+1 where id=? and version=? and status=?",
                   id,
-                  command.expectedVersion());
+                  command.expectedVersion(),
+                  status);
           if (updated != 1) throw new TeachingConflict("VERSION_CONFLICT");
           audit(
               close, "LESSON_CLOSED", id, schoolId, lessonDate + "/" + lessonHours.toPlainString());
@@ -4133,44 +4146,88 @@ public class TeachingService implements TeachingQueries, TeachingCommands, Consu
   }
 
   @Override
+  public BatchAttendancePreview previewBatchAttendance(BatchLessonIds command) {
+    var ids = batchIds(command);
+    var actor = actors.requireAction("ATTENDANCE_RECORD");
+    return tx.execute(
+        actor.tenantId(),
+        () -> {
+          var scope = actors.requireResourceScopeInTransaction("TEACHING");
+          var previews = new ArrayList<BatchAttendancePreview.LessonPreview>();
+          var skipped = new ArrayList<BatchLessonOutcome.Skipped>();
+          for (var id : ids) {
+            try {
+              var lesson = requireLesson(scope, id);
+              var version = lesson.get("version", Long.class);
+              var input = batchAttendance(id);
+              var impact =
+                  exceptions.previewAttendance(id, new ConfirmAttendance(version, input.records()));
+              previews.add(
+                  new BatchAttendancePreview.LessonPreview(
+                      id,
+                      date(lesson.get("lesson_date", LocalDate.class)),
+                      time(lesson.get("starts_at", LocalTime.class)),
+                      batchToken(id, version, input),
+                      input.records().size(),
+                      input.usesDraft(),
+                      impact));
+            } catch (TeachingConflict conflict) {
+              skipped.add(new BatchLessonOutcome.Skipped(id, conflict.code()));
+            }
+          }
+          return new BatchAttendancePreview(previews, skipped);
+        });
+  }
+
+  @Override
   public BatchLessonOutcome confirmLessons(BatchLessonIds command) {
+    var actor = actors.requireAction("ATTENDANCE_RECORD");
     return eachLesson(
         command,
         "ATTENDANCE_RECORD",
-        (id, version) -> {
-          var scope = actors.requireResourceScope("TEACHING");
-          var records =
-              tx.execute(
-                  scope.tenantId(),
-                  () -> {
-                    var found = new ArrayList<AttendanceInput>();
-                    for (var row :
-                        sql.fetch(
-                            "select enrollment_id,status,attended_minutes from teaching.attendance"
-                                + " where lesson_id=? order by enrollment_id",
-                            id)) {
-                      found.add(
-                          new AttendanceInput(
-                              row.get("enrollment_id", UUID.class),
-                              row.get("status", String.class),
-                              row.get("attended_minutes", Integer.class)));
-                    }
-                    if (!found.isEmpty()) return found; // 还没录考勤时，批量确认按全勤处理；没有在班学员的课次不能确认。
-                    for (var row :
-                        sql.fetch(
-                            "select ec.enrollment_id from teaching.enrollment_class ec"
-                                + " join teaching.lesson l on l.class_id=ec.class_id"
-                                + " where l.id=? and ec.active order by ec.enrollment_id",
-                            id)) {
-                      found.add(
-                          new AttendanceInput(
-                              row.get("enrollment_id", UUID.class), "PRESENT", null));
-                    }
-                    return found;
-                  });
-          if (records.isEmpty()) throw new TeachingConflict("ATTENDANCE_NOT_RECORDED");
-          return confirmAttendance(id, new ConfirmAttendance(version.expectedVersion(), records));
-        });
+        (id, version) ->
+            tx.execute(
+                actor.tenantId(),
+                () -> {
+                  schools.lockTenant(actor.tenantId());
+                  var input = batchAttendance(id);
+                  var token = command.previewTokens().get(id);
+                  if (token == null && (input.usesDraft() || !command.previewTokens().isEmpty()))
+                    throw new TeachingConflict("BATCH_ATTENDANCE_PREVIEW_REQUIRED");
+                  if (token != null
+                      && !token.equals(batchToken(id, version.expectedVersion(), input)))
+                    throw new TeachingConflict("BATCH_ATTENDANCE_PREVIEW_CHANGED");
+                  return confirmAttendance(
+                      id, new ConfirmAttendance(version.expectedVersion(), input.records()));
+                }));
+  }
+
+  private record BatchAttendanceInput(List<AttendanceInput> records, boolean usesDraft) {}
+
+  private BatchAttendanceInput batchAttendance(UUID id) {
+    var records =
+        sql.fetch(
+                "select enrollment_id,status,attended_minutes from teaching.attendance"
+                    + " where lesson_id=? order by enrollment_id",
+                id)
+            .map(
+                row ->
+                    new AttendanceInput(
+                        row.get("enrollment_id", UUID.class),
+                        row.get("status", String.class),
+                        row.get("attended_minutes", Integer.class)));
+    if (!records.isEmpty()) return new BatchAttendanceInput(records, true);
+    if (!lookups.makeupGuests(id).isEmpty())
+      throw new TeachingConflict("BATCH_MAKEUP_ATTENDANCE_REQUIRED");
+    var defaults = lookups.attendanceRoster(id);
+    if (defaults.isEmpty()) throw new TeachingConflict("ATTENDANCE_NOT_RECORDED");
+    return new BatchAttendanceInput(
+        defaults.stream().map(enrollment -> new AttendanceInput(enrollment, "PRESENT")).toList(),
+        false);
+  }
+
+  private String batchToken(UUID id, long version, BatchAttendanceInput input) {
+    return LessonExceptions.hash(id + "|" + version + "|" + input);
   }
 
   /** 批量入口逐个课次走各自的完整校验；失败只跳过该课次，不影响已成功的。 */
@@ -4178,13 +4235,10 @@ public class TeachingService implements TeachingQueries, TeachingCommands, Consu
       BatchLessonIds command,
       String permission,
       java.util.function.BiFunction<UUID, LessonVersion, LessonView> operation) {
-    if (command == null || command.requestId() == null) throw new IllegalArgumentException("需要请求号");
-    var ids = command.lessonIds() == null ? List.<UUID>of() : command.lessonIds();
-    if (ids.isEmpty()) throw new IllegalArgumentException("需要至少一个课次");
-    if (ids.size() > 200) throw new IllegalArgumentException("一次最多处理 200 个课次");
+    var ids = batchIds(command);
     var doneIds = new ArrayList<UUID>();
     var skipped = new ArrayList<BatchLessonOutcome.Skipped>();
-    for (var id : new LinkedHashSet<>(ids)) {
+    for (var id : ids) {
       try {
         operation.apply(id, new LessonVersion(currentLessonVersion(id, permission)));
         doneIds.add(id);
@@ -4193,6 +4247,15 @@ public class TeachingService implements TeachingQueries, TeachingCommands, Consu
       }
     }
     return new BatchLessonOutcome(doneIds.size(), List.copyOf(doneIds), List.copyOf(skipped));
+  }
+
+  private Set<UUID> batchIds(BatchLessonIds command) {
+    if (command == null || command.requestId() == null) throw new IllegalArgumentException("需要请求号");
+    var ids = command.lessonIds() == null ? List.<UUID>of() : command.lessonIds();
+    if (ids.isEmpty()) throw new IllegalArgumentException("需要至少一个课次");
+    if (ids.size() > 200) throw new IllegalArgumentException("一次最多处理 200 个课次");
+    if (ids.stream().anyMatch(Objects::isNull)) throw new IllegalArgumentException("课次编号不能为空");
+    return new LinkedHashSet<>(ids);
   }
 
   private long currentLessonVersion(UUID id, String permission) {
@@ -4225,15 +4288,39 @@ public class TeachingService implements TeachingQueries, TeachingCommands, Consu
             throw new TeachingConflict("LESSON_NOT_DRAFT");
           if (!row.get("version", Long.class).equals(command.expectedVersion()))
             throw new TeachingConflict("VERSION_CONFLICT");
+          admission.requireAppointment(
+              row.get("class_id", UUID.class),
+              Checkpoint.JOIN,
+              row.get("lesson_date", LocalDate.class));
           int updated =
               sql.execute(
-                  "update teaching.lesson set status=?,published_at=CURRENT_TIMESTAMP,version=version+1"
+                  "update teaching.lesson set status=?,published_at=CURRENT_TIMESTAMP,version=version+1,exception_rule_id=?"
                       + " where id=? and version=? and status='DRAFT'",
                   to,
+                  exceptions.ruleForPublication(schoolId, row.get("class_id", UUID.class)),
                   id,
                   command.expectedVersion());
           if (updated != 1) throw new TeachingConflict("VERSION_CONFLICT");
           audit(verified, action, id, schoolId, "status");
+          if (sql.fetchOne("select 1 from teaching.lesson_makeup where makeup_lesson_id=?", id)
+              != null) {
+            var className =
+                sql.fetchOne(
+                        "select name from teaching.class where id=?",
+                        row.get("class_id", UUID.class))
+                    .get(0, String.class);
+            notices.send(
+                verified,
+                schoolId,
+                "LESSON_MAKEUP_PUBLISHED",
+                "补课已发布",
+                className
+                    + " "
+                    + row.get("lesson_date", LocalDate.class)
+                    + " "
+                    + time(row.get("starts_at", LocalTime.class)),
+                id);
+          }
           return lessonView(requireLessonForUpdate(id));
         });
   }
@@ -4244,6 +4331,30 @@ public class TeachingService implements TeachingQueries, TeachingCommands, Consu
     } catch (AccessDeniedException denied) {
       return Set.of();
     }
+  }
+
+  private static boolean billableAttendance(AttendanceInput input) {
+    return "PRESENT".equals(input.status()) || "PARTIAL".equals(input.status());
+  }
+
+  private boolean hasSchoolTeachingRead(UUID schoolId) {
+    try {
+      return actors.requireActionInTransaction("TEACHING_READ").schools().contains(schoolId);
+    } catch (AccessDeniedException denied) {
+      return false;
+    }
+  }
+
+  private boolean isAssignedTeacher(UUID accountId, UUID schoolId, Record lesson) {
+    // 本人课次按学校与课次关联的在职教师校验。
+    return sql.fetchOne(
+            "select 1 from organization.teacher t"
+                + " join organization.employee e on e.tenant_id=t.tenant_id and e.id=t.employee_id"
+                + " where t.id=? and t.school_id=? and e.account_id=? and t.active",
+            lesson.get("teacher_id", UUID.class),
+            schoolId,
+            accountId)
+        != null;
   }
 
   private void requireReadable(ResourceScope scope, UUID schoolId) {
@@ -4266,7 +4377,7 @@ public class TeachingService implements TeachingQueries, TeachingCommands, Consu
     var row =
         sql.fetchOne(
             "select l.id,l.class_id,l.lesson_date,l.starts_at,l.ends_at,l.teacher_name,l.room_name,"
-                + "l.topic,l.hours,l.status,l.version,l.teacher_id,l.room_id,"
+                + "l.topic,l.hours,l.status,l.version,l.teacher_id,l.room_id,l.closed_at,"
                 + "l.actual_teacher_id,l.actual_room_id,l.actual_teacher_name,l.actual_room_name,l.memo,"
                 + "(select count(*) from teaching.attendance a where a.lesson_id=l.id) as attendance_count"
                 + " from teaching.lesson l where l.id=?",
@@ -4281,7 +4392,7 @@ public class TeachingService implements TeachingQueries, TeachingCommands, Consu
     var row =
         sql.fetchOne(
             "select l.id,l.class_id,l.lesson_date,l.starts_at,l.ends_at,l.teacher_name,l.room_name,"
-                + "l.topic,l.hours,l.status,l.version,l.teacher_id,l.room_id,l.curriculum_id,"
+                + "l.topic,l.hours,l.status,l.version,l.teacher_id,l.room_id,l.curriculum_id,l.closed_at,l.exception_rule_id,"
                 + "l.actual_teacher_id,l.actual_room_id,l.actual_teacher_name,l.actual_room_name,l.memo,"
                 + "(select count(*) from teaching.attendance a where a.lesson_id=l.id) as attendance_count"
                 + " from teaching.lesson l where l.id=? for update",
@@ -4308,7 +4419,8 @@ public class TeachingService implements TeachingQueries, TeachingCommands, Consu
         row.get("group_training", Boolean.class),
         row.get("member_count", Integer.class),
         row.get("version", Long.class),
-        row.get("capacity", Integer.class));
+        row.get("capacity", Integer.class),
+        row.get("class_type", String.class));
   }
 
   /** 课次的教师/教室：给了实体就校验并取名称快照，否则退回自由文本。 */
@@ -4508,12 +4620,6 @@ public class TeachingService implements TeachingQueries, TeachingCommands, Consu
     return amount;
   }
 
-  /** 报名累计优惠。不能用"价格 + 服务费 − 净应收"推：净应收里还混着退课减项。 */
-  private BigDecimal discountTotal(EnrollmentAccess.EnrollmentRef enrollment) {
-    var discount = enrollment.discount();
-    return discount == null || discount.signum() < 0 ? BigDecimal.ZERO : discount;
-  }
-
   private BigDecimal positiveHours(String value, String label) {
     if (value == null || value.isBlank()) throw new IllegalArgumentException(label + "必填");
     var text = value.strip();
@@ -4570,38 +4676,8 @@ public class TeachingService implements TeachingQueries, TeachingCommands, Consu
     return lookups.time(value);
   }
 
-  /** 报名级已退费用（模式 4 用它把应收降到"退课后实际费用"）。 */
-  private BigDecimal cancelledAmount(UUID enrollmentId) {
-    var value =
-        sql.fetchOne(
-                "select coalesce(sum(amount),0) as total from enrollment.hours_cancellation"
-                    + " where enrollment_id=?",
-                enrollmentId)
-            .get("total", BigDecimal.class);
-    return value == null ? BigDecimal.ZERO : value;
-  }
-
   private BigDecimal consumedHours(UUID enrollmentId) {
     return lookups.consumedHours(enrollmentId);
-  }
-
-  private BigDecimal consumedHours(UUID enrollmentId, UUID curriculumId) {
-    return lookups.consumedHours(enrollmentId, curriculumId);
-  }
-
-  private BigDecimal consumedAmount(UUID enrollmentId, UUID curriculumId) {
-    var filter = curriculumId == null ? "" : " and curriculum_id=?";
-    var args =
-        curriculumId == null
-            ? new Object[] {enrollmentId}
-            : new Object[] {enrollmentId, curriculumId};
-    var value =
-        sql.fetchOne(
-                "select coalesce(sum(amount),0) as total from teaching.consumption where enrollment_id=?"
-                    + filter,
-                args)
-            .get("total", BigDecimal.class);
-    return value == null ? BigDecimal.ZERO : value;
   }
 
   private String hours(BigDecimal value) {

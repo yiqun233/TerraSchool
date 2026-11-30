@@ -45,7 +45,9 @@ it("策略页展示当前值并在保存时携带版本", async () => {
       onSaved={saved}
     />,
   );
-  const gap = screen.getByRole("spinbutton");
+  const gap = screen.getByRole("spinbutton", {
+    name: /教师两节课之间最小间隔/,
+  });
   expect((gap as HTMLInputElement).value).toBe("15");
   await user.clear(gap);
   await user.type(gap, "30");

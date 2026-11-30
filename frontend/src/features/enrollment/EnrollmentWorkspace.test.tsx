@@ -315,7 +315,12 @@ it(
         onError={vi.fn()}
       />,
     );
-    await user.click(screen.getAllByRole("button", { name: /撤\s*销/ })[0]);
+    await user.click(screen.getByRole("button", { name: "误录作废" }));
+    await user.type(
+      screen.getByRole("textbox", { name: "作废原因" }),
+      "模拟未实际收款",
+    );
+    await user.click(screen.getByRole("button", { name: "确认作废" }));
     await waitFor(() =>
       expect(
         post.mock.calls.some(
@@ -326,7 +331,10 @@ it(
     const voidCall = post.mock.calls.find(
       (call) => call[0] === "/api/funds/receipts/{id}/void",
     );
-    expect(voidCall![1].body).toEqual({ expectedVersion: 3 });
+    expect(voidCall![1].body).toEqual({
+      expectedVersion: 3,
+      reason: "模拟未实际收款",
+    });
   },
 );
 

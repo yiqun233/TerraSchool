@@ -11,4 +11,6 @@ public record RevenueDetail(
     String studentName,
     String curriculumName,
     BigDecimal hours,
-    BigDecimal amount) {}
+    BigDecimal amount,
+    String source,
+    UUID consumptionId) {}

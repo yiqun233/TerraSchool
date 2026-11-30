@@ -15,6 +15,17 @@ import {
   Typography,
 } from "antd";
 import { api, csrf } from "../../shared/http";
+import { SeatHoldsDialog } from "./SeatHoldsDialog";
+import { GuestMakeupDialog } from "./GuestMakeupDialog";
+import {
+  LessonCorrectionDialog,
+  LessonCorrectionQueue,
+} from "./LessonCorrectionDialogs";
+import {
+  LessonCancellationDialog,
+  LessonExceptionPolicyDialog,
+} from "./LessonExceptionDialogs";
+import { businessError } from "../shared/commercial";
 import {
   Page,
   PageHeader,
@@ -107,9 +118,21 @@ export function TeachingWorkspace({
   const [batchScheduling, setBatchScheduling] = useState(false);
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [attendanceFor, setAttendanceFor] = useState<LessonView | null>(null);
+  const [seatHoldsOpen, setSeatHoldsOpen] = useState(false);
+  const [personalAttendance, setPersonalAttendance] = useState(false);
   const [rescheduleFor, setRescheduleFor] = useState<LessonView | null>(null);
   const [swapFor, setSwapFor] = useState<LessonView | null>(null);
   const [makeupFor, setMakeupFor] = useState<LessonView | null>(null);
+  const [guestMakeupFor, setGuestMakeupFor] = useState<LessonView | null>(null);
+  const [correctionQueue, setCorrectionQueue] = useState(false);
+  const [correctionFor, setCorrectionFor] = useState<{
+    id: string;
+    date?: string;
+  } | null>(null);
+  const [exceptionPolicySchool, setExceptionPolicySchool] = useState<string>();
+  const [cancellationFor, setCancellationFor] = useState<LessonView | null>(
+    null,
+  );
   const [reconcileFor, setReconcileFor] = useState<string | null>(null);
   const [teacherClassId, setTeacherClassId] = useState<string | null>(null);
   const [error, setError] = useState("");
@@ -255,7 +278,8 @@ export function TeachingWorkspace({
   );
   const teacherWorkbench = useQuery({
     queryKey: ["teacher-workbench", workbenchFrom, workbenchTo],
-    enabled: !!capabilities.data?.canRead,
+    enabled:
+      !!capabilities.data?.canRead || !!capabilities.data?.canReadMySchedule,
     queryFn: async ({ signal }): Promise<TeacherWorkbench> => {
       const { data, response } = await api.GET("/api/teaching/me/workbench", {
         params: { query: { from: workbenchFrom, to: workbenchTo } },
@@ -282,6 +306,21 @@ export function TeachingWorkspace({
         throw new Error("登录已失效，请重新登录");
       }
       if (!response.ok || !data) throw new Error("无法读取本人班级工作台");
+      return data;
+    },
+  });
+  const savedAttendance = useQuery({
+    queryKey: ["lesson-attendance", attendanceFor?.id],
+    enabled: !!attendanceFor?.id,
+    staleTime: 0,
+    gcTime: 0,
+    queryFn: async ({ signal }) => {
+      const { data, response } = await api.GET(
+        "/api/teaching/lessons/{id}/attendance",
+        { params: { path: { id: attendanceFor!.id! } }, signal },
+      );
+      if (response.status === 401) onUnauthorized();
+      if (!response.ok || !data) throw new Error("无法读取已登记的考勤");
       return data;
     },
   });
@@ -565,7 +604,10 @@ export function TeachingWorkspace({
         setError(
           response.status === 403
             ? "加入班级失败：需要教务维护权限；同时请确认报名读取权限和审批要求。"
-            : "加入班级失败：请确认报名仍有效、课程匹配、班级有可用名额且符合审批规则。",
+            : businessError(
+                await response.json().catch(() => null),
+                "加入班级失败，请确认报名状态、课程、名额与审批。",
+              ),
         );
         return;
       }
@@ -666,76 +708,8 @@ export function TeachingWorkspace({
         loading
       />
     );
-  if (!capabilities.data?.canRead)
-    return (
-      <PageState
-        title="教务与考勤"
-        stateTitle="没有教务读取权限"
-        stateHint="需要 TEACHING_READ 权限；请联系机构管理员在“账号与权限”中开通。"
-      />
-    );
-  const schools = capabilities.data.schools ?? [];
-  if (schools.length === 0)
-    return (
-      <PageState
-        title="教务与考勤"
-        stateTitle="当前范围内没有可查看的学校"
-        stateHint="请先建校并给账号分配学校范围，班级与课次才会可用。"
-      />
-    );
-
-  return (
-    <Page>
-      <PageHeader
-        title="教务与考勤"
-        description="班级、课次、考勤与消费在这里完成。关闭课次才固化消费；草稿与发布不产生课时消耗。"
-        actions={
-          <>
-            {school?.maintainable ? (
-              <>
-                <Button type="primary" onClick={() => setCreatingClass(true)}>
-                  新建班级
-                </Button>
-                <Button onClick={() => setBatchScheduling(true)}>
-                  多班自动排课
-                </Button>
-              </>
-            ) : null}
-            <Button onClick={() => setSettingsOpen(true)}>排课设置</Button>
-            <Button
-              onClick={() => setOverviewOpen(true)}
-              loading={teachingOverview.isFetching}
-            >
-              {overviewOpen ? "刷新教务汇总" : "加载教务汇总"}
-            </Button>
-            <Button
-              onClick={() => void classes.refetch()}
-              loading={classes.isFetching}
-            >
-              刷新
-            </Button>
-          </>
-        }
-      />
-      <Toolbar>
-        <Select
-          aria-label="归属学校"
-          style={{ width: 200 }}
-          value={current}
-          options={schools.map((item) => ({
-            value: item.id,
-            label: item.name,
-          }))}
-          onChange={(value) => {
-            setSchoolId(value);
-            setClassId(undefined);
-          }}
-        />
-        <Typography.Text type="secondary">
-          关闭课次才固化消费；草稿与发布不产生课时消耗
-        </Typography.Text>
-      </Toolbar>
-      {error ? <Alert title={error} type="error" showIcon /> : null}
+  const teacherPanels = (
+    <>
       <TeacherWorkbenchPanel
         from={workbenchFrom}
         to={workbenchTo}
@@ -817,9 +791,170 @@ export function TeachingWorkspace({
               dataIndex: "status",
               render: (status: string) => LESSON_STATUS[status] ?? status,
             },
+            ...(teacherClassWorkbench.data?.canRecordAttendance
+              ? [
+                  {
+                    title: "操作",
+                    key: "recordAttendance",
+                    render: (_: unknown, row: TeacherWorkbenchLesson) =>
+                      row.status === "PUBLISHED" ? (
+                        <Button
+                          size="small"
+                          onClick={() => {
+                            setPersonalAttendance(true);
+                            setAttendanceFor(row);
+                          }}
+                        >
+                          登记考勤
+                        </Button>
+                      ) : null,
+                  },
+                ]
+              : []),
           ]}
         />
       </Drawer>
+    </>
+  );
+  const attendanceEditor = attendanceFor ? (
+    savedAttendance.isSuccess ? (
+      <AttendanceModal
+        lesson={attendanceFor}
+        members={[
+          ...(personalAttendance
+            ? (teacherClassWorkbench.data?.members ?? [])
+            : (members.data ?? [])
+          ).filter((item) => item.status === "ACTIVE"),
+          ...(attendanceFor.makeupGuests ?? []).filter(
+            (guest) =>
+              !(
+                personalAttendance
+                  ? teacherClassWorkbench.data?.members
+                  : members.data
+              )?.some(
+                (member) =>
+                  member.status === "ACTIVE" &&
+                  member.enrollmentId === guest.enrollmentId,
+              ),
+          ),
+        ]}
+        records={savedAttendance.data}
+        draftOnly={personalAttendance || !school?.maintainable}
+        onCancel={() => setAttendanceFor(null)}
+        onDone={() => {
+          setAttendanceFor(null);
+          if (personalAttendance) void teacherClassWorkbench.refetch();
+          else void lessons.refetch();
+        }}
+        onError={setError}
+      />
+    ) : (
+      <Modal
+        open
+        title="读取考勤"
+        onCancel={() => setAttendanceFor(null)}
+        footer={null}
+      >
+        {savedAttendance.error ? (
+          <Alert type="error" title={savedAttendance.error.message} />
+        ) : (
+          <Typography.Text>正在读取已登记的考勤…</Typography.Text>
+        )}
+      </Modal>
+    )
+  ) : null;
+  if (!capabilities.data?.canRead && capabilities.data?.canReadMySchedule)
+    return (
+      <Page>
+        <PageHeader title="我的课表" />
+        {error ? <Alert title={error} type="error" showIcon /> : null}
+        {teacherPanels}
+        {attendanceEditor}
+      </Page>
+    );
+  if (!capabilities.data?.canRead)
+    return (
+      <PageState
+        title="教务与考勤"
+        stateTitle="没有教务读取权限"
+        stateHint="需要 TEACHING_READ 权限；请联系机构管理员在“账号与权限”中开通。"
+      />
+    );
+  const schools = capabilities.data.schools ?? [];
+  if (schools.length === 0)
+    return (
+      <PageState
+        title="教务与考勤"
+        stateTitle="当前范围内没有可查看的学校"
+        stateHint="请先建校并给账号分配学校范围，班级与课次才会可用。"
+      />
+    );
+
+  return (
+    <Page>
+      <PageHeader
+        title="教务与考勤"
+        description="班级、课次、考勤与消费在这里完成。关闭课次才固化消费；草稿与发布不产生课时消耗。"
+        actions={
+          <>
+            {school?.maintainable ? (
+              <>
+                <Button type="primary" onClick={() => setCreatingClass(true)}>
+                  新建班级
+                </Button>
+                <Button onClick={() => setBatchScheduling(true)}>
+                  多班自动排课
+                </Button>
+              </>
+            ) : null}
+            {school?.maintainable ? (
+              <Button onClick={() => setSettingsOpen(true)}>排课设置</Button>
+            ) : null}
+            {current ? (
+              <Button onClick={() => setExceptionPolicySchool(current)}>
+                取消与补课规则
+              </Button>
+            ) : null}
+            {school?.canCloseLesson ? (
+              <Button onClick={() => setCorrectionQueue(true)}>
+                待复核的更正
+              </Button>
+            ) : null}
+            <Button
+              onClick={() => setOverviewOpen(true)}
+              loading={teachingOverview.isFetching}
+            >
+              {overviewOpen ? "刷新教务汇总" : "加载教务汇总"}
+            </Button>
+            <Button
+              onClick={() => void classes.refetch()}
+              loading={classes.isFetching}
+            >
+              刷新
+            </Button>
+          </>
+        }
+      />
+      <Toolbar>
+        <Select
+          aria-label="归属学校"
+          style={{ width: 200 }}
+          value={current}
+          options={schools.map((item) => ({
+            value: item.id,
+            label: item.name,
+          }))}
+          onChange={(value) => {
+            setSchoolId(value);
+            setClassId(undefined);
+          }}
+        />
+        <Typography.Text type="secondary">
+          关闭课次才固化消费；草稿与发布不产生课时消耗
+        </Typography.Text>
+      </Toolbar>
+      {error ? <Alert title={error} type="error" showIcon /> : null}
+      {teacherPanels}
       <Card
         title="学员消费与课时对账"
         size="small"
@@ -1028,6 +1163,11 @@ export function TeachingWorkspace({
                 >
                   加入已有报名
                 </Button>
+                {selectedClass?.classType !== "ONE_ON_ONE" ? (
+                  <Button onClick={() => setSeatHoldsOpen(true)}>
+                    班级留位
+                  </Button>
+                ) : null}
                 <select
                   aria-label="转入目标班级"
                   className="ant-input"
@@ -1084,7 +1224,7 @@ export function TeachingWorkspace({
                 key: "actions",
                 render: (_: unknown, row: LessonView) => (
                   <Space>
-                    {row.status === "DRAFT" ? (
+                    {row.status === "DRAFT" && school?.maintainable ? (
                       <PublishLessonButton
                         lesson={row}
                         onDone={() => void lessons.refetch()}
@@ -1093,33 +1233,86 @@ export function TeachingWorkspace({
                     ) : null}
                     {row.status === "PUBLISHED" ? (
                       <>
-                        <Button
-                          size="small"
-                          onClick={() => setRescheduleFor(row)}
-                        >
-                          调课
-                        </Button>
-                        <Button size="small" onClick={() => setSwapFor(row)}>
-                          换课
-                        </Button>
-                        <Button
-                          size="small"
-                          onClick={() => setAttendanceFor(row)}
-                        >
-                          考勤确认
-                        </Button>
+                        {school?.maintainable ? (
+                          <>
+                            <Button
+                              size="small"
+                              onClick={() => setRescheduleFor(row)}
+                            >
+                              调课
+                            </Button>
+                            <Button
+                              size="small"
+                              onClick={() => setSwapFor(row)}
+                            >
+                              换课
+                            </Button>
+                            <Button
+                              size="small"
+                              onClick={() => setCancellationFor(row)}
+                            >
+                              取消课次
+                            </Button>
+                          </>
+                        ) : null}
+                        {school?.canRecordAttendance ? (
+                          <Button
+                            size="small"
+                            onClick={() => {
+                              setPersonalAttendance(false);
+                              setAttendanceFor(row);
+                            }}
+                          >
+                            {school.maintainable ? "考勤确认" : "登记考勤"}
+                          </Button>
+                        ) : null}
                       </>
                     ) : null}
-                    {row.status === "CONFIRMED" && school?.canCloseLesson ? (
+                    {row.status === "CANCELLED" ? (
+                      <Button
+                        size="small"
+                        onClick={() => setCancellationFor(row)}
+                      >
+                        取消详情
+                      </Button>
+                    ) : null}
+                    {(row.status === "CONFIRMED" ||
+                      row.cancellationSettlementPending) &&
+                    school?.canCloseLesson ? (
                       <CloseLessonButton
                         lesson={row}
                         onDone={() => void lessons.refetch()}
                         onError={setError}
                       />
                     ) : null}
-                    {row.status === "CLOSED" && school?.maintainable ? (
-                      <Button size="small" onClick={() => setMakeupFor(row)}>
-                        安排补课
+                    {row.makeupAvailable && school?.maintainable ? (
+                      <>
+                        <Button size="small" onClick={() => setMakeupFor(row)}>
+                          安排补课
+                        </Button>
+                        <Button
+                          size="small"
+                          onClick={() => setGuestMakeupFor(row)}
+                        >
+                          借班补课
+                        </Button>
+                      </>
+                    ) : null}
+                    {row.id &&
+                    (row.status === "CLOSED" ||
+                      (row.status === "CANCELLED" &&
+                        !row.cancellationSettlementPending)) &&
+                    (school?.maintainable || school?.canCloseLesson) ? (
+                      <Button
+                        size="small"
+                        onClick={() =>
+                          setCorrectionFor({
+                            id: row.id!,
+                            date: row.lessonDate,
+                          })
+                        }
+                      >
+                        课次更正
                       </Button>
                     ) : null}
                   </Space>
@@ -1182,6 +1375,16 @@ export function TeachingWorkspace({
             locale={{ emptyText: "该班级还没有报名" }}
           />
         </Card>
+      ) : null}
+      {seatHoldsOpen && classId && current ? (
+        <SeatHoldsDialog
+          classId={classId}
+          schoolId={current}
+          curriculumId={selectedClass?.curriculumId}
+          onClose={() => setSeatHoldsOpen(false)}
+          onChanged={() => void classes.refetch()}
+          onUnauthorized={onUnauthorized}
+        />
       ) : null}
       <Modal
         title={`加入已有报名${selectedClass?.name ? ` · ${selectedClass.name}` : ""}`}
@@ -1329,18 +1532,7 @@ export function TeachingWorkspace({
           onUnauthorized={() => void onUnauthorized()}
         />
       ) : null}
-      {attendanceFor && classId ? (
-        <AttendanceModal
-          lesson={attendanceFor}
-          members={members.data ?? []}
-          onCancel={() => setAttendanceFor(null)}
-          onDone={() => {
-            setAttendanceFor(null);
-            void lessons.refetch();
-          }}
-          onError={setError}
-        />
-      ) : null}
+      {attendanceEditor}
       {rescheduleFor ? (
         <RescheduleLessonModal
           lesson={rescheduleFor}
@@ -1367,6 +1559,72 @@ export function TeachingWorkspace({
             void lessons.refetch();
           }}
           onError={setError}
+        />
+      ) : null}
+      {exceptionPolicySchool ? (
+        <LessonExceptionPolicyDialog
+          key={exceptionPolicySchool}
+          schoolId={exceptionPolicySchool}
+          onClose={() => setExceptionPolicySchool(undefined)}
+          onUnauthorized={onUnauthorized}
+        />
+      ) : null}
+      {cancellationFor ? (
+        <LessonCancellationDialog
+          key={cancellationFor.id}
+          lesson={cancellationFor}
+          oneOnOne={selectedClass?.classType === "ONE_ON_ONE"}
+          onClose={() => setCancellationFor(null)}
+          onUnauthorized={onUnauthorized}
+          onChanged={() => {
+            setCancellationFor(null);
+            void lessons.refetch();
+            void queryClient.invalidateQueries({
+              queryKey: ["teaching-notifications", current],
+            });
+            void queryClient.invalidateQueries({
+              queryKey: ["teaching-resource-daily-schedule"],
+            });
+          }}
+        />
+      ) : null}
+      {guestMakeupFor?.id ? (
+        <GuestMakeupDialog
+          key={guestMakeupFor.id}
+          lessonId={guestMakeupFor.id}
+          onClose={() => setGuestMakeupFor(null)}
+          onUnauthorized={onUnauthorized}
+          onChanged={() => {
+            setGuestMakeupFor(null);
+            void lessons.refetch();
+            void queryClient.invalidateQueries({
+              queryKey: ["teaching-notifications", current],
+            });
+          }}
+        />
+      ) : null}
+      {correctionQueue && current && !correctionFor ? (
+        <LessonCorrectionQueue
+          schoolId={current}
+          onClose={() => setCorrectionQueue(false)}
+          onOpen={(item) =>
+            item.lessonId &&
+            setCorrectionFor({ id: item.lessonId, date: item.lessonDate })
+          }
+        />
+      ) : null}
+      {correctionFor ? (
+        <LessonCorrectionDialog
+          key={correctionFor.id}
+          lessonId={correctionFor.id}
+          date={correctionFor.date}
+          onClose={() => setCorrectionFor(null)}
+          onUnauthorized={onUnauthorized}
+          onChanged={() => {
+            void lessons.refetch();
+            if (attendanceReport.isFetched) void attendanceReport.refetch();
+            if (studentConsumption.isFetched) void studentConsumption.refetch();
+          }}
         />
       ) : null}
       {makeupFor ? (

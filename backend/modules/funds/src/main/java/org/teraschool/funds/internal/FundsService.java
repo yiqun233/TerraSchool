@@ -14,10 +14,12 @@ import org.springframework.security.access.AccessDeniedException;
 import org.springframework.stereotype.Service;
 import org.teraschool.approval.api.ApprovalGate;
 import org.teraschool.archive.api.StudentAccess;
+import org.teraschool.enrollment.api.AdmissionGate;
 import org.teraschool.enrollment.api.CancelHours;
 import org.teraschool.enrollment.api.CancelServiceFee;
 import org.teraschool.enrollment.api.EnrollmentAccess;
 import org.teraschool.enrollment.api.EnrollmentCommands;
+import org.teraschool.enrollment.api.EnrollmentPaymentEvidence;
 import org.teraschool.enrollment.api.ReverseServiceFeeRefund;
 import org.teraschool.finance.api.PeriodGate;
 import org.teraschool.funds.api.*;
@@ -51,6 +53,8 @@ public class FundsService implements FundsQueries, FundsCommands {
   private final EnrollmentCommands enrollmentCommands;
   private final ApprovalGate approvals;
   private final PeriodGate periods;
+  private final AdmissionGate admission;
+  private final EnrollmentPaymentEvidence paymentEvidence;
 
   public FundsService(
       CurrentActor actors,
@@ -62,7 +66,9 @@ public class FundsService implements FundsQueries, FundsCommands {
       ConsumptionAccess consumption,
       EnrollmentCommands enrollmentCommands,
       ApprovalGate approvals,
-      PeriodGate periods) {
+      PeriodGate periods,
+      AdmissionGate admission,
+      EnrollmentPaymentEvidence paymentEvidence) {
     this.actors = actors;
     this.tx = tx;
     this.sql = sql;
@@ -73,6 +79,8 @@ public class FundsService implements FundsQueries, FundsCommands {
     this.enrollmentCommands = enrollmentCommands;
     this.approvals = approvals;
     this.periods = periods;
+    this.admission = admission;
+    this.paymentEvidence = paymentEvidence;
   }
 
   @Override
@@ -214,8 +222,11 @@ public class FundsService implements FundsQueries, FundsCommands {
             throw new AccessDeniedException("无该学员的资金读取权限");
           return sql.fetch(
                   "select r.id,r.school_id,r.student_id,r.amount,r.method,r.occurred_on,r.status,"
-                      + "r.version,(select coalesce(sum(a.amount),0) from funds.allocation a"
-                      + " where a.receipt_id=r.id and a.status='ACTIVE') as allocated"
+                      + "r.version,r.purpose,r.intended_enrollment_id,r.void_reason,"
+                      + "(select coalesce(sum(a.amount),0) from funds.allocation a"
+                      + " where a.receipt_id=r.id and a.status='ACTIVE') as allocated,"
+                      + "(select coalesce(sum(f.amount),0) from funds.cash_refund f"
+                      + " where f.source_receipt_id=r.id and f.status in ('PREPARED','PAID')) as refunded"
                       + " from funds.receipt r where r.student_id=? order by r.occurred_on desc, r.id"
                       + " limit 200",
                   studentId)
@@ -230,11 +241,17 @@ public class FundsService implements FundsQueries, FundsCommands {
                         student.name(),
                         money(amount),
                         money(allocated),
-                        money(amount.subtract(allocated)),
+                        money(
+                            amount
+                                .subtract(allocated)
+                                .subtract(row.get("refunded", BigDecimal.class))),
                         row.get("method", String.class),
                         row.get("occurred_on", LocalDate.class).toString(),
                         row.get("status", String.class),
-                        row.get("version", Long.class));
+                        row.get("version", Long.class),
+                        row.get("purpose", String.class),
+                        row.get("intended_enrollment_id", UUID.class),
+                        row.get("void_reason", String.class));
                   });
         });
   }
@@ -295,6 +312,9 @@ public class FundsService implements FundsQueries, FundsCommands {
       throw new IllegalArgumentException("需要请求身份和学员");
     var amount = moneyAmount(command.amount(), "收款金额");
     var method = method(command.method());
+    var purpose = command.purpose() == null ? "UNSPECIFIED" : command.purpose();
+    if (!Set.of("UNSPECIFIED", "DEPOSIT", "TUITION").contains(purpose))
+      throw new IllegalArgumentException("收款用途无效");
     var occurredOn = businessDate(command.occurredOn(), "收款日期");
     var receipt = actors.requireAction("FUNDS_RECEIPT");
     return tx.execute(
@@ -304,26 +324,44 @@ public class FundsService implements FundsQueries, FundsCommands {
           var verified = actors.requireActionInTransaction("FUNDS_RECEIPT");
           var student = students.require(command.studentId());
           var schoolId = student.schoolId();
+          if (command.schoolId() != null && !schoolId.equals(command.schoolId()))
+            throw new AccessDeniedException("学员不在指定收款学校");
           if (!verified.schools().contains(schoolId)) throw new AccessDeniedException("无该学校的收款权限");
           if (!schools.require(schoolId).active()) throw new AccessDeniedException("学校已停用，不能确认收款");
           periods.requireOpen(schoolId, occurredOn);
           lockStudent(student.id());
+          var legacy = "UNSPECIFIED".equals(purpose) && command.intendedEnrollmentId() == null;
           var fingerprint =
-              fingerprint(
-                  student.id().toString(), amount.toPlainString(), method, occurredOn.toString());
+              legacy
+                  ? fingerprint(
+                      student.id().toString(),
+                      amount.toPlainString(),
+                      method,
+                      occurredOn.toString())
+                  : fingerprint(
+                      student.id().toString(),
+                      amount.toPlainString(),
+                      method,
+                      occurredOn.toString(),
+                      purpose,
+                      Objects.toString(command.intendedEnrollmentId(), ""));
           var previous = previousRequest(receipt, command.requestId(), fingerprint);
           if (previous != null) return receiptView(requireReceipt(previous), student.name());
+          admission.verifyCollection(
+              schoolId, student.id(), command.intendedEnrollmentId(), purpose);
           var id = UUID.randomUUID();
           sql.execute(
-              "insert into funds.receipt(id,tenant_id,school_id,student_id,amount,method,occurred_on)"
-                  + " values (?,?,?,?,?,?,?)",
+              "insert into funds.receipt(id,tenant_id,school_id,student_id,amount,method,occurred_on,"
+                  + "purpose,intended_enrollment_id) values (?,?,?,?,?,?,?,?,?)",
               id,
               receipt.tenantId(),
               schoolId,
               student.id(),
               amount,
               method,
-              occurredOn);
+              occurredOn,
+              purpose,
+              command.intendedEnrollmentId());
           sql.execute(
               "insert into funds.account_entry(tenant_id,student_id,kind,amount,source_id)"
                   + " values (?,?,'RECEIPT',?,?)",
@@ -366,10 +404,16 @@ public class FundsService implements FundsQueries, FundsCommands {
             throw new FundsConflict("VERSION_CONFLICT");
           var active = activeAllocatedByReceipt(id);
           if (active.signum() > 0) throw new FundsConflict("RECEIPT_HAS_ALLOCATIONS");
+          if (refundsUsingReceipt(id).signum() > 0) throw new FundsConflict("RECEIPT_HAS_REFUNDS");
+          var reason = text(command.reason(), 500, "作废原因");
+          if (reason == null
+              && sql.fetchOne("select 1 from funds.formal_document where receipt_id=?", id) != null)
+            throw new FundsConflict("RECEIPT_VOID_REASON_REQUIRED");
           int updated =
               sql.execute(
-                  "update funds.receipt set status='VOIDED',version=version+1"
+                  "update funds.receipt set status='VOIDED',version=version+1,void_reason=?"
                       + " where id=? and version=? and status='CONFIRMED'",
+                  reason,
                   id,
                   command.expectedVersion());
           if (updated != 1) throw new FundsConflict("VERSION_CONFLICT");
@@ -418,9 +462,12 @@ public class FundsService implements FundsQueries, FundsCommands {
           if (!schoolId.equals(enrollment.schoolId())) throw new FundsConflict("SCHOOL_MISMATCH");
           if (!"ACTIVE".equals(enrollment.status()))
             throw new FundsConflict("ENROLLMENT_NOT_ACTIVE");
+          admission.verifyAllocation(enrollment);
           var receiptAmount = receipt.get("amount", BigDecimal.class);
           var receiptRemaining =
-              receiptAmount.subtract(activeAllocatedByReceipt(command.receiptId()));
+              receiptAmount
+                  .subtract(activeAllocatedByReceipt(command.receiptId()))
+                  .subtract(refundsUsingReceipt(command.receiptId()));
           if (amount.compareTo(receiptRemaining) > 0)
             throw new FundsConflict("RECEIPT_INSUFFICIENT");
           var outstanding = outstandingOf(command.enrollmentId());
@@ -503,7 +550,7 @@ public class FundsService implements FundsQueries, FundsCommands {
           if (!scope.readableSchoolIds().contains(enrollment.schoolId()))
             throw new AccessDeniedException("无该报名的资金读取权限");
           return sql.fetch(
-                  "select id,enrollment_id,student_id,amount,status,reference,prepared_at,paid_at,version"
+                  "select id,enrollment_id,student_id,amount,status,reference,prepared_at,paid_at,version,source_receipt_id"
                       + " from funds.cash_refund where enrollment_id=? order by prepared_at, id",
                   enrollmentId)
               .map(this::cashRefundView);
@@ -854,11 +901,19 @@ public class FundsService implements FundsQueries, FundsCommands {
           if (!schools.require(schoolId).active()) throw new AccessDeniedException("学校已停用，不能准备退款");
           lockStudent(enrollment.studentId());
           var fingerprint =
-              fingerprint("CASH_REFUND", command.enrollmentId().toString(), amount.toPlainString());
+              command.sourceReceiptId() == null
+                  ? fingerprint(
+                      "CASH_REFUND", command.enrollmentId().toString(), amount.toPlainString())
+                  : fingerprint(
+                      "CASH_REFUND",
+                      command.enrollmentId().toString(),
+                      amount.toPlainString(),
+                      command.sourceReceiptId().toString());
           var previous = previousRequest(pay, command.requestId(), fingerprint, "CASH_REFUND");
           if (previous != null) return cashRefundView(requireCashRefund(previous));
           var available = availableBalance(enrollment.studentId());
           if (amount.compareTo(available) > 0) throw new FundsConflict("INSUFFICIENT_AVAILABLE");
+          var source = refundSource(enrollment, command.sourceReceiptId(), amount);
           approvals.consume(
               "CASH_REFUND", schoolId, command.enrollmentId(), amount, command.approvalId());
           var id = UUID.randomUUID();
@@ -873,14 +928,15 @@ public class FundsService implements FundsQueries, FundsCommands {
               id);
           sql.execute(
               "insert into funds.cash_refund(id,tenant_id,school_id,student_id,enrollment_id,"
-                  + "reservation_id,amount) values (?,?,?,?,?,?,?)",
+                  + "reservation_id,amount,source_receipt_id) values (?,?,?,?,?,?,?,?)",
               id,
               pay.tenantId(),
               schoolId,
               enrollment.studentId(),
               command.enrollmentId(),
               reservationId,
-              amount);
+              amount,
+              source);
           rememberRequest(pay, command.requestId(), "CASH_REFUND", id, fingerprint);
           audit(pay, "RESERVATION_CREATED", id, schoolId, amount, "");
           return cashRefundView(requireCashRefund(id));
@@ -1016,7 +1072,7 @@ public class FundsService implements FundsQueries, FundsCommands {
     var row =
         sql.fetchOne(
             "select id,enrollment_id,student_id,school_id,reservation_id,amount,status,reference,"
-                + "prepared_at,paid_at,version from funds.cash_refund where id=?",
+                + "prepared_at,paid_at,version,source_receipt_id from funds.cash_refund where id=?",
             id);
     if (row == null) throw new AccessDeniedException("退款单不存在或不可访问");
     return row;
@@ -1026,7 +1082,7 @@ public class FundsService implements FundsQueries, FundsCommands {
     var row =
         sql.fetchOne(
             "select id,enrollment_id,student_id,school_id,reservation_id,amount,status,reference,"
-                + "prepared_at,paid_at,version from funds.cash_refund where id=? for update",
+                + "prepared_at,paid_at,version,source_receipt_id from funds.cash_refund where id=? for update",
             id);
     if (row == null) throw new AccessDeniedException("退款单不存在或不可访问");
     return row;
@@ -1042,7 +1098,8 @@ public class FundsService implements FundsQueries, FundsCommands {
         row.get("reference", String.class),
         instant(row.get("prepared_at", java.time.OffsetDateTime.class)),
         instant(row.get("paid_at", java.time.OffsetDateTime.class)),
-        row.get("version", Long.class));
+        row.get("version", Long.class),
+        row.get("source_receipt_id", UUID.class));
   }
 
   private String instant(java.time.OffsetDateTime value) {
@@ -1222,20 +1279,56 @@ public class FundsService implements FundsQueries, FundsCommands {
   }
 
   private BigDecimal outstandingOf(UUID enrollmentId) {
-    var allocated =
-        sql.fetchOne(
-                "select coalesce(sum(amount),0) as total from funds.allocation"
-                    + " where enrollment_id=? and status='ACTIVE'",
-                enrollmentId)
-            .get("total", BigDecimal.class);
-    if (allocated == null) allocated = BigDecimal.ZERO;
-    return enrollments.require(enrollmentId).netAmount().subtract(allocated);
+    return enrollments
+        .require(enrollmentId)
+        .netAmount()
+        .subtract(paymentEvidence.allocated(enrollmentId));
+  }
+
+  private UUID refundSource(
+      EnrollmentAccess.EnrollmentRef enrollment, UUID source, BigDecimal amount) {
+    var issued =
+        sql.fetch(
+                "select r.id from funds.receipt r join funds.formal_document d"
+                    + " on d.tenant_id=r.tenant_id and d.receipt_id=r.id where r.school_id=?"
+                    + " and r.student_id=? and r.status='CONFIRMED' and (r.intended_enrollment_id=? or exists"
+                    + " (select 1 from funds.allocation a where a.receipt_id=r.id and a.enrollment_id=?))",
+                enrollment.schoolId(),
+                enrollment.studentId(),
+                enrollment.id(),
+                enrollment.id())
+            .getValues("id", UUID.class);
+    if (source == null && issued.size() > 1) throw new FundsConflict("REFUND_SOURCE_REQUIRED");
+    var chosen = source != null ? source : (issued.isEmpty() ? null : issued.getFirst());
+    if (chosen == null) return null; // 存量收款未开正式凭证时保留原退款入口。
+    var receipt = requireReceiptForUpdate(chosen);
+    if (!enrollment.schoolId().equals(receipt.get("school_id", UUID.class))
+        || !enrollment.studentId().equals(receipt.get("student_id", UUID.class)))
+      throw new AccessDeniedException("原收款不属于本校学员");
+    if (!"CONFIRMED".equals(receipt.get("status", String.class)))
+      throw new FundsConflict("RECEIPT_NOT_CONFIRMED");
+    var remaining =
+        receipt
+            .get("amount", BigDecimal.class)
+            .subtract(activeAllocatedByReceipt(chosen))
+            .subtract(refundsUsingReceipt(chosen));
+    if (remaining.compareTo(amount) < 0) throw new FundsConflict("REFUND_SOURCE_INSUFFICIENT");
+    return chosen;
+  }
+
+  private BigDecimal refundsUsingReceipt(UUID receiptId) {
+    return sql.fetchOne(
+            "select coalesce(sum(amount),0) from funds.cash_refund"
+                + " where source_receipt_id=? and status in ('PREPARED','PAID')",
+            receiptId)
+        .get(0, BigDecimal.class);
   }
 
   private Record requireReceipt(UUID id) {
     var row =
         sql.fetchOne(
-            "select id,school_id,student_id,amount,method,occurred_on,status,version from funds.receipt where id=?",
+            "select id,school_id,student_id,amount,method,occurred_on,status,version,purpose,intended_enrollment_id,void_reason"
+                + " from funds.receipt where id=?",
             id);
     if (row == null) throw new AccessDeniedException("收款不存在或不可访问");
     return row;
@@ -1244,7 +1337,7 @@ public class FundsService implements FundsQueries, FundsCommands {
   private Record requireReceiptForUpdate(UUID id) {
     var row =
         sql.fetchOne(
-            "select id,school_id,student_id,amount,method,occurred_on,status,version from funds.receipt"
+            "select id,school_id,student_id,amount,method,occurred_on,status,version,purpose,intended_enrollment_id,void_reason from funds.receipt"
                 + " where id=? for update",
             id);
     if (row == null) throw new AccessDeniedException("收款不存在或不可访问");
@@ -1279,11 +1372,14 @@ public class FundsService implements FundsQueries, FundsCommands {
         studentName,
         money(amount),
         money(allocated),
-        money(amount.subtract(allocated)),
+        money(amount.subtract(allocated).subtract(refundsUsingReceipt(row.get("id", UUID.class)))),
         row.get("method", String.class),
         row.get("occurred_on", LocalDate.class).toString(),
         row.get("status", String.class),
-        row.get("version", Long.class));
+        row.get("version", Long.class),
+        row.get("purpose", String.class),
+        row.get("intended_enrollment_id", UUID.class),
+        row.get("void_reason", String.class));
   }
 
   private Allocation allocationView(Record row) {

@@ -30,4 +30,7 @@ public record LessonView(
     UUID actualRoomId,
     String actualTeacherName,
     String actualRoomName,
-    String memo) {}
+    String memo,
+    boolean cancellationSettlementPending,
+    boolean makeupAvailable,
+    List<ClassMemberView> makeupGuests) {}
