@@ -1,5 +1,6 @@
 package org.teraschool.organization.internal;
 
+import java.util.HashSet;
 import java.util.UUID;
 import org.jooq.DSLContext;
 import org.springframework.security.access.AccessDeniedException;
@@ -49,7 +50,7 @@ public class TeacherQualificationService {
                       id);
           if (row == null || !current.schools().contains(row.get("school_id", UUID.class)))
             throw new AccessDeniedException("教师不可访问");
-          return new QualificationView(
+          return view(
               id,
               row.get("school_id", UUID.class),
               row.get("qualification", String.class),
@@ -69,12 +70,7 @@ public class TeacherQualificationService {
     return transactions.execute(
         actor.tenantId(),
         () -> {
-          if (!"read committed"
-              .equals(sql.fetchOne("show transaction_isolation").get(0, String.class)))
-            throw new IllegalStateException("资源维护要求READ COMMITTED事务");
-          sql.fetch(
-              "select pg_advisory_xact_lock(hashtextextended(?,0))",
-              "authorization:" + actor.tenantId());
+          schoolGuard.lock(actor.tenantId());
           var current = actors.requireResourceInTransaction("TEACHER", true);
           var row =
               privateSql()
@@ -87,6 +83,30 @@ public class TeacherQualificationService {
           long previous = row.get("version", Long.class);
           if (previous != input.expectedVersion())
             throw new OrganizationConflict("VERSION_CONFLICT");
+          var schoolId = row.get("school_id", UUID.class);
+          if (input.curriculumIds() != null) {
+            var selected = new HashSet<>(input.curriculumIds());
+            if (selected.contains(null)
+                || selected.size() != input.curriculumIds().size()
+                || selected.size() > 500) throw new IllegalArgumentException("可授课程应为不重复的有效课程");
+            var valid =
+                courseOptions(id, schoolId).stream()
+                    .filter(CourseOption::active)
+                    .map(CourseOption::id)
+                    .toList();
+            if (!valid.containsAll(selected)) throw new IllegalArgumentException("可授课程须为本学校启用的课程");
+            sql.execute("delete from organization.teacher_curriculum where teacher_id=?", id);
+            for (var course : selected)
+              sql.execute(
+                  "insert into organization.teacher_curriculum(tenant_id,teacher_id,curriculum_id) values (?,?,?)",
+                  actor.tenantId(),
+                  id,
+                  course);
+            if (!selected.isEmpty())
+              sql.execute(
+                  "update organization.unit set teacher_course_check=true where id=? and not teacher_course_check",
+                  schoolId);
+          }
           privateSql()
               .execute(
                   "update organization.teacher set qualification=?,version=version+1 where id=? and version=?",
@@ -97,7 +117,13 @@ public class TeacherQualificationService {
           var before = json.writeValueAsString(java.util.Map.of("version", previous));
           var after =
               json.writeValueAsString(
-                  java.util.Map.of("version", previous + 1, "field", "qualification"));
+                  java.util.Map.of(
+                      "version",
+                      previous + 1,
+                      "field",
+                      input.curriculumIds() == null
+                          ? "qualification"
+                          : "qualification,curriculumIds"));
           sql.execute(
               "insert into audit.resource_event(tenant_id,actor_id,school_id,resource_id,kind,action,before_json,after_json,trace_id) values (?,?,?,?,'TEACHER','UPDATE',?::jsonb,?::jsonb,?)",
               current.tenantId(),
@@ -107,8 +133,42 @@ public class TeacherQualificationService {
               before,
               after,
               RequestTrace.id());
-          return new QualificationView(
-              id, row.get("school_id", UUID.class), input.qualification(), previous + 1);
+          return view(id, schoolId, input.qualification(), previous + 1);
         });
+  }
+
+  private QualificationView view(
+      UUID teacherId, UUID schoolId, String qualification, long version) {
+    var selected =
+        sql.fetch(
+                "select curriculum_id from organization.teacher_curriculum where teacher_id=? order by curriculum_id",
+                teacherId)
+            .map(row -> row.get("curriculum_id", UUID.class));
+    var checking =
+        sql.fetchOne("select teacher_course_check from organization.unit where id=?", schoolId)
+            .get(0, Boolean.class);
+    return new QualificationView(
+        teacherId,
+        schoolId,
+        qualification,
+        version,
+        selected,
+        courseOptions(teacherId, schoolId),
+        checking);
+  }
+
+  private java.util.List<CourseOption> courseOptions(UUID teacherId, UUID schoolId) {
+    return sql.fetch(
+            "select c.id,c.name,c.active from product.curriculum c where c.school_id=? and (c.active"
+                + " or exists (select 1 from organization.teacher_curriculum t where t.teacher_id=? and t.curriculum_id=c.id))"
+                + " order by c.name,c.id",
+            schoolId,
+            teacherId)
+        .map(
+            row ->
+                new CourseOption(
+                    row.get("id", UUID.class),
+                    row.get("name", String.class),
+                    row.get("active", Boolean.class)));
   }
 }

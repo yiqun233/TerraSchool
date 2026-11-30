@@ -102,6 +102,7 @@ class Errors {
   @ExceptionHandler(org.teraschool.teaching.api.TeachingConflict.class)
   ResponseEntity<ProblemDetail> teachingConflict(
       org.teraschool.teaching.api.TeachingConflict error) {
+    if ("SWAP_SEARCH_TIMEOUT".equals(error.code())) return problem(503, error.code());
     return problem(409, error.code());
   }
 
@@ -152,7 +153,7 @@ class Errors {
     return problem(400, "INVALID_INPUT");
   }
 
-  private ResponseEntity<ProblemDetail> problem(int status, String code) {
+  static ResponseEntity<ProblemDetail> problem(int status, String code) {
     var p = ProblemDetail.forStatus(status);
     p.setType(java.net.URI.create("urn:teraschool:error:" + code.toLowerCase()));
     p.setProperty("code", code);

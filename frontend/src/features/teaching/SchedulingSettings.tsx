@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import { useQuery } from "@tanstack/react-query";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
 import {
   Alert,
   Button,
@@ -128,7 +128,7 @@ export function SchedulingSettings({
   );
 }
 
-/** 学校整日停课日：排课预览和确认会硬性跳过该日，并保留取消历史。 */
+/** 管理整日停课，并列出当天仍需处理的草稿和已发布课次。 */
 export function SchoolCalendarTab({
   schoolId,
   canMaintain,
@@ -141,6 +141,9 @@ export function SchoolCalendarTab({
   onMessage: (message: string) => void;
 }) {
   const [busy, setBusy] = useState(false);
+  const [selection, setSelection] = useState<{ schoolId: string; date: string }>();
+  const affectedDate = selection?.schoolId === schoolId ? selection.date : undefined;
+  const queryClient = useQueryClient();
   const [form] = Form.useForm();
   const closures = useQuery({
     queryKey: ["school-closures", schoolId],
@@ -153,6 +156,20 @@ export function SchoolCalendarTab({
         },
       );
       if (!response.ok || !data) return [];
+      return data;
+    },
+  });
+  const affectedLessons = useQuery({
+    queryKey: ["school-conflicts", schoolId, affectedDate, affectedDate, "SCHOOL_CLOSED"],
+    enabled: Boolean(affectedDate),
+    queryFn: async ({ signal }) => {
+      const { data, response } = await api.GET("/api/teaching/conflicts", {
+        params: {
+          query: { schoolId, from: affectedDate!, to: affectedDate!, type: "SCHOOL_CLOSED" },
+        },
+        signal,
+      });
+      if (!response.ok || !data) throw new Error("无法读取受影响课次");
       return data;
     },
   });
@@ -176,8 +193,12 @@ export function SchoolCalendarTab({
         return;
       }
       onMessage("已登记学校停课日");
+      setSelection({ schoolId, date: values.closedOn.trim() });
       form.resetFields();
-      await closures.refetch();
+      await Promise.all([
+        closures.refetch(),
+        queryClient.invalidateQueries({ queryKey: ["school-conflicts", schoolId] }),
+      ]);
     } catch {
       onError("请求结果不确定时可用相同日期和原因安全重试。");
     } finally {
@@ -202,7 +223,11 @@ export function SchoolCalendarTab({
         return;
       }
       onMessage("已取消停课日，历史记录保留");
-      await closures.refetch();
+      if (closure.closedOn === affectedDate) setSelection(undefined);
+      await Promise.all([
+        closures.refetch(),
+        queryClient.invalidateQueries({ queryKey: ["school-conflicts", schoolId] }),
+      ]);
     } catch {
       onError("无法获取安全令牌或网络中断，请刷新后核对结果。");
     } finally {
@@ -263,23 +288,63 @@ export function SchoolCalendarTab({
             title: "操作",
             key: "actions",
             render: (_: unknown, closure: SchoolClosureView) =>
-              canMaintain && closure.active ? (
-                <Popconfirm
-                  title="取消这个停课日？"
-                  description={`${closure.closedOn} · ${closure.reason}`}
-                  okText="取消停课"
-                  cancelText="返回"
-                  onConfirm={() => void cancel(closure)}
-                >
-                  <Button size="small" danger loading={busy}>
-                    取消
+              closure.active && closure.closedOn ? (
+                <Space wrap>
+                  <Button
+                    size="small"
+                    onClick={() => setSelection({ schoolId, date: closure.closedOn! })}
+                  >
+                    查看受影响课次
                   </Button>
-                </Popconfirm>
+                  {canMaintain ? (
+                    <Popconfirm
+                      title="取消这个停课日？"
+                      description={`${closure.closedOn} · ${closure.reason}`}
+                      okText="取消停课"
+                      cancelText="返回"
+                      onConfirm={() => void cancel(closure)}
+                    >
+                      <Button size="small" danger loading={busy}>
+                        取消
+                      </Button>
+                    </Popconfirm>
+                  ) : null}
+                </Space>
               ) : null,
           },
         ]}
         locale={{ emptyText: "尚无学校停课日" }}
       />
+      {affectedDate ? (
+        <>
+          <Typography.Title level={5}>{affectedDate} 受影响课次</Typography.Title>
+          <Typography.Paragraph>
+            由教务在教务工作台或课表办理改期、取消及通知。
+          </Typography.Paragraph>
+          {affectedLessons.isError ? (
+            <Alert
+              type="error"
+              message="无法读取受影响课次"
+              action={<Button size="small" onClick={() => void affectedLessons.refetch()}>重试</Button>}
+            />
+          ) : null}
+          <Table
+            rowKey={(lesson) => lesson.lessonId!}
+            size="small"
+            loading={affectedLessons.isFetching}
+            dataSource={affectedLessons.data ?? []}
+            columns={[
+              { title: "班级", dataIndex: "className" },
+              {
+                title: "时间",
+                render: (_, lesson) => `${lesson.startsAt}–${lesson.endsAt}`,
+              },
+              { title: "教师", dataIndex: "teacherName" },
+            ]}
+            locale={{ emptyText: affectedLessons.isError ? "暂无法显示结果" : "暂无受影响课次" }}
+          />
+        </>
+      ) : null}
     </>
   );
 }
@@ -531,6 +596,7 @@ export function PolicyTab({
       blockRoomUnavailable: policy.blockRoomUnavailable ?? true,
       minGapMinutes: policy.minGapMinutes ?? 0,
       minutesPerHour: policy.minutesPerHour ?? 60,
+      requireCampusDistance: policy.requireCampusDistance ?? false,
     });
   }, [policy, form]);
 
@@ -558,6 +624,7 @@ export function PolicyTab({
           minGapMinutes: Number(values.minGapMinutes ?? 0),
           minutesPerHour: Number(values.minutesPerHour ?? 60),
           expectedVersion: policy.version,
+          requireCampusDistance: values.requireCampusDistance,
         },
       });
       if (response.status === 409) {
@@ -586,6 +653,7 @@ export function PolicyTab({
         blockRoomUnavailable: policy?.blockRoomUnavailable ?? true,
         minGapMinutes: policy?.minGapMinutes ?? 0,
         minutesPerHour: policy?.minutesPerHour ?? 60,
+        requireCampusDistance: policy?.requireCampusDistance ?? false,
       }}
     >
       <Form.Item
@@ -607,6 +675,17 @@ export function PolicyTab({
         <Switch
           checkedChildren="阻断"
           unCheckedChildren="仅警告"
+          disabled={!canMaintain || busy}
+        />
+      </Form.Item>
+      <Form.Item
+        label="跨校区通勤时间未维护时"
+        name="requireCampusDistance"
+        valuePropName="checked"
+      >
+        <Switch
+          checkedChildren="要求补齐"
+          unCheckedChildren="仅提示"
           disabled={!canMaintain || busy}
         />
       </Form.Item>

@@ -8,11 +8,15 @@ import java.net.http.*;
 import java.nio.charset.StandardCharsets;
 import java.util.*;
 import org.junit.jupiter.api.*;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.boot.test.web.server.LocalServerPort;
+import org.springframework.security.authentication.UsernamePasswordAuthenticationToken;
+import org.springframework.security.core.context.SecurityContextHolder;
 import org.springframework.security.crypto.factory.PasswordEncoderFactories;
 import org.springframework.test.context.DynamicPropertyRegistry;
 import org.springframework.test.context.DynamicPropertySource;
+import org.teraschool.organization.api.SchoolManagement;
 
 /**
  * 平台运营可观测（批次 A）：总览、开通记录、审计日志。
@@ -34,6 +38,7 @@ class PlatformObservabilityTest {
   static final UUID SEEDED_SCHOOL = UUID.randomUUID();
 
   @LocalServerPort int port;
+  @Autowired SchoolManagement schools;
   final ObjectMapper json = new ObjectMapper();
 
   @DynamicPropertySource
@@ -153,6 +158,114 @@ class PlatformObservabilityTest {
   }
 
   @Test
+  void shortCodesAreNormalizedUniqueSearchableAndStableOnReplay() throws Exception {
+    var full = platformClient(FULL_LOGIN);
+    var suffix = UUID.randomUUID().toString().substring(0, 8);
+    var code = "client-" + suffix;
+    var payload =
+        json.createObjectNode()
+            .put("requestId", UUID.randomUUID().toString())
+            .put("name", "短码机构-" + suffix)
+            .put("adminLogin", "obs-code-" + suffix)
+            .put("adminPassword", ADMIN_PASSWORD)
+            .put("code", " " + code.toUpperCase(Locale.ROOT) + " ");
+    var path = "/api/platform/tenants";
+    assertThat(
+            writeJson(platformClient(VIEWER_LOGIN), "POST", path, payload.toString()).statusCode())
+        .isEqualTo(403);
+    var result = writeJson(full, "POST", path, payload.toString());
+    assertThat(result.statusCode()).as(result.body()).isEqualTo(201);
+    var created = json.readTree(result.body());
+    assertThat(created.path("code").asText()).isEqualTo(code);
+    var changed =
+        writeJson(full, "POST", path, payload.deepCopy().put("code", "other-" + suffix).toString());
+    assertThat(changed.statusCode()).isEqualTo(409);
+    assertThat(changed.body()).contains("IDEMPOTENCY_MISMATCH");
+    var replay = writeJson(full, "POST", path, payload.toString());
+    assertThat(replay.statusCode()).as(replay.body()).isEqualTo(201);
+    assertThat(json.readTree(replay.body())).isEqualTo(created);
+    var duplicate =
+        writeJson(
+            full,
+            "POST",
+            path,
+            payload
+                .deepCopy()
+                .put("requestId", UUID.randomUUID().toString())
+                .put("name", "重复短码机构-" + suffix)
+                .put("adminLogin", "obs-code-dup-" + suffix)
+                .toString());
+    assertThat(duplicate.statusCode()).isEqualTo(409);
+    assertThat(duplicate.body()).contains("TENANT_CODE_TAKEN");
+    var list = json.readTree(get(full, path + "?keyword=" + code.toUpperCase(Locale.ROOT)).body());
+    assertThat(list.path("items").size()).isEqualTo(1);
+    assertThat(list.path("items").get(0).path("code").asText()).isEqualTo(code);
+    var seeded = json.readTree(get(full, path + "/" + SEEDED_TENANT).body());
+    assertThat(seeded.path("code").asText()).matches("ts-[0-9a-f]{12}");
+  }
+
+  @Test
+  void usageThresholdsAreVersionedAuditedAndAllowNormalSchoolCreation() throws Exception {
+    var full = platformClient(FULL_LOGIN);
+    var login = "obs-usage-" + UUID.randomUUID().toString().substring(0, 8);
+    var response = provision(full, "用量机构-" + login, login);
+    assertThat(response.statusCode()).as(response.body()).isEqualTo(201);
+    var created = json.readTree(response.body());
+    var tenantId = created.path("tenantId").asText();
+    var detailPath = "/api/platform/tenants/" + tenantId;
+    var limitsPath = detailPath + "/usage-limits";
+    var initial = json.readTree(get(full, detailPath).body()).path("usageLimits");
+    assertThat(initial.path("version").asLong()).isZero();
+    assertThat(initial.path("schoolThreshold").isNull()).isTrue();
+    var limits =
+        """
+        {"schoolThreshold":1,"accountThreshold":1,"expectedVersion":0}
+        """;
+    assertThat(writeJson(platformClient(VIEWER_LOGIN), "PUT", limitsPath, limits).statusCode())
+        .isEqualTo(403);
+    var update = writeJson(full, "PUT", limitsPath, limits);
+    assertThat(update.statusCode()).as(update.body()).isEqualTo(200);
+    assertThat(json.readTree(update.body()).path("version").asLong()).isEqualTo(1);
+    var stale =
+        writeJson(full, "PUT", limitsPath, limits.replace("Threshold\":1", "Threshold\":2"));
+    assertThat(stale.statusCode()).isEqualTo(409);
+    assertThat(stale.body()).contains("USAGE_LIMIT_VERSION_CONFLICT");
+
+    try {
+      var principal =
+          EngineeringTest.principal(UUID.fromString(created.path("accountId").asText()));
+      SecurityContextHolder.getContext()
+          .setAuthentication(new UsernamePasswordAuthenticationToken(principal, null, List.of()));
+      schools.createSchool(new SchoolManagement.CreateSchool(UUID.randomUUID(), "第一所学校"));
+      schools.createSchool(new SchoolManagement.CreateSchool(UUID.randomUUID(), "第二所学校"));
+    } finally {
+      SecurityContextHolder.clearContext();
+    }
+    var current = json.readTree(get(full, detailPath).body());
+    assertThat(current.path("schools").asLong()).isEqualTo(2);
+    assertThat(current.path("accounts").asLong()).isEqualTo(1);
+    assertThat(current.path("usageLimits").path("schoolThreshold").asInt()).isEqualTo(1);
+    var cleared =
+        writeJson(
+            full,
+            "PUT",
+            limitsPath,
+            """
+        {"schoolThreshold":null,"accountThreshold":null,"expectedVersion":1}
+        """);
+    assertThat(cleared.statusCode()).as(cleared.body()).isEqualTo(200);
+    assertThat(json.readTree(cleared.body()).path("schoolThreshold").isNull()).isTrue();
+    var audit =
+        json.readTree(
+            get(
+                    full,
+                    "/api/platform/audit-events?action=TENANT_USAGE_LIMITS_UPDATED&tenantId="
+                        + tenantId)
+                .body());
+    assertThat(audit.path("total").asInt()).isEqualTo(2);
+  }
+
+  @Test
   void provisioningRecordsRequireTheirOwnAction() throws Exception {
     // 有开通权限但没有 PROVISIONING_READ：列表被拒绝。
     assertThat(
@@ -235,7 +348,6 @@ class PlatformObservabilityTest {
 
   private HttpResponse<String> provision(HttpClient client, String name, String admin)
       throws Exception {
-    var csrf = json.readTree(get(client, "/api/platform/session/csrf").body());
     var payload =
         json.createObjectNode()
             .put("requestId", UUID.randomUUID().toString())
@@ -243,12 +355,7 @@ class PlatformObservabilityTest {
             .put("adminLogin", admin)
             .put("adminPassword", ADMIN_PASSWORD)
             .toString();
-    return postJson(
-        client,
-        "/api/platform/tenants",
-        csrf.get("headerName").asText(),
-        csrf.get("token").asText(),
-        payload);
+    return writeJson(client, "POST", "/api/platform/tenants", payload);
   }
 
   private HttpResponse<String> setStatus(HttpClient client, UUID tenantId, String action)
@@ -304,13 +411,14 @@ class PlatformObservabilityTest {
         HttpResponse.BodyHandlers.ofString());
   }
 
-  private HttpResponse<String> postJson(
-      HttpClient client, String path, String header, String token, String body) throws Exception {
+  private HttpResponse<String> writeJson(HttpClient client, String method, String path, String body)
+      throws Exception {
+    var csrf = json.readTree(get(client, "/api/platform/session/csrf").body());
     return client.send(
         HttpRequest.newBuilder(URI.create("http://127.0.0.1:" + port + path))
             .header("Content-Type", "application/json")
-            .header(header, token)
-            .POST(HttpRequest.BodyPublishers.ofString(body))
+            .header(csrf.get("headerName").asText(), csrf.get("token").asText())
+            .method(method, HttpRequest.BodyPublishers.ofString(body))
             .build(),
         HttpResponse.BodyHandlers.ofString());
   }

@@ -180,6 +180,110 @@ class EnrollmentAndReceiptTest {
   }
 
   @Test
+  void retryReturnsFrozenBundleAfterCompositionChangesAndPriceRetires() throws Exception {
+    var student = freshStudent();
+    var secondary = UUID.randomUUID();
+    var replacement = UUID.randomUUID();
+    var bundle = UUID.randomUUID();
+    var price = UUID.randomUUID();
+    update(
+        "insert into product.curriculum(id,tenant_id,school_id,name) values (?,?,?,'组合课二'),(?,?,?,'组合课三')",
+        secondary,
+        TENANT,
+        SCHOOL,
+        replacement,
+        TENANT,
+        SCHOOL);
+    update(
+        "insert into product.product(id,tenant_id,school_id,curriculum_id,name,settlement_mode)"
+            + " values (?,?,?,?,'冻结组合产品',2)",
+        bundle,
+        TENANT,
+        SCHOOL,
+        CURRICULUM);
+    update(
+        "insert into product.price_version(id,tenant_id,product_id,version_no,status,price,hours,"
+            + " service_fee,settlement_mode,effective_from)"
+            + " values (?,?,?,1,'PUBLISHED',1000.00,10.00,0,2,'2026-01-01')",
+        price,
+        TENANT,
+        bundle);
+    update(
+        "insert into product.product_composition(tenant_id,product_id,curriculum_id,hours)"
+            + " values (?,?,?,4),(?,?,?,6)",
+        TENANT,
+        bundle,
+        CURRICULUM,
+        TENANT,
+        bundle,
+        secondary);
+    var day = "2026-02-10";
+    assertThatThrownBy(
+            () ->
+                asActor(
+                    CLERK,
+                    () ->
+                        enrollmentCommands.create(
+                            new CreateEnrollment(UUID.randomUUID(), student, price, day))))
+        .isInstanceOf(EnrollmentConflict.class)
+        .hasMessage("PRICE_COURSE_SNAPSHOT_REQUIRED");
+    update(
+        "insert into product.price_course(tenant_id,price_version_id,position,curriculum_id,curriculum_name,hours,amount)"
+            + " values (?,?,1,?,'报名课程',4,400),(?,?,2,?,'组合课二',6,600)",
+        TENANT,
+        price,
+        CURRICULUM,
+        TENANT,
+        price,
+        secondary);
+    var lines =
+        List.of(
+            new CourseLine(CURRICULUM, "4.00", "400.00"),
+            new CourseLine(secondary, "6.00", "600.00"));
+    var request = new CreateEnrollment(UUID.randomUUID(), student, price, day, lines);
+    var original = asActor(CLERK, () -> enrollmentCommands.create(request));
+
+    update(
+        "update product.product_composition set curriculum_id=? where product_id=? and curriculum_id=?",
+        replacement,
+        bundle,
+        secondary);
+    var secondRequest = new CreateEnrollment(UUID.randomUUID(), student, price, day);
+    var second = asActor(CLERK, () -> enrollmentCommands.create(secondRequest));
+    assertThat(second.courses()).containsExactlyElementsOf(original.courses());
+    var changed =
+        List.of(
+            new CourseLine(CURRICULUM, "4.00", "400.00"),
+            new CourseLine(replacement, "6.00", "600.00"));
+    assertThatThrownBy(
+            () ->
+                asActor(
+                    CLERK,
+                    () ->
+                        enrollmentCommands.create(
+                            new CreateEnrollment(UUID.randomUUID(), student, price, day, changed))))
+        .isInstanceOf(EnrollmentConflict.class)
+        .hasMessage("PRODUCT_COURSE_MISMATCH");
+    update("update product.price_version set status='RETIRED' where id=?", price);
+
+    var retry = asActor(CLERK, () -> enrollmentCommands.create(request));
+    assertThat(retry.id()).isEqualTo(original.id());
+    assertThat(retry.courses()).containsExactlyElementsOf(original.courses());
+    assertThat(retry.courses())
+        .extracting(CourseView::curriculumId)
+        .containsExactlyInAnyOrder(CURRICULUM, secondary);
+    assertThatThrownBy(
+            () ->
+                asActor(
+                    CLERK,
+                    () ->
+                        enrollmentCommands.create(
+                            new CreateEnrollment(UUID.randomUUID(), student, price, day, lines))))
+        .isInstanceOf(EnrollmentConflict.class)
+        .hasMessage("PRICE_VERSION_NOT_SELLABLE");
+  }
+
+  @Test
   void collectionAndReceiptReviewFollowTheStudentsSchoolPolicy() throws Exception {
     var strictActor = UUID.randomUUID();
     var strictStudent = UUID.randomUUID();

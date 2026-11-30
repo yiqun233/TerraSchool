@@ -130,6 +130,7 @@ type FormValues = {
   depositBeforeSign: boolean;
   tuitionRequiresSigned: boolean;
   receiptRequiresReview: boolean;
+  blockConsumedServiceFeeRefund: boolean;
   gates: Gate[];
 };
 
@@ -153,6 +154,7 @@ function PolicyForm({
     depositBeforeSign: !!policy.depositBeforeSign,
     tuitionRequiresSigned: !!policy.tuitionRequiresSigned,
     receiptRequiresReview: !!policy.receiptRequiresReview,
+    blockConsumedServiceFeeRefund: !!policy.blockConsumedServiceFeeRefund,
     gates: ruleRows.map(
       ({ kind, stage }) =>
         policy.gates?.find(
@@ -176,6 +178,7 @@ function PolicyForm({
             depositBeforeSign: input.depositBeforeSign,
             tuitionRequiresSigned: input.tuitionRequiresSigned,
             receiptRequiresReview: input.receiptRequiresReview,
+            blockConsumedServiceFeeRefund: input.blockConsumedServiceFeeRefund,
             gates: ruleRows.map(({ kind, stage }, index) => {
               const rule = input.gates[index];
               return {
@@ -211,6 +214,13 @@ function PolicyForm({
         <Form.Item
           name="depositBeforeSign"
           label="允许签约前收定金"
+          valuePropName="checked"
+        >
+          <Switch />
+        </Form.Item>
+        <Form.Item
+          name="blockConsumedServiceFeeRefund"
+          label="有消费记录的服务费项目禁止继续退款"
           valuePropName="checked"
         >
           <Switch />

@@ -15,4 +15,6 @@ public record ClassView(
     int memberCount,
     long version,
     Integer capacity,
-    String classType) {}
+    String classType,
+    String beginsOn,
+    String endsOn) {}

@@ -28,6 +28,8 @@ public interface EnrollmentQueries {
 
   EnrollmentView detail(UUID id);
 
+  List<ServiceFeeItemView> serviceFeeItems(UUID id);
+
   /** 报名 CSV 导出（学校），导出写审计。 */
   String exportCsv(UUID schoolId);
 

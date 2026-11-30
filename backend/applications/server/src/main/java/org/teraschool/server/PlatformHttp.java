@@ -85,6 +85,8 @@ class PlatformHttp {
       org.springframework.security.core.Authentication authentication,
       HttpServletResponse response) {
     var operator = operator(authentication);
+    if (!operator.actions().contains("TENANT_CREATE"))
+      return problem(response, 403, "PLATFORM_ACCESS_DENIED");
     try {
       var provisioned = provisioning.provision(operator, request);
       // 开通审计由 platform.provision_tenant 在同一事务内写入（含 tenant_id），此处不再重复记一条。
@@ -92,10 +94,13 @@ class PlatformHttp {
           .body(
               Map.of(
                   "tenantId", provisioned.tenantId(),
-                  "accountId", provisioned.accountId()));
+                  "accountId", provisioned.accountId(),
+                  "code", provisioned.code()));
     } catch (TenantProvisioning.ProvisioningConflict conflict) {
       provisioning.recordFailure(operator, request, conflict.code());
       return problem(response, 409, conflict.code());
+    } catch (org.springframework.security.access.AccessDeniedException denied) {
+      return problem(response, 403, "PLATFORM_ACCESS_DENIED");
     } catch (IllegalArgumentException invalid) {
       provisioning.recordFailure(operator, request, "INVALID_REQUEST");
       return problem(response, 400, "INVALID_REQUEST", invalid.getMessage());
@@ -278,7 +283,30 @@ class PlatformHttp {
     if (found.isEmpty()) return ResponseEntity.status(404).build();
     var detail = new java.util.LinkedHashMap<String, Object>(found.get());
     detail.putAll(provisioning.summary(id));
+    detail.put("usageLimits", provisioning.usageLimits(id));
     return ResponseEntity.ok(detail);
+  }
+
+  @PutMapping("/api/platform/tenants/{id}/usage-limits")
+  ResponseEntity<?> updateUsageLimits(
+      @PathVariable UUID id,
+      @RequestBody TenantProvisioning.UsageLimitsUpdate input,
+      org.springframework.security.core.Authentication authentication,
+      HttpServletResponse response) {
+    var operator = operator(authentication);
+    if (!operator.actions().containsAll(java.util.Set.of("TENANT_READ", "TENANT_CREATE")))
+      return problem(response, 403, "PLATFORM_ACCESS_DENIED");
+    try {
+      return ResponseEntity.ok(provisioning.updateUsageLimits(operator, id, input));
+    } catch (TenantProvisioning.TenantMissing missing) {
+      return problem(response, 404, "TENANT_NOT_FOUND");
+    } catch (TenantProvisioning.ProvisioningConflict conflict) {
+      return problem(response, 409, conflict.code());
+    } catch (org.springframework.security.access.AccessDeniedException denied) {
+      return problem(response, 403, "PLATFORM_ACCESS_DENIED");
+    } catch (IllegalArgumentException invalid) {
+      return problem(response, 400, "INVALID_REQUEST", invalid.getMessage());
+    }
   }
 
   /** 某租户的租户管理员列表：只有登录名、状态与创建时间。 */

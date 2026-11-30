@@ -105,6 +105,11 @@ class SchoolAdmissionRules implements AdmissionGate, AdmissionPolicy {
               input.depositBeforeSign(),
               input.tuitionRequiresSigned(),
               input.receiptRequiresReview());
+          if (input.blockConsumedServiceFeeRefund() != null)
+            sql.execute(
+                "update organization.unit set block_consumed_service_fee_refund=? where id=?",
+                input.blockConsumedServiceFeeRefund(),
+                schoolId);
           sql.execute("delete from enrollment.payment_gate where school_id=?", schoolId);
           for (var gate : gates) {
             if ("NONE".equals(gate.mode())) continue;
@@ -321,7 +326,14 @@ class SchoolAdmissionRules implements AdmissionGate, AdmissionPolicy {
   private AdmissionPolicyView view(UUID schoolId) {
     var row = rules(schoolId);
     var canManage = granted(MANAGE, schoolId);
-    if (row == null) return new AdmissionPolicyView(0, true, false, false, canManage, List.of());
+    var blockFeeRefund =
+        Boolean.TRUE.equals(
+            sql.fetchOne(
+                    "select block_consumed_service_fee_refund from organization.unit where id=?",
+                    schoolId)
+                .get(0, Boolean.class));
+    if (row == null)
+      return new AdmissionPolicyView(0, true, false, false, canManage, List.of(), blockFeeRefund);
     var gates =
         sql.fetch(
                 "select class_kind,checkpoint,mode,minimum from enrollment.payment_gate"
@@ -342,7 +354,8 @@ class SchoolAdmissionRules implements AdmissionGate, AdmissionPolicy {
         row.get("tuition_requires_signed", Boolean.class),
         row.get("receipt_requires_review", Boolean.class),
         canManage,
-        gates);
+        gates,
+        blockFeeRefund);
   }
 
   private Record rules(UUID schoolId) {

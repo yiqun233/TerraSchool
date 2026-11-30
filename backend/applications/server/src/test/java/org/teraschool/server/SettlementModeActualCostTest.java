@@ -38,6 +38,7 @@ class SettlementModeActualCostTest {
   @LocalServerPort int port;
   @Autowired ProductCommands catalog;
   @Autowired EnrollmentCommands enrollments;
+  @Autowired EnrollmentQueries enrollmentQueries;
   @Autowired TeachingCommands teaching;
   @Autowired TeachingQueries teachingQueries;
   @Autowired FundsCommands funds;
@@ -471,6 +472,118 @@ class SettlementModeActualCostTest {
   }
 
   @Test
+  void serviceFeeRefundIsBoundToTheFrozenItemAndSchoolConsumptionRule() throws Exception {
+    var price =
+        asActor(
+            OPS,
+            () ->
+                catalog.draftPriceVersion(
+                    new DraftPriceVersion(
+                        UUID.randomUUID(),
+                        PRODUCT,
+                        "1000",
+                        "100",
+                        "100",
+                        1,
+                        null,
+                        "2026-01-01",
+                        null,
+                        List.of(
+                            new org.teraschool.product.api.PriceServiceFee("材料", "30"),
+                            new org.teraschool.product.api.PriceServiceFee("测评", "70")))));
+    asActor(
+        OPS, () -> catalog.publishPriceVersion(price.id(), new ExpectedVersion(price.version())));
+    var student = UUID.randomUUID();
+    update(
+        "insert into archive.student(id,tenant_id,student_no,name,sex,school_id) values (?,?,?,?,?,?)",
+        student,
+        TENANT,
+        "SI" + student.toString().substring(0, 8),
+        "项目退款学员",
+        "FEMALE",
+        SCHOOL);
+    var draft =
+        asActor(
+            OPS,
+            () ->
+                enrollments.create(
+                    new CreateEnrollment(UUID.randomUUID(), student, price.id(), "2026-02-10")));
+    var enrollment =
+        asActor(OPS, () -> enrollments.approve(draft.id(), new EnrollmentVersion(draft.version())));
+    var items = asActor(OPS, () -> enrollmentQueries.serviceFeeItems(enrollment.id()));
+    var material =
+        items.stream().filter(item -> item.name().equals("材料")).findFirst().orElseThrow();
+    var assessment =
+        items.stream().filter(item -> item.name().equals("测评")).findFirst().orElseThrow();
+    assertThatThrownBy(
+            () ->
+                asActor(
+                    OPS,
+                    () ->
+                        funds.refundServiceFee(
+                            enrollment.id(),
+                            new RefundServiceFeeCommand(
+                                UUID.randomUUID(), "31", "0", "超过材料费", null, material.id()))))
+        .isInstanceOf(EnrollmentConflict.class)
+        .hasMessage("SERVICE_FEE_ITEM_REFUND_EXCEEDS_REMAINING");
+    assertThatThrownBy(
+            () ->
+                asActor(
+                    OPS,
+                    () ->
+                        funds.refundServiceFee(
+                            enrollment.id(),
+                            new RefundServiceFeeCommand(UUID.randomUUID(), "1", "未指定项目", null))))
+        .isInstanceOf(EnrollmentConflict.class)
+        .hasMessage("SERVICE_FEE_ITEM_REQUIRED");
+    var request =
+        new RefundServiceFeeCommand(UUID.randomUUID(), "10", "5", "材料已用", null, material.id());
+    var saved = asActor(OPS, () -> funds.refundServiceFee(enrollment.id(), request));
+    assertThat(asActor(OPS, () -> funds.refundServiceFee(enrollment.id(), request)))
+        .isEqualTo(saved);
+    assertThatThrownBy(
+            () ->
+                asActor(
+                    OPS,
+                    () ->
+                        funds.refundServiceFee(
+                            enrollment.id(),
+                            new RefundServiceFeeCommand(
+                                request.requestId(), "10", "5", "材料已用", null, assessment.id()))))
+        .isInstanceOf(FundsConflict.class)
+        .hasMessage("IDEMPOTENCY_MISMATCH");
+    update(
+        "update organization.unit set block_consumed_service_fee_refund=true where id=?", SCHOOL);
+    try {
+      assertThatThrownBy(
+              () ->
+                  asActor(
+                      OPS,
+                      () ->
+                          funds.refundServiceFee(
+                              enrollment.id(),
+                              new RefundServiceFeeCommand(
+                                  UUID.randomUUID(), "1", "0", "已消费项目", null, material.id()))))
+          .isInstanceOf(EnrollmentConflict.class)
+          .hasMessage("SERVICE_FEE_ITEM_ALREADY_CONSUMED");
+      assertThat(
+              asActor(
+                      OPS,
+                      () ->
+                          funds.refundServiceFee(
+                              enrollment.id(),
+                              new RefundServiceFeeCommand(
+                                  UUID.randomUUID(), "1", "0", "未消费项目", null, assessment.id())))
+                  .amount())
+          .isEqualTo("1.00");
+    } finally {
+      update(
+          "update organization.unit set block_consumed_service_fee_refund=false where id=?",
+          SCHOOL);
+    }
+  }
+
+  @Test
   void serviceFeeRefundReturnsOnlyFeeBalanceAndIsIdempotent() throws Exception {
     var price =
         asActor(
@@ -569,6 +682,23 @@ class SettlementModeActualCostTest {
         TENANT,
         SCHOOL,
         "数学" + math.toString().substring(0, 8));
+    var bundle = UUID.randomUUID();
+    update(
+        "insert into product.product(id,tenant_id,school_id,curriculum_id,name,settlement_mode) values (?,?,?,?,?,?)",
+        bundle,
+        TENANT,
+        SCHOOL,
+        CHINESE,
+        "双课程包" + bundle,
+        mode);
+    update(
+        "insert into product.product_composition(tenant_id,product_id,curriculum_id,hours,amount) values (?,?,?,50,500),(?,?,?,50,500)",
+        TENANT,
+        bundle,
+        CHINESE,
+        TENANT,
+        bundle,
+        math);
     var price =
         asActor(
             OPS,
@@ -576,7 +706,7 @@ class SettlementModeActualCostTest {
                 catalog.draftPriceVersion(
                     new DraftPriceVersion(
                         UUID.randomUUID(),
-                        PRODUCT,
+                        bundle,
                         "1000.00",
                         "100.00",
                         "0.00",

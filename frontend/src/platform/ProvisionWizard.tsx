@@ -22,7 +22,7 @@ function generatePassword() {
 /**
  * 开通向导：两步。
  *
- * 第一步只填机构名称与管理员登录名；初始口令由前端生成并随请求提交，
+ * 第一步填机构名称、可选短码与管理员登录名；初始口令由前端生成并随请求提交，
  * 平台重置密码时才由服务端生成。第二步展示一次性的初始密码，离开后只能重置。
  */
 export default function ProvisionWizard({
@@ -39,14 +39,20 @@ export default function ProvisionWizard({
   onSessionLost: () => void;
 }) {
   const { message } = AntApp.useApp();
-  const [form] = Form.useForm<{ name: string; adminLogin: string }>();
+  const [form] = Form.useForm<{
+    name: string;
+    adminLogin: string;
+    code?: string;
+  }>();
   const [requestId, setRequestId] = useState(() => newRequestId());
   const [password, setPassword] = useState("");
   const [busy, setBusy] = useState(false);
   const [errorText, setErrorText] = useState("");
-  const [done, setDone] = useState<{ name: string; login: string } | null>(
-    null,
-  );
+  const [done, setDone] = useState<{
+    name: string;
+    login: string;
+    code?: string;
+  } | null>(null);
 
   function reset() {
     form.resetFields();
@@ -78,13 +84,18 @@ export default function ProvisionWizard({
     setBusy(true);
     setErrorText("");
     try {
-      await provisionTenant({
+      const result = await provisionTenant({
         requestId,
         name: values.name.trim(),
         adminLogin: values.adminLogin.trim(),
         adminPassword: initial,
+        code: values.code?.trim() || undefined,
       });
-      setDone({ name: values.name.trim(), login: values.adminLogin.trim() });
+      setDone({
+        name: values.name.trim(),
+        login: values.adminLogin.trim(),
+        code: result.code,
+      });
       onCreated(values.name.trim());
     } catch (failure) {
       if (failure instanceof SessionExpired) {
@@ -125,6 +136,12 @@ export default function ProvisionWizard({
             忘记只能重置，客户首次登录会被要求改密。
           </p>
           <dl className={styles.credential}>
+            {done.code ? (
+              <>
+                <dt>租户短码</dt>
+                <dd>{done.code}</dd>
+              </>
+            ) : null}
             <dt>登录名</dt>
             <dd>{done.login}</dd>
             <dt>初始密码</dt>
@@ -176,6 +193,32 @@ export default function ProvisionWizard({
               ]}
             >
               <Input placeholder="例如：启明教育培训学校" />
+            </Form.Item>
+            <Form.Item
+              name="code"
+              label="租户短码"
+              extra="可填写客户指定的短码，留空由系统生成。"
+              rules={[
+                {
+                  async validator(_, input?: string) {
+                    const code = input?.trim();
+                    if (
+                      !code ||
+                      /^[a-z0-9][a-z0-9-]{1,22}[a-z0-9]$/i.test(code)
+                    )
+                      return;
+                    throw new Error(
+                      "使用 3 至 24 个字母、数字或连字符，首尾为字母或数字。",
+                    );
+                  },
+                },
+              ]}
+            >
+              <Input
+                maxLength={24}
+                autoComplete="off"
+                placeholder="留空自动生成"
+              />
             </Form.Item>
             <Form.Item
               name="adminLogin"

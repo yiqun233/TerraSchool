@@ -30,6 +30,7 @@ import {
   Toolbar,
 } from "../../shared/ui/Page";
 import type { components } from "../../shared/generated/api";
+import { businessError } from "../shared/commercial";
 import { LESSON_STATUS } from "./TeachingPanels";
 import { BatchAttendanceDialog } from "./BatchAttendanceDialog";
 import { ClassLessonBatchDialog } from "./ClassLessonBatchDialog";
@@ -305,7 +306,9 @@ function SlotChip({
 }) {
   const missingTeacher = !slot.teacherName;
   const missingRoom = !slot.roomName;
-  const clashing = (conflicts?.length ?? 0) > 0;
+  const hasConflicts = Boolean(conflicts?.length);
+  const clashing = conflicts?.some((item) => !item.warning) ?? false;
+  const conflictColor = clashing ? "#cf1322" : "#ad6800";
   return (
     <button
       type="button"
@@ -324,27 +327,27 @@ function SlotChip({
         textAlign: "left",
         cursor: onDragStart ? "grab" : "pointer",
         opacity: dragging ? 0.35 : 1,
-        border: clashing ? "1px solid #cf1322" : "none",
+        border: hasConflicts ? `1px solid ${conflictColor}` : "none",
         borderLeft: `3px solid ${
-          clashing ? "#cf1322" : (STATUS_COLOR[slot.status ?? ""] ?? "#d9d9d9")
+          hasConflicts ? conflictColor : (STATUS_COLOR[slot.status ?? ""] ?? "#d9d9d9")
         }`,
-        background: clashing ? "#fff1f0" : "#fafafa",
+        background: clashing ? "#fff1f0" : hasConflicts ? "#fffbe6" : "#fafafa",
         borderRadius: 4,
         padding: "4px 6px",
         marginBottom: 4,
         fontSize: 12,
         lineHeight: 1.5,
       }}
-      title={clashing ? conflicts!.map((item) => item.message).join("；") : undefined}
+      title={hasConflicts ? conflicts!.map((item) => item.message).join("；") : undefined}
     >
       <div style={{ fontWeight: 600 }}>
         {slot.startsAt}–{slot.endsAt}
         <span style={{ fontWeight: 400, color: "#8c8c8c", marginLeft: 6 }}>
           {LESSON_STATUS[slot.status ?? ""] ?? slot.status}
         </span>
-        {clashing ? (
-          <span style={{ color: "#cf1322", marginLeft: 6 }}>
-            {conflicts!.length} 处冲突
+        {hasConflicts ? (
+          <span style={{ color: conflictColor, marginLeft: 6 }}>
+            {conflicts!.length} 处{clashing ? "冲突或提示" : "提示"}
           </span>
         ) : null}
       </div>
@@ -364,7 +367,7 @@ function SlotChip({
 function failure(error: unknown, fallback: string) {
   if (error && typeof error === "object") {
     const value = error as { title?: string; code?: string; detail?: string };
-    return value.detail || value.title || value.code || fallback;
+    return businessError(value, value.detail || value.title || value.code || fallback);
   }
   return fallback;
 }
@@ -403,6 +406,7 @@ function LessonResourceDialog({
   const { message } = AntApp.useApp();
   const [schemeOpen, setSchemeOpen] = useState(false);
   const [schemeLoading, setSchemeLoading] = useState(false);
+  const [schemeDays, setSchemeDays] = useState(7);
   const [schemes, setSchemes] = useState<SwapSchemePlan[]>([]);
   const [schemeIndex, setSchemeIndex] = useState(0);
   const [schemeReason, setSchemeReason] = useState("链式调课");
@@ -669,9 +673,8 @@ function LessonResourceDialog({
     setSchemeLoading(true);
     setSchemeError(undefined);
     try {
-      const end = new Date(`${slot.lessonDate}T00:00:00`);
-      end.setDate(end.getDate() + 6);
-      const endText = end.toISOString().slice(0, 10);
+      const start = new Date(`${slot.lessonDate}T12:00:00`);
+      const endText = isoDate(addDays(start, schemeDays - 1));
       const { data, response, error: failed } = await api.POST(
         "/api/teaching/lessons/{id}/swap-schemes",
         {
@@ -687,7 +690,7 @@ function LessonResourceDialog({
       setSchemes(data);
       setSchemeIndex(0);
       setSchemeOpen(true);
-      if (data.length === 0) message.info("这一周内没有找到可行的调课方案");
+      if (data.length === 0) message.info("所选日期范围内没有找到可行的调课方案");
     } catch (problem) {
       setSchemeError((problem as Error).message);
     } finally {
@@ -847,13 +850,14 @@ function LessonResourceDialog({
       ) : null}
       {conflicts.data?.length ? (
         <Alert
-          type="error"
+          type={conflicts.data.some((item) => !item.warning) ? "error" : "warning"}
           showIcon
-          message={`检测到 ${conflicts.data.length} 处冲突`}
+          message={`检测到 ${conflicts.data.length} 处冲突或提示`}
           description={
             <ul style={{ margin: 0, paddingLeft: 18 }}>
               {conflicts.data.map((item, index) => (
                 <li key={`${item.type}-${item.otherLessonId ?? index}`}>
+                  {item.warning ? "提示：" : "阻断："}
                   {item.message}
                   {item.otherClassName
                     ? `（${item.otherClassName} ${item.otherLessonDate ?? ""} ${item.otherStartsAt ?? ""}）`
@@ -910,7 +914,7 @@ function LessonResourceDialog({
               disabled: !item.available,
               label: `${item.name}${item.campusName ? ` · ${item.campusName}` : ""}${
                 item.capacity ? ` · ${item.capacity} 座` : ""
-              }${item.available ? "" : `（${item.reason}）`}`,
+              }${item.reason ? `（${item.reason}）` : ""}`,
             }))}
           />
         </div>
@@ -1010,6 +1014,13 @@ function LessonResourceDialog({
         </div>
         <div>
           <Typography.Text type="secondary">调课</Typography.Text>
+          <Select
+            aria-label="调课方案搜索天数"
+            value={schemeDays}
+            onChange={setSchemeDays}
+            disabled={schemeLoading}
+            options={[3, 7, 14].map((days) => ({ value: days, label: `${days} 天` }))}
+          />
           <Button
             block
             onClick={() => void searchSchemes()}
@@ -1018,6 +1029,7 @@ function LessonResourceDialog({
           >
             搜索调课方案（链式，最多 5 步）
           </Button>
+          {!schemeOpen && schemeError ? <Alert type="warning" title={schemeError} /> : null}
           <Typography.Text type="secondary" style={{ fontSize: 12 }}>
             优先把课次挪到空闲时段；目标被占时，会先把挡路的课次挪走再挪本课次。
           </Typography.Text>
@@ -1083,7 +1095,7 @@ function LessonResourceDialog({
           </Space>
         ) : (
           <Typography.Text type="secondary">
-            这一周内没有找到可行的方案，可以换一个时间段再搜。
+            所选日期范围内没有可行方案，可以更改搜索天数后再试。
           </Typography.Text>
         )}
       </Modal>
@@ -1100,6 +1112,7 @@ function LessonResourceDialog({
 export function TimetablePage({ onUnauthorized }: { onUnauthorized: () => void }) {
   const [schoolId, setSchoolId] = useState<string>();
   const [weekOffset, setWeekOffset] = useState(0);
+  const [classFilter, setClassFilter] = useState<{ schoolId?: string; classId: string }>();
   const [onlyWithLessons, setOnlyWithLessons] = useState(false);
   const [editing, setEditing] = useState<{ slot: Slot; classId: string }>();
   const [batchOpen, setBatchOpen] = useState(false);
@@ -1173,16 +1186,28 @@ export function TimetablePage({ onUnauthorized }: { onUnauthorized: () => void }
     },
   });
 
-  const start = useMemo(() => weekStart(weekOffset), [weekOffset]);
+  const selectedClass = view === "class" && classFilter?.schoolId === current
+    ? classes.data?.find((row) => row.id === classFilter?.classId)
+    : undefined;
+  const periodStart = selectedClass?.classType !== "ONE_ON_ONE" ? selectedClass?.beginsOn : undefined;
+  const periodEnd = periodStart ? selectedClass?.endsOn : undefined;
+  const start = useMemo(
+    () => periodStart ? weekStartOf(new Date(`${periodStart}T12:00:00`), weekOffset) : weekStart(weekOffset),
+    [periodStart, weekOffset],
+  );
   const days = useMemo(
     () => Array.from({ length: 7 }, (_, index) => addDays(start, index)),
     [start],
   );
+  const visibleDays = days.map((day) => {
+    const text = isoDate(day);
+    return (!periodStart || text >= periodStart) && (!periodEnd || text <= periodEnd);
+  });
 
   const dayResults = useQueries({
-    queries: days.map((day) => ({
-      queryKey: ["timetable-day", current, isoDate(day)],
-      enabled: !!current,
+    queries: days.map((day, index) => ({
+      queryKey: ["timetable-day", current, isoDate(day), selectedClass?.id],
+      enabled: !!current && visibleDays[index],
       queryFn: async ({ signal }: { signal: AbortSignal }) => {
         const { data, response } = await api.GET(
           "/api/teaching/reports/resource-daily-schedule",
@@ -1193,6 +1218,7 @@ export function TimetablePage({ onUnauthorized }: { onUnauthorized: () => void }
                 day: isoDate(day),
                 page: 0,
                 pageSize: 200,
+                classId: selectedClass?.id,
               },
             },
             signal,
@@ -1518,7 +1544,8 @@ export function TimetablePage({ onUnauthorized }: { onUnauthorized: () => void }
     first: boolean;
   };
 
-  const rows: TimetableRow[] = classRows.flatMap((cls) => {
+  const displayedClasses = selectedClass ? [selectedClass] : classRows;
+  const rows: TimetableRow[] = displayedClasses.flatMap((cls) => {
     const base = template.map((space) => ({
       key: `${cls.id}:${space.beginMinute}`,
       cls,
@@ -1540,7 +1567,7 @@ export function TimetablePage({ onUnauthorized }: { onUnauthorized: () => void }
   for (const row of rows)
     rowSpanByClass.set(row.cls.id!, (rowSpanByClass.get(row.cls.id!) ?? 0) + 1);
 
-  const classCount = classRows.length;
+  const classCount = displayedClasses.length;
   const classWithLessons = new Set(slots.map((slot) => slot.className)).size;
   const missingTeacher = slots.filter((slot) => !slot.teacherName).length;
   const missingRoom = slots.filter((slot) => !slot.roomName).length;
@@ -1554,7 +1581,9 @@ export function TimetablePage({ onUnauthorized }: { onUnauthorized: () => void }
   function refresh() {
     void classes.refetch();
     void spaces.refetch();
-    dayResults.forEach((result) => result.refetch());
+    dayResults.forEach((result, index) => {
+      if (visibleDays[index]) void result.refetch();
+    });
     if (view === "teacher" || view === "student") void grouped.refetch();
     if (view === "month") void monthGrid.refetch();
     if (view === "list") void listGrid.refetch();
@@ -1826,7 +1855,11 @@ export function TimetablePage({ onUnauthorized }: { onUnauthorized: () => void }
               aria-label="选择学校"
               style={{ minWidth: 180 }}
               value={current}
-              onChange={setSchoolId}
+              onChange={(id) => {
+                setSchoolId(id);
+                setClassFilter(undefined);
+                setWeekOffset(0);
+              }}
               options={capabilities.data.schools.map((item) => ({
                 value: item.id,
                 label: item.name,
@@ -1860,21 +1893,30 @@ export function TimetablePage({ onUnauthorized }: { onUnauthorized: () => void }
             </>
           ) : (
             <>
-              <Button onClick={() => setWeekOffset((value) => value - 1)}>
+              <Button
+                disabled={!!periodStart && weekOffset === 0}
+                onClick={() => setWeekOffset((value) => value - 1)}
+              >
                 上一周
               </Button>
               <Button
                 onClick={() => setWeekOffset(0)}
                 disabled={weekOffset === 0}
               >
-                本周
+                {periodStart ? "计划首周" : "本周"}
               </Button>
-              <Button onClick={() => setWeekOffset((value) => value + 1)}>
+              <Button
+                disabled={!!periodEnd && isoDate(days[6]) >= periodEnd}
+                onClick={() => setWeekOffset((value) => value + 1)}
+              >
                 下一周
               </Button>
               <Typography.Text>
                 {isoDate(days[0])} 至 {isoDate(days[6])}
               </Typography.Text>
+              {periodStart && periodEnd ? (
+                <Typography.Text type="secondary">班级计划 {periodStart} 至 {periodEnd}</Typography.Text>
+              ) : null}
             </>
           )}
           <Checkbox
@@ -1885,7 +1927,10 @@ export function TimetablePage({ onUnauthorized }: { onUnauthorized: () => void }
           </Checkbox>
           <Select
             value={view}
-            onChange={(value) => setView(value)}
+            onChange={(value) => {
+              setView(value);
+              setWeekOffset(0);
+            }}
             style={{ width: 130 }}
             options={[
               { value: "class", label: "按班级" },
@@ -1895,6 +1940,20 @@ export function TimetablePage({ onUnauthorized }: { onUnauthorized: () => void }
               { value: "list", label: "列表" },
             ]}
           />
+          {view === "class" ? (
+            <Select
+              aria-label="按班级筛选"
+              placeholder="全部班级"
+              allowClear
+              style={{ minWidth: 160 }}
+              value={selectedClass?.id}
+              options={classRows.map((row) => ({ value: row.id, label: row.name }))}
+              onChange={(id) => {
+                setClassFilter(id ? { schoolId: current, classId: id } : undefined);
+                setWeekOffset(0);
+              }}
+            />
+          ) : null}
           <Button onClick={refresh} loading={loading}>
             刷新
           </Button>

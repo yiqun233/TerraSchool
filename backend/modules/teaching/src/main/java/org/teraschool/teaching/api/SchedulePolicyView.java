@@ -8,4 +8,5 @@ public record SchedulePolicyView(
     boolean blockRoomUnavailable,
     int minGapMinutes,
     long version,
-    int minutesPerHour) {}
+    int minutesPerHour,
+    boolean requireCampusDistance) {}

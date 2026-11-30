@@ -3,6 +3,7 @@ package org.teraschool.server;
 import static org.assertj.core.api.Assertions.*;
 import static org.teraschool.server.EngineeringTest.update;
 
+import java.time.LocalDate;
 import java.util.*;
 import java.util.function.Supplier;
 import org.junit.jupiter.api.*;
@@ -123,6 +124,259 @@ class SchedulingTest {
                     new CreateClass(
                         UUID.randomUUID(), SCHOOL, CURRICULUM, "排课班" + UUID.randomUUID())));
     return view.id();
+  }
+
+  @Test
+  void swapSearchUsesAuthenticatedAsyncRequestAndTimesOutDuringSnapshotQuery() throws Exception {
+    var classId = newClass();
+    var day = LocalDate.now().plusDays(12);
+    var lesson =
+        asActor(
+            OPS,
+            () -> {
+              var draft = createLessonFor(classId, day, "09:00", "10:00");
+              return teaching.publishLesson(draft.id(), new LessonVersion(draft.version()));
+            });
+    var helper = new AccountLifecycleTest();
+    helper.port = port;
+    var client = helper.client();
+    var mapper = tools.jackson.databind.json.JsonMapper.builder().build();
+    var loginToken = mapper.readTree(helper.get(client, "/api/session/csrf").body());
+    var login =
+        java.net.http.HttpRequest.newBuilder(
+                java.net.URI.create("http://127.0.0.1:" + port + "/api/session/login"))
+            .header("Content-Type", "application/x-www-form-urlencoded")
+            .header(loginToken.get("headerName").asText(), loginToken.get("token").asText())
+            .POST(
+                java.net.http.HttpRequest.BodyPublishers.ofString(
+                    "username=schedule-ops&password=" + PASSWORD))
+            .build();
+    assertThat(client.send(login, java.net.http.HttpResponse.BodyHandlers.ofString()).statusCode())
+        .isEqualTo(204);
+    var csrf = mapper.readTree(helper.get(client, "/api/session/csrf").body());
+    var endpoint =
+        java.net.URI.create(
+            "http://127.0.0.1:" + port + "/api/teaching/lessons/" + lesson.id() + "/swap-schemes");
+    var request =
+        java.net.http.HttpRequest.newBuilder(endpoint)
+            .header("Content-Type", "application/json")
+            .header(csrf.get("headerName").asText(), csrf.get("token").asText())
+            .timeout(java.time.Duration.ofSeconds(9))
+            .POST(
+                java.net.http.HttpRequest.BodyPublishers.ofString(
+                    mapper.writeValueAsString(
+                        new SwapSchemeQuery(day.toString(), day.plusDays(1).toString()))))
+            .build();
+    var body = java.net.http.HttpResponse.BodyHandlers.ofString();
+    var plans = client.send(request, body);
+    assertThat(plans.statusCode()).isEqualTo(200);
+    var decoded = mapper.readTree(plans.body());
+    assertThat(decoded.isArray()).isTrue();
+    assertThat(decoded.size()).isBetween(1, 20);
+    try (var connection = EngineeringTest.admin();
+        var statement = connection.createStatement()) {
+      connection.setAutoCommit(false);
+      statement.execute("lock table teaching.school_minute_space in access exclusive mode");
+      var timedOut = client.send(request, body);
+      assertThat(timedOut.statusCode()).isEqualTo(503);
+      assertThat(mapper.readTree(timedOut.body()).get("code").asText())
+          .isEqualTo("SWAP_SEARCH_TIMEOUT");
+      connection.rollback();
+    }
+    assertThat(client.send(request, body).statusCode()).isEqualTo(200);
+  }
+
+  @Test
+  void datedGroupClassKeepsPlanAndUsesItWhenChoosingSlots() {
+    asActor(
+        OPS,
+        () -> {
+          var day = LocalDate.now().plusDays(48);
+          var last = day.plusDays(7);
+          var view =
+              teaching.createClass(
+                  new CreateClass(
+                      UUID.randomUUID(),
+                      SCHOOL,
+                      CURRICULUM,
+                      "计划班" + day,
+                      "NORMAL",
+                      false,
+                      10,
+                      null,
+                      day.toString(),
+                      last.toString()));
+          assertThat(view.beginsOn()).isEqualTo(day.toString());
+          assertThat(view.endsOn()).isEqualTo(last.toString());
+          var outside = day.minusDays(1);
+          assertThatThrownBy(() -> createLessonFor(view.id(), outside, "13:00", "14:00"))
+              .isInstanceOf(TeachingConflict.class)
+              .hasMessage("LESSON_OUTSIDE_CLASS_PLAN");
+          assertThat(scheduling.preview(view.id(), timeRule(outside, "13:00", "14:00")).slots())
+              .singleElement()
+              .satisfies(slot -> assertThat(slot.reason()).isEqualTo("LESSON_OUTSIDE_CLASS_PLAN"));
+          var lesson = createLessonFor(view.id(), day, "13:00", "14:00");
+          var classSchedule =
+              teachingQueries.dailyResourceSchedule(SCHOOL, day.toString(), 0, 10, view.id());
+          assertThat(classSchedule.lessons())
+              .singleElement()
+              .satisfies(slot -> assertThat(slot.lessonId()).isEqualTo(lesson.id()));
+          assertThatThrownBy(
+                  () ->
+                      teaching.updateClassPlanDates(
+                          view.id(),
+                          new UpdateClassPlanDates(
+                              UUID.randomUUID(),
+                              view.version(),
+                              day.plusDays(1).toString(),
+                              last.toString())))
+              .isInstanceOf(TeachingConflict.class)
+              .hasMessage("CLASS_PLAN_EXCLUDES_PENDING_LESSON");
+          var update =
+              new UpdateClassPlanDates(
+                  UUID.randomUUID(), view.version(), day.toString(), last.plusDays(1).toString());
+          assertThat(teaching.updateClassPlanDates(view.id(), update).endsOn())
+              .isEqualTo(last.plusDays(1).toString());
+          assertThat(teaching.updateClassPlanDates(view.id(), update).version())
+              .isEqualTo(view.version() + 1);
+          return null;
+        });
+  }
+
+  @Test
+  void sharedStudentAcrossSeparateEnrollmentsRespectsCampusTravelAndWarnings() throws Exception {
+    var from = UUID.randomUUID();
+    var to = UUID.randomUUID();
+    update(
+        "insert into organization.unit(id,tenant_id,school_id,kind,name) values"
+            + " (?,?,?,'CAMPUS','通勤甲校区'),(?,?,?,'CAMPUS','通勤乙校区')",
+        from,
+        TENANT,
+        SCHOOL,
+        to,
+        TENANT,
+        SCHOOL);
+    var first =
+        asActor(
+            OPS,
+            () ->
+                teaching.createClass(
+                    new CreateClass(
+                        UUID.randomUUID(), SCHOOL, CURRICULUM, "通勤先上班", "NORMAL", false, 8, from)));
+    var second =
+        asActor(
+            OPS,
+            () ->
+                teaching.createClass(
+                    new CreateClass(
+                        UUID.randomUUID(), SCHOOL, CURRICULUM, "通勤后上班", "NORMAL", false, 8, to)));
+    var firstEnrollment = activeEnrollment();
+    var secondEnrollment = UUID.randomUUID();
+    update(
+        "insert into enrollment.enrollment(id,tenant_id,school_id,student_id,product_id,price_version_id,"
+            + "curriculum_name,product_name,price,hours,service_fee,settlement_mode,status)"
+            + " select ?,tenant_id,school_id,student_id,product_id,price_version_id,"
+            + "curriculum_name,product_name,price,hours,service_fee,settlement_mode,status from enrollment.enrollment where id=?",
+        secondEnrollment,
+        firstEnrollment);
+    var day = LocalDate.now().plusDays(53);
+    update(
+        "insert into teaching.enrollment_class(tenant_id,enrollment_id,class_id,joined_on) values (?,?,?,?),(?,?,?,?)",
+        TENANT,
+        firstEnrollment,
+        first.id(),
+        day.minusDays(1),
+        TENANT,
+        secondEnrollment,
+        second.id(),
+        day.minusDays(1));
+    var initial = asActor(OPS, () -> scheduling.policyOf(SCHOOL));
+    try {
+      asActor(
+          OPS,
+          () -> {
+            createLessonFor(first.id(), day, "09:00", "10:00");
+            assertThatThrownBy(() -> createLessonFor(second.id(), day, "09:30", "10:30"))
+                .isInstanceOf(TeachingConflict.class)
+                .hasMessage("STUDENT_CLASH");
+            var rule = timeRule(day, "10:10", "11:10");
+            assertThat(scheduling.preview(second.id(), rule).slots())
+                .singleElement()
+                .satisfies(
+                    slot -> {
+                      assertThat(slot.available()).isTrue();
+                      assertThat(slot.reason()).isEqualTo("CAMPUS_DISTANCE_UNSET");
+                    });
+            var draft = createLessonFor(second.id(), day, "10:10", "11:10");
+            assertThat(teachingQueries.lessonConflicts(draft.id()))
+                .extracting(LessonConflict::type)
+                .contains("CAMPUS_DISTANCE_UNSET");
+            scheduling.savePolicy(
+                SCHOOL, new SchedulePolicy(true, true, 0, initial.version(), 60, true));
+            assertThatThrownBy(
+                    () -> teaching.publishLesson(draft.id(), new LessonVersion(draft.version())))
+                .isInstanceOf(TeachingConflict.class)
+                .hasMessage("CAMPUS_DISTANCE_UNSET");
+            assertThat(scheduling.preview(second.id(), timeRule(day, "12:00", "13:00")).slots())
+                .singleElement()
+                .satisfies(slot -> assertThat(slot.available()).isFalse());
+            return null;
+          });
+      update(
+          "insert into organization.campus_distance(tenant_id,from_campus_id,to_campus_id,minutes)"
+              + " values (?,least(?,?),greatest(?,?),30)",
+          TENANT,
+          from,
+          to,
+          from,
+          to);
+      asActor(
+          OPS,
+          () -> {
+            var draft = teachingQueries.lessons(second.id()).getFirst();
+            assertThatThrownBy(
+                    () -> teaching.publishLesson(draft.id(), new LessonVersion(draft.version())))
+                .isInstanceOf(TeachingConflict.class)
+                .hasMessage("STUDENT_DISTANCE_CLASH");
+            var later = createLessonFor(second.id(), day, "12:00", "13:00");
+            assertThat(
+                    teaching.publishLesson(later.id(), new LessonVersion(later.version())).status())
+                .isEqualTo("PUBLISHED");
+            return null;
+          });
+    } finally {
+      asActor(
+          OPS,
+          () ->
+              scheduling.savePolicy(
+                  SCHOOL,
+                  new SchedulePolicy(
+                      initial.blockTeacherUnavailable(),
+                      initial.blockRoomUnavailable(),
+                      initial.minGapMinutes(),
+                      null,
+                      initial.minutesPerHour(),
+                      initial.requireCampusDistance())));
+    }
+  }
+
+  private LessonView createLessonFor(UUID classId, LocalDate date, String start, String end) {
+    return teaching.createLesson(
+        new CreateLesson(
+            UUID.randomUUID(), classId, date.toString(), start, end, null, null, null, "1.00"));
+  }
+
+  private static ScheduleRule timeRule(LocalDate day, String start, String end) {
+    return new ScheduleRule(
+        day.toString(),
+        day.toString(),
+        List.of(day.getDayOfWeek().getValue()),
+        start,
+        end,
+        "1.00",
+        null,
+        null,
+        null);
   }
 
   UUID activeEnrollment() {

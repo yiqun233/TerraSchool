@@ -750,7 +750,9 @@ public class FundsService implements FundsQueries, FundsCommands {
                   amount.toPlainString(),
                   String.valueOf(command.additionalConsume()),
                   String.valueOf(reason),
-                  String.valueOf(command.approvalId()));
+                  command.itemId() == null
+                      ? String.valueOf(command.approvalId())
+                      : command.approvalId() + ":" + command.itemId());
           var previous =
               previousRequest(verified, command.requestId(), digest, "SERVICE_FEE_REFUND");
           if (previous != null)
@@ -764,7 +766,11 @@ public class FundsService implements FundsQueries, FundsCommands {
           enrollmentCommands.cancelServiceFee(
               enrollmentId,
               new CancelServiceFee(
-                  command.amount(), command.additionalConsume(), reason, command.requestId()));
+                  command.amount(),
+                  command.additionalConsume(),
+                  reason,
+                  command.requestId(),
+                  command.itemId()));
           rebalance(
               verified,
               enrollmentId,

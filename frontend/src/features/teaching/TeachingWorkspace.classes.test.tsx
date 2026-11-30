@@ -7,6 +7,7 @@ import {
   ClassCreator,
   TeachingWorkspace,
 } from "./TeachingWorkspace";
+import { ClassPlanEditor } from "./TeachingDialogs";
 
 const { get, post, csrf } = vi.hoisted(() => ({
   get: vi.fn(),
@@ -84,6 +85,8 @@ it("新建班级可设置名额上限并提交", async () => {
   );
   fillText(screen.getByRole("textbox", { name: "班级名称" }), "小班");
   fillText(screen.getByRole("spinbutton", { name: "名额上限" }), "12");
+  fillText(screen.getByLabelText("计划开始日期"), "2026-12-02");
+  fillText(screen.getByLabelText("计划结束日期"), "2026-12-23");
   await user.click(screen.getByRole("combobox", { name: "课程" }));
   await user.click(await screen.findByText("少儿英语"));
   await user.click(screen.getByRole("button", { name: "创建班级" }));
@@ -93,7 +96,36 @@ it("新建班级可设置名额上限并提交", async () => {
     curriculumId: "curriculum-1",
     name: "小班",
     capacity: 12,
+    beginsOn: "2026-12-02",
+    endsOn: "2026-12-23",
   });
+});
+
+it("班级计划保存起止日期及原版本", async () => {
+  post.mockReset();
+  csrf.mockResolvedValue({ headerName: "X-CSRF-TOKEN", token: "token" });
+  post.mockResolvedValue({ response: { ok: true, status: 200 } });
+  const onUpdated = vi.fn();
+  renderWithClient(
+    <ClassPlanEditor
+      classView={{
+        id: "class-1", name: "周末班", classType: "NORMAL", version: 7,
+        beginsOn: "2026-12-02", endsOn: "2026-12-23",
+      }}
+      onCancel={vi.fn()}
+      onUpdated={onUpdated}
+      onUnauthorized={vi.fn()}
+    />,
+  );
+  fillText(screen.getByLabelText("计划结束日期"), "2026-12-30");
+  fireEvent.click(screen.getByRole("button", { name: "保存计划日期" }));
+  await waitFor(() => expect(onUpdated).toHaveBeenCalledTimes(1));
+  expect(post).toHaveBeenCalledWith("/api/teaching/classes/{id}/plan-dates", expect.objectContaining({
+    params: { path: { id: "class-1" } },
+    body: expect.objectContaining({
+      expectedVersion: 7, beginsOn: "2026-12-02", endsOn: "2026-12-30",
+    }),
+  }));
 });
 
 it("调整班级名额提交版本、请求身份、原因和新的容量", async () => {

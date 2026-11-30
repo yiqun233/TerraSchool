@@ -21,6 +21,7 @@ import {
   StatusTag,
 } from "../../shared/ui/Page";
 import { ChannelAddress } from "./ChannelAddress";
+import { ChannelContactDialog } from "./ChannelContactDialog";
 import { newRequestId } from "../../shared/ids";
 
 type Channel = components["schemas"]["Channel"];
@@ -39,6 +40,7 @@ export function ChannelWorkspace({
   const [page, setPage] = useState(0);
   const [name, setName] = useState("");
   const [addressId, setAddressId] = useState<string | null>(null);
+  const [contactChannel, setContactChannel] = useState<Channel>();
   const [draft, setDraft] = useState<Draft | null>(null);
   const [busy, setBusy] = useState(false);
   const [notice, setNotice] = useState("");
@@ -112,6 +114,8 @@ export function ChannelWorkspace({
     },
   });
   const canEdit = editable && !rows.error;
+  const canReadContact = !schools.error && !rows.error &&
+    !!visibleSchools.find((school) => school.id === current)?.canReadContact;
   async function create() {
     if (guard.current || !current) return;
     const input = pending ?? {
@@ -282,6 +286,7 @@ export function ChannelWorkspace({
             onChange={(value) => {
               setSchoolId(value);
               setAddressId(null);
+              setContactChannel(undefined);
               setPage(0);
             }}
           />
@@ -327,6 +332,7 @@ export function ChannelWorkspace({
           pagination={false}
           columns={[
             { title: "渠道名称", dataIndex: "name" },
+            { title: "联系人", dataIndex: "contactName" },
             {
               title: "状态",
               width: 110,
@@ -348,6 +354,11 @@ export function ChannelWorkspace({
                     >
                       地址
                     </Button>
+                    {canEdit || canReadContact ? (
+                      <Button disabled={busy || !!pending} onClick={() => setContactChannel(row)}>
+                        联系人
+                      </Button>
+                    ) : null}
                     {canEdit && row.version != null ? (
                       <Button
                         disabled={busy || !!pending}
@@ -376,6 +387,21 @@ export function ChannelWorkspace({
           schoolId={current}
           canEdit={canEdit}
           onClose={() => setAddressId(null)}
+          onUnauthorized={onUnauthorized}
+        />
+      ) : null}
+      {contactChannel && (canEdit || canReadContact) ? (
+        <ChannelContactDialog
+          key={contactChannel.id}
+          channel={contactChannel}
+          canEdit={canEdit}
+          canRead={canReadContact}
+          onClose={() => setContactChannel(undefined)}
+          onSaved={() => {
+            setContactChannel(undefined);
+            setNotice("渠道联系人已保存。");
+            void client.invalidateQueries({ queryKey: ["channels", current] });
+          }}
           onUnauthorized={onUnauthorized}
         />
       ) : null}

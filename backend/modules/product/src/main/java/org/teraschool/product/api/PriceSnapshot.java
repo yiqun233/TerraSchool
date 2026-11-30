@@ -1,5 +1,6 @@
 package org.teraschool.product.api;
 
+import java.util.List;
 import java.util.UUID;
 
 /** 报名冻结用的价格快照；金额与课时为十进制字符串。 */
@@ -18,4 +19,6 @@ public record PriceSnapshot(
     String status,
     String effectiveFrom,
     String effectiveTo,
-    boolean oneOnOne) {}
+    boolean oneOnOne,
+    List<PriceCourse> courses,
+    List<PriceServiceFee> serviceFeeItems) {}

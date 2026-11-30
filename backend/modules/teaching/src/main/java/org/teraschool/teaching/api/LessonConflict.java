@@ -12,6 +12,7 @@ import java.util.UUID;
  * @param otherClassName 另一节课所属班级
  * @param otherLessonDate 另一节课日期
  * @param otherStartsAt 另一节课开始时间
+ * @param warning true 表示学校策略允许继续排课
  */
 public record LessonConflict(
     String type,
@@ -19,4 +20,15 @@ public record LessonConflict(
     UUID otherLessonId,
     String otherClassName,
     String otherLessonDate,
-    String otherStartsAt) {}
+    String otherStartsAt,
+    boolean warning) {
+  public LessonConflict(
+      String type,
+      String message,
+      UUID otherLessonId,
+      String otherClassName,
+      String otherLessonDate,
+      String otherStartsAt) {
+    this(type, message, otherLessonId, otherClassName, otherLessonDate, otherStartsAt, false);
+  }
+}

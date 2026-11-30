@@ -37,11 +37,19 @@ class TeachingLookups {
       throw new AccessDeniedException("无该学校的教务读取权限");
   }
 
+  boolean schoolClosed(UUID schoolId, LocalDate date) {
+    return sql.fetchOne(
+            "select 1 from teaching.school_closure where school_id=? and closed_on=? and active",
+            schoolId,
+            date)
+        != null;
+  }
+
   Record requireClass(ResourceScope scope, UUID id) {
     var row =
         sql.fetchOne(
             "select c.id,c.school_id,c.curriculum_id,c.name,c.status,c.version,c.group_training,c.class_type,c.capacity,c.campus_id,"
-                + "cur.name as curriculum_name,"
+                + "c.begins_on,c.ends_on,cur.name as curriculum_name,"
                 + "(select count(*) from teaching.enrollment_class m where m.class_id=c.id and m.active)"
                 + " as member_count from teaching.class c"
                 + " join product.curriculum cur on cur.id=c.curriculum_id where c.id=?",

@@ -10,6 +10,9 @@ import java.util.UUID;
 public interface StudentCommands {
   StudentCreation create(CreateStudent command);
 
+  /** 客户转化专用。已核实来源和校级开关后，可继承本校有效的当前客户负责人。 */
+  StudentCreation createForOwnedCustomer(CreateStudent command);
+
   StudentProfile update(UUID id, UpdateStudent command);
 
   /** 只改状态，避免把脱敏值当成权威字段写回。 */

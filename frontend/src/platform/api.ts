@@ -13,11 +13,16 @@ export interface PlatformOperator {
 export interface TenantRow {
   id: string;
   name: string;
+  code?: string;
   active: boolean;
   /** 服务端返回 snake_case 的开通时间 */
   created_at: string;
   /** 该租户管理员的登录名；多个用顿号连接，可能带“（停用）”标记 */
   admin_logins: string | null;
+  schools?: number;
+  accounts?: number;
+  school_threshold?: number | null;
+  account_threshold?: number | null;
 }
 
 /** 登录名或口令错误：与“会话过期”区分，避免把用户踢回登录页时给出错误提示。 */
@@ -182,7 +187,8 @@ export async function provisionTenant(input: {
   name: string;
   adminLogin: string;
   adminPassword: string;
-}): Promise<{ tenantId: string; accountId: string }> {
+  code?: string;
+}): Promise<{ tenantId: string; accountId: string; code?: string }> {
   const token = await csrfToken();
   const response = await fetch("/api/platform/tenants", {
     method: "POST",
@@ -203,6 +209,11 @@ export async function provisionTenant(input: {
     } | null;
     if (problem?.code === "ADMIN_LOGIN_TAKEN")
       throw new RequestFailed(409, "管理员登录名已被占用，请换一个");
+    if (problem?.code === "TENANT_CODE_TAKEN")
+      throw new RequestFailed(
+        409,
+        "这个租户短码已被占用，请换一个或留空由系统生成",
+      );
     if (problem?.code === "IDEMPOTENCY_MISMATCH")
       throw new RequestFailed(409, "同一请求不能改参数，请刷新后重新开通");
     throw new RequestFailed(409, "开通冲突，请核对信息后重试");
@@ -215,7 +226,11 @@ export async function provisionTenant(input: {
   }
   if (!response.ok)
     throw new RequestFailed(response.status, "开通失败，请重试");
-  return (await response.json()) as { tenantId: string; accountId: string };
+  return (await response.json()) as {
+    tenantId: string;
+    accountId: string;
+    code?: string;
+  };
 }
 
 /** 重置租户管理员密码：不传密码时由服务端生成，明文只在这一次响应里返回。 */
@@ -263,11 +278,49 @@ export async function fetchAdministrators(
 export interface TenantDetail {
   id: string;
   name: string;
+  code?: string;
   active: boolean;
   created_at: string;
   schools: number;
   accounts: number;
   administrators: number;
+  usageLimits?: TenantUsageLimits;
+}
+
+export interface TenantUsageLimits {
+  schoolThreshold: number | null;
+  accountThreshold: number | null;
+  version: number;
+}
+
+export async function updateTenantUsageLimits(
+  id: string,
+  limits: Omit<TenantUsageLimits, "version"> & { expectedVersion: number },
+): Promise<TenantUsageLimits> {
+  const token = await csrfToken();
+  const response = await fetch(`/api/platform/tenants/${id}/usage-limits`, {
+    method: "PUT",
+    credentials: "same-origin",
+    headers: {
+      "Content-Type": "application/json",
+      [token.headerName]: token.token,
+    },
+    body: JSON.stringify(limits),
+  });
+  if (response.status === 401)
+    throw new SessionExpired("登录已失效，请重新登录");
+  if (response.status === 403)
+    throw new AccessDenied("当前账号没有用量阈值维护权限");
+  if (response.status === 409)
+    throw new RequestFailed(409, "阈值已被修改，请重新打开租户详情后核对");
+  if (response.status === 400)
+    throw new RequestFailed(400, "阈值须为正整数或留空");
+  if (!response.ok)
+    throw new RequestFailed(
+      response.status,
+      "保存结果待确认，请重新打开租户详情核对",
+    );
+  return (await response.json()) as TenantUsageLimits;
 }
 
 /** 平台查看租户品牌：与租户端同一份记录，不含业务数据。 */

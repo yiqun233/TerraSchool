@@ -113,6 +113,11 @@ public class OrganizationService implements OrganizationQueries {
   }
 
   @Override
+  public boolean isActiveCustomerConversionOwner(java.util.UUID schoolId) {
+    return employeeLinks.isActiveCustomerConversionOwner(schoolId);
+  }
+
+  @Override
   public java.util.List<CampusDistance> campusDistances(java.util.UUID campusId) {
     var actor = actors.requireOrganizationReader();
     if (campusId == null) throw new IllegalArgumentException("需要校区");

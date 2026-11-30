@@ -62,6 +62,11 @@ class EnrollmentHttp {
     return queries.detail(id);
   }
 
+  @GetMapping("/api/enrollment/enrollments/{id}/service-fee-items")
+  java.util.List<ServiceFeeItemView> serviceFeeItems(@PathVariable UUID id) {
+    return queries.serviceFeeItems(id);
+  }
+
   /** 报名只提交学员与价格版本；单价与课时由服务端从价格快照读取。 */
   @PostMapping(value = "/api/enrollment/enrollments", consumes = "application/json")
   @ResponseStatus(org.springframework.http.HttpStatus.CREATED)

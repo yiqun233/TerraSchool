@@ -321,8 +321,9 @@ export function ProductCatalogWorkspace({
                       : "课程组合"}
                   </Button>
                 ) : (
-                  (product.curricula ?? []).map((item) => item.curriculumName).join("、") ||
-                  product.curriculumName
+                  (product.curricula ?? [])
+                    .map((item) => item.curriculumName)
+                    .join("、") || product.curriculumName
                 ),
             },
             {
@@ -939,6 +940,7 @@ export function PriceDrafter({
       price: String(values.price),
       hours: String(values.hours),
       serviceFee: String(values.serviceFee ?? 0),
+      serviceFeeItems: values.serviceFeeItems,
       settlementMode: values.settlementMode ?? product.settlementMode ?? 1,
       studyDays: values.studyDays ?? undefined,
       effectiveFrom: values.effectiveFrom,
@@ -999,6 +1001,39 @@ export function PriceDrafter({
         <Form.Item label="服务费（元）" name="serviceFee">
           <Input placeholder="0.00" maxLength={16} disabled={busy} />
         </Form.Item>
+        <Form.List name="serviceFeeItems">
+          {(fields, { add, remove }) => (
+            <div style={{ marginBottom: 16 }}>
+              {fields.map(({ key, name }, index) => (
+                <Space key={key} align="baseline" wrap>
+                  <Form.Item
+                    name={[name, "name"]}
+                    label={`服务费项目 ${index + 1}`}
+                    rules={[{ required: true }]}
+                  >
+                    <Input maxLength={80} disabled={busy} />
+                  </Form.Item>
+                  <Form.Item
+                    name={[name, "amount"]}
+                    label="项目金额（元）"
+                    rules={[{ required: true }]}
+                  >
+                    <Input maxLength={16} disabled={busy} />
+                  </Form.Item>
+                  <Button disabled={busy} onClick={() => remove(name)}>
+                    删除
+                  </Button>
+                </Space>
+              ))}
+              <Button
+                disabled={busy || fields.length >= 30}
+                onClick={() => add()}
+              >
+                添加服务费项目
+              </Button>
+            </div>
+          )}
+        </Form.List>
         <Form.Item
           label="结算模式"
           name="settlementMode"
@@ -1313,7 +1348,9 @@ function CurriculaEditor({
   onClose: () => void;
   onSaved: () => void;
 }) {
-  const [rows, setRows] = useState<{ curriculumId?: string; hours: number }[]>([]);
+  const [rows, setRows] = useState<
+    { curriculumId?: string; hours: number; amount?: string }[]
+  >([]);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
 
@@ -1324,6 +1361,7 @@ function CurriculaEditor({
         ? saved.map((item) => ({
             curriculumId: item.curriculumId,
             hours: Number(item.hours ?? 0),
+            amount: item.amount,
           }))
         : [{ curriculumId: product.curriculumId, hours: 0 }],
     );
@@ -1338,6 +1376,7 @@ function CurriculaEditor({
       .map((row) => ({
         curriculumId: row.curriculumId!,
         hours: (row.hours || 0).toFixed(2),
+        amount: row.amount?.trim() || undefined,
       }));
     if (items.length === 0) {
       setError("至少选择一门课程");
@@ -1360,7 +1399,8 @@ function CurriculaEditor({
         },
       );
       if (!response.ok) {
-        if (response.status === 409) throw new Error("课程合计课时必须等于已发布价格版本的课时，或产品已被他人修改");
+        if (response.status === 409)
+          throw new Error("产品已被他人修改，请刷新后重试。");
         if (response.status === 403) throw new Error("没有该产品的维护权限");
         throw new Error("保存课程组合失败");
       }
@@ -1387,11 +1427,16 @@ function CurriculaEditor({
       <Alert
         type="info"
         showIcon
-        title="一个产品可以包含多门课程（如暑期冲刺班=数学+英语+物理+化学）；价格版本的价格就是打包价。第一门课程作为主课程。"
+        title="第一门课程为主课程。各课程金额可全部填写，也可留空按课时比例分配。发布价格时将固定课程和金额。"
       />
       <div style={{ marginTop: 12 }}>
         {rows.map((row, index) => (
-          <Space key={index} style={{ display: "flex", marginBottom: 8 }} align="start">
+          <Space
+            key={index}
+            style={{ display: "flex", marginBottom: 8 }}
+            align="start"
+            wrap
+          >
             <Select
               style={{ width: 260 }}
               placeholder="选择课程"
@@ -1399,7 +1444,9 @@ function CurriculaEditor({
               onChange={(value) =>
                 setRows((previous) =>
                   previous.map((item, itemIndex) =>
-                    itemIndex === index ? { ...item, curriculumId: value } : item,
+                    itemIndex === index
+                      ? { ...item, curriculumId: value }
+                      : item,
                   ),
                 )
               }
@@ -1416,23 +1463,46 @@ function CurriculaEditor({
               onChange={(value) =>
                 setRows((previous) =>
                   previous.map((item, itemIndex) =>
-                    itemIndex === index ? { ...item, hours: Number(value ?? 0) } : item,
+                    itemIndex === index
+                      ? { ...item, hours: Number(value ?? 0) }
+                      : item,
                   ),
                 )
               }
+            />
+            <Input
+              aria-label={`第 ${index + 1} 门课程金额`}
+              style={{ width: 120 }}
+              inputMode="decimal"
+              placeholder="按比例分配"
+              value={row.amount ?? ""}
+              onChange={(event) => {
+                const amount = event.target.value;
+                setRows((previous) =>
+                  previous.map((item, i) =>
+                    i === index ? { ...item, amount } : item,
+                  ),
+                );
+              }}
             />
             <Button
               danger
               size="small"
               disabled={rows.length <= 1}
-              onClick={() => setRows((previous) => previous.filter((_, itemIndex) => itemIndex !== index))}
+              onClick={() =>
+                setRows((previous) =>
+                  previous.filter((_, itemIndex) => itemIndex !== index),
+                )
+              }
             >
               移除
             </Button>
           </Space>
         ))}
         <Space>
-          <Button onClick={() => setRows((previous) => [...previous, { hours: 0 }])}>
+          <Button
+            onClick={() => setRows((previous) => [...previous, { hours: 0 }])}
+          >
             添加课程
           </Button>
           <Typography.Text type="secondary">

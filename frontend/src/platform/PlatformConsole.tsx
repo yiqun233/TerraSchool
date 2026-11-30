@@ -7,7 +7,7 @@ import TenantList from "./TenantList";
 import { currentEnvironment } from "../shared/env";
 import styles from "./platform.module.css";
 
-/** 平台内的四个页面；套餐与配额、平台账号仍是后续批次，保留占位不假装可点。 */
+/** 平台内的四个页面，用量阈值从租户详情维护。 */
 type PageKey = "overview" | "tenants" | "provisioning" | "audit";
 
 const OPERATIONS: ReadonlyArray<{ key: PageKey; label: string }> = [
@@ -77,12 +77,6 @@ export default function PlatformConsole({
               {item.label}
             </button>
           ))}
-          <span
-            className={`${styles.navItem} ${styles.navDisabled}`}
-            aria-disabled="true"
-          >
-            套餐与配额 <span className={styles.soon}>即将开放</span>
-          </span>
         </nav>
         <div className={styles.navGroup}>治理</div>
         <nav className={styles.nav} aria-label="治理导航">

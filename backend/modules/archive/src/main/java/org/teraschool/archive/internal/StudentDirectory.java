@@ -276,17 +276,28 @@ public class StudentDirectory implements StudentQueries, StudentCommands {
   public StudentCreation create(CreateStudent command) {
     // 页面之外的第二入口也要有追踪号：没有入口上下文时在这里建立应用级追踪。
     try (var trace = RequestTrace.open(RequestTrace.Source.APPLICATION)) {
-      return createWithTrace(command);
+      return createWithTrace(command, false);
     }
   }
 
-  private StudentCreation createWithTrace(CreateStudent command) {
+  @Override
+  public StudentCreation createForOwnedCustomer(CreateStudent command) {
+    try (var trace = RequestTrace.open(RequestTrace.Source.APPLICATION)) {
+      return createWithTrace(command, true);
+    }
+  }
+
+  private StudentCreation createWithTrace(CreateStudent command, boolean inheritCustomerOwner) {
     if (command == null || command.requestId() == null || command.schoolId() == null)
       throw new IllegalArgumentException("需要请求身份和学校");
     var input = normalise(command);
     var scope = actors.requireResourceScope("STUDENT");
     requireMaintainable(scope, command.schoolId());
-    var fingerprint = fingerprint(input);
+    var creationFingerprint = fingerprint(input);
+    var fingerprint =
+        inheritCustomerOwner
+            ? fingerprint(creationFingerprint, "INHERIT_CUSTOMER_OWNER")
+            : creationFingerprint;
     return tx.execute(
         scope.tenantId(),
         () -> {
@@ -294,6 +305,11 @@ public class StudentDirectory implements StudentQueries, StudentCommands {
           schools.lockTenant(scope.tenantId());
           var verified = actors.requireResourceScopeInTransaction("STUDENT");
           requireMaintainable(verified, command.schoolId());
+          if (inheritCustomerOwner
+              && !actors
+                  .requireResourceScopeInTransaction("CUSTOMER")
+                  .maintainableSchoolIds()
+                  .contains(command.schoolId())) throw new AccessDeniedException("无该学校客户维护权限");
           var school = schools.require(command.schoolId());
           if (!school.active()) throw new AccessDeniedException("学校已停用，不能新增学员档案");
           if (input.campusId() != null) schools.requireCampus(command.schoolId(), input.campusId());
@@ -318,6 +334,20 @@ public class StudentDirectory implements StudentQueries, StudentCommands {
           var studentNo = nextStudentNo(scope.tenantId());
           var studentId = UUID.randomUUID();
           insertStudent(scope, studentId, studentNo, command.schoolId(), input);
+          if (inheritCustomerOwner
+              && organizationQueries.isActiveCustomerConversionOwner(command.schoolId())) {
+            sql.execute(
+                "update archive.student set owner_id=? where id=?",
+                verified.accountId(),
+                studentId);
+            writeOwnerHistory(verified, studentId, null, verified.accountId(), "客户转学员时继承原负责人");
+            audit(
+                verified,
+                "STUDENT_ASSIGNED",
+                studentId,
+                command.schoolId(),
+                "inherited_customer_owner");
+          }
           var reused = new ArrayList<UUID>();
           var contacts = input.contacts();
           for (int index = 0; index < contacts.size(); index++)
@@ -429,7 +459,7 @@ public class StudentDirectory implements StudentQueries, StudentCommands {
           || command == null
           || command.requestId() == null
           || command.expectedVersion() == null
-          || command.ownerAccountId() == null
+          || (command.ownerAccountId() == null) != Boolean.TRUE.equals(command.clearOwner())
           || command.expectedVersion() < 0) throw new IllegalArgumentException("需要学员、请求身份、版本和负责人");
       var reason = command.reason() == null ? null : command.reason().strip();
       if (reason == null || reason.isEmpty() || reason.length() > 200)
@@ -443,7 +473,7 @@ public class StudentDirectory implements StudentQueries, StudentCommands {
           fingerprint(
               id.toString(),
               Long.toString(command.expectedVersion()),
-              command.ownerAccountId().toString(),
+              Objects.toString(command.ownerAccountId(), "UNASSIGNED"),
               reason);
       return tx.execute(
           scope.tenantId(),
@@ -480,9 +510,10 @@ public class StudentDirectory implements StudentQueries, StudentCommands {
             if (!schools.require(schoolId).active())
               throw new AccessDeniedException("学校已停用，不能分派学员");
             var previousOwner = current.get("owner_id", UUID.class);
-            if (command.ownerAccountId().equals(previousOwner))
+            if (Objects.equals(command.ownerAccountId(), previousOwner))
               throw new StudentConflict("OWNER_UNCHANGED");
-            if (!organizationQueries.isActiveStudentAssignee(schoolId, command.ownerAccountId()))
+            if (command.ownerAccountId() != null
+                && !organizationQueries.isActiveStudentAssignee(schoolId, command.ownerAccountId()))
               throw new StudentConflict("ASSIGNEE_NOT_ACTIVE_IN_SCHOOL");
             int updated =
                 sql.execute(
@@ -492,15 +523,7 @@ public class StudentDirectory implements StudentQueries, StudentCommands {
                     id,
                     command.expectedVersion());
             if (updated != 1) throw new StudentConflict("VERSION_CONFLICT");
-            sql.execute(
-                "insert into archive.student_owner_assignment(tenant_id,student_id,from_account_id,"
-                    + "to_account_id,reason,actor_id) values (?,?,?,?,?,?)",
-                scope.tenantId(),
-                id,
-                previousOwner,
-                command.ownerAccountId(),
-                reason,
-                scope.accountId());
+            writeOwnerHistory(verifiedScope, id, previousOwner, command.ownerAccountId(), reason);
             sql.execute(
                 "insert into archive.student_assignment_request(tenant_id,actor_id,request_id,"
                     + "student_id,fingerprint) values (?,?,?,?,?)",
@@ -509,10 +532,28 @@ public class StudentDirectory implements StudentQueries, StudentCommands {
                 command.requestId(),
                 id,
                 fingerprint);
-            audit(scope, "STUDENT_ASSIGNED", id, schoolId, "owner_changed");
+            audit(
+                scope,
+                "STUDENT_ASSIGNED",
+                id,
+                schoolId,
+                command.ownerAccountId() == null ? "owner_cleared" : "owner_changed");
             return profile(verifiedScope, id, requireReadable(verifiedScope, id));
           });
     }
+  }
+
+  private void writeOwnerHistory(
+      ResourceScope actor, UUID studentId, UUID previous, UUID next, String reason) {
+    sql.execute(
+        "insert into archive.student_owner_assignment(tenant_id,student_id,from_account_id,"
+            + "to_account_id,reason,actor_id) values (?,?,?,?,?,?)",
+        actor.tenantId(),
+        studentId,
+        previous,
+        next,
+        reason,
+        actor.accountId());
   }
 
   @Override

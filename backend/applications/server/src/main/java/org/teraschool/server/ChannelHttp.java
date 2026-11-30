@@ -53,4 +53,18 @@ class ChannelHttp {
   Channel update(@PathVariable UUID id, @RequestBody ChannelCommands.ChannelUpdate command) {
     return commands.update(id, command);
   }
+
+  @PostMapping(value = "/{id}/contact", consumes = "application/json")
+  Channel updateContact(
+      @PathVariable UUID id, @RequestBody ChannelCommands.ChannelContactUpdate command) {
+    return commands.updateContact(id, command);
+  }
+
+  @PostMapping("/{id}/contact/reveal")
+  org.springframework.http.ResponseEntity<ChannelCommands.ChannelContact> revealContact(
+      @PathVariable UUID id) {
+    return org.springframework.http.ResponseEntity.ok()
+        .cacheControl(org.springframework.http.CacheControl.noStore())
+        .body(commands.revealContact(id));
+  }
 }

@@ -42,7 +42,7 @@ it("教师资质使用读取版本提交并在权限拒绝后阻止覆盖", asyn
       />
     </QueryClientProvider>,
   );
-  await user.click(screen.getByRole("button", { name: "教师资质" }));
+  await user.click(screen.getByRole("button", { name: "教师资质与可授课程" }));
   const field = await screen.findByLabelText("资质简介");
   await user.clear(field);
   await user.type(field, "新资质");

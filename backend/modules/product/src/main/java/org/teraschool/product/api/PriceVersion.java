@@ -1,5 +1,6 @@
 package org.teraschool.product.api;
 
+import java.util.List;
 import java.util.UUID;
 
 /**
@@ -19,4 +20,5 @@ public record PriceVersion(
     String effectiveFrom,
     String effectiveTo,
     String status,
-    long version) {}
+    long version,
+    List<PriceServiceFee> serviceFeeItems) {}

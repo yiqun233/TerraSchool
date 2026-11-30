@@ -11,6 +11,7 @@ import org.jooq.DSLContext;
 import org.springframework.security.access.AccessDeniedException;
 import org.springframework.stereotype.Service;
 import org.teraschool.admissions.api.CustomerConflict;
+import org.teraschool.admissions.api.CustomerQueries;
 import org.teraschool.archive.api.CreateStudent;
 import org.teraschool.archive.api.StudentCommands;
 import org.teraschool.archive.api.StudentContactInput;
@@ -31,6 +32,7 @@ class CustomerConversionService {
   private final SchoolAccess schools;
   private final StudentCommands students;
   private final StudentQueries studentQueries;
+  private final CustomerQueries customers;
 
   CustomerConversionService(
       CurrentActor actors,
@@ -38,13 +40,15 @@ class CustomerConversionService {
       DSLContext sql,
       SchoolAccess schools,
       StudentCommands students,
-      StudentQueries studentQueries) {
+      StudentQueries studentQueries,
+      CustomerQueries customers) {
     this.actors = actors;
     this.tx = tx;
     this.sql = sql;
     this.schools = schools;
     this.students = students;
     this.studentQueries = studentQueries;
+    this.customers = customers;
   }
 
   CustomerStudentLinkView link(UUID customerId) {
@@ -152,22 +156,25 @@ class CustomerConversionService {
                             + ":"
                             + command.requestId())
                         .getBytes(StandardCharsets.UTF_8));
+            var student =
+                new CreateStudent(
+                    studentRequestId,
+                    schoolId,
+                    command.campusId(),
+                    command.studentName(),
+                    command.studentNameEnglish(),
+                    command.sex(),
+                    command.birthday(),
+                    command.certType(),
+                    command.certCode(),
+                    command.studentPhone(),
+                    command.email(),
+                    List.of(contact),
+                    command.confirmDuplicate());
             var created =
-                students.create(
-                    new CreateStudent(
-                        studentRequestId,
-                        schoolId,
-                        command.campusId(),
-                        command.studentName(),
-                        command.studentNameEnglish(),
-                        command.sex(),
-                        command.birthday(),
-                        command.certType(),
-                        command.certCode(),
-                        command.studentPhone(),
-                        command.email(),
-                        List.of(contact),
-                        command.confirmDuplicate()));
+                customers.studentConversionPolicy(schoolId).inheritOwner()
+                    ? students.createForOwnedCustomer(student)
+                    : students.create(student);
 
             sql.execute(
                 "insert into admissions.customer_student_link(tenant_id,customer_id,student_id,school_id,owner_id,request_id,fingerprint)"

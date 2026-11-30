@@ -13,14 +13,31 @@ public interface AdmissionPolicy {
       boolean tuitionRequiresSigned,
       boolean receiptRequiresReview,
       boolean canManage,
-      List<PaymentGateRule> gates) {}
+      List<PaymentGateRule> gates,
+      boolean blockConsumedServiceFeeRefund) {}
 
   record AdmissionPolicyUpdate(
       Long expectedVersion,
       boolean depositBeforeSign,
       boolean tuitionRequiresSigned,
       boolean receiptRequiresReview,
-      List<PaymentGateRule> gates) {}
+      List<PaymentGateRule> gates,
+      Boolean blockConsumedServiceFeeRefund) {
+    public AdmissionPolicyUpdate(
+        Long expectedVersion,
+        boolean depositBeforeSign,
+        boolean tuitionRequiresSigned,
+        boolean receiptRequiresReview,
+        List<PaymentGateRule> gates) {
+      this(
+          expectedVersion,
+          depositBeforeSign,
+          tuitionRequiresSigned,
+          receiptRequiresReview,
+          gates,
+          null);
+    }
+  }
 
   record PaymentExceptionInput(
       String classKind,

@@ -139,7 +139,13 @@ public interface TeachingQueries {
   /** 当前账号绑定的教师仅能查看本人实际任教班级的名册与课次。 */
   TeacherClassWorkbench myClass(UUID classId);
 
-  DailyResourceSchedule dailyResourceSchedule(UUID schoolId, String day, int page, int pageSize);
+  default DailyResourceSchedule dailyResourceSchedule(
+      UUID schoolId, String day, int page, int pageSize) {
+    return dailyResourceSchedule(schoolId, day, page, pageSize, null);
+  }
+
+  DailyResourceSchedule dailyResourceSchedule(
+      UUID schoolId, String day, int page, int pageSize, UUID classId);
 
   /** 教师/学员视角的周课表：行按 teacher|student 聚合，列由前端按日期铺。 */
   List<TimetableGroupRow> timetableRows(UUID schoolId, String from, String to, String view);

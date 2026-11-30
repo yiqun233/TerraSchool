@@ -4,7 +4,7 @@ import java.util.List;
 import java.util.UUID;
 
 public interface ChannelQueries {
-  record ChannelSchoolOption(UUID id, String name, boolean maintainable) {}
+  record ChannelSchoolOption(UUID id, String name, boolean maintainable, boolean canReadContact) {}
 
   record ChannelCapabilities(List<ChannelSchoolOption> schools) {}
 

@@ -145,6 +145,57 @@ class ProductCatalogTest {
     return asActor(PUBLISHER, () -> commands.publishPriceVersion(id, new ExpectedVersion(version)));
   }
 
+  @Test
+  void editingFutureCompositionKeepsThePublishedHoursAndExplicitPrices() {
+    var first = curriculum("版本课程甲");
+    var second = curriculum("版本课程乙");
+    var bundle = product("版本课程组合", first.id());
+    var edited =
+        asActor(
+            MAINTAINER,
+            () ->
+                commands.setProductCurricula(
+                    bundle.id(),
+                    new SetProductCurricula(
+                        UUID.randomUUID(),
+                        bundle.version(),
+                        List.of(
+                            new SetProductCurricula.CurriculumLine(first.id(), "1", "200"),
+                            new SetProductCurricula.CurriculumLine(second.id(), "3", "1800")))));
+    var price = draft(bundle.id(), "2000", "4", "2026-01-01", null);
+    publish(price.id(), price.version());
+    asActor(
+        MAINTAINER,
+        () ->
+            commands.setProductCurricula(
+                bundle.id(),
+                new SetProductCurricula(
+                    UUID.randomUUID(),
+                    edited.version(),
+                    List.of(
+                        new SetProductCurricula.CurriculumLine(second.id(), "5"),
+                        new SetProductCurricula.CurriculumLine(first.id(), "2")))));
+    var offered =
+        asActor(READER, () -> queries.sellable(SCHOOL, "2026-02-10", null)).stream()
+            .filter(option -> option.productId().equals(bundle.id()))
+            .findFirst()
+            .orElseThrow();
+    assertThat(offered.courses())
+        .containsExactly(
+            new PriceCourse(first.id(), first.name(), "1.00", "200.00"),
+            new PriceCourse(second.id(), second.name(), "3.00", "1800.00"));
+    var next = draft(bundle.id(), "700", "7", "2026-01-01", null);
+    publish(next.id(), next.version());
+    assertThat(
+            asActor(READER, () -> queries.sellable(SCHOOL, "2026-02-10", null)).stream()
+                .filter(option -> option.productId().equals(bundle.id()))
+                .findFirst()
+                .orElseThrow()
+                .courses())
+        .extracting(PriceCourse::amount)
+        .containsExactlyInAnyOrder("500.00", "200.00");
+  }
+
   long count(String table, UUID resource) throws Exception {
     try (var c = EngineeringTest.admin();
         var s = c.prepareStatement("select count(*) from " + table + " where resource_id=?")) {

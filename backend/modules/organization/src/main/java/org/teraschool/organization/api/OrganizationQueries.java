@@ -18,6 +18,9 @@ public interface OrganizationQueries {
 
   boolean isActiveStudentAssignee(java.util.UUID schoolId, java.util.UUID accountId);
 
+  /** 转学员继承只能用本校在职的当前客户负责人，调用方不能指定其他账号。 */
+  boolean isActiveCustomerConversionOwner(java.util.UUID schoolId);
+
   /**
    * 当前账号在本租户的员工姓名；没有绑定员工时返回 null。
    *

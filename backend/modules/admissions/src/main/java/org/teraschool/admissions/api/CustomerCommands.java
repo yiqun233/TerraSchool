@@ -3,6 +3,12 @@ package org.teraschool.admissions.api;
 import java.util.UUID;
 
 public interface CustomerCommands {
+  record UpdateStudentConversionPolicy(
+      UUID requestId, Boolean inheritOwner, Long expectedVersion) {}
+
+  CustomerQueries.StudentConversionPolicy updateStudentConversionPolicy(
+      UUID schoolId, UpdateStudentConversionPolicy command);
+
   record CustomerCreate(
       UUID requestId,
       UUID schoolId,

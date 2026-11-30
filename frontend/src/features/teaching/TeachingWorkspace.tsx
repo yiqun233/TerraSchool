@@ -41,6 +41,7 @@ import {
   AttendanceModal,
   ClassCapacityEditor,
   ClassCreator,
+  ClassPlanEditor,
   CloseLessonButton,
   LessonCreator,
   MakeupLessonModal,
@@ -113,6 +114,7 @@ export function TeachingWorkspace({
   const [capacityFor, setCapacityFor] = useState<
     components["schemas"]["ClassView"] | null
   >(null);
+  const [planFor, setPlanFor] = useState<components["schemas"]["ClassView"] | null>(null);
   const [creatingLesson, setCreatingLesson] = useState(false);
   const [scheduling, setScheduling] = useState(false);
   const [batchScheduling, setBatchScheduling] = useState(false);
@@ -1057,6 +1059,12 @@ export function TeachingWorkspace({
             { title: "班级", dataIndex: "name" },
             { title: "课程", dataIndex: "curriculumName" },
             {
+              title: "计划日期",
+              render: (_, row) => row.beginsOn || row.endsOn
+                ? `${row.beginsOn ?? "待定"} 至 ${row.endsOn ?? "待定"}`
+                : "待定",
+            },
+            {
               title: "名额上限",
               dataIndex: "capacity",
               render: (capacity: number | undefined) =>
@@ -1086,6 +1094,15 @@ export function TeachingWorkspace({
               render: (_: unknown, row: components["schemas"]["ClassView"]) =>
                 school?.maintainable && row.status === "ACTIVE" ? (
                   <Space>
+                    <Button
+                      size="small"
+                      onClick={(event) => {
+                        event.stopPropagation();
+                        setPlanFor(row);
+                      }}
+                    >
+                      计划日期
+                    </Button>
                     <Button
                       size="small"
                       onClick={(event) => {
@@ -1490,6 +1507,18 @@ export function TeachingWorkspace({
           onCancel={() => setCapacityFor(null)}
           onUpdated={() => {
             setCapacityFor(null);
+            void classes.refetch();
+          }}
+          onUnauthorized={onUnauthorized}
+        />
+      ) : null}
+      {planFor ? (
+        <ClassPlanEditor
+          key={planFor.id}
+          classView={planFor}
+          onCancel={() => setPlanFor(null)}
+          onUpdated={() => {
+            setPlanFor(null);
             void classes.refetch();
           }}
           onUnauthorized={onUnauthorized}

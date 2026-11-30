@@ -103,18 +103,29 @@ public class EmployeeAccountLinkService {
     if (schoolId == null || accountId == null) return false;
     var actor = actors.requireActionInTransaction("STUDENT_ASSIGN");
     return actor.schools().contains(schoolId)
-        && sql.fetchExists(
-            sql.selectOne()
-                .from("organization.employee e")
-                .join("identity.account a")
-                .on("a.id=e.account_id and a.tenant_id=e.tenant_id")
-                .join("organization.unit s")
-                .on("s.id=e.school_id and s.tenant_id=e.tenant_id and s.active")
-                .where(
-                    "e.tenant_id=? and e.school_id=? and e.account_id=? and e.active and a.active",
-                    actor.tenantId(),
-                    schoolId,
-                    accountId));
+        && isActiveEmployeeAccount(actor.tenantId(), schoolId, accountId);
+  }
+
+  public boolean isActiveCustomerConversionOwner(UUID schoolId) {
+    var scope = actors.requireResourceScopeInTransaction("CUSTOMER");
+    return schoolId != null
+        && scope.maintainableSchoolIds().contains(schoolId)
+        && isActiveEmployeeAccount(scope.tenantId(), schoolId, scope.accountId());
+  }
+
+  private boolean isActiveEmployeeAccount(UUID tenantId, UUID schoolId, UUID accountId) {
+    return sql.fetchExists(
+        sql.selectOne()
+            .from("organization.employee e")
+            .join("identity.account a")
+            .on("a.id=e.account_id and a.tenant_id=e.tenant_id")
+            .join("organization.unit s")
+            .on("s.id=e.school_id and s.tenant_id=e.tenant_id and s.active")
+            .where(
+                "e.tenant_id=? and e.school_id=? and e.account_id=? and e.active and a.active",
+                tenantId,
+                schoolId,
+                accountId));
   }
 
   public AccountLink get(UUID id) {

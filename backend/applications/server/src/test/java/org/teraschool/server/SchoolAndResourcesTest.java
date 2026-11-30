@@ -29,6 +29,8 @@ class SchoolAndResourcesTest {
   @Autowired PersonnelManagement personnel;
   @Autowired OrganizationCommands organization;
   @Autowired TenantTransactions tx;
+  @Autowired org.teraschool.teaching.api.TeachingCommands teaching;
+  @Autowired org.teraschool.teaching.api.TeachingQueries teachingQueries;
   @org.springframework.boot.test.web.server.LocalServerPort int port;
   AuthorizationManagementTest f;
   UUID campus, department, foreignCampus;
@@ -76,6 +78,101 @@ class SchoolAndResourcesTest {
       UUID employee,
       Integer capacity) {
     return new CreateResource(request, school, name, campus, dept, employee, capacity);
+  }
+
+  @Test
+  void assigningTeachingCoursesEnablesCandidateAndSaveChecksForSchool() throws Exception {
+    f.grant(f.root, "TEACHING_READ", f.a, "ALLOW");
+    f.grant(f.root, "TEACHING_MAINTAIN", f.a, "ALLOW");
+    var course = UUID.randomUUID();
+    update(
+        "insert into product.curriculum(id,tenant_id,school_id,name) values (?,?,?,'数学')",
+        course,
+        f.tenant,
+        f.a);
+    var first =
+        resources.create(
+            Kind.TEACHER, input(UUID.randomUUID(), f.a, "甲教师", null, null, null, null));
+    var second =
+        resources.create(
+            Kind.TEACHER, input(UUID.randomUUID(), f.a, "乙教师", null, null, null, null));
+    var saved =
+        qualifications.updateQualification(
+            first.id(), new TeacherQualifications.UpdateQualification(0L, "", List.of(course)));
+    assertThat(saved.curriculumIds()).containsExactly(course);
+    assertThat(saved.courseCheck()).isTrue();
+    var clazz =
+        teaching.createClass(
+            new org.teraschool.teaching.api.CreateClass(UUID.randomUUID(), f.a, course, "师资校验班"));
+    assertThat(teachingQueries.teacherOptions(clazz.id(), "2026-07-25", "09:00", "10:00", course))
+        .extracting(org.teraschool.teaching.api.TeacherOption::id)
+        .containsExactly(first.id());
+    assertThatThrownBy(
+            () ->
+                teaching.createLesson(
+                    new org.teraschool.teaching.api.CreateLesson(
+                        UUID.randomUUID(),
+                        clazz.id(),
+                        "2026-07-25",
+                        "09:00",
+                        "10:00",
+                        null,
+                        null,
+                        null,
+                        "1",
+                        second.id(),
+                        null)))
+        .isInstanceOf(org.teraschool.teaching.api.TeachingConflict.class)
+        .hasMessage("TEACHER_NOT_QUALIFIED_FOR_COURSE");
+    var lesson =
+        teaching.createLesson(
+            new org.teraschool.teaching.api.CreateLesson(
+                UUID.randomUUID(),
+                clazz.id(),
+                "2026-07-25",
+                "09:00",
+                "10:00",
+                null,
+                null,
+                null,
+                "1",
+                first.id(),
+                null));
+    var otherLesson =
+        teaching.createLesson(
+            new org.teraschool.teaching.api.CreateLesson(
+                UUID.randomUUID(),
+                clazz.id(),
+                "2026-07-25",
+                "11:00",
+                "12:00",
+                null,
+                null,
+                null,
+                "1",
+                first.id(),
+                null));
+    var published =
+        teaching.publishLesson(
+            otherLesson.id(), new org.teraschool.teaching.api.LessonVersion(otherLesson.version()));
+    assertThatThrownBy(
+            () ->
+                teaching.assignLessonResources(
+                    published.id(),
+                    new org.teraschool.teaching.api.AssignLessonResources(
+                        UUID.randomUUID(), published.version(), null, null, course)))
+        .isInstanceOf(org.teraschool.teaching.api.TeachingConflict.class)
+        .hasMessage("PUBLISHED_LESSON_RESOURCES_REQUIRED");
+    qualifications.updateQualification(
+        first.id(), new TeacherQualifications.UpdateQualification(saved.version(), "", List.of()));
+    assertThat(teachingQueries.teacherOptions(clazz.id(), "2026-07-25", "09:00", "10:00", course))
+        .isEmpty();
+    assertThatThrownBy(
+            () ->
+                teaching.publishLesson(
+                    lesson.id(), new org.teraschool.teaching.api.LessonVersion(lesson.version())))
+        .isInstanceOf(org.teraschool.teaching.api.TeachingConflict.class)
+        .hasMessage("TEACHER_NOT_QUALIFIED_FOR_COURSE");
   }
 
   @Test

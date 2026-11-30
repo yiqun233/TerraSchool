@@ -1,5 +1,6 @@
 package org.teraschool.product.api;
 
+import java.util.List;
 import java.util.UUID;
 
 /** 指定日期可售的价格快照；报名用它冻结商品与规则，不依赖后续改价。 */
@@ -16,4 +17,5 @@ public record SellablePrice(
     int settlementMode,
     Integer studyDays,
     String effectiveFrom,
-    String effectiveTo) {}
+    String effectiveTo,
+    List<PriceCourse> courses) {}

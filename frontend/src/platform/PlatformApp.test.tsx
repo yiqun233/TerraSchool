@@ -251,6 +251,7 @@ describe("平台运营端", () => {
         return jsonResponse(201, {
           tenantId: "0190a2b3-0000-7000-8000-000000000009",
           accountId: "0190a2b3-0000-7000-8000-00000000000a",
+          code: "new-campus",
         });
       }
       if (url.includes("/api/platform/tenants"))
@@ -273,16 +274,19 @@ describe("平台运营端", () => {
       screen.getByPlaceholderText("例如：qiming-admin"),
       "new-admin",
     );
+    await user.type(screen.getByLabelText("租户短码"), "NEW-CAMPUS");
     await user.click(screen.getByRole("button", { name: "开通" }));
 
     expect(await screen.findByText(/已开通/)).toBeTruthy();
     expect(screen.getAllByText(/新开机构/).length).toBeGreaterThan(0);
     expect(screen.getByText(/只显示这一次/)).toBeTruthy();
     expect(screen.getByText("new-admin")).toBeTruthy();
+    expect(screen.getByText("new-campus")).toBeTruthy();
     // 请求里带上了强口令与请求身份，且没有学校信息。
     expect(Object.keys(bodies[0] as Record<string, unknown>).sort()).toEqual([
       "adminLogin",
       "adminPassword",
+      "code",
       "name",
       "requestId",
     ]);
@@ -290,6 +294,70 @@ describe("平台运营端", () => {
       (bodies[0] as { adminPassword: string }).adminPassword.length,
     ).toBeGreaterThanOrEqual(12);
   });
+
+  it("租户用量展示达到和超过阈值，维护时提交读取版本", async () => {
+    const admin = { ...operator, actions: ["TENANT_READ", "TENANT_CREATE"] };
+    const tenant = {
+      ...tenants[0],
+      schools: 2,
+      accounts: 3,
+      administrators: 1,
+      usageLimits: { schoolThreshold: 2, accountThreshold: 2, version: 4 },
+    };
+    const updates: unknown[] = [];
+    installFetch((url, init) => {
+      if (url.endsWith("/api/platform/session/me"))
+        return jsonResponse(200, admin);
+      if (url.endsWith("/api/platform/session/csrf"))
+        return jsonResponse(200, { headerName: "X-XSRF-PLATFORM", token: "t" });
+      if (
+        url.endsWith(`/tenants/${tenant.id}/usage-limits`) &&
+        init?.method === "PUT"
+      ) {
+        updates.push(JSON.parse(String(init.body)));
+        return jsonResponse(200, {
+          schoolThreshold: null,
+          accountThreshold: 8,
+          version: 5,
+        });
+      }
+      if (url.endsWith(`/tenants/${tenant.id}`))
+        return jsonResponse(200, tenant);
+      if (url.includes("/api/platform/tenants"))
+        return jsonResponse(200, { items: [tenant], page: 0 });
+      return undefined;
+    });
+
+    const user = userEvent.setup();
+    render(<PlatformApp />);
+    await user.click(await screen.findByRole("button", { name: "启明教育" }));
+    const drawer = await screen.findByRole("dialog");
+    expect(await within(drawer).findByText("达到阈值")).toBeTruthy();
+    expect(within(drawer).getByText("超过阈值")).toBeTruthy();
+    await user.click(
+      within(drawer).getByRole("button", { name: "设置用量阈值" }),
+    );
+    const editor = (await screen.findByText("启明教育的用量阈值")).closest(
+      "[role=dialog]",
+    ) as HTMLElement;
+    await user.clear(
+      within(editor).getByRole("spinbutton", { name: "学校数阈值" }),
+    );
+    const accountThreshold = within(editor).getByRole("spinbutton", {
+      name: "账号数阈值",
+    });
+    await user.clear(accountThreshold);
+    await user.type(accountThreshold, "8");
+    await user.click(within(editor).getByRole("button", { name: "保存阈值" }));
+    await waitFor(() =>
+      expect(updates).toEqual([
+        { schoolThreshold: null, accountThreshold: 8, expectedVersion: 4 },
+      ]),
+    );
+    await waitFor(() =>
+      expect(within(drawer).queryByText("超过阈值")).toBeNull(),
+    );
+  }, 30000);
 
   it("开通冲突时就地说明原因，不关闭向导", async () => {
     const admin = { ...operator, actions: ["TENANT_READ", "TENANT_CREATE"] };

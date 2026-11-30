@@ -67,7 +67,6 @@ export function BatchLessonDialog({
   const [teacherId, setTeacherId] = useState<string>();
   const [roomId, setRoomId] = useState<string>();
   const [topic, setTopic] = useState("");
-  const [includeHolidays, setIncludeHolidays] = useState(false);
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState<string>();
   const [result, setResult] = useState<{ created: number; skipped: string[] }>();
@@ -178,7 +177,6 @@ export function BatchLessonDialog({
             teacherId,
             roomId,
             topic: topic || undefined,
-            includeHolidays,
           },
         },
       );
@@ -344,7 +342,7 @@ export function BatchLessonDialog({
               value: item.id!,
               disabled: !item.available,
               label: `${item.name}${item.campusName ? ` · ${item.campusName}` : ""}${
-                item.available ? "" : `（${item.reason}）`
+                item.reason ? `（${item.reason}）` : ""
               }`,
             }))}
           />
@@ -353,12 +351,6 @@ export function BatchLessonDialog({
           <Typography.Text type="secondary">课题（可留空）</Typography.Text>
           <Input value={topic} onChange={(event) => setTopic(event.target.value)} />
         </div>
-        <Checkbox
-          checked={includeHolidays}
-          onChange={(event) => setIncludeHolidays(event.target.checked)}
-        >
-          包含学校停课日
-        </Checkbox>
       </Space>
     </Modal>
   );

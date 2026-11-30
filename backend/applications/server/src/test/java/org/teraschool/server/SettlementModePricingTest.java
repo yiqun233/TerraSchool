@@ -170,6 +170,7 @@ class SettlementModePricingTest {
                         null)));
     asActor(
         OPS, () -> catalog.publishPriceVersion(price.id(), new ExpectedVersion(price.version())));
+    seedFrozenPricingExample(price.id(), "1800.00");
     var student = UUID.randomUUID();
     update(
         "insert into archive.student(id,tenant_id,student_no,name,sex,school_id) values (?,?,?,?,?,?)",
@@ -197,6 +198,21 @@ class SettlementModePricingTest {
             OPS, () -> enrollments.approve(created.id(), new EnrollmentVersion(created.version())));
     assertThat(approved.courses()).hasSize(2);
     return approved;
+  }
+
+  /** 固化计价验收样本，保留旧业务的分课程单价差异。 */
+  private void seedFrozenPricingExample(UUID price, String mathAmount) throws Exception {
+    update("delete from product.price_course where price_version_id=?", price);
+    update(
+        "insert into product.price_course(tenant_id,price_version_id,position,curriculum_id,curriculum_name,hours,amount)"
+            + " values (?,?,1,?,'语文',1,200),(?,?,2,?,'数学',3,cast(? as numeric))",
+        TENANT,
+        price,
+        CHINESE,
+        TENANT,
+        price,
+        MATH,
+        mathAmount);
   }
 
   @Test
@@ -852,6 +868,7 @@ class SettlementModePricingTest {
                         null)));
     asActor(
         OPS, () -> catalog.publishPriceVersion(price.id(), new ExpectedVersion(price.version())));
+    seedFrozenPricingExample(price.id(), "1000.00");
     var student = UUID.randomUUID();
     update(
         "insert into archive.student(id,tenant_id,student_no,name,sex,school_id) values (?,?,?,?,?,?)",

@@ -20,7 +20,7 @@ type CustomerRecyclePolicy = components["schemas"]["CustomerRecyclePolicy"];
  * 学校级客户自动回收规则编辑器。
  *
  * 单独成文件：它有自己的读取/保存与版本冲突处理，和工作台的客户列表状态无关；
- * 主文件只负责在校区可维护时挂出这个入口。
+ * 工作台按学校级回收规则管理权限显示入口。
  */
 export function CustomerRecyclePolicyEditor({
   schoolId,
@@ -120,6 +120,12 @@ export function CustomerRecyclePolicyEditor({
       footer={null}
       destroyOnHidden
     >
+      <Alert
+        type="info"
+        title="新学校默认关闭自动回收。未跟进回收目前按已登记的跟进时间判断。"
+        showIcon
+        style={{ marginBottom: 16 }}
+      />
       {policy.error ? (
         <Alert type="error" title={policy.error.message} showIcon />
       ) : null}

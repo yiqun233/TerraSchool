@@ -183,6 +183,7 @@ class CustomerTest {
             "GUARDIAN",
             false);
     var first = as(A, () -> conversions.convert(customer.id(), command));
+    assertThat(first.creation().profile().ownerAccountId()).isNull();
     var replay = as(A, () -> conversions.convert(customer.id(), command));
     assertThat(replay.conversion()).isEqualTo(first.conversion());
     assertThat(replay.creation().profile().id()).isEqualTo(first.creation().profile().id());
@@ -256,6 +257,112 @@ class CustomerTest {
         .isInstanceOf(CustomerConflict.class)
         .hasMessage("CUSTOMER_ALREADY_CONVERTED");
     assertThat(as(A, () -> conversions.link(customer.id()))).isEqualTo(first.conversion());
+  }
+
+  @Test
+  void enabledSchoolInheritsOnlyItsActiveCustomerOwnerAndPreservesConversionReplay()
+      throws Exception {
+    var employee = UUID.randomUUID();
+    update(
+        "insert into organization.employee(id,tenant_id,school_id,name,account_id) values (?,?,?,?,?)",
+        employee,
+        TENANT,
+        SCHOOL,
+        "转学员负责人",
+        A);
+    var initial = as(A, () -> queries.studentConversionPolicy(SCHOOL));
+    assertThat(initial.inheritOwner()).isFalse();
+    var enable =
+        new CustomerCommands.UpdateStudentConversionPolicy(
+            UUID.randomUUID(), true, initial.version());
+    assertThatThrownBy(() -> as(A, () -> commands.updateStudentConversionPolicy(SCHOOL, enable)))
+        .isInstanceOf(org.springframework.security.access.AccessDeniedException.class);
+    grant(B, SCHOOL, "STUDENT_ASSIGN");
+    try {
+      var setting = as(B, () -> commands.updateStudentConversionPolicy(SCHOOL, enable));
+      assertThat(setting.inheritOwner()).isTrue();
+      var customer = created(A, input("继承归属家长", "13900001853"));
+      var command =
+          new ConvertCustomerToStudent(
+              UUID.randomUUID(),
+              customer.version(),
+              null,
+              "继承归属学员",
+              null,
+              "UNKNOWN",
+              null,
+              null,
+              null,
+              null,
+              null,
+              "GUARDIAN",
+              false);
+      var converted = as(A, () -> conversions.convert(customer.id(), command));
+      assertThat(converted.creation().profile().ownerAccountId()).isEqualTo(A);
+      assertThat(
+              count(
+                  "select count(*) from archive.student_owner_assignment where student_id=? and to_account_id=?",
+                  converted.creation().profile().id(),
+                  A))
+          .isEqualTo(1);
+      var manuallyCreated =
+          as(
+              A,
+              () ->
+                  studentCommands.create(
+                      new CreateStudent(
+                          UUID.randomUUID(),
+                          SCHOOL,
+                          null,
+                          "直接新建学员",
+                          null,
+                          "UNKNOWN",
+                          null,
+                          null,
+                          null,
+                          null,
+                          null,
+                          List.of(),
+                          false)));
+      assertThat(manuallyCreated.profile().ownerAccountId()).isNull();
+      update("update organization.employee set active=false where id=?", employee);
+      var withoutEmployee = created(A, input("无有效员工归属家长", "13900001854"));
+      var second =
+          new ConvertCustomerToStudent(
+              UUID.randomUUID(),
+              withoutEmployee.version(),
+              null,
+              "无有效员工归属学员",
+              null,
+              "UNKNOWN",
+              null,
+              null,
+              null,
+              null,
+              null,
+              "GUARDIAN",
+              false);
+      assertThat(
+              as(A, () -> conversions.convert(withoutEmployee.id(), second))
+                  .creation()
+                  .profile()
+                  .ownerAccountId())
+          .isNull();
+      as(
+          B,
+          () ->
+              commands.updateStudentConversionPolicy(
+                  SCHOOL,
+                  new CustomerCommands.UpdateStudentConversionPolicy(
+                      UUID.randomUUID(), false, setting.version())));
+      var replay = as(A, () -> conversions.convert(customer.id(), command));
+      assertThat(replay.conversion()).isEqualTo(converted.conversion());
+      assertThat(replay.creation().profile().ownerAccountId()).isEqualTo(A);
+    } finally {
+      update(
+          "delete from identity.account_permission where account_id=? and action='STUDENT_ASSIGN'",
+          B);
+    }
   }
 
   @Test
@@ -955,6 +1062,7 @@ class CustomerTest {
 
   @Test
   void automaticRecycleReturnsOnlyStaleUnconvertedCustomersAndAuditsSystemActor() throws Exception {
+    grant(A, SCHOOL, "CUSTOMER_RECYCLE_POLICY_MANAGE");
     var policy = as(A, () -> queries.recyclePolicy(SCHOOL));
     as(
         A,
@@ -1015,6 +1123,21 @@ class CustomerTest {
     var command =
         new UpdateCustomerRecyclePolicy(
             requestId, 0, true, 9, true, 20, false, "20:30", "确认回收规则初版");
+    assertThat(as(A, () -> queries.capabilities().schools()))
+        .filteredOn(school -> school.id().equals(OTHER))
+        .singleElement()
+        .satisfies(
+            school -> {
+              assertThat(school.maintainable()).isTrue();
+              assertThat(school.canManageRecyclePolicy()).isFalse();
+            });
+    assertThatThrownBy(() -> as(A, () -> commands.updateRecyclePolicy(OTHER, command)))
+        .isInstanceOf(org.springframework.security.access.AccessDeniedException.class);
+    grant(A, OTHER, "CUSTOMER_RECYCLE_POLICY_MANAGE");
+    assertThat(as(A, () -> queries.capabilities().schools()))
+        .filteredOn(school -> school.id().equals(OTHER))
+        .singleElement()
+        .satisfies(school -> assertThat(school.canManageRecyclePolicy()).isTrue());
     var updated = as(A, () -> commands.updateRecyclePolicy(OTHER, command));
     assertThat(updated.version()).isEqualTo(1);
     assertThat(as(A, () -> commands.updateRecyclePolicy(OTHER, command))).isEqualTo(updated);

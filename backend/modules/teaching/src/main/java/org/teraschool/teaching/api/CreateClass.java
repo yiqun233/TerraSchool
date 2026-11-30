@@ -19,7 +19,31 @@ public record CreateClass(
     String classType,
     boolean groupTraining,
     Integer capacity,
-    UUID campusId) {
+    UUID campusId,
+    String beginsOn,
+    String endsOn) {
+  public CreateClass(
+      UUID requestId,
+      UUID schoolId,
+      UUID curriculumId,
+      String name,
+      String classType,
+      boolean groupTraining,
+      Integer capacity,
+      UUID campusId) {
+    this(
+        requestId,
+        schoolId,
+        curriculumId,
+        name,
+        classType,
+        groupTraining,
+        capacity,
+        campusId,
+        null,
+        null);
+  }
+
   public CreateClass(UUID requestId, UUID schoolId, UUID curriculumId, String name) {
     this(requestId, schoolId, curriculumId, name, "NORMAL", false, null, null);
   }

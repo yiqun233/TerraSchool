@@ -11,8 +11,30 @@ const problems: Record<string, string> = {
   RECEIPT_HAS_REFUNDS: "原收款已有退款记录，请核对退款流水。",
   REFUND_SOURCE_REQUIRED: "有多张关联收据，请先选择本笔退款对应的原收款。",
   REFUND_SOURCE_INSUFFICIENT: "这笔收款可退金额不足，请选正确来源或分笔退款。",
+  SERVICE_FEE_ITEM_REFUND_EXCEEDS_REMAINING:
+    "退费金额超过该服务费项目的可退余额。",
+  SERVICE_FEE_REFUND_EXCEEDS_REMAINING:
+    "退费金额超过该报名剩余的服务费可退额。",
+  SERVICE_FEE_ITEM_ALREADY_CONSUMED:
+    "该项目已有消费记录，本校规则禁止继续退款。",
+  SERVICE_FEE_ITEM_REQUIRED: "请先明确要退的服务费项目。",
+  TEACHER_NOT_QUALIFIED_FOR_COURSE:
+    "教师没有本课程的可授资质，请核对教师资料。",
+  PRICE_COURSE_SNAPSHOT_REQUIRED:
+    "此旧价格版本缺少课程快照，请重新发布价格版本。",
+  PRICE_COURSE_HOURS_MISMATCH: "产品课程课时与价格版本总课时不一致。",
   BUSINESS_DOCUMENT_UNAVAILABLE: "PDF 渲染或原件存储暂不可用，请稍后重试。",
   VERSION_CONFLICT: "数据已更新，请刷新后重新操作。",
+  SCHOOL_CLOSED: "该日期为学校停课日，请选择其他日期。",
+  LESSON_OUTSIDE_CLASS_PLAN: "该日期超出班级的计划开课范围。",
+  CLASS_PLAN_EXCLUDES_PENDING_LESSON: "新计划日期未覆盖现有待上课的课次，请先调整课次。",
+  STUDENT_DISTANCE_CLASH: "学员两节课之间的跨校区通勤时间不足。",
+  TEACHER_DISTANCE_CLASH: "教师两节课之间的跨校区通勤时间不足。",
+  CAMPUS_DISTANCE_UNSET: "校区之间的通勤时间尚未维护。",
+  ROOM_SEAT_NOT_ENOUGH: "教室容纳不下当前在班学员。",
+  SWAP_SEARCH_TIMEOUT: "搜索超过时间上限，请缩短日期范围后再试。",
+  SWAP_SEARCH_BUSY: "当前搜索较多，请稍后再试。",
+  PUBLISHED_LESSON_RESOURCES_REQUIRED: "已发布课次必须保留课程和教师。",
   CONTRACT_ALREADY_SIGNED:
     "已签合同已归档，请为新的签署内容生成或登记另一份合同。",
   SEAT_ALREADY_HELD: "该报名已经留位。调整期限前请先释放原留位。",

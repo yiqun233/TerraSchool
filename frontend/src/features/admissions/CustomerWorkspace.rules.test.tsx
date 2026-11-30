@@ -25,7 +25,7 @@ afterEach(() => {
   vi.unstubAllGlobals();
 });
 
-it("仅学校维护人员可打开并保存版本化自动回收规则", async () => {
+it("取得校级回收规则管理权限后可以保存版本化规则", async () => {
   const user = userEvent.setup();
   const saved = {
     schoolId: "s1",
@@ -40,7 +40,14 @@ it("仅学校维护人员可打开并保存版本化自动回收规则", async (
   get.mockImplementation(async (path: string) => {
     if (path.endsWith("/capabilities"))
       return response({
-        schools: [{ id: "s1", name: "学校一", maintainable: true }],
+        schools: [
+          {
+            id: "s1",
+            name: "学校一",
+            maintainable: true,
+            canManageRecyclePolicy: true,
+          },
+        ],
       });
     if (path.endsWith("/recycle-policy"))
       return response({ ...saved, enabled: false, version: 0 });
@@ -63,6 +70,12 @@ it("仅学校维护人员可打开并保存版本化自动回收规则", async (
     reason: "负责人确认初版规则",
   });
   expect(await screen.findByText(/规则已保存/)).toBeTruthy();
+});
+
+it("仅有普通客户维护权限时隐藏自动回收设置", async () => {
+  renderWorkspace();
+  expect(await screen.findByText("学校一")).toBeTruthy();
+  expect(screen.queryByRole("button", { name: "自动回收规则" })).toBeNull();
 });
 
 it("只在完整电话授权范围显示本人待回访提醒", async () => {

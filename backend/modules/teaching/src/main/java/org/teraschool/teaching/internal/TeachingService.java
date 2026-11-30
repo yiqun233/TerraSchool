@@ -56,6 +56,8 @@ public class TeachingService implements TeachingQueries, TeachingCommands, Consu
   private final LessonExceptions exceptions;
   private final LessonPricing pricing;
   private final TeachingNotices notices;
+  private final TeacherCourseEligibility eligibility;
+  private final SchedulingConstraints schedulingConstraints;
 
   public TeachingService(
       CurrentActor actors,
@@ -73,7 +75,9 @@ public class TeachingService implements TeachingQueries, TeachingCommands, Consu
       TeachingAdmission admission,
       LessonExceptions exceptions,
       LessonPricing pricing,
-      TeachingNotices notices) {
+      TeachingNotices notices,
+      TeacherCourseEligibility eligibility,
+      SchedulingConstraints schedulingConstraints) {
     this.actors = actors;
     this.tx = tx;
     this.sql = sql;
@@ -90,6 +94,8 @@ public class TeachingService implements TeachingQueries, TeachingCommands, Consu
     this.exceptions = exceptions;
     this.pricing = pricing;
     this.notices = notices;
+    this.eligibility = eligibility;
+    this.schedulingConstraints = schedulingConstraints;
   } // ---------------------------------------------------------------- 查询
 
   @Override
@@ -144,8 +150,8 @@ public class TeachingService implements TeachingQueries, TeachingCommands, Consu
 
   @Override
   public DailyResourceSchedule dailyResourceSchedule(
-      UUID schoolId, String dayText, int page, int pageSize) {
-    return reporting.dailyResourceSchedule(schoolId, dayText, page, pageSize);
+      UUID schoolId, String dayText, int page, int pageSize, UUID classId) {
+    return reporting.dailyResourceSchedule(schoolId, dayText, page, pageSize, classId);
   }
 
   @Override
@@ -296,7 +302,7 @@ public class TeachingService implements TeachingQueries, TeachingCommands, Consu
           var schoolName = schools.require(schoolId).name();
           return sql.fetch(
                   "select c.id,c.school_id,c.curriculum_id,c.name,c.status,c.version,c.group_training,c.capacity,c.class_type,"
-                      + "cur.name as curriculum_name,"
+                      + "c.begins_on,c.ends_on,cur.name as curriculum_name,"
                       + "(select count(*) from teaching.enrollment_class m where m.class_id=c.id and m.active)"
                       + " as member_count from teaching.class c"
                       + " join product.curriculum cur on cur.id=c.curriculum_id"
@@ -344,7 +350,9 @@ public class TeachingService implements TeachingQueries, TeachingCommands, Consu
     return tx.execute(
         scope.tenantId(),
         () -> {
-          var classRow = sql.fetchOne("select school_id from teaching.class where id=?", classId);
+          var classRow =
+              sql.fetchOne(
+                  "select school_id,curriculum_id from teaching.class where id=?", classId);
           if (classRow == null) throw new AccessDeniedException("班级不存在或不可访问");
           var schoolId = classRow.get("school_id", UUID.class);
           if (!scope.readableSchoolIds().contains(schoolId))
@@ -374,39 +382,26 @@ public class TeachingService implements TeachingQueries, TeachingCommands, Consu
                           startsAt)
                       .intoSet(row -> row.get("teacher_id", UUID.class))
                   : Set.<UUID>of();
-          var mapped =
-              sql.fetch(
-                      "select tc.teacher_id,tc.curriculum_id from organization.teacher_curriculum tc"
-                          + " join organization.teacher t on t.id=tc.teacher_id"
-                          + " where t.school_id=?",
-                      schoolId)
-                  .intoSet(
-                      row ->
-                          row.get("teacher_id", UUID.class)
-                              + ":"
-                              + row.get("curriculum_id", UUID.class));
+          var eligible =
+              eligibility.requiredTeachers(
+                  schoolId,
+                  curriculumId == null ? classRow.get("curriculum_id", UUID.class) : curriculumId);
           var rows =
               sql.fetch(
                   "select id,name from organization.teacher where school_id=? and active"
                       + " order by name, id limit 200",
                   schoolId);
-          boolean restrict =
-              curriculumId != null
-                  && rows.stream()
-                      .anyMatch(
-                          row -> mapped.contains(row.get("id", UUID.class) + ":" + curriculumId));
           var options = new ArrayList<TeacherOption>();
           for (var row : rows) {
             var id = row.get("id", UUID.class);
-            boolean matches = mapped.contains(id + ":" + curriculumId);
-            if (restrict && !matches) continue;
+            if (eligible != null && !eligible.contains(id)) continue;
             boolean unavailable = busy.contains(id) || blocked.contains(id);
             var reason = busy.contains(id) ? "该时段已有课" : blocked.contains(id) ? "该时段不可用" : "";
             options.add(
                 new TeacherOption(
                     id,
                     row.get("name", String.class),
-                    matches,
+                    eligible != null,
                     busy.contains(id) ? 1 : 0,
                     !unavailable,
                     reason));
@@ -468,19 +463,30 @@ public class TeachingService implements TeachingQueries, TeachingCommands, Consu
                   schoolId,
                   campusId,
                   campusId);
+          var members =
+              sql.fetchOne(
+                      "select count(*) as total from teaching.enrollment_class where class_id=? and active",
+                      classId)
+                  .get("total", Long.class);
           var options = new ArrayList<RoomOption>();
           for (var row : rows) {
             var id = row.get("id", UUID.class);
-            var reason = busy.contains(id) ? "该时段已有课" : blocked.contains(id) ? "该时段不可用" : "";
+            var capacity = row.get("capacity", Integer.class);
+            var reason =
+                busy.contains(id)
+                    ? "该时段已有课"
+                    : blocked.contains(id)
+                        ? "该时段不可用"
+                        : capacity != null && capacity < members ? "教室容量不足" : "";
             options.add(
                 new RoomOption(
                     id,
                     row.get("name", String.class),
                     row.get("campus_name", String.class),
-                    row.get("capacity", Integer.class),
+                    capacity,
                     busy.contains(id) ? 1 : 0,
                     reason.isEmpty(),
-                    reason));
+                    reason.isEmpty() && capacity == null ? "教室容量未维护" : reason));
           }
           return options;
         });
@@ -827,25 +833,99 @@ public class TeachingService implements TeachingQueries, TeachingCommands, Consu
     }
   }
 
+  @Override
+  public ClassView updateClassPlanDates(UUID classId, UpdateClassPlanDates command) {
+    if (classId == null
+        || command == null
+        || command.requestId() == null
+        || command.expectedVersion() == null) throw new IllegalArgumentException("需要班级、请求身份和班级版本");
+    try (var trace = RequestTrace.open(RequestTrace.Source.APPLICATION)) {
+      var scope = actors.requireResourceScope("TEACHING");
+      return tx.execute(
+          scope.tenantId(),
+          () -> {
+            schools.lockTenant(scope.tenantId());
+            var verified = actors.requireResourceScopeInTransaction("TEACHING");
+            var row = requireClass(verified, classId);
+            var schoolId = row.get("school_id", UUID.class);
+            requireMaintainable(verified, schoolId);
+            var school = schools.require(schoolId);
+            if (!school.active()) throw new AccessDeniedException("学校已停用，不能修改班级");
+            var period =
+                ClassSchedulingPeriod.parse(
+                    command.beginsOn(), command.endsOn(), row.get("class_type", String.class));
+            var digest =
+                fingerprint(
+                    "CLASS_PLAN_DATES",
+                    classId.toString(),
+                    command.expectedVersion().toString(),
+                    Objects.toString(period.beginsOn(), ""),
+                    Objects.toString(period.endsOn(), ""));
+            var previous =
+                previousRequest(verified, command.requestId(), "CLASS_PLAN_DATES", digest);
+            if (previous != null) return classView(row, school.name());
+            if (!"ACTIVE".equals(row.get("status", String.class)))
+              throw new TeachingConflict("CLASS_NOT_ACTIVE");
+            if (!command.expectedVersion().equals(row.get("version", Long.class)))
+              throw new TeachingConflict("VERSION_CONFLICT");
+            if (period.equals(ClassSchedulingPeriod.saved(row)))
+              return classView(row, school.name());
+            if (sql.fetchOne(
+                    "select 1 from teaching.lesson where class_id=? and status in ('DRAFT','PUBLISHED')"
+                        + " and (lesson_date < cast(? as date) or lesson_date > cast(? as date)) limit 1",
+                    classId,
+                    period.beginsOn(),
+                    period.endsOn())
+                != null) throw new TeachingConflict("CLASS_PLAN_EXCLUDES_PENDING_LESSON");
+            var updated =
+                sql.execute(
+                    "update teaching.class set begins_on=?,ends_on=?,version=version+1 where id=? and version=?",
+                    period.beginsOn(),
+                    period.endsOn(),
+                    classId,
+                    command.expectedVersion());
+            if (updated != 1) throw new TeachingConflict("VERSION_CONFLICT");
+            rememberRequest(verified, command.requestId(), "CLASS_PLAN_DATES", classId, digest);
+            audit(
+                verified,
+                "CLASS_PLAN_DATES_UPDATED",
+                classId,
+                schoolId,
+                "begins_on=" + period.beginsOn() + ",ends_on=" + period.endsOn());
+            return classView(requireClass(verified, classId), school.name());
+          });
+    }
+  }
+
   private ClassView createClassWithTrace(CreateClass command) {
     if (command == null || command.requestId() == null || command.schoolId() == null)
       throw new IllegalArgumentException("需要请求身份和学校");
     var name = text(command.name(), 100, "班级名称");
     if (name == null) throw new IllegalArgumentException("班级名称必填");
+    var classType = classType(command.classType());
+    var period = ClassSchedulingPeriod.parse(command.beginsOn(), command.endsOn(), classType);
     var requested = command.capacity();
-    var capacity = requested == null ? defaultCapacity(classType(command.classType())) : requested;
+    var capacity = requested == null ? defaultCapacity(classType) : requested;
     if (capacity != null && (capacity < 0 || capacity > 100000))
       throw new IllegalArgumentException("班级名额上限须为 0–100000");
     var scope = actors.requireResourceScope("TEACHING");
     requireMaintainable(scope, command.schoolId());
-    var fingerprint =
+    var baseFingerprint =
         fingerprint(
             "CLASS",
             name,
             String.valueOf(command.curriculumId()),
-            classType(command.classType()),
+            classType,
             Boolean.toString(command.groupTraining()),
             Objects.toString(capacity, ""));
+    var fingerprint =
+        period.beginsOn() == null && period.endsOn() == null
+            ? baseFingerprint
+            : fingerprint(
+                baseFingerprint,
+                Objects.toString(command.campusId(), ""),
+                Objects.toString(period.beginsOn(), ""),
+                Objects.toString(period.endsOn(), ""));
     return tx.execute(
         scope.tenantId(),
         () -> {
@@ -872,17 +952,19 @@ public class TeachingService implements TeachingQueries, TeachingCommands, Consu
           var id = UUID.randomUUID();
           try {
             sql.execute(
-                "insert into teaching.class(id,tenant_id,school_id,curriculum_id,name,class_type,group_training,capacity,campus_id)"
-                    + " values (?,?,?,?,?,?,?,?,?)",
+                "insert into teaching.class(id,tenant_id,school_id,curriculum_id,name,class_type,group_training,capacity,campus_id,begins_on,ends_on)"
+                    + " values (?,?,?,?,?,?,?,?,?,?,?)",
                 id,
                 scope.tenantId(),
                 command.schoolId(),
                 command.curriculumId(),
                 name,
-                classType(command.classType()),
+                classType,
                 command.groupTraining(),
                 capacity,
-                campusId);
+                campusId,
+                period.beginsOn(),
+                period.endsOn());
           } catch (RuntimeException error) {
             if (uniqueViolation(error)) throw new TeachingConflict("DUPLICATE_CLASS_NAME");
             throw error;
@@ -1379,6 +1461,8 @@ public class TeachingService implements TeachingQueries, TeachingCommands, Consu
           if (previous != null) return lessonView(requireLesson(verified, previous));
           admission.requireAppointment(command.classId(), Checkpoint.HOLD, date);
           var teacher = resource(command.teacherId(), "TEACHER", schoolId, command.teacherName());
+          eligibility.require(
+              schoolId, row.get("curriculum_id", UUID.class), teacher.id(), teacher.name() != null);
           var room =
               resource(
                   command.roomId(),
@@ -1567,7 +1651,11 @@ public class TeachingService implements TeachingQueries, TeachingCommands, Consu
                 command.roomId() == null
                     ? null
                     : resource(command.roomId(), "ROOM", schoolId, null);
+            var primaryCourse =
+                sql.fetchOne("select curriculum_id from teaching.class where id=?", classId)
+                    .get("curriculum_id", UUID.class);
             if (command.curriculumId() != null
+                && !command.curriculumId().equals(primaryCourse)
                 && !sql.fetchExists(
                     sql.selectOne()
                         .from("teaching.class_curriculum")
@@ -1585,31 +1673,24 @@ public class TeachingService implements TeachingQueries, TeachingCommands, Consu
             }
             if (!command.expectedVersion().equals(row.get("version", Long.class)))
               throw new TeachingConflict("VERSION_CONFLICT");
-            var lessonDate = row.get("lesson_date", LocalDate.class);
-            var startsAt = row.get("starts_at", LocalTime.class);
-            var endsAt = row.get("ends_at", LocalTime.class);
-            if (teacherId != null
-                && sql.fetchExists(
-                    sql.selectOne()
-                        .from("teaching.occupied_lesson")
-                        .where(
-                            "id<>? and lesson_date=? and starts_at<? and ends_at>? and teacher_id=?",
-                            id,
-                            lessonDate,
-                            endsAt,
-                            startsAt,
-                            teacherId))) throw new TeachingConflict("TEACHER_CLASH");
-            if (roomId != null
-                && sql.fetchExists(
-                    sql.selectOne()
-                        .from("teaching.occupied_lesson")
-                        .where(
-                            "id<>? and lesson_date=? and starts_at<? and ends_at>? and room_id=?",
-                            id,
-                            lessonDate,
-                            endsAt,
-                            startsAt,
-                            roomId))) throw new TeachingConflict("ROOM_CLASH");
+            if ("PUBLISHED".equals(status) && (teacherId == null || command.curriculumId() == null))
+              throw new TeachingConflict("PUBLISHED_LESSON_RESOURCES_REQUIRED");
+            eligibility.require(
+                schoolId,
+                command.curriculumId() == null ? primaryCourse : command.curriculumId(),
+                teacherId,
+                teacherId != null);
+            assertSlotFree(
+                classId,
+                schoolId,
+                row.get("lesson_date", LocalDate.class),
+                row.get("starts_at", LocalTime.class),
+                row.get("ends_at", LocalTime.class),
+                teacherId,
+                teacher == null ? null : teacher.name(),
+                roomId,
+                room == null ? null : room.name(),
+                id);
             int updated =
                 sql.execute(
                     "update teaching.lesson set teacher_id=?,teacher_name=?,room_id=?,room_name=?,"
@@ -1688,20 +1769,12 @@ public class TeachingService implements TeachingQueries, TeachingCommands, Consu
               == null) throw new TeachingConflict("CURRICULUM_NOT_IN_CLASS");
           var hours = lessonHoursFromDuration(startsAt, endsAt, minutesPerHour(schoolId));
           var teacher = resource(command.teacherId(), "TEACHER", schoolId, null);
+          eligibility.require(schoolId, curriculumId, teacher.id(), teacher.id() != null);
           var room = resource(command.roomId(), "ROOM", schoolId, null);
           var created = new ArrayList<UUID>();
           var skipped = new ArrayList<String>();
           for (var date = start; !date.isAfter(end); date = date.plusDays(1)) {
             if (!weekdays.contains(date.getDayOfWeek().getValue())) continue;
-            if (!command.includeHolidays()
-                && sql.fetchOne(
-                        "select 1 from teaching.school_closure where school_id=? and closed_on=? and active",
-                        schoolId,
-                        date)
-                    != null) {
-              skipped.add(date + "（停课日）");
-              continue;
-            }
             if (sql.fetchOne(
                     "select 1 from teaching.occupied_lesson where class_id=? and lesson_date=?"
                         + " and starts_at<? and ends_at>?",
@@ -1905,6 +1978,13 @@ public class TeachingService implements TeachingQueries, TeachingCommands, Consu
               continue;
             }
             try {
+              var course = lesson.get("curriculum_id", UUID.class);
+              eligibility.require(
+                  schoolId,
+                  course == null ? row.get("curriculum_id", UUID.class) : course,
+                  lesson.get("teacher_id", UUID.class),
+                  lesson.get("teacher_id", UUID.class) != null
+                      || lesson.get("teacher_name", String.class) != null);
               assertSlotFree(
                   classId,
                   schoolId,
@@ -1951,85 +2031,18 @@ public class TeachingService implements TeachingQueries, TeachingCommands, Consu
         });
   }
 
-  private String commuteClash(
-      UUID classCampus, List<Object[]> others, LocalTime begin, LocalTime finish) {
-    if (classCampus == null || others == null) return null;
-    for (var other : others) {
-      var campus = (UUID) other[2];
-      if (campus == null || campus.equals(classCampus)) continue;
-      int minutes = campusDistance(classCampus, campus);
-      if (minutes <= 0) continue;
-      var otherStart = (LocalTime) other[0];
-      var otherEnd = (LocalTime) other[1];
-      long gap;
-      if (!otherEnd.isAfter(begin)) {
-        gap = java.time.Duration.between(otherEnd, begin).toMinutes();
-      } else if (!finish.isAfter(otherStart)) {
-        gap = java.time.Duration.between(finish, otherStart).toMinutes();
-      } else {
-        continue;
-      }
-      if (gap < minutes) return "跨校区通勤不足（需 " + minutes + " 分钟）";
-    }
-    return null;
-  }
-
-  /** 教师跨校区通勤：同一天两节课之间的空档必须不小于两校区距离。 */
-  private void assertTeacherCommute(
-      UUID classId,
-      UUID teacherId,
-      LocalDate date,
-      LocalTime startsAt,
-      LocalTime endsAt,
-      UUID self) {
-    if (teacherId == null) return;
-    var classRow = sql.fetchOne("select campus_id from teaching.class where id=?", classId);
-    var campusId = classRow == null ? null : classRow.get("campus_id", UUID.class);
-    if (campusId == null) return;
-    for (var row :
-        sql.fetch(
-            "select l.starts_at,l.ends_at,c.campus_id from teaching.occupied_lesson l"
-                + " join teaching.class c on c.id=l.class_id"
-                + " where l.teacher_id=? and l.lesson_date=? and l.id<>?",
-            teacherId,
-            date,
-            self)) {
-      var otherCampus = row.get("campus_id", UUID.class);
-      if (otherCampus == null || otherCampus.equals(campusId)) continue;
-      int minutes = campusDistance(campusId, otherCampus);
-      if (minutes <= 0) continue;
-      var otherStart = row.get("starts_at", LocalTime.class);
-      var otherEnd = row.get("ends_at", LocalTime.class);
-      long gap;
-      if (!otherEnd.isAfter(startsAt)) {
-        gap = java.time.Duration.between(otherEnd, startsAt).toMinutes();
-      } else if (!endsAt.isAfter(otherStart)) {
-        gap = java.time.Duration.between(endsAt, otherStart).toMinutes();
-      } else {
-        continue;
-      }
-      if (gap < minutes) throw new TeachingConflict("TEACHER_DISTANCE_CLASH");
-    }
-  }
-
-  private int campusDistance(UUID from, UUID to) {
-    var row =
-        sql.fetchOne(
-            "select minutes from organization.campus_distance"
-                + " where (from_campus_id=? and to_campus_id=?)"
-                + " or (from_campus_id=? and to_campus_id=?)",
-            from,
-            to,
-            to,
-            from);
-    return row == null ? 0 : row.get("minutes", Integer.class);
-  }
-
   private static String slotConflictLabel(String code) {
     return switch (code) {
       case "TEACHER_CLASH" -> "教师已有课";
       case "ROOM_CLASH" -> "教室已被占用";
       case "TEACHER_MIN_GAP" -> "与该教师上一节课间隔不足";
+      case "SCHOOL_CLOSED" -> "学校停课日";
+      case "LESSON_OUTSIDE_CLASS_PLAN" -> "超出班级计划日期";
+      case "STUDENT_CLASH" -> "学员同一时段已有其他课次";
+      case "STUDENT_DISTANCE_CLASH" -> "学员跨校区通勤时间不足";
+      case "CAMPUS_DISTANCE_UNSET" -> "校区之间的通勤时间尚未维护";
+      case "ROOM_SEAT_NOT_ENOUGH" -> "教室容量不足";
+      case "ROOM_CAPACITY_UNSET" -> "教室容量未维护";
       case "TEACHER_UNAVAILABLE" -> "教师该时段不可用";
       case "TEACHER_DISTANCE_CLASH" -> "与上一节课跨校区的通勤时间不足";
       case "ROOM_UNAVAILABLE" -> "教室该时段不可用";
@@ -2124,76 +2137,41 @@ public class TeachingService implements TeachingQueries, TeachingCommands, Consu
               out.add(conflict("ROOM_CLASH", "该教室在同一时段已被占用", other));
             }
           }
-          for (var other :
-              sql.fetch(
-                  "select distinct l.id,c.name as class_name,l.lesson_date,l.starts_at"
-                      + " from teaching.enrollment_class mine"
-                      + " join teaching.enrollment_class theirs on theirs.enrollment_id=mine.enrollment_id"
-                      + "   and theirs.active and theirs.class_id<>mine.class_id"
-                      + " join teaching.occupied_lesson l on l.class_id=theirs.class_id"
-                      + "   and l.lesson_date=? and l.starts_at<? and l.ends_at>? and l.id<>?"
-                      + " join teaching.class c on c.id=l.class_id"
-                      + " where mine.class_id=? and mine.active order by l.starts_at",
-                  date,
-                  endsAt,
-                  startsAt,
-                  lessonId,
-                  classId)) {
-            out.add(conflict("STUDENT_CLASH", "有学员在另一班同一时段有课", other));
-          }
-          if (sql.fetchOne(
-                  "select 1 from teaching.school_closure where school_id=? and closed_on=? and active",
-                  schoolId,
-                  date)
-              != null)
+          if (lookups.schoolClosed(schoolId, date))
             out.add(new LessonConflict("SCHOOL_CLOSED", "该日期学校已停课", null, null, null, null));
-          if (teacherId != null) {
-            var campusRow =
-                sql.fetchOne("select campus_id from teaching.class where id=?", classId);
-            var campusId = campusRow == null ? null : campusRow.get("campus_id", UUID.class);
-            if (campusId != null) {
-              for (var other :
-                  sql.fetch(
-                      "select l.id aid,c.name aname,l.lesson_date adate,l.starts_at astart"
-                          + ",l.ends_at aend,c.campus_id acampus from teaching.occupied_lesson l"
-                          + " join teaching.class c on c.id=l.class_id"
-                          + " where l.teacher_id=? and l.lesson_date=? and l.id<>?"
-                          + " order by l.starts_at",
-                      teacherId,
-                      date,
-                      lessonId)) {
-                var otherCampus = other.get("acampus", UUID.class);
-                if (otherCampus == null || otherCampus.equals(campusId)) continue;
-                int minutes = campusDistance(campusId, otherCampus);
-                if (minutes <= 0) continue;
-                var otherStart = other.get("astart", LocalTime.class);
-                var otherEnd = other.get("aend", LocalTime.class);
-                long gap;
-                if (!otherEnd.isAfter(startsAt)) {
-                  gap = java.time.Duration.between(otherEnd, startsAt).toMinutes();
-                } else if (!endsAt.isAfter(otherStart)) {
-                  gap = java.time.Duration.between(endsAt, otherStart).toMinutes();
-                } else {
-                  continue;
-                }
-                if (gap < minutes)
-                  out.add(
-                      new LessonConflict(
-                          "TEACHER_DISTANCE_CLASH",
-                          "与另一校区课次（"
-                              + other.get("aname", String.class)
-                              + " "
-                              + otherStart
-                              + "）的空档不足通勤 "
-                              + minutes
-                              + " 分钟",
-                          other.get("aid", UUID.class),
-                          other.get("aname", String.class),
-                          other.get("adate", LocalDate.class).toString(),
-                          otherStart.toString()));
-              }
-            }
+          var issue =
+              schedulingConstraints
+                  .load(classId, date, date)
+                  .issue(date, startsAt, endsAt, teacherId, lessonId, List.of());
+          if (issue != null) {
+            var peer = issue.peer();
+            out.add(
+                new LessonConflict(
+                    issue.code(),
+                    slotConflictLabel(issue.code()) + (issue.warning() ? "（提示）" : ""),
+                    peer == null ? null : peer.id(),
+                    peer == null ? null : peer.className(),
+                    peer == null ? null : peer.date().toString(),
+                    peer == null ? null : peer.start().toString(),
+                    issue.warning()));
           }
+          if (roomId != null) {
+            var roomCapacityIssue = roomCapacityIssue(classId, schoolId, roomId);
+            if (roomCapacityIssue != null)
+              out.add(
+                  new LessonConflict(
+                      roomCapacityIssue,
+                      slotConflictLabel(roomCapacityIssue),
+                      null,
+                      null,
+                      null,
+                      null,
+                      "ROOM_CAPACITY_UNSET".equals(roomCapacityIssue)));
+          }
+          var policy =
+              sql.fetchOne(
+                  "select block_teacher_unavailable,block_room_unavailable from teaching.schedule_policy where school_id=?",
+                  schoolId);
           if (teacherId != null
               && sql.fetchOne(
                       "select 1 from teaching.resource_block where teacher_id=? and block_date=?"
@@ -2204,7 +2182,14 @@ public class TeachingService implements TeachingQueries, TeachingCommands, Consu
                       startsAt)
                   != null)
             out.add(
-                new LessonConflict("TEACHER_UNAVAILABLE", "该教师此时间段被设为不可用", null, null, null, null));
+                new LessonConflict(
+                    "TEACHER_UNAVAILABLE",
+                    "该教师此时间段被设为不可用",
+                    null,
+                    null,
+                    null,
+                    null,
+                    policy != null && !policy.get("block_teacher_unavailable", Boolean.class)));
           if (roomId != null
               && sql.fetchOne(
                       "select 1 from teaching.resource_block where room_id=? and block_date=?"
@@ -2215,7 +2200,14 @@ public class TeachingService implements TeachingQueries, TeachingCommands, Consu
                       startsAt)
                   != null)
             out.add(
-                new LessonConflict("ROOM_UNAVAILABLE", "该教室此时间段被设为不可用", null, null, null, null));
+                new LessonConflict(
+                    "ROOM_UNAVAILABLE",
+                    "该教室此时间段被设为不可用",
+                    null,
+                    null,
+                    null,
+                    null,
+                    policy != null && !policy.get("block_room_unavailable", Boolean.class)));
           return out;
         });
   }
@@ -2309,11 +2301,12 @@ public class TeachingService implements TeachingQueries, TeachingCommands, Consu
                       + " join teaching.school_closure sc"
                       + "   on sc.school_id=c.school_id and sc.closed_on=l.lesson_date and sc.active"
                       + " where c.school_id=? and l.lesson_date between ? and ?"
-                      + " order by l.lesson_date,l.starts_at limit 2000",
+                      + " and l.status in ('DRAFT','PUBLISHED')"
+                      + " order by l.lesson_date,l.starts_at,l.id limit 2000",
                   schoolId,
                   begin,
                   end)) {
-            addPairConflict(
+            addSingleConflict(
                 out, seen, "SCHOOL_CLOSED", "该日期学校已停课：" + row.get("reason", String.class), row);
           } // 教师/教室被设为不可用
           for (var row :
@@ -2333,7 +2326,7 @@ public class TeachingService implements TeachingQueries, TeachingCommands, Consu
                   begin,
                   end)) {
             var kind = row.get("type", String.class);
-            addPairConflict(
+            addSingleConflict(
                 out,
                 seen,
                 kind,
@@ -2614,7 +2607,7 @@ public class TeachingService implements TeachingQueries, TeachingCommands, Consu
             for (var row :
                 sql.fetch(
                     "select l.id,l.status,l.version,l.lesson_date,l.starts_at,l.ends_at,"
-                        + " l.room_id,l.room_name"
+                        + " l.room_id,l.room_name,l.curriculum_id,c.curriculum_id as primary_course"
                         + " from teaching.lesson l join teaching.class c on c.id=l.class_id"
                         + " where l.teacher_id=? and l.lesson_date between ? and ? and c.school_id=?"
                         + " order by l.lesson_date,l.starts_at limit 200",
@@ -2629,6 +2622,12 @@ public class TeachingService implements TeachingQueries, TeachingCommands, Consu
                 continue;
               }
               try {
+                var course = row.get("curriculum_id", UUID.class);
+                eligibility.require(
+                    school,
+                    course == null ? row.get("primary_course", UUID.class) : course,
+                    target.id(),
+                    true);
                 assertSlotFree(
                     sql.fetchOne("select class_id from teaching.lesson where id=?", id)
                         .get("class_id", UUID.class),
@@ -2762,11 +2761,16 @@ public class TeachingService implements TeachingQueries, TeachingCommands, Consu
               spaces.add(new int[] {b, b + duration});
             }
           }
-          var gapRow =
+          var policy =
               sql.fetchOne(
-                  "select min_gap_minutes from teaching.schedule_policy where school_id=?",
+                  "select min_gap_minutes,block_teacher_unavailable,block_room_unavailable"
+                      + " from teaching.schedule_policy where school_id=?",
                   schoolId);
-          var gap = gapRow == null ? 0 : gapRow.get("min_gap_minutes", Integer.class);
+          var gap = policy == null ? 0 : policy.get("min_gap_minutes", Integer.class);
+          var blockTeacher =
+              policy == null || policy.get("block_teacher_unavailable", Boolean.class);
+          var blockRoom = policy == null || policy.get("block_room_unavailable", Boolean.class);
+          var capacityIssue = roomId == null ? null : roomCapacityIssue(classId, schoolId, roomId);
           var closures = new HashSet<LocalDate>();
           for (var row :
               sql.fetch(
@@ -2812,44 +2816,25 @@ public class TeachingService implements TeachingQueries, TeachingCommands, Consu
                       lessonId,
                       start,
                       end);
-          var studentBusy =
-              busyByDate(
-                  "select distinct l.lesson_date,l.starts_at,l.ends_at"
-                      + " from teaching.enrollment_class mine"
-                      + " join teaching.enrollment_class theirs on theirs.enrollment_id=mine.enrollment_id"
-                      + "   and theirs.active and theirs.class_id<>mine.class_id"
-                      + " join teaching.occupied_lesson l on l.class_id=theirs.class_id"
-                      + "   and l.lesson_date between ? and ? and l.id<>?"
-                      + " where mine.class_id=? and mine.active",
-                  start,
-                  end,
-                  lessonId,
-                  classId);
-          var classCampusRow =
-              sql.fetchOne("select campus_id from teaching.class where id=?", classId);
-          var classCampus =
-              classCampusRow == null ? null : classCampusRow.get("campus_id", UUID.class);
-          var teacherCampus = new HashMap<LocalDate, List<Object[]>>();
-          if (teacherId != null) {
-            for (var row :
-                sql.fetch(
-                    "select l.lesson_date,l.starts_at,l.ends_at,c.campus_id from teaching.occupied_lesson l"
-                        + " join teaching.class c on c.id=l.class_id"
-                        + " where l.teacher_id=? and l.id<>? and l.lesson_date between ? and ?",
-                    teacherId,
-                    lessonId,
-                    start,
-                    end)) {
-              teacherCampus
-                  .computeIfAbsent(row.get("lesson_date", LocalDate.class), k -> new ArrayList<>())
-                  .add(
-                      new Object[] {
-                        row.get("starts_at", LocalTime.class),
-                        row.get("ends_at", LocalTime.class),
-                        row.get("campus_id", UUID.class)
-                      });
-            }
-          }
+          var blockedTeachers =
+              teacherId == null
+                  ? Map.<LocalDate, List<LocalTime[]>>of()
+                  : busyByDate(
+                      "select block_date as lesson_date,starts_at,ends_at from teaching.resource_block"
+                          + " where teacher_id=? and block_date between ? and ?",
+                      teacherId,
+                      start,
+                      end);
+          var blockedRooms =
+              roomId == null
+                  ? Map.<LocalDate, List<LocalTime[]>>of()
+                  : busyByDate(
+                      "select block_date as lesson_date,starts_at,ends_at from teaching.resource_block"
+                          + " where room_id=? and block_date between ? and ?",
+                      roomId,
+                      start,
+                      end);
+          var constraints = schedulingConstraints.load(classId, start, end);
           var today = LocalDate.now();
           var days = new ArrayList<MoveScheme.Day>();
           for (var date = start; !date.isAfter(end); date = date.plusDays(1)) {
@@ -2864,30 +2849,54 @@ public class TeachingService implements TeachingQueries, TeachingCommands, Consu
                 status = "OTHER";
                 reason = "历史日期不可排";
               } else if (closures.contains(date)) {
-                status = "STUDENT_CLASH";
+                status = "OTHER";
                 reason = "学校停课";
+              } else if (!constraints.period().contains(date)) {
+                status = "OTHER";
+                reason = slotConflictLabel("LESSON_OUTSIDE_CLASS_PLAN");
               } else if (targetFinish.isAfter(finish)) {
                 status = "OTHER";
                 reason = "课次时长超过该时段";
-              } else if (overlaps(own.get(date), begin, targetFinish, gap)) {
+              } else if (overlaps(own.get(date), begin, targetFinish, 0)) {
                 status = "CLASS_OCCUPIED";
                 reason = "本班该时段已有课次";
-              } else if (overlaps(studentBusy.get(date), begin, targetFinish, 0)) {
-                status = "STUDENT_CLASH";
-                reason = "有学员在另一班同一时段有课";
               } else if (overlaps(teacherBusy.get(date), begin, targetFinish, gap)) {
                 status = "TEACHER_CLASH";
                 reason = "该教师同一时段已有课";
               } else if (overlaps(roomBusy.get(date), begin, targetFinish, 0)) {
                 status = "ROOM_CLASH";
                 reason = "该教室同一时段已被占用";
+              } else if ("ROOM_SEAT_NOT_ENOUGH".equals(capacityIssue)) {
+                status = "ROOM_CLASH";
+                reason = slotConflictLabel(capacityIssue);
+              } else if (blockTeacher
+                  && overlaps(blockedTeachers.get(date), begin, targetFinish, 0)) {
+                status = "TEACHER_CLASH";
+                reason = slotConflictLabel("TEACHER_UNAVAILABLE");
+              } else if (blockRoom && overlaps(blockedRooms.get(date), begin, targetFinish, 0)) {
+                status = "ROOM_CLASH";
+                reason = slotConflictLabel("ROOM_UNAVAILABLE");
               }
               if ("FREE".equals(status)) {
-                var commute =
-                    commuteClash(classCampus, teacherCampus.get(date), begin, targetFinish);
-                if (commute != null) {
-                  status = "TEACHER_CLASH";
-                  reason = commute;
+                var issue =
+                    constraints.issue(date, begin, targetFinish, teacherId, lessonId, List.of());
+                if (issue != null) {
+                  reason = slotConflictLabel(issue.code());
+                  if (!issue.warning()) {
+                    status =
+                        switch (issue.code()) {
+                          case "TEACHER_DISTANCE_CLASH" -> "TEACHER_CLASH";
+                          case "STUDENT_CLASH", "STUDENT_DISTANCE_CLASH" -> "STUDENT_CLASH";
+                          default -> "OTHER";
+                        };
+                  }
+                }
+                if (reason == null) {
+                  if (overlaps(blockedTeachers.get(date), begin, targetFinish, 0))
+                    reason = slotConflictLabel("TEACHER_UNAVAILABLE");
+                  else if (overlaps(blockedRooms.get(date), begin, targetFinish, 0))
+                    reason = slotConflictLabel("ROOM_UNAVAILABLE");
+                  else if (capacityIssue != null) reason = slotConflictLabel(capacityIssue);
                 }
               }
               cells.add(
@@ -2908,122 +2917,139 @@ public class TeachingService implements TeachingQueries, TeachingCommands, Consu
     if (end.isBefore(start)) throw new IllegalArgumentException("结束日期不能早于开始日期");
     if (java.time.temporal.ChronoUnit.DAYS.between(start, end) > 30)
       throw new IllegalArgumentException("一次最多查看 31 天");
-    return tx.execute(
-        scope.tenantId(),
-        () -> {
-          var source = requireLesson(scope, lessonId);
-          var classId = source.get("class_id", UUID.class);
-          var schoolId = classSchool(classId);
-          requireReadable(scope, schoolId);
-          var duration =
-              (int)
-                  java.time.Duration.between(
-                          source.get("starts_at", LocalTime.class),
-                          source.get("ends_at", LocalTime.class))
-                      .toMinutes();
-          var spaces = new ArrayList<int[]>();
-          for (var row :
-              sql.fetch(
-                  "select begin_minute,end_minute from teaching.school_minute_space"
-                      + " where school_id=? order by begin_minute",
-                  schoolId)) {
-            spaces.add(
-                new int[] {
-                  row.get("begin_minute", Integer.class), row.get("end_minute", Integer.class)
-                });
-          }
-          if (spaces.isEmpty()) {
-            for (int b = 480; b + duration <= 1260 && spaces.size() < 12; b += duration) {
-              spaces.add(new int[] {b, b + duration});
+    var deadline = System.nanoTime() + SwapSchemeQuery.SEARCH_BUDGET.toNanos();
+    try {
+      return tx.execute(
+          scope.tenantId(),
+          () -> {
+            sql.fetchOne(
+                "select set_config('statement_timeout', ?, true)",
+                Long.toString(SwapSchemeQuery.SEARCH_BUDGET.toMillis()));
+            var source = requireLesson(scope, lessonId);
+            var classId = source.get("class_id", UUID.class);
+            var schoolId = classSchool(classId);
+            requireReadable(scope, schoolId);
+            var duration =
+                (int)
+                    java.time.Duration.between(
+                            source.get("starts_at", LocalTime.class),
+                            source.get("ends_at", LocalTime.class))
+                        .toMinutes();
+            var spaces = new ArrayList<int[]>();
+            for (var row :
+                sql.fetch(
+                    "select begin_minute,end_minute from teaching.school_minute_space"
+                        + " where school_id=? order by begin_minute",
+                    schoolId)) {
+              spaces.add(
+                  new int[] {
+                    row.get("begin_minute", Integer.class), row.get("end_minute", Integer.class)
+                  });
             }
-          }
-          var gapRow =
-              sql.fetchOne(
-                  "select min_gap_minutes from teaching.schedule_policy where school_id=?",
-                  schoolId);
-          var gap = gapRow == null ? 0 : gapRow.get("min_gap_minutes", Integer.class);
-          var closures = new HashSet<LocalDate>();
-          for (var row :
-              sql.fetch(
-                  "select closed_on from teaching.school_closure"
-                      + " where school_id=? and active and closed_on between ? and ?",
-                  schoolId,
-                  start,
-                  end)) {
-            closures.add(row.get("closed_on", LocalDate.class));
-          }
-          var roster = new HashMap<UUID, Set<UUID>>();
-          for (var row :
-              sql.fetch(
-                  "select ec.class_id,ec.enrollment_id from teaching.enrollment_class ec"
-                      + " join teaching.class c on c.id=ec.class_id"
-                      + " where c.school_id=? and ec.active",
-                  schoolId)) {
-            roster
-                .computeIfAbsent(row.get("class_id", UUID.class), k -> new HashSet<>())
-                .add(row.get("enrollment_id", UUID.class));
-          }
-          var state = new ArrayList<LessonSlot>();
-          for (var row :
-              sql.fetch(
-                  "select l.id,l.class_id,c.name as class_name,l.teacher_id,l.room_id,"
-                      + "l.lesson_date,l.starts_at,l.ends_at"
-                      + " from teaching.lesson l join teaching.class c on c.id=l.class_id"
-                      + " where c.school_id=? and l.lesson_date between ? and ?",
-                  schoolId,
-                  start,
-                  end)) {
-            state.add(
-                new LessonSlot(
-                    row.get("id", UUID.class),
-                    row.get("class_id", UUID.class),
-                    row.get("class_name", String.class),
-                    row.get("teacher_id", UUID.class),
-                    row.get("room_id", UUID.class),
-                    row.get("lesson_date", LocalDate.class),
-                    row.get("starts_at", LocalTime.class),
-                    row.get("ends_at", LocalTime.class)));
-          }
-          var root =
-              state.stream()
-                  .filter(item -> item.lessonId().equals(lessonId))
-                  .findFirst()
-                  .orElseThrow(() -> new TeachingConflict("LESSON_NOT_FOUND"));
-          var search =
-              new SwapSearch(
-                  state, spaces, start, end, LocalDate.now(), closures, gap, duration, roster);
-          var formatter = java.time.format.DateTimeFormatter.ofPattern("HH:mm");
-          var plans = new ArrayList<SwapSchemePlan>();
-          int index = 1;
-          int singles = 0;
-          var found = search.run(root);
-          for (var chain : found) { // 简单方案最多列 10 个；剩下的名额留给链式方案，避免“一眼全是 1 步”把链式挤掉。
-            if (chain.size() == 1 && singles >= 10) continue;
-            if (plans.size() >= 20) break;
-            var moves = new ArrayList<SwapSchemePlan.Move>();
-            for (var move : chain) {
-              var before =
-                  state.stream()
-                      .filter(item -> item.lessonId().equals(move.lessonId()))
-                      .findFirst()
-                      .orElse(move);
-              moves.add(
-                  new SwapSchemePlan.Move(
-                      move.lessonId(),
-                      move.className(),
-                      null,
-                      before.date().toString(),
-                      before.start().format(formatter),
-                      before.end().format(formatter),
-                      move.date().toString(),
-                      move.start().format(formatter),
-                      move.end().format(formatter)));
+            if (spaces.isEmpty()) {
+              for (int b = 480; b + duration <= 1260 && spaces.size() < 12; b += duration) {
+                spaces.add(new int[] {b, b + duration});
+              }
             }
-            if (chain.size() == 1) singles++;
-            plans.add(new SwapSchemePlan("方案" + index++, moves.size(), moves));
-          }
-          return plans;
-        });
+            var gapRow =
+                sql.fetchOne(
+                    "select min_gap_minutes from teaching.schedule_policy where school_id=?",
+                    schoolId);
+            var gap = gapRow == null ? 0 : gapRow.get("min_gap_minutes", Integer.class);
+            var closures = new HashSet<LocalDate>();
+            for (var row :
+                sql.fetch(
+                    "select closed_on from teaching.school_closure"
+                        + " where school_id=? and active and closed_on between ? and ?",
+                    schoolId,
+                    start,
+                    end)) {
+              closures.add(row.get("closed_on", LocalDate.class));
+            }
+            var state = new ArrayList<LessonSlot>();
+            for (var row :
+                sql.fetch(
+                    "select l.id,l.class_id,c.name as class_name,l.teacher_id,l.room_id,"
+                        + "l.lesson_date,l.starts_at,l.ends_at,c.campus_id"
+                        + " from teaching.occupied_lesson l join teaching.class c on c.id=l.class_id"
+                        + " where c.school_id=? and (l.id=? or l.lesson_date between ? and ?)",
+                    schoolId,
+                    lessonId,
+                    start,
+                    end)) {
+              state.add(
+                  new LessonSlot(
+                      row.get("id", UUID.class),
+                      row.get("class_id", UUID.class),
+                      row.get("class_name", String.class),
+                      row.get("teacher_id", UUID.class),
+                      row.get("room_id", UUID.class),
+                      row.get("lesson_date", LocalDate.class),
+                      row.get("starts_at", LocalTime.class),
+                      row.get("ends_at", LocalTime.class),
+                      row.get("campus_id", UUID.class)));
+            }
+            var root =
+                state.stream()
+                    .filter(item -> item.lessonId().equals(lessonId))
+                    .findFirst()
+                    .orElseThrow(() -> new TeachingConflict("LESSON_NOT_FOUND"));
+            var checksByClass = new HashMap<UUID, SchedulingConstraints.Context>();
+            var search =
+                new SwapSearch(
+                    state,
+                    spaces,
+                    start,
+                    end,
+                    LocalDate.now(),
+                    closures,
+                    gap,
+                    duration,
+                    id ->
+                        checksByClass.computeIfAbsent(
+                            id, key -> schedulingConstraints.load(key, start, end)),
+                    deadline);
+            var formatter = java.time.format.DateTimeFormatter.ofPattern("HH:mm");
+            var plans = new ArrayList<SwapSchemePlan>();
+            int index = 1;
+            int singles = 0;
+            var found = search.run(root);
+            for (var chain : found) { // 简单方案最多列 10 个；剩下的名额留给链式方案，避免“一眼全是 1 步”把链式挤掉。
+              if (chain.size() == 1 && singles >= 10) continue;
+              if (plans.size() >= 20) break;
+              var moves = new ArrayList<SwapSchemePlan.Move>();
+              for (var move : chain) {
+                var before =
+                    state.stream()
+                        .filter(item -> item.lessonId().equals(move.lessonId()))
+                        .findFirst()
+                        .orElse(move);
+                moves.add(
+                    new SwapSchemePlan.Move(
+                        move.lessonId(),
+                        move.className(),
+                        null,
+                        before.date().toString(),
+                        before.start().format(formatter),
+                        before.end().format(formatter),
+                        move.date().toString(),
+                        move.start().format(formatter),
+                        move.end().format(formatter)));
+              }
+              if (chain.size() == 1) singles++;
+              plans.add(new SwapSchemePlan("方案" + index++, moves.size(), moves));
+            }
+            return plans;
+          });
+    } catch (org.jooq.exception.DataAccessException
+        | org.springframework.dao.DataAccessException problem) {
+      for (Throwable cause = problem; cause != null; cause = cause.getCause()) {
+        if (cause instanceof java.sql.SQLException sqlFailure
+            && "57014".equals(sqlFailure.getSQLState()))
+          throw new TeachingConflict("SWAP_SEARCH_TIMEOUT");
+      }
+      throw problem;
+    }
   }
 
   /** 搜索用的课次占用快照。 */
@@ -3035,7 +3061,8 @@ public class TeachingService implements TeachingQueries, TeachingCommands, Consu
       UUID roomId,
       LocalDate date,
       LocalTime start,
-      LocalTime end) {}
+      LocalTime end,
+      UUID campusId) {}
 
   /**
    * * 链式调课搜索：从源头课次出发，优先找空闲落点；落点被别的课次挡住时，先把挡路的课次挪走（再挡再挪）， * 深度上限 5、方案上限 20，与旧系统 SwapProcessor 的上限一致。
@@ -3049,7 +3076,8 @@ public class TeachingService implements TeachingQueries, TeachingCommands, Consu
     private final Set<LocalDate> closures;
     private final int gap;
     private final int duration;
-    private final Map<UUID, Set<UUID>> roster;
+    private final java.util.function.Function<UUID, SchedulingConstraints.Context> checksForClass;
+    private final long deadline;
     private final List<List<LessonSlot>> found = new ArrayList<>();
     private final Set<String> signatures = new HashSet<>();
 
@@ -3062,7 +3090,8 @@ public class TeachingService implements TeachingQueries, TeachingCommands, Consu
         Set<LocalDate> closures,
         int gap,
         int duration,
-        Map<UUID, Set<UUID>> roster) {
+        java.util.function.Function<UUID, SchedulingConstraints.Context> checksForClass,
+        long deadline) {
       this.base = base;
       this.spaces = spaces;
       this.start = start;
@@ -3071,7 +3100,8 @@ public class TeachingService implements TeachingQueries, TeachingCommands, Consu
       this.closures = closures;
       this.gap = gap;
       this.duration = duration;
-      this.roster = roster;
+      this.checksForClass = checksForClass;
+      this.deadline = deadline;
     }
 
     List<List<LessonSlot>> run(LessonSlot root) {
@@ -3088,8 +3118,10 @@ public class TeachingService implements TeachingQueries, TeachingCommands, Consu
     }
 
     private void collect(LessonSlot lesson, int depth, List<LessonSlot> state, Set<UUID> visited) {
+      requireTime();
       if (found.size() >= 200 || depth > 5) return;
       for (var candidate : targets(lesson)) {
+        requireTime();
         if (found.size() >= 200) return;
         var placed =
             new LessonSlot(
@@ -3100,7 +3132,8 @@ public class TeachingService implements TeachingQueries, TeachingCommands, Consu
                 lesson.roomId(),
                 candidate.date(),
                 candidate.start(),
-                candidate.end());
+                candidate.end(),
+                lesson.campusId());
         if (placed.date().equals(lesson.date()) && placed.start().equals(lesson.start())) continue;
         var blockers = blockers(placed, state);
         if (blockers.isEmpty()) {
@@ -3161,8 +3194,9 @@ public class TeachingService implements TeachingQueries, TeachingCommands, Consu
 
     private List<LessonSlot> targets(LessonSlot lesson) {
       var out = new ArrayList<LessonSlot>();
+      var period = checksForClass.apply(lesson.classId()).period();
       for (var date : dates()) {
-        if (date.isBefore(today) || closures.contains(date)) continue;
+        if (date.isBefore(today) || closures.contains(date) || !period.contains(date)) continue;
         for (var space : spaces) {
           if (space[1] - space[0] < duration) continue;
           var begin = LocalTime.of(space[0] / 60, space[0] % 60);
@@ -3176,7 +3210,8 @@ public class TeachingService implements TeachingQueries, TeachingCommands, Consu
                   lesson.roomId(),
                   date,
                   begin,
-                  finish));
+                  finish,
+                  lesson.campusId()));
         }
       }
       return out;
@@ -3184,13 +3219,14 @@ public class TeachingService implements TeachingQueries, TeachingCommands, Consu
 
     private List<LessonSlot> blockers(LessonSlot placed, List<LessonSlot> state) {
       var out = new LinkedHashMap<UUID, LessonSlot>();
-      var students = roster.getOrDefault(placed.classId(), Set.of());
+      var checks = checksForClass.apply(placed.classId());
       for (var other : state) {
+        requireTime();
         if (other.lessonId().equals(placed.lessonId())) continue;
         if (!other.date().equals(placed.date())) continue;
         boolean hitsClass =
             other.classId().equals(placed.classId())
-                && overlaps(other.start(), other.end(), placed.start(), placed.end(), gap);
+                && overlaps(other.start(), other.end(), placed.start(), placed.end(), 0);
         boolean hitsTeacher =
             placed.teacherId() != null
                 && placed.teacherId().equals(other.teacherId())
@@ -3199,17 +3235,26 @@ public class TeachingService implements TeachingQueries, TeachingCommands, Consu
             placed.roomId() != null
                 && placed.roomId().equals(other.roomId())
                 && overlaps(other.start(), other.end(), placed.start(), placed.end(), 0);
-        boolean hitsStudent = false;
-        if (!students.isEmpty()) {
-          var theirs = roster.getOrDefault(other.classId(), Set.of());
-          if (!java.util.Collections.disjoint(students, theirs)) {
-            hitsStudent = overlaps(other.start(), other.end(), placed.start(), placed.end(), 0);
-          }
-        }
-        if (hitsClass || hitsTeacher || hitsRoom || hitsStudent)
+        var peer =
+            new SchedulingConstraints.Peer(
+                other.lessonId(),
+                other.classId(),
+                other.className(),
+                other.campusId(),
+                other.date(),
+                other.start(),
+                other.end(),
+                other.teacherId());
+        var issue = checks.compare(peer, placed.start(), placed.end(), placed.teacherId());
+        if (hitsClass || hitsTeacher || hitsRoom || (issue != null && !issue.warning()))
           out.putIfAbsent(other.lessonId(), other);
       }
       return new ArrayList<>(out.values());
+    }
+
+    private void requireTime() {
+      if (Thread.currentThread().isInterrupted() || System.nanoTime() - deadline >= 0)
+        throw new TeachingConflict("SWAP_SEARCH_TIMEOUT");
     }
 
     private static boolean overlaps(
@@ -3576,6 +3621,12 @@ public class TeachingService implements TeachingQueries, TeachingCommands, Consu
             if (classRow == null || !"ACTIVE".equals(classRow.get("status", String.class)))
               throw new TeachingConflict("CLASS_NOT_ACTIVE");
             admission.requireAppointment(classId, Checkpoint.HOLD, date);
+            eligibility.require(
+                schoolId,
+                source.get("curriculum_id", UUID.class),
+                source.get("teacher_id", UUID.class),
+                source.get("teacher_id", UUID.class) != null
+                    || source.get("teacher_name", String.class) != null);
             ensureLessonSlotAvailable(source, schoolId, date, startsAt, endsAt);
             var makeupId = UUID.randomUUID();
             var sourceTopic = source.get("topic", String.class);
@@ -3667,28 +3718,14 @@ public class TeachingService implements TeachingQueries, TeachingCommands, Consu
       UUID roomId,
       String roomName,
       UUID excludeLessonId) {
+    if (lookups.schoolClosed(schoolId, date)) throw new TeachingConflict("SCHOOL_CLOSED");
     var self =
         excludeLessonId == null
             ? UUID.fromString("00000000-0000-0000-0000-000000000000")
             : excludeLessonId;
-    if (roomId != null) {
-      var room =
-          sql.fetchOne(
-              "select capacity from organization.room where id=? and school_id=?",
-              roomId,
-              schoolId);
-      var members =
-          sql.fetchOne(
-                  "select count(*) as total from teaching.enrollment_class"
-                      + " where class_id=? and active",
-                  classId)
-              .get("total", Integer.class);
-      if (room != null
-          && room.get("capacity", Integer.class) != null
-          && members != null
-          && members > room.get("capacity", Integer.class))
-        throw new TeachingConflict("ROOM_SEAT_NOT_ENOUGH");
-    }
+    if (roomId != null
+        && "ROOM_SEAT_NOT_ENOUGH".equals(roomCapacityIssue(classId, schoolId, roomId)))
+      throw new TeachingConflict("ROOM_SEAT_NOT_ENOUGH");
     if (sql.fetchExists(
         sql.selectOne()
             .from("teaching.occupied_lesson")
@@ -3736,7 +3773,6 @@ public class TeachingService implements TeachingQueries, TeachingCommands, Consu
                         endsAt.plusMinutes(minGap)));
         if (gapClash) throw new TeachingConflict("TEACHER_MIN_GAP");
       }
-      assertTeacherCommute(classId, teacherId, date, startsAt, endsAt, self);
       if (blockTeacher
           && sql.fetchExists(
               sql.selectOne()
@@ -3771,6 +3807,25 @@ public class TeachingService implements TeachingQueries, TeachingCommands, Consu
                       endsAt,
                       startsAt))) throw new TeachingConflict("ROOM_UNAVAILABLE");
     }
+    var issue =
+        schedulingConstraints
+            .load(classId, date, date)
+            .issue(date, startsAt, endsAt, teacherId, self, List.of());
+    if (issue != null && !issue.warning()) throw new TeachingConflict(issue.code());
+  }
+
+  private String roomCapacityIssue(UUID classId, UUID schoolId, UUID roomId) {
+    var row =
+        sql.fetchOne(
+            "select r.capacity,(select count(*) from teaching.enrollment_class where class_id=? and active) as members"
+                + " from organization.room r where r.id=? and r.school_id=?",
+            classId,
+            roomId,
+            schoolId);
+    if (row == null) return null;
+    var capacity = row.get("capacity", Integer.class);
+    if (capacity == null) return "ROOM_CAPACITY_UNSET";
+    return capacity < row.get("members", Long.class) ? "ROOM_SEAT_NOT_ENOUGH" : null;
   }
 
   @Override
@@ -3836,6 +3891,9 @@ public class TeachingService implements TeachingQueries, TeachingCommands, Consu
               command.actualTeacherId() == null
                   ? null
                   : resource(command.actualTeacherId(), "TEACHER", schoolId, null);
+          if (actualTeacher != null)
+            eligibility.require(
+                schoolId, row.get("curriculum_id", UUID.class), actualTeacher.id(), true);
           var actualRoom =
               command.actualRoomId() == null
                   ? null
@@ -4288,10 +4346,21 @@ public class TeachingService implements TeachingQueries, TeachingCommands, Consu
             throw new TeachingConflict("LESSON_NOT_DRAFT");
           if (!row.get("version", Long.class).equals(command.expectedVersion()))
             throw new TeachingConflict("VERSION_CONFLICT");
+          var lessonDate = row.get("lesson_date", LocalDate.class);
+          ensureLessonSlotAvailable(
+              row,
+              schoolId,
+              lessonDate,
+              row.get("starts_at", LocalTime.class),
+              row.get("ends_at", LocalTime.class));
+          eligibility.require(
+              schoolId,
+              row.get("curriculum_id", UUID.class),
+              row.get("teacher_id", UUID.class),
+              row.get("teacher_id", UUID.class) != null
+                  || row.get("teacher_name", String.class) != null);
           admission.requireAppointment(
-              row.get("class_id", UUID.class),
-              Checkpoint.JOIN,
-              row.get("lesson_date", LocalDate.class));
+              row.get("class_id", UUID.class), Checkpoint.JOIN, lessonDate);
           int updated =
               sql.execute(
                   "update teaching.lesson set status=?,published_at=CURRENT_TIMESTAMP,version=version+1,exception_rule_id=?"
@@ -4408,6 +4477,7 @@ public class TeachingService implements TeachingQueries, TeachingCommands, Consu
   }
 
   private ClassView classView(Record row, String schoolName) {
+    var period = ClassSchedulingPeriod.saved(row);
     return new ClassView(
         row.get("id", UUID.class),
         row.get("school_id", UUID.class),
@@ -4420,7 +4490,9 @@ public class TeachingService implements TeachingQueries, TeachingCommands, Consu
         row.get("member_count", Integer.class),
         row.get("version", Long.class),
         row.get("capacity", Integer.class),
-        row.get("class_type", String.class));
+        row.get("class_type", String.class),
+        period.startText(),
+        period.endText());
   }
 
   /** 课次的教师/教室：给了实体就校验并取名称快照，否则退回自由文本。 */

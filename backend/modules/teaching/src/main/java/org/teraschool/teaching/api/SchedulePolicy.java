@@ -10,7 +10,23 @@ public record SchedulePolicy(
     boolean blockRoomUnavailable,
     int minGapMinutes,
     Long expectedVersion,
-    int minutesPerHour) {
+    int minutesPerHour,
+    Boolean requireCampusDistance) {
+
+  public SchedulePolicy(
+      boolean blockTeacherUnavailable,
+      boolean blockRoomUnavailable,
+      int minGapMinutes,
+      Long expectedVersion,
+      int minutesPerHour) {
+    this(
+        blockTeacherUnavailable,
+        blockRoomUnavailable,
+        minGapMinutes,
+        expectedVersion,
+        minutesPerHour,
+        null);
+  }
 
   /** 兼容旧调用：不传折算规则时按 60 分钟/课时。 */
   public SchedulePolicy(

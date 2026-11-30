@@ -69,7 +69,7 @@ const personnelFields: {
   { key: "memo", label: "备注" },
 ];
 const titles: Record<Mode, string> = {
-  qualification: "教师资质",
+  qualification: "教师资质与可授课程",
   "account-link": "账号绑定",
   personnel: "人事档案",
   external: "通讯资料",
@@ -161,7 +161,11 @@ export function ResourceDetails({
   }
   async function save(
     values: Personnel &
-      External & { qualification?: string; accountId?: string },
+      External & {
+        qualification?: string;
+        curriculumIds?: string[];
+        accountId?: string;
+      },
   ) {
     if (sending.current || blocked || !details.data) return;
     sending.current = true;
@@ -183,6 +187,7 @@ export function ResourceDetails({
             body: {
               expectedVersion: version,
               qualification: values.qualification ?? "",
+              curriculumIds: values.curriculumIds,
             },
           },
         ));
@@ -257,7 +262,11 @@ export function ResourceDetails({
   const info = details.data;
   const initial = info
     ? mode === "qualification"
-      ? { qualification: "qualification" in info ? info.qualification : "" }
+      ? {
+          qualification: "qualification" in info ? info.qualification : "",
+          curriculumIds:
+            "curriculumIds" in info ? info.curriculumIds : undefined,
+        }
       : mode === "account-link"
         ? { accountId: "accountId" in info ? info.accountId : undefined }
         : "data" in info
@@ -304,9 +313,33 @@ export function ResourceDetails({
               disabled={busy || blocked}
             >
               {mode === "qualification" ? (
-                <Form.Item name="qualification" label="资质简介">
-                  <Input.TextArea rows={6} maxLength={10000} showCount />
-                </Form.Item>
+                <>
+                  {"courses" in info ? (
+                    <Form.Item
+                      name="curriculumIds"
+                      label="可授课程"
+                      extra={
+                        info.courseCheck
+                          ? "本学校已启用排课资质校验。"
+                          : "首次保存可授课程后，本学校排课和换教师会校验资质。"
+                      }
+                    >
+                      <Select
+                        mode="multiple"
+                        optionFilterProp="label"
+                        options={(info.courses ?? []).map((course) => ({
+                          value: course.id,
+                          label: course.active
+                            ? course.name
+                            : `${course.name}（停用）`,
+                        }))}
+                      />
+                    </Form.Item>
+                  ) : null}
+                  <Form.Item name="qualification" label="资质简介">
+                    <Input.TextArea rows={6} maxLength={10000} showCount />
+                  </Form.Item>
+                </>
               ) : null}
               {mode === "account-link" ? (
                 <Form.Item name="accountId" label="关联账号">

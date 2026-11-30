@@ -81,6 +81,8 @@ class RejectedRequestAudit {
       action = FailureAudit.Action.CUSTOMER_CANCEL;
     else if (path.equals("/api/admissions/customers/recycle-policy"))
       action = FailureAudit.Action.CUSTOMER_RECYCLE_POLICY_UPDATE;
+    else if (path.equals("/api/admissions/customers/conversion-policy"))
+      action = FailureAudit.Action.CUSTOMER_CONVERSION_POLICY_UPDATE;
     else if (path.matches("/api/admissions/customers/[^/]+/release-to-pool")) {
       action = FailureAudit.Action.CUSTOMER_POOL_RELEASE;
       try {
@@ -120,8 +122,12 @@ class RejectedRequestAudit {
         /* 不记录原路径 */
       }
     } else if (path.equals("/api/admissions/channels")) action = FailureAudit.Action.CHANNEL_CREATE;
-    else if (path.matches("/api/admissions/channels/[^/]+/(update|address)")) {
-      action = FailureAudit.Action.CHANNEL_UPDATE;
+    else if (path.matches(
+        "/api/admissions/channels/[^/]+/(update|address|contact|contact/reveal)")) {
+      action =
+          path.endsWith("/reveal")
+              ? FailureAudit.Action.CHANNEL_CONTACT_VIEW
+              : FailureAudit.Action.CHANNEL_UPDATE;
       try {
         resource = UUID.fromString(path.split("/")[4]);
       } catch (IllegalArgumentException invalid) {

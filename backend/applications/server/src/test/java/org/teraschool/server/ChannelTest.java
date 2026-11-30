@@ -74,6 +74,93 @@ class ChannelTest {
   }
 
   @Test
+  void contactMethodIsVisibleOnlyWithExplicitPermissionInTheChannelSchool() throws Exception {
+    var channel =
+        asActor(
+            OPS,
+            () ->
+                commands.create(
+                    new ChannelCommands.ChannelCreate(UUID.randomUUID(), SCHOOL, "联系人渠道")));
+    var method = "测试联系方式 wx-example-117";
+    var saved =
+        asActor(
+            OPS,
+            () ->
+                commands.updateContact(
+                    channel.id(),
+                    new ChannelCommands.ChannelContactUpdate("渠道对接人", method, channel.version())));
+    assertThat(saved.contactName()).isEqualTo("渠道对接人");
+    assertThat(asActor(READER, () -> queries.list(SCHOOL, 0, 100).items()))
+        .filteredOn(row -> channel.id().equals(row.id()))
+        .singleElement()
+        .satisfies(
+            row -> {
+              var mapper = tools.jackson.databind.json.JsonMapper.builder().build();
+              assertThat(mapper.writeValueAsString(row))
+                  .contains("渠道对接人")
+                  .doesNotContain(method, "contactMethod");
+            });
+    assertThatThrownBy(() -> asActor(OPS, () -> commands.revealContact(channel.id())))
+        .isInstanceOf(org.springframework.security.access.AccessDeniedException.class);
+    assertThatThrownBy(
+            () ->
+                asActor(
+                    READER,
+                    () ->
+                        commands.updateContact(
+                            channel.id(),
+                            new ChannelCommands.ChannelContactUpdate("禁止", null, saved.version()))))
+        .isInstanceOf(org.springframework.security.access.AccessDeniedException.class);
+    update(
+        "insert into identity.account_permission(tenant_id,account_id,school_id,action,effect)"
+            + " values (?,?,?,'CHANNEL_CONTACT_READ','ALLOW')",
+        TENANT,
+        READER,
+        OTHER);
+    assertThatThrownBy(() -> asActor(READER, () -> commands.revealContact(channel.id())))
+        .isInstanceOf(org.springframework.security.access.AccessDeniedException.class);
+    update(
+        "insert into identity.account_permission(tenant_id,account_id,school_id,action,effect)"
+            + " values (?,?,?,'CHANNEL_CONTACT_READ','ALLOW')",
+        TENANT,
+        READER,
+        SCHOOL);
+    assertThat(asActor(READER, () -> queries.capabilities().schools()).getFirst().canReadContact())
+        .isTrue();
+    assertThat(asActor(READER, () -> commands.revealContact(channel.id())).contactMethod())
+        .isEqualTo(method);
+    assertThat(
+            count(
+                "select count(*) from audit.channel_event where channel_id=? and actor_id=?"
+                    + " and action='CONTACT_VIEWED' and changed_fields='contact_name,contact_method'",
+                channel.id(),
+                READER))
+        .isEqualTo(1);
+    var renamed =
+        asActor(
+            OPS,
+            () ->
+                commands.updateContact(
+                    channel.id(),
+                    new ChannelCommands.ChannelContactUpdate("渠道新联系人", null, saved.version())));
+    assertThat(asActor(READER, () -> commands.revealContact(channel.id())).contactMethod())
+        .isEqualTo(method);
+    asActor(
+        OPS,
+        () ->
+            commands.updateContact(
+                channel.id(),
+                new ChannelCommands.ChannelContactUpdate(null, "", renamed.version())));
+    assertThat(asActor(READER, () -> commands.revealContact(channel.id())).contactMethod())
+        .isNull();
+    update(
+        "delete from identity.account_permission where account_id=? and action='CHANNEL_CONTACT_READ'",
+        READER);
+    assertThatThrownBy(() -> asActor(READER, () -> commands.revealContact(channel.id())))
+        .isInstanceOf(org.springframework.security.access.AccessDeniedException.class);
+  }
+
+  @Test
   void addressRespectsSchoolPermissionsAndSharedVersion() throws Exception {
     var channel =
         asActor(

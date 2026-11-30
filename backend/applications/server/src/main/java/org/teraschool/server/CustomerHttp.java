@@ -44,6 +44,19 @@ class CustomerHttp {
     return noStore(commands.updateRecyclePolicy(schoolId, command));
   }
 
+  @GetMapping("/conversion-policy")
+  ResponseEntity<CustomerQueries.StudentConversionPolicy> studentConversionPolicy(
+      @RequestParam UUID schoolId) {
+    return noStore(queries.studentConversionPolicy(schoolId));
+  }
+
+  @PostMapping(value = "/conversion-policy", consumes = "application/json")
+  ResponseEntity<CustomerQueries.StudentConversionPolicy> updateStudentConversionPolicy(
+      @RequestParam UUID schoolId,
+      @RequestBody CustomerCommands.UpdateStudentConversionPolicy command) {
+    return noStore(commands.updateStudentConversionPolicy(schoolId, command));
+  }
+
   @GetMapping
   ResponseEntity<CustomerQueries.CustomerPage> list(
       @RequestParam UUID schoolId,

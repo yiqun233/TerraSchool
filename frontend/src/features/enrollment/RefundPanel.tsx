@@ -17,6 +17,7 @@ import {
 import { api, csrf, SessionExpired } from "../../shared/http";
 import type { components } from "../../shared/generated/api";
 import { FormalReceiptDialog } from "./FormalReceiptDialog";
+import { ServiceFeeRefundDialog } from "./ServiceFeeRefundDialog";
 import { businessError } from "../shared/commercial";
 import { newRequestId } from "../../shared/ids";
 
@@ -56,6 +57,7 @@ export function RefundPanel({
   const [preparing, setPreparing] = useState(false);
   const [paying, setPaying] = useState<CashRefundView | null>(null);
   const [documentId, setDocumentId] = useState<string>();
+  const [feeRefund, setFeeRefund] = useState(false);
 
   const balance = useQuery({
     queryKey: ["refund-balance", studentId],
@@ -80,6 +82,25 @@ export function RefundPanel({
         signal,
       });
       if (!response.ok || !data) return [];
+      return data;
+    },
+  });
+
+  const fees = useQuery({
+    queryKey: ["enrollment-service-fees", enrollmentId],
+    queryFn: async ({ signal }) => {
+      const { data, response } = await api.GET(
+        "/api/enrollment/enrollments/{id}/service-fee-items",
+        {
+          params: { path: { id: enrollmentId } },
+          signal,
+        },
+      );
+      if (response.status === 401) {
+        onUnauthorized();
+        throw new Error("登录已失效，请重新登录");
+      }
+      if (!response.ok || !data) throw new Error("无法读取服务费项目");
       return data;
     },
   });
@@ -137,6 +158,14 @@ export function RefundPanel({
       ) : null}
       <Space wrap style={{ marginTop: 12 }}>
         <Button onClick={() => setCancelling(true)}>退课时并退回账户</Button>
+        {fees.data?.length ? (
+          <Button
+            disabled={!fees.data.some((item) => Number(item.refundable) > 0)}
+            onClick={() => setFeeRefund(true)}
+          >
+            按项目退服务费
+          </Button>
+        ) : null}
         <Button
           disabled={!balance.data || Number(balance.data.available) <= 0}
           onClick={() => setPreparing(true)}
@@ -153,6 +182,20 @@ export function RefundPanel({
           现金退出需在支付后单独确认
         </Typography.Text>
       </Space>
+      {feeRefund && fees.data ? (
+        <ServiceFeeRefundDialog
+          enrollmentId={enrollmentId}
+          items={fees.data}
+          onCancel={() => setFeeRefund(false)}
+          onUnauthorized={onUnauthorized}
+          onSaved={() => {
+            setFeeRefund(false);
+            void fees.refetch();
+            void balance.refetch();
+            onChanged();
+          }}
+        />
+      ) : null}
       <Table
         rowKey="id"
         size="small"

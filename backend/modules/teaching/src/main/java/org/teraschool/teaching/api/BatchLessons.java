@@ -10,7 +10,7 @@ import java.util.UUID;
  * @param startText 起始日期 yyyy-MM-dd
  * @param endText 结束日期 yyyy-MM-dd
  * @param weekdays 周几，1=周一 … 7=周日
- * @param includeHolidays 是否跳过停课日（false 时遇到停课日跳过；true 时照排）
+ * @param includeHolidays 兼容旧请求的字段。所有停课日均跳过。
  */
 public record BatchLessons(
     UUID requestId,

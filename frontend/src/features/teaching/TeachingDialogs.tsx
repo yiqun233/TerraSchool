@@ -165,7 +165,7 @@ export function RescheduleLessonModal({
     setBusy(true);
     try {
       const token = await csrf();
-      const { response } = await api.POST(
+      const { response, error: problem } = await api.POST(
         "/api/teaching/lessons/{id}/reschedule",
         {
           params: { path: { id: lesson.id! } },
@@ -181,6 +181,10 @@ export function RescheduleLessonModal({
         },
       );
       if (response.status === 409) {
+        if ((problem as { code?: string } | undefined)?.code === "SCHOOL_CLOSED") {
+          onError(businessError(problem, "请选择其他上课日期。"));
+          return;
+        }
         onError("课次或资源状态已变化，请刷新后核对调课结果。");
         onDone();
         return;
@@ -396,7 +400,7 @@ export function MakeupLessonModal({
     setBusy(true);
     try {
       const token = await csrf();
-      const { response } = await api.POST(
+      const { response, error: problem } = await api.POST(
         "/api/teaching/lessons/{id}/makeups",
         {
           params: { path: { id: lesson.id! } },
@@ -411,6 +415,10 @@ export function MakeupLessonModal({
         },
       );
       if (response.status === 409) {
+        if ((problem as { code?: string } | undefined)?.code === "SCHOOL_CLOSED") {
+          onError(businessError(problem, "请选择其他补课日期。"));
+          return;
+        }
         onError("原课次、班级或资源状态已变化，请刷新后核对补课结果。");
         onDone();
         return;
@@ -868,6 +876,106 @@ export function ClassCapacityEditor({
   );
 }
 
+function ClassPlanFields({ busy }: { busy: boolean }) {
+  return (
+    <Space wrap>
+      <Form.Item label="计划开始日期" name="beginsOn">
+        <Input type="date" disabled={busy} />
+      </Form.Item>
+      <Form.Item label="计划结束日期" name="endsOn">
+        <Input type="date" disabled={busy} />
+      </Form.Item>
+    </Space>
+  );
+}
+
+function planDateError(values: { beginsOn?: string; endsOn?: string }, classType?: string) {
+  const { beginsOn, endsOn } = values;
+  if (classType !== "ONE_ON_ONE" && Boolean(beginsOn) !== Boolean(endsOn))
+    return "请一并填写多人班的计划开始和结束日期。";
+  if (beginsOn && endsOn && endsOn < beginsOn)
+    return "计划结束日期不能早于开始日期。";
+  return "";
+}
+
+export function ClassPlanEditor({
+  classView,
+  onCancel,
+  onUpdated,
+  onUnauthorized,
+}: {
+  classView: components["schemas"]["ClassView"];
+  onCancel: () => void;
+  onUpdated: () => void;
+  onUnauthorized: () => void;
+}) {
+  const [form] = Form.useForm<{ beginsOn?: string; endsOn?: string }>();
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState("");
+  const request = useRef<{ beginsOn: string | null; endsOn: string | null; id: string } | null>(null);
+
+  async function save() {
+    const values = form.getFieldsValue();
+    const invalid = planDateError(values, classView.classType);
+    if (invalid) {
+      setError(invalid);
+      return;
+    }
+    const beginsOn = values.beginsOn || null;
+    const endsOn = values.endsOn || null;
+    if (!request.current || request.current.beginsOn !== beginsOn || request.current.endsOn !== endsOn) {
+      request.current = { beginsOn, endsOn, id: newRequestId() };
+    }
+    setBusy(true);
+    setError("");
+    try {
+      const token = await csrf();
+      const { response, error: problem } = await api.POST("/api/teaching/classes/{id}/plan-dates", {
+        params: { path: { id: classView.id! } },
+        headers: { [token.headerName!]: token.token! },
+        body: {
+          requestId: request.current.id,
+          expectedVersion: classView.version,
+          beginsOn: beginsOn ?? undefined,
+          endsOn: endsOn ?? undefined,
+        },
+      });
+      if (response.status === 401) {
+        onUnauthorized();
+        return;
+      }
+      if (!response.ok) {
+        setError(businessError(problem, "保存班级计划日期失败，请核对班级状态和权限。"));
+        return;
+      }
+      onUpdated();
+    } catch {
+      setError("保存结果待确认，可以使用相同日期重试。");
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  return (
+    <Modal
+      open
+      title={`${classView.name}的计划日期`}
+      okText="保存计划日期"
+      confirmLoading={busy}
+      onOk={() => void save()}
+      onCancel={onCancel}
+    >
+      {error ? <Alert title={error} type="error" /> : null}
+      <Form form={form} layout="vertical" initialValues={{
+        beginsOn: classView.beginsOn ?? "",
+        endsOn: classView.endsOn ?? "",
+      }}>
+        <ClassPlanFields busy={busy} />
+      </Form>
+    </Modal>
+  );
+}
+
 export function ClassCreator({
   schoolId,
   curricula,
@@ -898,6 +1006,11 @@ export function ClassCreator({
 
   async function save() {
     const values = await form.validateFields();
+    const invalid = planDateError(values, values.classType);
+    if (invalid) {
+      setError(invalid);
+      return;
+    }
     setBusy(true);
     setError("");
     try {
@@ -913,6 +1026,8 @@ export function ClassCreator({
           groupTraining: values.groupTraining ?? false,
           capacity: values.capacity ?? null,
           campusId: campusId ?? undefined,
+          beginsOn: values.beginsOn || undefined,
+          endsOn: values.endsOn || undefined,
         },
       });
       if (!response.ok) {
@@ -993,6 +1108,7 @@ export function ClassCreator({
             ]}
           />
         </Form.Item>
+        <ClassPlanFields busy={busy} />
         <Form.Item
           label="名额上限"
           name="capacity"

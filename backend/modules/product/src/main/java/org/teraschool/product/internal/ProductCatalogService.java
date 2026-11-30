@@ -38,13 +38,19 @@ public class ProductCatalogService implements ProductQueries, ProductCommands {
   private final TenantTransactions tx;
   private final DSLContext sql;
   private final SchoolAccess schools;
+  private final PriceCoursePlans coursePlans;
 
   public ProductCatalogService(
-      CurrentActor actors, TenantTransactions tx, DSLContext sql, SchoolAccess schools) {
+      CurrentActor actors,
+      TenantTransactions tx,
+      DSLContext sql,
+      SchoolAccess schools,
+      PriceCoursePlans coursePlans) {
     this.actors = actors;
     this.tx = tx;
     this.sql = sql;
     this.schools = schools;
+    this.coursePlans = coursePlans;
   }
 
   // ---------------------------------------------------------------- 查询
@@ -122,7 +128,7 @@ public class ProductCatalogService implements ProductQueries, ProductCommands {
               sql.fetch(
                   "select pv.id,pv.product_id,pv.version_no,pv.price,pv.hours,pv.service_fee,"
                       + "pv.settlement_mode,pv.study_days,pv.effective_from,pv.effective_to,pv.status,"
-                      + "pv.version from product.price_version pv"
+                      + "pv.version,pv.service_fee_plan from product.price_version pv"
                       + " join product.product p on p.id=pv.product_id"
                       + " where p.school_id=? and pv.status='PUBLISHED'",
                   schoolId)) published.put(row.get("product_id", UUID.class), priceView(row));
@@ -166,7 +172,7 @@ public class ProductCatalogService implements ProductQueries, ProductCommands {
           var product = requireProduct(scope, productId);
           return sql.fetch(
                   "select id,product_id,version_no,price,hours,service_fee,settlement_mode,study_days,"
-                      + "effective_from,effective_to,status,version from product.price_version"
+                      + "effective_from,effective_to,status,version,service_fee_plan from product.price_version"
                       + " where product_id=? order by version_no desc limit ?",
                   product.get("id", UUID.class),
                   MAX_ROWS)
@@ -192,7 +198,8 @@ public class ProductCatalogService implements ProductQueries, ProductCommands {
               campusId == null
                   ? new Object[] {schoolId, date, date, MAX_ROWS}
                   : new Object[] {schoolId, date, date, campusId, MAX_ROWS};
-          return sql.fetch(
+          var rows =
+              sql.fetch(
                   "select p.id as product_id,p.name as product_name,p.school_id,c.id as curriculum_id,"
                       + "c.name as curriculum_name,pv.id as price_version_id,pv.price,pv.hours,"
                       + "pv.service_fee,pv.settlement_mode,pv.study_days,pv.effective_from,"
@@ -203,23 +210,32 @@ public class ProductCatalogService implements ProductQueries, ProductCommands {
                       + " and pv.effective_from<=? and (pv.effective_to is null or pv.effective_to>=?)"
                       + campusFilter
                       + " order by c.name, p.name limit ?",
-                  arguments)
-              .map(
-                  row ->
-                      new SellablePrice(
-                          row.get("product_id", UUID.class),
-                          row.get("product_name", String.class),
-                          row.get("school_id", UUID.class),
-                          row.get("curriculum_id", UUID.class),
-                          row.get("curriculum_name", String.class),
-                          row.get("price_version_id", UUID.class),
-                          money(row.get("price", BigDecimal.class)),
-                          money(row.get("hours", BigDecimal.class)),
-                          money(row.get("service_fee", BigDecimal.class)),
-                          row.get("settlement_mode", Integer.class),
-                          row.get("study_days", Integer.class),
-                          date(row.get("effective_from", LocalDate.class)),
-                          date(row.get("effective_to", LocalDate.class))));
+                  arguments);
+          var plans =
+              coursePlans.byVersion(rows.map(row -> row.get("price_version_id", UUID.class)));
+          return rows.map(
+              row -> {
+                var courses =
+                    plans.getOrDefault(row.get("price_version_id", UUID.class), List.of());
+                var primary = courses.isEmpty() ? null : courses.getFirst();
+                return new SellablePrice(
+                    row.get("product_id", UUID.class),
+                    row.get("product_name", String.class),
+                    row.get("school_id", UUID.class),
+                    primary == null ? row.get("curriculum_id", UUID.class) : primary.curriculumId(),
+                    primary == null
+                        ? row.get("curriculum_name", String.class)
+                        : primary.curriculumName(),
+                    row.get("price_version_id", UUID.class),
+                    money(row.get("price", BigDecimal.class)),
+                    money(row.get("hours", BigDecimal.class)),
+                    money(row.get("service_fee", BigDecimal.class)),
+                    row.get("settlement_mode", Integer.class),
+                    row.get("study_days", Integer.class),
+                    date(row.get("effective_from", LocalDate.class)),
+                    date(row.get("effective_to", LocalDate.class)),
+                    courses);
+              });
         });
   }
 
@@ -304,20 +320,27 @@ public class ProductCatalogService implements ProductQueries, ProductCommands {
 
   private java.util.List<ProductCurriculum> curriculaRows(UUID productId) {
     return sql.fetch(
-            "select pc.curriculum_id,c.name,pc.hours from product.product_composition pc"
+            "select pc.curriculum_id,c.name,pc.hours,pc.amount from product.product_composition pc"
                 + " join product.curriculum c on c.id=pc.curriculum_id"
-                + " where pc.product_id=? order by pc.created_at,pc.curriculum_id",
+                + " where pc.product_id=? order by pc.position,pc.created_at,pc.curriculum_id",
             productId)
         .map(
             row ->
                 new ProductCurriculum(
                     row.get("curriculum_id", UUID.class),
                     row.get("name", String.class),
-                    money(row.get("hours", BigDecimal.class))));
+                    money(row.get("hours", BigDecimal.class)),
+                    money(row.get("amount", BigDecimal.class))));
   }
 
   @Override
   public CourseProduct setProductCurricula(UUID id, SetProductCurricula command) {
+    try (var trace = RequestTrace.open(RequestTrace.Source.APPLICATION)) {
+      return setProductCurriculaWithTrace(id, command);
+    }
+  }
+
+  private CourseProduct setProductCurriculaWithTrace(UUID id, SetProductCurricula command) {
     if (id == null
         || command == null
         || command.requestId() == null
@@ -337,7 +360,6 @@ public class ProductCatalogService implements ProductQueries, ProductCommands {
             throw new ProductConflict("VERSION_CONFLICT");
           var seen = new java.util.LinkedHashSet<UUID>();
           var normalized = new java.util.ArrayList<ProductCurriculum>();
-          BigDecimal total = BigDecimal.ZERO;
           for (var item : command.items()) {
             if (item == null || item.curriculumId() == null)
               throw new IllegalArgumentException("课程不能为空");
@@ -354,26 +376,25 @@ public class ProductCatalogService implements ProductQueries, ProductCommands {
                     ? BigDecimal.ZERO
                     : new BigDecimal(item.hours());
             if (hours.signum() < 0) throw new IllegalArgumentException("课时不能为负");
-            total = total.add(hours);
             normalized.add(
                 new ProductCurriculum(
-                    item.curriculumId(), curriculum.get("name", String.class), money(hours)));
+                    item.curriculumId(),
+                    curriculum.get("name", String.class),
+                    money(hours),
+                    item.amount() == null ? null : money(amount(item.amount(), "课程费用", true))));
           }
-          var published =
-              sql.fetchOne(
-                  "select hours from product.price_version where product_id=? and status='PUBLISHED'",
-                  id);
-          if (published != null && total.compareTo(published.get("hours", BigDecimal.class)) != 0)
-            throw new ProductConflict("CURRICULA_HOURS_MISMATCH");
           sql.execute("delete from product.product_composition where product_id=?", id);
+          int position = 0;
           for (var line : normalized) {
             sql.execute(
-                "insert into product.product_composition(tenant_id,product_id,curriculum_id,hours)"
-                    + " values (?,?,?,?)",
+                "insert into product.product_composition(tenant_id,product_id,curriculum_id,hours,amount,position)"
+                    + " values (?,?,?,?,?,?)",
                 scope.tenantId(),
                 id,
                 line.curriculumId(),
-                new BigDecimal(line.hours()));
+                new BigDecimal(line.hours()),
+                line.amount() == null ? null : new BigDecimal(line.amount()),
+                ++position);
           }
           // 第一门课程作为主课程，兼容班级默认课程、可售过滤与旧视图。
           sql.execute(
@@ -771,12 +792,20 @@ public class ProductCatalogService implements ProductQueries, ProductCommands {
     if (to != null && to.isBefore(from)) throw new IllegalArgumentException("失效日期不能早于生效日期");
     var scope = actors.requireResourceScope("PRODUCT");
     var requestedMode = command.settlementMode();
+    var items = ServiceFeePlans.validate(command.serviceFeeItems(), fee);
     var fingerprint =
         fingerprint(
             "PRICE_VERSION",
             price.toPlainString(),
             hours.toPlainString(),
-            fee.toPlainString() + "|" + from + "|" + to + "|" + requestedMode);
+            fee.toPlainString()
+                + "|"
+                + from
+                + "|"
+                + to
+                + "|"
+                + requestedMode
+                + (items == null ? "" : "|" + items.data()));
     return tx.execute(
         scope.tenantId(),
         () -> {
@@ -799,8 +828,8 @@ public class ProductCatalogService implements ProductQueries, ProductCommands {
           var id = UUID.randomUUID();
           sql.execute(
               "insert into product.price_version(id,tenant_id,product_id,version_no,price,hours,"
-                  + "service_fee,settlement_mode,study_days,effective_from,effective_to)"
-                  + " values (?,?,?,?,?,?,?,?,?,?,?)",
+                  + "service_fee,settlement_mode,study_days,effective_from,effective_to,service_fee_plan)"
+                  + " values (?,?,?,?,?,?,?,?,?,?,?,cast(? as jsonb))",
               id,
               scope.tenantId(),
               command.productId(),
@@ -811,7 +840,8 @@ public class ProductCatalogService implements ProductQueries, ProductCommands {
               mode,
               command.studyDays(),
               from,
-              to);
+              to,
+              items == null ? null : items.data());
           rememberRequest(scope, command.requestId(), "PRICE_VERSION", id, fingerprint);
           audit(scope, "PRICE_VERSION_DRAFTED", id, schoolId, "");
           return priceView(requirePrice(id));
@@ -858,10 +888,17 @@ public class ProductCatalogService implements ProductQueries, ProductCommands {
           var mode =
               settlementMode(
                   command.settlementMode(), current.get("settlement_mode", Integer.class));
+          var oldItems = current.get("service_fee_plan", org.jooq.JSONB.class);
+          var items =
+              ServiceFeePlans.validate(
+                  command.serviceFeeItems() == null
+                      ? ServiceFeePlans.read(oldItems)
+                      : command.serviceFeeItems(),
+                  fee);
           int updated =
               sql.execute(
                   "update product.price_version set price=?,hours=?,service_fee=?,settlement_mode=?,"
-                      + "study_days=?,effective_from=?,effective_to=?,version=version+1"
+                      + "study_days=?,effective_from=?,effective_to=?,service_fee_plan=cast(? as jsonb),version=version+1"
                       + " where id=? and version=? and status='DRAFT'",
                   price,
                   hours,
@@ -870,6 +907,7 @@ public class ProductCatalogService implements ProductQueries, ProductCommands {
                   command.studyDays(),
                   from,
                   to,
+                  items == null ? null : items.data(),
                   id,
                   command.expectedVersion());
           if (updated != 1) throw new ProductConflict("VERSION_CONFLICT");
@@ -878,6 +916,7 @@ public class ProductCatalogService implements ProductQueries, ProductCommands {
           if (current.get("hours", BigDecimal.class).compareTo(hours) != 0) changed.add("hours");
           if (current.get("service_fee", BigDecimal.class).compareTo(fee) != 0)
             changed.add("service_fee");
+          if (!Objects.equals(oldItems, items)) changed.add("service_fee_plan");
           audit(scope, "PRICE_VERSION_UPDATED", id, schoolId, String.join(",", changed));
           return priceView(requirePrice(id));
         });
@@ -913,6 +952,20 @@ public class ProductCatalogService implements ProductQueries, ProductCommands {
           var mode = current.get("settlement_mode", Integer.class);
           if (mode == null || mode < 0 || mode > 5)
             throw new ProductConflict("SETTLEMENT_MODE_UNSUPPORTED");
+          var primaryId = product.get("curriculum_id", UUID.class);
+          var primary =
+              new ProductCurriculum(
+                  primaryId,
+                  sql.fetchOne("select name from product.curriculum where id=?", primaryId)
+                      .get("name", String.class),
+                  null);
+          coursePlans.freeze(
+              publish.tenantId(),
+              id,
+              current.get("price", BigDecimal.class),
+              current.get("hours", BigDecimal.class),
+              primary,
+              curriculaRows(current.get("product_id", UUID.class)));
           // 同一产品只保留一个已发布版本：先作废旧版本，旧版本仍保留为历史。
           var existing =
               sql.fetchOne(
@@ -1037,7 +1090,7 @@ public class ProductCatalogService implements ProductQueries, ProductCommands {
     var row =
         sql.fetchOne(
             "select id,product_id,version_no,price,hours,service_fee,settlement_mode,study_days,"
-                + "effective_from,effective_to,status,version from product.price_version where id=?",
+                + "effective_from,effective_to,status,version,service_fee_plan from product.price_version where id=?",
             id);
     if (row == null) throw new AccessDeniedException("价格版本不存在或不可访问");
     return row;
@@ -1094,7 +1147,7 @@ public class ProductCatalogService implements ProductQueries, ProductCommands {
     var published =
         sql.fetchOne(
             "select id,product_id,version_no,price,hours,service_fee,settlement_mode,study_days,"
-                + "effective_from,effective_to,status,version from product.price_version"
+                + "effective_from,effective_to,status,version,service_fee_plan from product.price_version"
                 + " where product_id=? and status='PUBLISHED'",
             id);
     return new CourseProduct(
@@ -1127,7 +1180,8 @@ public class ProductCatalogService implements ProductQueries, ProductCommands {
         date(row.get("effective_from", LocalDate.class)),
         date(row.get("effective_to", LocalDate.class)),
         row.get("status", String.class),
-        row.get("version", Long.class));
+        row.get("version", Long.class),
+        ServiceFeePlans.read(row.get("service_fee_plan", org.jooq.JSONB.class)));
   }
 
   private UUID previousRequest(

@@ -1,5 +1,6 @@
 package org.teraschool.product.api;
 
+import java.util.List;
 import java.util.UUID;
 
 /**
@@ -16,4 +17,28 @@ public record DraftPriceVersion(
     Integer settlementMode,
     Integer studyDays,
     String effectiveFrom,
-    String effectiveTo) {}
+    String effectiveTo,
+    List<PriceServiceFee> serviceFeeItems) {
+  public DraftPriceVersion(
+      UUID requestId,
+      UUID productId,
+      String price,
+      String hours,
+      String serviceFee,
+      Integer settlementMode,
+      Integer studyDays,
+      String effectiveFrom,
+      String effectiveTo) {
+    this(
+        requestId,
+        productId,
+        price,
+        hours,
+        serviceFee,
+        settlementMode,
+        studyDays,
+        effectiveFrom,
+        effectiveTo,
+        null);
+  }
+}

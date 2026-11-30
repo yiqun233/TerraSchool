@@ -3,6 +3,7 @@ package org.teraschool.server;
 import static org.assertj.core.api.Assertions.*;
 import static org.teraschool.server.EngineeringTest.update;
 
+import java.time.LocalDate;
 import java.util.*;
 import java.util.function.Supplier;
 import org.junit.jupiter.api.*;
@@ -29,6 +30,7 @@ class SchedulingConstraintTest {
       OPS = UUID.randomUUID();
 
   @Autowired TeachingCommands teaching;
+  @Autowired TeachingQueries teachingQueries;
   @Autowired org.teraschool.teaching.api.SchedulingOperations scheduling;
 
   @DynamicPropertySource
@@ -179,6 +181,206 @@ class SchedulingConstraintTest {
     assertThat(available.slots())
         .singleElement()
         .satisfies(slot -> assertThat(slot.available()).isTrue());
+  }
+
+  @Test
+  void manualSchedulingRespectsClosureAndListsExistingReservations() {
+    var classId = newClass();
+    var day = LocalDate.now().plusDays(17);
+    var openDay = day.plusDays(1).toString();
+    var publishedOnClosedDay =
+        asActor(OPS, () -> publishDraft(classId, day.toString(), "10:00", "11:00"));
+    var draft = asActor(OPS, () -> draftLesson(classId, day.toString(), "12:00", "13:00"));
+    var openLesson = asActor(OPS, () -> publishDraft(classId, openDay, "09:00", "10:00"));
+
+    var closure =
+        asActor(
+            OPS,
+            () ->
+                scheduling.createSchoolClosure(
+                    new CreateSchoolClosure(SCHOOL, day.toString(), "临时停课")));
+    assertThatThrownBy(
+            () -> asActor(OPS, () -> draftLesson(classId, day.toString(), "14:00", "15:00")))
+        .isInstanceOf(TeachingConflict.class)
+        .hasMessage("SCHOOL_CLOSED");
+    assertThatThrownBy(
+            () ->
+                asActor(
+                    OPS,
+                    () -> teaching.publishLesson(draft.id(), new LessonVersion(draft.version()))))
+        .isInstanceOf(TeachingConflict.class)
+        .hasMessage("SCHOOL_CLOSED");
+    assertThatThrownBy(
+            () ->
+                asActor(
+                    OPS,
+                    () ->
+                        teaching.rescheduleLesson(
+                            openLesson.id(),
+                            new RescheduleLesson(
+                                UUID.randomUUID(),
+                                openLesson.version(),
+                                day.toString(),
+                                "15:00",
+                                "16:00",
+                                "验证停课"))))
+        .isInstanceOf(TeachingConflict.class)
+        .hasMessage("SCHOOL_CLOSED");
+    var batch =
+        asActor(
+            OPS,
+            () ->
+                teaching.createLessons(
+                    new BatchLessons(
+                        UUID.randomUUID(),
+                        classId,
+                        day.toString(),
+                        day.toString(),
+                        List.of(day.getDayOfWeek().getValue()),
+                        "14:00",
+                        "15:00",
+                        null,
+                        TEACHER,
+                        ROOM,
+                        null,
+                        true)));
+    assertThat(batch.created()).isZero();
+    assertThat(batch.skipped()).containsExactly(day + "（学校停课日）");
+
+    asActor(
+        OPS,
+        () ->
+            scheduling.createBlock(
+                new ResourceBlock(
+                    SCHOOL, TEACHER, null, day.toString(), "10:00", "11:00", "老师临时请假")));
+    var resourceConflicts =
+        asActor(
+            OPS,
+            () ->
+                teachingQueries.schoolConflicts(
+                    SCHOOL, day.toString(), day.toString(), "TEACHER_UNAVAILABLE"));
+    assertThat(resourceConflicts)
+        .singleElement()
+        .satisfies(
+            conflict -> {
+              assertThat(conflict.lessonId()).isEqualTo(publishedOnClosedDay.id());
+              assertThat(conflict.otherLessonId()).isNull();
+            });
+    var affected =
+        asActor(
+            OPS,
+            () ->
+                teachingQueries.schoolConflicts(
+                    SCHOOL, day.toString(), day.toString(), "SCHOOL_CLOSED"));
+    assertThat(affected)
+        .extracting(SchoolConflict::lessonId)
+        .contains(publishedOnClosedDay.id(), draft.id())
+        .doesNotContain(openLesson.id());
+    var moved =
+        asActor(
+            OPS,
+            () ->
+                teaching.rescheduleLesson(
+                    publishedOnClosedDay.id(),
+                    new RescheduleLesson(
+                        UUID.randomUUID(),
+                        publishedOnClosedDay.version(),
+                        openDay,
+                        "11:00",
+                        "12:00",
+                        "停课改期")));
+    assertThat(moved.lessonDate()).isEqualTo(openDay);
+    asActor(OPS, () -> scheduling.cancelSchoolClosure(closure.id(), closure.version()));
+    assertThat(
+            asActor(
+                    OPS,
+                    () -> teaching.publishLesson(draft.id(), new LessonVersion(draft.version())))
+                .status())
+        .isEqualTo("PUBLISHED");
+  }
+
+  private LessonView draftLesson(UUID classId, String date, String startsAt, String endsAt) {
+    return teaching.createLesson(
+        new CreateLesson(
+            UUID.randomUUID(),
+            classId,
+            date,
+            startsAt,
+            endsAt,
+            null,
+            null,
+            null,
+            "1.00",
+            TEACHER,
+            ROOM));
+  }
+
+  private LessonView publishDraft(UUID classId, String date, String startsAt, String endsAt) {
+    var draft = draftLesson(classId, date, startsAt, endsAt);
+    return teaching.publishLesson(draft.id(), new LessonVersion(draft.version()));
+  }
+
+  @Test
+  void softTeacherBlockCannotMaskAnOccupiedRoom() {
+    var occupiedClass = newClass();
+    var targetClass = newClass();
+    asActor(
+        OPS,
+        () -> {
+          var day = LocalDate.now().plusDays(62);
+          var initial = scheduling.policyOf(SCHOOL);
+          try {
+            scheduling.savePolicy(SCHOOL, new SchedulePolicy(false, true, 0, initial.version()));
+            teaching.createLesson(
+                new CreateLesson(
+                    UUID.randomUUID(),
+                    occupiedClass,
+                    day.toString(),
+                    "09:00",
+                    "10:00",
+                    null,
+                    null,
+                    null,
+                    "1.00",
+                    null,
+                    ROOM));
+            scheduling.createBlock(
+                new ResourceBlock(SCHOOL, TEACHER, null, day.toString(), "08:30", "10:30", "教师休假"));
+            var rule =
+                new ScheduleRule(
+                    day.toString(),
+                    day.toString(),
+                    List.of(day.getDayOfWeek().getValue()),
+                    "09:00",
+                    "10:00",
+                    "1.00",
+                    null,
+                    null,
+                    null,
+                    TEACHER,
+                    ROOM);
+            assertThat(scheduling.preview(targetClass, rule).slots())
+                .singleElement()
+                .satisfies(
+                    slot -> {
+                      assertThat(slot.available()).isFalse();
+                      assertThat(slot.reason()).isEqualTo("ROOM_CLASH");
+                      assertThat(slot.severity()).isEqualTo("HARD");
+                    });
+            assertThat(scheduling.confirm(targetClass, rule).created()).isZero();
+          } finally {
+            scheduling.savePolicy(
+                SCHOOL,
+                new SchedulePolicy(
+                    initial.blockTeacherUnavailable(),
+                    initial.blockRoomUnavailable(),
+                    initial.minGapMinutes(),
+                    null,
+                    initial.minutesPerHour(),
+                    initial.requireCampusDistance()));
+          }
+          return null;
+        });
   }
 
   @Test

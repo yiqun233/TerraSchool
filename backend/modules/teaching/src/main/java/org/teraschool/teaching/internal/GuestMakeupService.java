@@ -73,6 +73,8 @@ class GuestMakeupService implements GuestMakeup {
                           + " where c.school_id=? and c.id<>? and c.status='ACTIVE' and c.class_type<>'ONE_ON_ONE'"
                           + " and l.status='PUBLISHED' and l.curriculum_id=? and l.lesson_date>?"
                           + " and l.lesson_date+l.starts_at>?"
+                          + " and not exists(select 1 from teaching.school_closure sc"
+                          + " where sc.school_id=c.school_id and sc.closed_on=l.lesson_date and sc.active)"
                           + " and not exists(select 1 from teaching.lesson_makeup m where m.makeup_lesson_id=l.id)"
                           + " and not exists(select 1 from teaching.attendance a where a.lesson_id=l.id)"
                           + " order by l.lesson_date,l.starts_at,c.name,l.id limit 100",
@@ -188,6 +190,8 @@ class GuestMakeupService implements GuestMakeup {
   private void requireTarget(Record source, Record target, UUID enrollment) {
     var targetId = target.get("id", UUID.class);
     var day = target.get("lesson_date", LocalDate.class);
+    if (lookups.schoolClosed(target.get("school_id", UUID.class), day))
+      throw new TeachingConflict("SCHOOL_CLOSED");
     var start = target.get("starts_at", LocalTime.class);
     var end = target.get("ends_at", LocalTime.class);
     if (source.get("class_id", UUID.class).equals(target.get("class_id", UUID.class))

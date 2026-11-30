@@ -9,8 +9,12 @@ import {
   Skeleton,
   Table,
   Tabs,
+  Tag,
 } from "antd";
 import ProvisionWizard from "./ProvisionWizard";
+import TenantUsageLimitsEditor, {
+  usageNotice,
+} from "./TenantUsageLimitsEditor";
 import type { TableColumnsType } from "antd";
 import {
   AccessDenied,
@@ -75,6 +79,7 @@ export default function TenantList({
   const [resetBusy, setResetBusy] = useState(false);
   const [resettingLogin, setResettingLogin] = useState<string | null>(null);
   const [detail, setDetail] = useState<TenantDetail | null>(null);
+  const [usageFor, setUsageFor] = useState<TenantDetail | null>(null);
   const [detailBusy, setDetailBusy] = useState(false);
   const [detailError, setDetailError] = useState("");
   const detailRequest = useRef(0);
@@ -179,6 +184,7 @@ export default function TenantList({
   function closeDetail() {
     detailRequest.current += 1;
     setDetail(null);
+    setUsageFor(null);
     setDetailBusy(false);
     setDetailError("");
   }
@@ -352,8 +358,30 @@ export default function TenantList({
           >
             {name}
           </button>
-          <span className={styles.orgId}>{row.id.slice(0, 8)}</span>
+          <span className={styles.orgId}>{row.code ?? row.id.slice(0, 8)}</span>
         </div>
+      ),
+    },
+    {
+      title: "用量",
+      key: "usage",
+      width: 190,
+      render: (_, row) => (
+        <>
+          <div>
+            学校 {row.schools ?? "—"} · 账号 {row.accounts ?? "—"}
+          </div>
+          {usageNotice(row.schools, row.school_threshold) ? (
+            <Tag color="warning">
+              学校数{usageNotice(row.schools, row.school_threshold)}
+            </Tag>
+          ) : null}
+          {usageNotice(row.accounts, row.account_threshold) ? (
+            <Tag color="warning">
+              账号数{usageNotice(row.accounts, row.account_threshold)}
+            </Tag>
+          ) : null}
+        </>
       ),
     },
     {
@@ -426,9 +454,7 @@ export default function TenantList({
       <div className={styles.pageHead}>
         <div>
           <h1 className={styles.title}>租户管理</h1>
-          <p className={styles.sub}>
-            显示租户名称、管理员登录名、状态与开通时间，不展示任何业务数据。
-          </p>
+          <p className={styles.sub}>查看租户短码、状态和学校及账号用量。</p>
         </div>
         <div className={styles.headActions}>
           <Button
@@ -493,7 +519,7 @@ export default function TenantList({
             <div className={styles.listFilters}>
               <Input.Search
                 allowClear
-                placeholder="搜索机构名称"
+                placeholder="搜索机构名称或租户短码"
                 value={search}
                 style={{ width: 220 }}
                 onChange={(event) => setSearch(event.target.value)}
@@ -656,9 +682,42 @@ export default function TenantList({
             <Descriptions.Item label="开通时间">
               {formatTime(detail.created_at)}
             </Descriptions.Item>
-            <Descriptions.Item label="学校">{detail.schools}</Descriptions.Item>
+            <Descriptions.Item label="租户短码">
+              {detail.code ?? "—"}
+            </Descriptions.Item>
+            <Descriptions.Item label="学校">
+              {detail.schools}
+              {detail.usageLimits?.schoolThreshold != null
+                ? ` · 阈值 ${detail.usageLimits.schoolThreshold}`
+                : null}
+              {usageNotice(
+                detail.schools,
+                detail.usageLimits?.schoolThreshold,
+              ) ? (
+                <Tag color="warning">
+                  {usageNotice(
+                    detail.schools,
+                    detail.usageLimits?.schoolThreshold,
+                  )}
+                </Tag>
+              ) : null}
+            </Descriptions.Item>
             <Descriptions.Item label="账号">
               {detail.accounts}
+              {detail.usageLimits?.accountThreshold != null
+                ? ` · 阈值 ${detail.usageLimits.accountThreshold}`
+                : null}
+              {usageNotice(
+                detail.accounts,
+                detail.usageLimits?.accountThreshold,
+              ) ? (
+                <Tag color="warning">
+                  {usageNotice(
+                    detail.accounts,
+                    detail.usageLimits?.accountThreshold,
+                  )}
+                </Tag>
+              ) : null}
             </Descriptions.Item>
             <Descriptions.Item label="租户管理员">
               {detail.administrators}
@@ -676,7 +735,36 @@ export default function TenantList({
             代改品牌
           </Button>
         ) : null}
+        {detail &&
+        !detailBusy &&
+        canCreate &&
+        actions.includes("TENANT_READ") ? (
+          <Button
+            style={{ marginTop: 16, marginLeft: 8 }}
+            onClick={() => setUsageFor(detail)}
+          >
+            设置用量阈值
+          </Button>
+        ) : null}
       </Drawer>
+      {usageFor ? (
+        <TenantUsageLimitsEditor
+          key={usageFor.id}
+          tenant={usageFor}
+          onClose={() => setUsageFor(null)}
+          onSaved={(limits) => {
+            setDetail((current) =>
+              current?.id === usageFor.id
+                ? { ...current, usageLimits: limits }
+                : current,
+            );
+            setUsageFor(null);
+            message.success("用量阈值已保存");
+            void load(page);
+          }}
+          onSessionLost={onSessionLost}
+        />
+      ) : null}
 
       <ProvisionWizard
         open={wizardOpen}

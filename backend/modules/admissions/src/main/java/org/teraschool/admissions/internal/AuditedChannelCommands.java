@@ -55,6 +55,16 @@ class AuditedChannelCommands
   }
 
   @Override
+  public Channel updateContact(UUID id, ChannelContactUpdate command) {
+    return invoke(FailureAudit.Action.CHANNEL_UPDATE, id, () -> target.updateContact(id, command));
+  }
+
+  @Override
+  public ChannelContact revealContact(UUID id) {
+    return invoke(FailureAudit.Action.CHANNEL_CONTACT_VIEW, id, () -> target.revealContact(id));
+  }
+
+  @Override
   public CustomerCreateResult create(CustomerCreate command) {
     return invoke(FailureAudit.Action.CUSTOMER_CREATE, null, () -> customers.create(command));
   }
@@ -76,6 +86,15 @@ class AuditedChannelCommands
   @Override
   public CustomerPhone revealPhone(UUID id) {
     return invoke(FailureAudit.Action.CUSTOMER_PHONE_VIEW, id, () -> customers.revealPhone(id));
+  }
+
+  @Override
+  public CustomerQueries.StudentConversionPolicy updateStudentConversionPolicy(
+      UUID schoolId, UpdateStudentConversionPolicy command) {
+    return invoke(
+        FailureAudit.Action.CUSTOMER_CONVERSION_POLICY_UPDATE,
+        schoolId,
+        () -> customers.updateStudentConversionPolicy(schoolId, command));
   }
 
   @Override

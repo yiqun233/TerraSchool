@@ -248,7 +248,7 @@ class TeachingReporting {
   }
 
   public DailyResourceSchedule dailyResourceSchedule(
-      UUID schoolId, String dayText, int page, int pageSize) {
+      UUID schoolId, String dayText, int page, int pageSize, UUID classId) {
     var scope = actors.requireResourceScope("TEACHING");
     if (page < 0 || page > 100_000 || pageSize < 1 || pageSize > 200)
       throw new IllegalArgumentException("资源日报分页参数超出范围");
@@ -263,9 +263,11 @@ class TeachingReporting {
                   "select count(*) as total,count(*) filter (where l.teacher_id is null) as missing_teacher,"
                       + "count(*) filter (where l.room_id is null) as missing_room"
                       + " from teaching.occupied_lesson l join teaching.class c on c.id=l.class_id"
-                      + " where c.school_id=? and l.lesson_date=?",
+                      + " where c.school_id=? and l.lesson_date=? and (cast(? as uuid) is null or c.id=?)",
                   schoolId,
-                  day);
+                  day,
+                  classId,
+                  classId);
           var rows =
               sql.fetch(
                   "select l.id,c.name as class_name,l.lesson_date,l.starts_at,l.ends_at,"
@@ -274,10 +276,12 @@ class TeachingReporting {
                       + " join teaching.class c on c.id=l.class_id"
                       + " left join organization.teacher t on t.id=l.teacher_id"
                       + " left join organization.room r on r.id=l.room_id"
-                      + " where c.school_id=? and l.lesson_date=?"
+                      + " where c.school_id=? and l.lesson_date=? and (cast(? as uuid) is null or c.id=?)"
                       + " order by l.starts_at,c.name,l.id limit ? offset ?",
                   schoolId,
                   day,
+                  classId,
+                  classId,
                   pageSize,
                   (long) page * pageSize);
           var slots =

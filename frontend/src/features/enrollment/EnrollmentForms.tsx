@@ -658,8 +658,10 @@ export function EnrollmentCreator({
     (item) => item.priceVersionId === priceVersionId,
   );
 
-  /** 选中价格版本后给出默认课程明细；产品包（多课程）按组合课时与价格预填。 */
-  async function pickPrice(value: string) {
+  const frozenCourses = selected?.courses ?? [];
+
+  /** 报名使用报价发布时的明细，避免读取已经改动的产品组合。 */
+  function pickPrice(value: string) {
     setPriceVersionId(value);
     const item = (sellable.data ?? []).find(
       (entry) => entry.priceVersionId === value,
@@ -668,46 +670,17 @@ export function EnrollmentCreator({
       setLines([]);
       return;
     }
-    const single = [
+    if (item.courses?.length || Number(item.hours) === 0) {
+      setLines(item.courses ?? []);
+      return;
+    }
+    setLines([
       {
         curriculumId: item.curriculumId,
         hours: item.hours,
         amount: item.price,
       },
-    ];
-    setLines(single);
-    if (!item.productId) return;
-    try {
-      const { data, response } = await api.GET(
-        "/api/product/products/{id}/curricula",
-        { params: { path: { id: item.productId } } },
-      );
-      if (!response.ok || !data || data.length <= 1) return;
-      const totalHours = data.reduce(
-        (sum, course) => sum + Number(course.hours ?? 0),
-        0,
-      );
-      const price = Number(item.price ?? 0);
-      if (totalHours <= 0) return;
-      let left = Math.round(price * 100);
-      setLines(
-        data.map((course, index) => {
-          const hours = Number(course.hours ?? 0);
-          const cents =
-            index === data.length - 1
-              ? left
-              : Math.round((price * hours * 100) / totalHours);
-          left -= cents;
-          return {
-            curriculumId: course.curriculumId,
-            hours: hours.toFixed(2),
-            amount: (cents / 100).toFixed(2),
-          };
-        }),
-      );
-    } catch {
-      // 组合读取失败时保留快照的单行明细，由用户手工拆分。
-    }
+    ]);
   }
 
   /** 客户端先校验合计，避免把不符合快照的明细发到服务端。 */
@@ -734,7 +707,10 @@ export function EnrollmentCreator({
       setError("请先选择学员");
       return;
     }
-    const problem = validateCourseLines(lines, selected);
+    const problem = validateCourseLines(
+      frozenCourses.length ? frozenCourses : lines,
+      selected,
+    );
     if (problem) {
       setError(problem);
       return;
@@ -743,31 +719,37 @@ export function EnrollmentCreator({
     setError("");
     try {
       const token = await csrf();
-      const split = lines.length > 1;
-      const { response } = await api.POST("/api/enrollment/enrollments", {
-        headers: { [token.headerName!]: token.token! },
-        body: {
-          requestId: newRequestId(),
-          studentId,
-          priceVersionId: values.priceVersionId,
-          enrolledOn: values.enrolledOn,
-          campusId: campusId ?? undefined,
-          consultantId: consultantId ?? undefined,
-          courses: split
-            ? lines.map((line) => ({
-                curriculumId: line.curriculumId!,
-                // 直接透传十进制文本：再走一遍 Number/toFixed 会二次舍入（1.005 → "1.00"）。
-                hours: line.hours!.trim(),
-                amount: line.amount!.trim(),
-              }))
-            : undefined,
+      const split = frozenCourses.length === 0 && lines.length > 1;
+      const { response, error: problem } = await api.POST(
+        "/api/enrollment/enrollments",
+        {
+          headers: { [token.headerName!]: token.token! },
+          body: {
+            requestId: newRequestId(),
+            studentId,
+            priceVersionId: values.priceVersionId,
+            enrolledOn: values.enrolledOn,
+            campusId: campusId ?? undefined,
+            consultantId: consultantId ?? undefined,
+            courses: split
+              ? lines.map((line) => ({
+                  curriculumId: line.curriculumId!,
+                  // 直接透传十进制文本：再走一遍 Number/toFixed 会二次舍入（1.005 → "1.00"）。
+                  hours: line.hours!.trim(),
+                  amount: line.amount!.trim(),
+                }))
+              : undefined,
+          },
         },
-      });
+      );
       if (!response.ok) {
         setError(
-          response.status === 409
-            ? "该价格版本当前不可售，或请求重复。"
-            : "报名登记失败，请核对权限与价格有效期。",
+          businessError(
+            problem,
+            response.status === 409
+              ? "该价格版本当前不可售，或请求重复。"
+              : "报名登记失败，请核对权限与价格有效期。",
+          ),
         );
         return;
       }
@@ -825,7 +807,20 @@ export function EnrollmentCreator({
             notFoundContent="该学校当前没有可售价格"
           />
         </Form.Item>
-        {selected ? (
+        {frozenCourses.length ? (
+          <Card
+            size="small"
+            title="价格版本课程明细"
+            style={{ marginBottom: 12 }}
+          >
+            {frozenCourses.map((course) => (
+              <div key={course.curriculumId}>
+                {course.curriculumName} · {course.hours} 课时 · {course.amount}{" "}
+                元
+              </div>
+            ))}
+          </Card>
+        ) : selected && Number(selected.hours) > 0 ? (
           <Card size="small" title="课程明细" style={{ marginBottom: 12 }}>
             {lines.map((line, index) => (
               <Space

@@ -356,29 +356,16 @@ public class EnrollmentService implements EnrollmentQueries, EnrollmentCommands,
                       consultantId,
                       schoolId)
                   == null) throw new IllegalArgumentException("课程顾问不属于该校或已停用");
-          requireSellable(snapshot, on, campusId);
-          // 产品包：报名课程必须与产品组合的课程集合一致（课时与金额仍按明细合计校验）。
-          var composition =
-              sql.fetch(
-                      "select curriculum_id from product.product_composition"
-                          + " where product_id=? order by created_at,curriculum_id",
-                      snapshot.productId())
-                  .map(row -> row.get("curriculum_id", UUID.class));
-          if (composition.size() > 1) {
-            var expected = new java.util.HashSet<>(composition);
-            var actual = new java.util.HashSet<UUID>();
-            for (var line : command.courses()) {
-              if (line != null && line.curriculumId() != null) actual.add(line.curriculumId());
-            }
-            if (!expected.equals(actual)) throw new EnrollmentConflict("PRODUCT_COURSE_MISMATCH");
-          }
           var fingerprint =
               fingerprint(
                   command.studentId().toString(),
                   command.priceVersionId().toString(),
                   on.toString());
           var previous = previousRequest(scope, command.requestId(), fingerprint);
+          // 已登记的报名重试返回原快照，后续停售或产品课程变更只约束新报名。
           if (previous != null) return view(requireEnrollment(verified, previous), student.name());
+          requireSellable(snapshot, on, campusId);
+          var lines = coursesForPrice(snapshot, command.courses());
           var id = UUID.randomUUID();
           sql.execute(
               "insert into enrollment.enrollment(id,tenant_id,school_id,student_id,product_id,"
@@ -414,7 +401,19 @@ public class EnrollmentService implements EnrollmentQueries, EnrollmentCommands,
               "update enrollment.enrollment set declared_settlement_mode=? where id=?",
               snapshot.settlementMode(),
               id);
-          insertCourses(scope.tenantId(), id, schoolId, snapshot, command.courses());
+          insertCourses(scope.tenantId(), id, schoolId, snapshot, lines);
+          if (snapshot.serviceFeeItems().isEmpty()) {
+            var total = new BigDecimal(snapshot.serviceFee());
+            if (total.signum() > 0) insertServiceFeeItem(scope.tenantId(), id, id, "服务费", total);
+          } else {
+            for (var fee : snapshot.serviceFeeItems())
+              insertServiceFeeItem(
+                  scope.tenantId(),
+                  id,
+                  UUID.randomUUID(),
+                  fee.name(),
+                  new BigDecimal(fee.amount()));
+          }
           rememberRequest(scope, command.requestId(), id, fingerprint);
           audit(scope, "ENROLLMENT_CREATED", id, schoolId, "");
           return view(requireEnrollment(verified, id), student.name());
@@ -648,6 +647,38 @@ public class EnrollmentService implements EnrollmentQueries, EnrollmentCommands,
     return value == null ? BigDecimal.ZERO : value;
   }
 
+  private List<CourseLine> coursesForPrice(PriceSnapshot snapshot, List<CourseLine> requested) {
+    if (snapshot.courses().isEmpty()) {
+      // 无法核实组合历史的旧版本须重新发布；单课历史入口仍可沿用原参数。
+      var count =
+          sql.fetchCount(
+              org.jooq.impl.DSL.table("product.product_composition"),
+              org.jooq.impl.DSL.field("product_id", UUID.class).eq(snapshot.productId()));
+      if (count > 1 && new BigDecimal(snapshot.hours()).signum() > 0)
+        throw new EnrollmentConflict("PRICE_COURSE_SNAPSHOT_REQUIRED");
+      return requested;
+    }
+    var frozen =
+        snapshot.courses().stream()
+            .map(course -> new CourseLine(course.curriculumId(), course.hours(), course.amount()))
+            .toList();
+    if (requested != null && !requested.isEmpty()) {
+      var normalized =
+          requested.stream()
+              .map(
+                  line ->
+                      new CourseLine(
+                          line.curriculumId(),
+                          positiveHours(line.hours()).toPlainString(),
+                          nonnegativeMoney(line.amount(), "课程费用").toPlainString()))
+              .toList();
+      if (frozen.size() != normalized.size()
+          || !new HashSet<>(frozen).equals(new HashSet<>(normalized)))
+        throw new EnrollmentConflict("PRODUCT_COURSE_MISMATCH");
+    }
+    return frozen;
+  }
+
   /**
    * 写入课程明细。
    *
@@ -677,7 +708,7 @@ public class EnrollmentService implements EnrollmentQueries, EnrollmentCommands,
           throw new IllegalArgumentException("课程明细必须指定课程");
         if (!seen.add(line.curriculumId())) throw new IllegalArgumentException("课程明细重复");
         var lineHours = positiveHours(line.hours());
-        var lineAmount = positiveHours(line.amount());
+        var lineAmount = nonnegativeMoney(line.amount(), "课程费用");
         var exists =
             sql.fetchOne(
                 "select 1 from product.curriculum where id=? and school_id=?",
@@ -782,7 +813,9 @@ public class EnrollmentService implements EnrollmentQueries, EnrollmentCommands,
                   id.toString(),
                   amount.toPlainString(),
                   additionalConsume.toPlainString(),
-                  String.valueOf(reason));
+                  command.itemId() == null
+                      ? String.valueOf(reason)
+                      : reason + ":" + command.itemId());
           var prior =
               sql.fetchOne(
                   "select fingerprint from enrollment.creation_request where tenant_id=? and actor_id=? and request_id=?",
@@ -798,17 +831,50 @@ public class EnrollmentService implements EnrollmentQueries, EnrollmentCommands,
           }
           var serviceFee = row.get("service_fee", BigDecimal.class);
           var refunded = serviceFeeRefunded(id);
-          if (refunded.add(amount).compareTo(serviceFee) > 0)
+          if (refunded.add(amount).add(serviceFeeReduced(id)).compareTo(serviceFee) > 0)
             throw new EnrollmentConflict("SERVICE_FEE_REFUND_EXCEEDS_REMAINING");
+          var items = feeItems(id);
+          // 历史单项目及早期创建入口继续按原报名号承接。
+          if (items.isEmpty()) {
+            if (command.itemId() != null && !id.equals(command.itemId()))
+              throw new EnrollmentConflict("SERVICE_FEE_ITEM_NOT_FOUND");
+            insertServiceFeeItem(actor.tenantId(), id, id, "原报名服务费", serviceFee);
+            items = feeItems(id);
+          }
+          if (command.itemId() == null && items.size() != 1)
+            throw new EnrollmentConflict("SERVICE_FEE_ITEM_REQUIRED");
+          var selected =
+              command.itemId() == null
+                  ? items.getFirst()
+                  : items.stream()
+                      .filter(item -> command.itemId().equals(item.get("id", UUID.class)))
+                      .findFirst()
+                      .orElseThrow(() -> new EnrollmentConflict("SERVICE_FEE_ITEM_NOT_FOUND"));
+          var item = selected.get("id", UUID.class);
+          if (new BigDecimal(
+                      serviceFeeItemView(
+                              selected,
+                              serviceFee.subtract(refunded).subtract(serviceFeeReduced(id)))
+                          .refundable())
+                  .compareTo(amount)
+              < 0) throw new EnrollmentConflict("SERVICE_FEE_ITEM_REFUND_EXCEEDS_REMAINING");
+          if (selected.get("consumed", Boolean.class)
+              && Boolean.TRUE.equals(
+                  sql.fetchOne(
+                          "select block_consumed_service_fee_refund from organization.unit where id=?",
+                          schoolId)
+                      .get(0, Boolean.class)))
+            throw new EnrollmentConflict("SERVICE_FEE_ITEM_ALREADY_CONSUMED");
           var refundId = command.requestId();
           sql.execute(
-              "insert into enrollment.service_fee_refund(id,tenant_id,enrollment_id,amount,additional_consume,reason) values (?,?,?,?,?,?)",
+              "insert into enrollment.service_fee_refund(id,tenant_id,enrollment_id,amount,additional_consume,reason,item_id) values (?,?,?,?,?,?,?)",
               refundId,
               actor.tenantId(),
               id,
               amount,
               additionalConsume,
-              reason);
+              reason,
+              item);
           sql.execute(
               "insert into enrollment.charge(tenant_id,enrollment_id,kind,amount,reason) values (?,?,'ADJUSTMENT',?,'服务费退费')",
               actor.tenantId(),
@@ -827,7 +893,12 @@ public class EnrollmentService implements EnrollmentQueries, EnrollmentCommands,
               command.requestId(),
               id,
               digest);
-          audit(actor, "SERVICE_FEE_REFUNDED", id, schoolId, amount.toPlainString());
+          audit(
+              actor,
+              "SERVICE_FEE_REFUNDED",
+              id,
+              schoolId,
+              "item=" + item + ",amount=" + amount.toPlainString());
           var refundedAfter = refunded.add(amount);
           return new ServiceFeeCancellationView(
               id,
@@ -941,6 +1012,65 @@ public class EnrollmentService implements EnrollmentQueries, EnrollmentCommands,
     return value == null ? BigDecimal.ZERO : value;
   }
 
+  @Override
+  public List<ServiceFeeItemView> serviceFeeItems(UUID id) {
+    var scope = actors.requireResourceScope("ENROLLMENT");
+    return tx.execute(
+        scope.tenantId(),
+        () -> {
+          var row = requireEnrollment(actors.requireResourceScopeInTransaction("ENROLLMENT"), id);
+          var original = row.get("service_fee", BigDecimal.class);
+          if (original.signum() <= 0) return List.of();
+          var available =
+              original
+                  .subtract(serviceFeeRefunded(id))
+                  .subtract(serviceFeeReduced(id))
+                  .max(BigDecimal.ZERO);
+          var items = feeItems(id);
+          if (items.isEmpty())
+            return List.of(new ServiceFeeItemView(id, "原报名服务费", money(original), money(available)));
+          return items.stream().map(item -> serviceFeeItemView(item, available)).toList();
+        });
+  }
+
+  private List<Record> feeItems(UUID id) {
+    return new ArrayList<>(
+        sql.fetch(
+            "select i.id,i.name,i.amount,coalesce(sum(r.amount),0) as refunded,"
+                + " coalesce(bool_or(r.additional_consume>0),false) as consumed from enrollment.service_fee_item i"
+                + " left join enrollment.service_fee_refund r on r.enrollment_id=i.enrollment_id"
+                + " and coalesce(r.item_id,r.enrollment_id)=i.id"
+                + " and not exists (select 1 from enrollment.service_fee_refund_reversal v where v.refund_id=r.id)"
+                + " where i.enrollment_id=? group by i.id order by i.name,i.id",
+            id));
+  }
+
+  private ServiceFeeItemView serviceFeeItemView(Record row, BigDecimal available) {
+    var amount = row.get("amount", BigDecimal.class);
+    var refundable =
+        amount.subtract(row.get("refunded", BigDecimal.class)).min(available).max(BigDecimal.ZERO);
+    return new ServiceFeeItemView(
+        row.get("id", UUID.class), row.get("name", String.class), money(amount), money(refundable));
+  }
+
+  private BigDecimal serviceFeeReduced(UUID id) {
+    return sql.fetchOne(
+            "select coalesce(sum(amount),0) from enrollment.discount where enrollment_id=? and action='SERVICE_FEE_REDUCTION'",
+            id)
+        .get(0, BigDecimal.class);
+  }
+
+  private void insertServiceFeeItem(
+      UUID tenant, UUID enrollment, UUID id, String name, BigDecimal amount) {
+    sql.execute(
+        "insert into enrollment.service_fee_item(tenant_id,enrollment_id,id,name,amount) values (?,?,?,?,?)",
+        tenant,
+        enrollment,
+        id,
+        name,
+        amount);
+  }
+
   private BigDecimal nonnegativeMoney(String value, String label) {
     if (value == null || value.isBlank()) return BigDecimal.ZERO.setScale(2);
     var text = value.strip();
@@ -1036,12 +1166,7 @@ public class EnrollmentService implements EnrollmentQueries, EnrollmentCommands,
           if (cancelledHours(id).signum() > 0)
             throw new EnrollmentConflict("DISCOUNT_AFTER_REFUND");
           if ("SERVICE_FEE_REDUCTION".equals(action)) {
-            var alreadyReduced =
-                sql.fetchOne(
-                        "select coalesce(sum(amount),0) from enrollment.discount"
-                            + " where enrollment_id=? and action='SERVICE_FEE_REDUCTION'",
-                        id)
-                    .get(0, BigDecimal.class);
+            var alreadyReduced = serviceFeeReduced(id);
             var remainingFee =
                 row.get("service_fee", BigDecimal.class)
                     .subtract(serviceFeeRefunded(id))

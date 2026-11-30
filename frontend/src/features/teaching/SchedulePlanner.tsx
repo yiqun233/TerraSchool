@@ -33,6 +33,12 @@ const WEEKDAYS = [
 
 const REASON_LABEL: Record<string, string> = {
   DUPLICATE: "该时段已存在课次",
+  SCHOOL_CLOSED: "学校停课日",
+  LESSON_OUTSIDE_CLASS_PLAN: "超出班级计划日期",
+  STUDENT_CLASH: "学员同一时段已有课",
+  STUDENT_DISTANCE_CLASH: "学员跨校区通勤时间不足",
+  TEACHER_DISTANCE_CLASH: "教师跨校区通勤时间不足",
+  CAMPUS_DISTANCE_UNSET: "校区之间的通勤时间尚未维护",
   TEACHER_UNAVAILABLE: "教师该时段不可用（活动/休假）",
   ROOM_UNAVAILABLE: "教室该时段被预订",
   TEACHER_MIN_GAP: "与教师上一节课间隔不足",

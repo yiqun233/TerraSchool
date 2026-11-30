@@ -28,9 +28,15 @@ class TenantProvisioning {
     this.encoder = encoder;
   }
 
-  record Request(UUID requestId, String name, String adminLogin, String adminPassword) {}
+  record Request(
+      UUID requestId, String name, String adminLogin, String adminPassword, String code) {}
 
-  record Provisioned(UUID tenantId, UUID accountId) {}
+  record Provisioned(UUID tenantId, UUID accountId, String code) {}
+
+  record UsageLimits(Integer schoolThreshold, Integer accountThreshold, long version) {}
+
+  record UsageLimitsUpdate(
+      Integer schoolThreshold, Integer accountThreshold, Long expectedVersion) {}
 
   /** 参数不合法直接拒绝，不进入数据库。 */
   static void validate(Request request) {
@@ -49,27 +55,33 @@ class TenantProvisioning {
     var digits = password.chars().allMatch(Character::isDigit);
     var letters = password.chars().allMatch(Character::isLetter);
     if (digits || letters) throw new IllegalArgumentException("初始密码不能是纯数字或纯字母");
+    var code = normalizedCode(request.code());
+    if (code != null && !code.matches("[a-z0-9][a-z0-9-]{1,22}[a-z0-9]"))
+      throw new IllegalArgumentException("租户短码需为 3 至 24 个字母、数字或连字符，首尾为字母或数字");
   }
 
   Provisioned provision(PlatformIdentity.Operator operator, Request request) {
     validate(request);
     var name = request.name().strip();
     var login = request.adminLogin().strip();
-    var fingerprint = fingerprint(operator.id(), name, login);
+    var code = normalizedCode(request.code());
+    var fingerprint = fingerprint(operator.id(), name, login, code);
     try {
       var rows =
           db.query(
-              "select tenant_id, account_id from platform.provision_tenant(?,?,?,?,?,?,?)",
-              (rs, index) -> new UUID[] {rs.getObject(1, UUID.class), rs.getObject(2, UUID.class)},
+              "select tenant_id, account_id, tenant_code from platform.provision_tenant(?,?,?,?,?,?,?,?)",
+              (rs, index) ->
+                  new Provisioned(
+                      rs.getObject(1, UUID.class), rs.getObject(2, UUID.class), rs.getString(3)),
               operator.id(),
               request.requestId(),
               fingerprint,
               name,
               login,
               encoder.encode(request.adminPassword()),
-              name);
-      var row = rows.getFirst();
-      return new Provisioned(row[0], row[1]);
+              name,
+              code);
+      return rows.getFirst();
     } catch (org.springframework.dao.DuplicateKeyException duplicate) {
       // identity.account.login 全局唯一：登录名被占用时给出稳定业务码。
       throw new ProvisioningConflict("ADMIN_LOGIN_TAKEN");
@@ -79,6 +91,10 @@ class TenantProvisioning {
         throw new ProvisioningConflict("IDEMPOTENCY_MISMATCH");
       if (message != null && message.contains("TENANT_NAME_TAKEN"))
         throw new ProvisioningConflict("TENANT_NAME_TAKEN");
+      if (message != null && message.contains("TENANT_CODE_TAKEN"))
+        throw new ProvisioningConflict("TENANT_CODE_TAKEN");
+      if (message != null && message.contains("TENANT_CREATE_ACCESS_DENIED"))
+        throw new org.springframework.security.access.AccessDeniedException("无开通租户权限");
       throw error;
     }
   }
@@ -111,7 +127,7 @@ class TenantProvisioning {
   Optional<Map<String, Object>> tenant(UUID tenantId) {
     var rows =
         db.queryForList(
-            "select id, name, active, created_at from identity.tenant where id=?", tenantId);
+            "select id, name, active, created_at, code from identity.tenant where id=?", tenantId);
     return rows.isEmpty() ? Optional.empty() : Optional.of(rows.getFirst());
   }
 
@@ -120,12 +136,54 @@ class TenantProvisioning {
     return db.queryForMap("select * from platform.tenant_summary(?)", tenantId);
   }
 
+  UsageLimits usageLimits(UUID tenantId) {
+    var rows =
+        db.query(
+            "select school_threshold,account_threshold,version from platform.tenant_usage_limit where tenant_id=?",
+            (rs, index) ->
+                new UsageLimits(
+                    rs.getObject(1, Integer.class), rs.getObject(2, Integer.class), rs.getLong(3)),
+            tenantId);
+    return rows.isEmpty() ? new UsageLimits(null, null, 0) : rows.getFirst();
+  }
+
+  UsageLimits updateUsageLimits(
+      PlatformIdentity.Operator operator, UUID tenantId, UsageLimitsUpdate input) {
+    if (input == null
+        || input.expectedVersion() == null
+        || input.expectedVersion() < 0
+        || (input.schoolThreshold() != null && input.schoolThreshold() < 1)
+        || (input.accountThreshold() != null && input.accountThreshold() < 1))
+      throw new IllegalArgumentException("阈值须为正整数或留空，并提交读取时的版本");
+    try {
+      var version =
+          db.queryForObject(
+              "select platform.set_tenant_usage_limits(?,?,?,?,?)",
+              Long.class,
+              operator.id(),
+              tenantId,
+              input.expectedVersion(),
+              input.schoolThreshold(),
+              input.accountThreshold());
+      return new UsageLimits(input.schoolThreshold(), input.accountThreshold(), version);
+    } catch (org.springframework.dao.DataAccessException error) {
+      var message = error.getMostSpecificCause().getMessage();
+      if (message != null && message.contains("USAGE_LIMIT_VERSION_CONFLICT"))
+        throw new ProvisioningConflict("USAGE_LIMIT_VERSION_CONFLICT");
+      if (message != null && message.contains("TENANT_NOT_FOUND")) throw new TenantMissing();
+      if (message != null && message.contains("USAGE_LIMIT_ACCESS_DENIED"))
+        throw new org.springframework.security.access.AccessDeniedException("无租户用量阈值维护权限");
+      throw error;
+    }
+  }
+
   /**
    * 记录一次开通失败。
    *
    * <p>函数体内失败会整体回滚，失败原因只能由调用方在事务外补记；同一 requestId 重试时 函数会清掉这条失败记录再继续，所以这里用 upsert 而不是普通插入。
    */
   void recordFailure(PlatformIdentity.Operator operator, Request request, String code) {
+    if (request.requestId() == null) return;
     var name = request.name() == null ? "" : request.name().strip();
     var login = request.adminLogin() == null ? "" : request.adminLogin().strip();
     // 机构名与登录名一并落库：失败行没有 tenant_id，开通记录页要靠这两列说明“谁失败了”。
@@ -136,14 +194,22 @@ class TenantProvisioning {
             + " values (?,?,?,'FAILED',?,?,?,now())"
             + " on conflict (operator_id,request_id) do update"
             + " set status='FAILED', error_code=excluded.error_code, finished_at=now(),"
-            + " tenant_id=null, account_id=null,"
-            + " tenant_name=excluded.tenant_name, admin_login=excluded.admin_login",
+            + " tenant_name=excluded.tenant_name, admin_login=excluded.admin_login"
+            + " where platform.provisioning_request.status<>'ACTIVE'",
         operator.id(),
         request.requestId(),
-        fingerprint(operator.id(), name, login),
+        fingerprint(operator.id(), name, login, normalizedCode(request.code())),
         code,
-        name.isEmpty() ? null : name,
-        login.isEmpty() ? null : login);
+        auditInput(name, 100),
+        auditInput(login, 60));
+  }
+
+  private static String auditInput(String text, int maxLength) {
+    return text.isEmpty()
+            || text.length() > maxLength
+            || text.codePoints().anyMatch(Character::isISOControl)
+        ? null
+        : text;
   }
 
   /** 列出某租户的租户管理员：登录名与状态。 */
@@ -188,7 +254,8 @@ class TenantProvisioning {
     if ("ACTIVE".equals(cleanStatus)) where.append(" and t.active");
     else if ("SUSPENDED".equals(cleanStatus)) where.append(" and not t.active");
     if (!cleanKeyword.isEmpty()) {
-      where.append(" and t.name ilike ?");
+      where.append(" and (t.name ilike ? or t.code ilike ?)");
+      args.add("%" + cleanKeyword + "%");
       args.add("%" + cleanKeyword + "%");
     }
     return new TenantFilter(where.toString(), args);
@@ -233,28 +300,43 @@ class TenantProvisioning {
     args.add(size);
     args.add(page * size);
     return db.queryForList(
-        "select t.id, t.name, t.active, t.created_at,"
+        "select t.id,t.name,t.active,t.created_at,t.code,"
+            + " totals.schools,totals.accounts,l.school_threshold,l.account_threshold,"
             + " (select string_agg("
             + "   case when a.active then a.login else a.login || '（停用）' end,"
             + "   '、' order by a.login)"
             + "  from platform.tenant_administrators(t.id) a) as admin_logins"
-            + " from identity.tenant t"
+            + " from (select t.id,t.name,t.active,t.created_at,t.code from identity.tenant t"
             + value.where()
-            + " order by t.created_at desc, t.id limit ? offset ?",
+            + " order by t.created_at desc,t.id limit ? offset ?) t"
+            + " cross join lateral platform.tenant_summary(t.id) totals"
+            + " left join platform.tenant_usage_limit l on l.tenant_id=t.id"
+            + " order by t.created_at desc,t.id",
         args.toArray());
   }
 
   static String fingerprint(UUID operator, String name, String login) {
+    return fingerprint(operator, name, login, null);
+  }
+
+  private static String fingerprint(UUID operator, String name, String login, String code) {
     try {
       var digest =
           MessageDigest.getInstance("SHA-256")
-              .digest((operator + "\n" + name + "\n" + login).getBytes(StandardCharsets.UTF_8));
+              .digest(
+                  (operator + "\n" + name + "\n" + login + (code == null ? "" : "\n" + code))
+                      .getBytes(StandardCharsets.UTF_8));
       var text = new StringBuilder(64);
       for (byte value : digest) text.append(String.format("%02x", value));
       return text.toString();
     } catch (java.security.NoSuchAlgorithmException impossible) {
       throw new IllegalStateException(impossible);
     }
+  }
+
+  private static String normalizedCode(String input) {
+    if (input == null || input.isBlank()) return null;
+    return input.strip().toLowerCase(Locale.ROOT);
   }
 
   /** 开通冲突：携带稳定业务码，由接口层转成 RFC 9457。 */

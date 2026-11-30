@@ -22,8 +22,7 @@ import org.teraschool.teaching.api.*;
 /**
  * 自动排课：按「周几 + 固定时段」在日期范围内生成课次。
  *
- * <p>只实现旧系统证据里的硬约束：班级须在用、时段合法、同班/同教师/同教室不能时间重叠、同一时段不重复生成。 教师活动与休假、教室预订、学员距离等软约束尚未建模，因此不做降级，只按「可用/跳过
- * + 原因」给出预览。
+ * <p>硬冲突拒绝排课。教师不可用、教室预订和缺失的校区距离按学校策略显示警告或阻断。
  *
  * <p>预览不写库；确认只把可用时段写成 DRAFT 课次，发布与确认仍走既有状态机；重复确认是幂等的。
  */
@@ -41,18 +40,24 @@ public class SchedulingService implements org.teraschool.teaching.api.Scheduling
   private final DSLContext sql;
   private final SchoolAccess schools;
   private final TeachingAdmission admission;
+  private final TeacherCourseEligibility eligibility;
+  private final SchedulingConstraints schedulingConstraints;
 
   public SchedulingService(
       CurrentActor actors,
       TenantTransactions tx,
       DSLContext sql,
       SchoolAccess schools,
-      TeachingAdmission admission) {
+      TeachingAdmission admission,
+      TeacherCourseEligibility eligibility,
+      SchedulingConstraints schedulingConstraints) {
     this.actors = actors;
     this.tx = tx;
     this.sql = sql;
     this.schools = schools;
     this.admission = admission;
+    this.eligibility = eligibility;
+    this.schedulingConstraints = schedulingConstraints;
   }
 
   public SchedulePreview preview(UUID classId, ScheduleRule rule) {
@@ -218,13 +223,19 @@ public class SchedulingService implements org.teraschool.teaching.api.Scheduling
 
   private record Reservation(
       UUID classId,
+      UUID campusId,
       LocalDate date,
       LocalTime startsAt,
       LocalTime endsAt,
       UUID teacherId,
       String teacherName,
       UUID roomId,
-      String roomName) {}
+      String roomName) {
+    SchedulingConstraints.Peer peer() {
+      return new SchedulingConstraints.Peer(
+          null, classId, null, campusId, date, startsAt, endsAt, teacherId);
+    }
+  }
 
   private void reserve(UUID classId, Plan plan, List<Reservation> reservations) {
     for (var slot : plan.slots())
@@ -232,6 +243,7 @@ public class SchedulingService implements org.teraschool.teaching.api.Scheduling
         reservations.add(
             new Reservation(
                 classId,
+                plan.campusId(),
                 LocalDate.parse(slot.lessonDate()),
                 LocalTime.parse(slot.startsAt()),
                 LocalTime.parse(slot.endsAt()),
@@ -324,20 +336,21 @@ public class SchedulingService implements org.teraschool.teaching.api.Scheduling
               throw new ScheduleConflict("MINUTES_PER_HOUR_INVALID");
             var existing =
                 sql.fetchOne(
-                    "select id,version from teaching.schedule_policy where school_id=? for update",
+                    "select id,version,require_campus_distance from teaching.schedule_policy where school_id=? for update",
                     schoolId);
             if (existing == null) {
               if (command.expectedVersion() != null && command.expectedVersion() != 0)
                 throw new ScheduleConflict("VERSION_CONFLICT");
               sql.execute(
                   "insert into teaching.schedule_policy(tenant_id,school_id,block_teacher_unavailable,"
-                      + "block_room_unavailable,min_gap_minutes,minutes_per_hour) values (?,?,?,?,?,?)",
+                      + "block_room_unavailable,min_gap_minutes,minutes_per_hour,require_campus_distance) values (?,?,?,?,?,?,?)",
                   scope.tenantId(),
                   schoolId,
                   command.blockTeacherUnavailable(),
                   command.blockRoomUnavailable(),
                   command.minGapMinutes(),
-                  command.minutesPerHour());
+                  command.minutesPerHour(),
+                  Boolean.TRUE.equals(command.requireCampusDistance()));
             } else {
               if (command.expectedVersion() != null
                   && !existing.get("version", Long.class).equals(command.expectedVersion()))
@@ -345,12 +358,28 @@ public class SchedulingService implements org.teraschool.teaching.api.Scheduling
               sql.execute(
                   "update teaching.schedule_policy set block_teacher_unavailable=?,"
                       + "block_room_unavailable=?,min_gap_minutes=?,minutes_per_hour=?,"
+                      + "require_campus_distance=coalesce(?,require_campus_distance),"
                       + "version=version+1,updated_at=CURRENT_TIMESTAMP where id=?",
                   command.blockTeacherUnavailable(),
                   command.blockRoomUnavailable(),
                   command.minGapMinutes(),
                   command.minutesPerHour(),
+                  command.requireCampusDistance(),
                   existing.get("id", UUID.class));
+            }
+            var previousDistancePolicy =
+                existing != null && existing.get("require_campus_distance", Boolean.class);
+            if (command.requireCampusDistance() != null
+                && previousDistancePolicy != command.requireCampusDistance()) {
+              sql.execute(
+                  "insert into audit.teaching_event(tenant_id,actor_id,action,resource_id,school_id,changed_fields,trace_id)"
+                      + " values (?,?,'SCHEDULE_DISTANCE_POLICY_UPDATED',?,?,?,?)",
+                  verified.tenantId(),
+                  verified.accountId(),
+                  schoolId,
+                  schoolId,
+                  "require_campus_distance=" + command.requireCampusDistance(),
+                  RequestTrace.id());
             }
             return policyView(schoolId);
           });
@@ -532,16 +561,17 @@ public class SchedulingService implements org.teraschool.teaching.api.Scheduling
     var row =
         sql.fetchOne(
             "select block_teacher_unavailable,block_room_unavailable,min_gap_minutes,"
-                + "minutes_per_hour,version from teaching.schedule_policy where school_id=?",
+                + "minutes_per_hour,version,require_campus_distance from teaching.schedule_policy where school_id=?",
             schoolId);
-    if (row == null) return new SchedulePolicyView(schoolId, true, true, 0, 0, 60);
+    if (row == null) return new SchedulePolicyView(schoolId, true, true, 0, 0, 60, false);
     return new SchedulePolicyView(
         schoolId,
         row.get("block_teacher_unavailable", Boolean.class),
         row.get("block_room_unavailable", Boolean.class),
         row.get("min_gap_minutes", Integer.class),
         row.get("version", Long.class),
-        row.get("minutes_per_hour", Integer.class));
+        row.get("minutes_per_hour", Integer.class),
+        row.get("require_campus_distance", Boolean.class));
   }
 
   private ResourceBlockView blockViewOf(org.jooq.Record row) {
@@ -573,6 +603,7 @@ public class SchedulingService implements org.teraschool.teaching.api.Scheduling
 
   private record Plan(
       UUID schoolId,
+      UUID campusId,
       UUID curriculumId,
       UUID teacherId,
       String teacherName,
@@ -610,7 +641,8 @@ public class SchedulingService implements org.teraschool.teaching.api.Scheduling
 
     var row =
         sql.fetchOne(
-            "select id,school_id,status,curriculum_id from teaching.class where id=?", classId);
+            "select id,school_id,status,curriculum_id,campus_id from teaching.class where id=?",
+            classId);
     if (row == null) throw new AccessDeniedException("班级不存在或不可访问");
     var schoolId = row.get("school_id", UUID.class);
     if (!actor.schools().contains(schoolId)) throw new AccessDeniedException("无该学校的排课权限");
@@ -624,6 +656,8 @@ public class SchedulingService implements org.teraschool.teaching.api.Scheduling
     if (dates.size() > MAX_SLOTS) throw new ScheduleConflict("SCHEDULE_TOO_MANY_SLOTS");
 
     var policy = policy(schoolId);
+    var constraints = schedulingConstraints.load(classId, start, end);
+    var reservedPeers = reservations.stream().map(Reservation::peer).toList();
     var closedDays =
         sql
             .fetch(
@@ -635,26 +669,45 @@ public class SchedulingService implements org.teraschool.teaching.api.Scheduling
             .map(closureRow -> closureRow.get("closed_on", LocalDate.class))
             .stream()
             .collect(java.util.stream.Collectors.toSet());
+    var eligibleDays =
+        dates.stream()
+            .filter(date -> !closedDays.contains(date) && constraints.period().contains(date))
+            .toList();
     var assignment =
-        selectResources(classId, schoolId, rule, dates, startsAt, endsAt, policy, reservations);
+        selectResources(
+            classId,
+            schoolId,
+            row.get("curriculum_id", UUID.class),
+            rule,
+            eligibleDays,
+            startsAt,
+            endsAt,
+            policy,
+            reservations,
+            constraints,
+            reservedPeers);
     var slots = new ArrayList<ScheduleSlot>();
     for (var date : dates) {
       var clash =
           closedDays.contains(date)
               ? new Clash("SCHOOL_CLOSED", "HARD")
-              : assignment.failureReason() == null
-                  ? conflict(
-                      classId,
-                      date,
-                      startsAt,
-                      endsAt,
-                      assignment.teacher().id(),
-                      assignment.teacher().name(),
-                      assignment.room().id(),
-                      assignment.room().name(),
-                      policy,
-                      reservations)
-                  : new Clash(assignment.failureReason(), "HARD");
+              : !constraints.period().contains(date)
+                  ? new Clash("LESSON_OUTSIDE_CLASS_PLAN", "HARD")
+                  : assignment.failureReason() == null
+                      ? conflict(
+                          classId,
+                          date,
+                          startsAt,
+                          endsAt,
+                          assignment.teacher().id(),
+                          assignment.teacher().name(),
+                          assignment.room().id(),
+                          assignment.room().name(),
+                          policy,
+                          reservations,
+                          constraints,
+                          reservedPeers)
+                      : new Clash(assignment.failureReason(), "HARD");
       var hard = clash != null && "HARD".equals(clash.severity());
       slots.add(
           new ScheduleSlot(
@@ -668,6 +721,7 @@ public class SchedulingService implements org.teraschool.teaching.api.Scheduling
 
     return new Plan(
         schoolId,
+        row.get("campus_id", UUID.class),
         row.get("curriculum_id", UUID.class),
         assignment.teacher().id(),
         assignment.teacher().name(),
@@ -683,14 +737,20 @@ public class SchedulingService implements org.teraschool.teaching.api.Scheduling
   private ResourceAssignment selectResources(
       UUID classId,
       UUID schoolId,
+      UUID curriculumId,
       ScheduleRule rule,
       List<LocalDate> dates,
       LocalTime startsAt,
       LocalTime endsAt,
       Policy policy,
-      List<Reservation> reservations) {
+      List<Reservation> reservations,
+      SchedulingConstraints.Context constraints,
+      List<SchedulingConstraints.Peer> reservedPeers) {
     var fixedTeacher = resource(rule.teacherId(), "TEACHER", schoolId, rule.teacherName());
     var fixedRoom = resource(rule.roomId(), "ROOM", schoolId, rule.roomName());
+    var eligible = eligibility.requiredTeachers(schoolId, curriculumId);
+    if (eligible != null && fixedTeacher.name() != null && !eligible.contains(fixedTeacher.id()))
+      return new ResourceAssignment(fixedTeacher, fixedRoom, "TEACHER_NOT_QUALIFIED_FOR_COURSE");
     var memberCount =
         sql.fetchOne(
                 "select count(*) as total from teaching.enrollment_class where class_id=? and active",
@@ -708,12 +768,16 @@ public class SchedulingService implements org.teraschool.teaching.api.Scheduling
     var teachers =
         fixedTeacher.id() != null || fixedTeacher.name() != null
             ? List.of(fixedTeacher)
-            : sql.fetch(
+            : sql
+                .fetch(
                     "select id,name from organization.teacher where school_id=? and active order by name,id",
                     schoolId)
+                .stream()
+                .filter(row -> eligible == null || eligible.contains(row.get("id", UUID.class)))
                 .map(
                     row ->
-                        new ResourceRef(row.get("id", UUID.class), row.get("name", String.class)));
+                        new ResourceRef(row.get("id", UUID.class), row.get("name", String.class)))
+                .toList();
     if (teachers.isEmpty())
       return new ResourceAssignment(fixedTeacher, fixedRoom, "NO_TEACHER_CANDIDATE");
 
@@ -748,7 +812,9 @@ public class SchedulingService implements org.teraschool.teaching.api.Scheduling
                   room.id(),
                   room.name(),
                   policy,
-                  reservations);
+                  reservations,
+                  constraints,
+                  reservedPeers);
           if (clash == null || "WARN".equals(clash.severity())) available++;
         }
         if (available > bestAvailable) {
@@ -757,8 +823,6 @@ public class SchedulingService implements org.teraschool.teaching.api.Scheduling
         }
       }
     }
-    if (bestAvailable <= 0)
-      return new ResourceAssignment(fixedTeacher, fixedRoom, "NO_FEASIBLE_RESOURCE_PAIR");
     return best;
   }
 
@@ -776,31 +840,10 @@ public class SchedulingService implements org.teraschool.teaching.api.Scheduling
       String teacherName,
       UUID roomId,
       String roomName,
-      Policy policy) {
-    return conflict(
-        classId,
-        date,
-        startsAt,
-        endsAt,
-        teacherId,
-        teacherName,
-        roomId,
-        roomName,
-        policy,
-        List.of());
-  }
-
-  private Clash conflict(
-      UUID classId,
-      LocalDate date,
-      LocalTime startsAt,
-      LocalTime endsAt,
-      UUID teacherId,
-      String teacherName,
-      UUID roomId,
-      String roomName,
       Policy policy,
-      List<Reservation> reservations) {
+      List<Reservation> reservations,
+      SchedulingConstraints.Context constraints,
+      List<SchedulingConstraints.Peer> reservedPeers) {
     var starts = Time.valueOf(startsAt);
     var ends = Time.valueOf(endsAt);
     var duplicate =
@@ -839,6 +882,7 @@ public class SchedulingService implements org.teraschool.teaching.api.Scheduling
             ends,
             starts);
     if (classClash != null) return new Clash("LESSON_OVERLAP", "HARD");
+    Clash warning = null;
     if (teacherId != null || teacherName != null) {
       var teacherClash =
           sql.fetchOne(
@@ -874,8 +918,10 @@ public class SchedulingService implements org.teraschool.teaching.api.Scheduling
               date,
               ends,
               starts);
-      if (blocked != null)
-        return new Clash("TEACHER_UNAVAILABLE", policy.blockTeacherUnavailable() ? "HARD" : "WARN");
+      if (blocked != null) {
+        if (policy.blockTeacherUnavailable()) return new Clash("TEACHER_UNAVAILABLE", "HARD");
+        warning = new Clash("TEACHER_UNAVAILABLE", "WARN");
+      }
     }
     if (roomId != null || roomName != null) {
       var roomClash =
@@ -896,10 +942,15 @@ public class SchedulingService implements org.teraschool.teaching.api.Scheduling
               date,
               ends,
               starts);
-      if (blocked != null)
-        return new Clash("ROOM_UNAVAILABLE", policy.blockRoomUnavailable() ? "HARD" : "WARN");
+      if (blocked != null) {
+        if (policy.blockRoomUnavailable()) return new Clash("ROOM_UNAVAILABLE", "HARD");
+        if (warning == null) warning = new Clash("ROOM_UNAVAILABLE", "WARN");
+      }
     }
-    return null;
+    var issue = constraints.issue(date, startsAt, endsAt, teacherId, null, reservedPeers);
+    if (issue != null && !issue.warning()) return new Clash(issue.code(), "HARD");
+    if (issue != null) return new Clash(issue.code(), "WARN");
+    return warning;
   }
 
   private boolean sameResource(UUID leftId, String leftName, UUID rightId, String rightName) {

@@ -219,6 +219,16 @@ class StudentProfileTest {
         assertThat(result.getLong(1)).isEqualTo(1);
       }
     }
+    var clear = new AssignStudent(UUID.randomUUID(), assigned.version(), null, "撤销负责人分派", true);
+    assertThatThrownBy(
+            () -> asActor(READER, () -> commands.assignOwner(created.profile().id(), clear)))
+        .isInstanceOf(org.springframework.security.access.AccessDeniedException.class);
+    var unassigned = asActor(MAINTAINER, () -> commands.assignOwner(created.profile().id(), clear));
+    assertThat(unassigned.ownerAccountId()).isNull();
+    assertThat(
+            asActor(MAINTAINER, () -> commands.assignOwner(created.profile().id(), clear))
+                .version())
+        .isEqualTo(assigned.version() + 1);
   }
 
   @Test

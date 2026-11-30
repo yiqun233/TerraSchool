@@ -1,8 +1,15 @@
 package org.teraschool.server;
 
+import io.swagger.v3.oas.annotations.media.ArraySchema;
+import io.swagger.v3.oas.annotations.media.Content;
+import io.swagger.v3.oas.annotations.media.Schema;
+import io.swagger.v3.oas.annotations.responses.ApiResponse;
 import java.util.List;
 import java.util.UUID;
+import org.springframework.beans.factory.annotation.Qualifier;
+import org.springframework.core.task.AsyncTaskExecutor;
 import org.springframework.web.bind.annotation.*;
+import org.springframework.web.context.request.async.WebAsyncTask;
 import org.teraschool.teaching.api.*;
 
 /** 教务的 HTTP 适配：班级、课次、考勤与消费固化都在应用服务内完成授权与校验。 */
@@ -12,14 +19,17 @@ class TeachingHttp {
   private final org.teraschool.teaching.api.SchedulingOperations scheduling;
   private final TeachingQueries queries;
   private final TeachingCommands commands;
+  private final AsyncTaskExecutor swapSearchExecutor;
 
   TeachingHttp(
       TeachingQueries queries,
       TeachingCommands commands,
-      org.teraschool.teaching.api.SchedulingOperations scheduling) {
+      org.teraschool.teaching.api.SchedulingOperations scheduling,
+      @Qualifier("swapSearchExecutor") AsyncTaskExecutor swapSearchExecutor) {
     this.queries = queries;
     this.commands = commands;
     this.scheduling = scheduling;
+    this.swapSearchExecutor = swapSearchExecutor;
   }
 
   @GetMapping("/api/teaching/capabilities")
@@ -42,8 +52,9 @@ class TeachingHttp {
       @RequestParam UUID schoolId,
       @RequestParam String day,
       @RequestParam(defaultValue = "0") int page,
-      @RequestParam(defaultValue = "100") int pageSize) {
-    return queries.dailyResourceSchedule(schoolId, day, page, pageSize);
+      @RequestParam(defaultValue = "100") int pageSize,
+      @RequestParam(required = false) UUID classId) {
+    return queries.dailyResourceSchedule(schoolId, day, page, pageSize, classId);
   }
 
   @GetMapping("/api/teaching/reports/timetable")
@@ -136,8 +147,27 @@ class TeachingHttp {
   }
 
   @PostMapping(value = "/api/teaching/lessons/{id}/swap-schemes", consumes = "application/json")
-  List<SwapSchemePlan> swapSchemes(@PathVariable UUID id, @RequestBody SwapSchemeQuery query) {
-    return queries.swapSchemes(id, query);
+  @ApiResponse(
+      responseCode = "200",
+      content =
+          @Content(array = @ArraySchema(schema = @Schema(implementation = SwapSchemePlan.class))))
+  WebAsyncTask<List<SwapSchemePlan>> swapSchemes(
+      @PathVariable UUID id, @RequestBody SwapSchemeQuery query) {
+    var task =
+        new WebAsyncTask<>(
+            SwapSchemeQuery.SEARCH_BUDGET.plusSeconds(2).toMillis(),
+            swapSearchExecutor,
+            () -> queries.swapSchemes(id, query));
+    task.onTimeout(
+        () -> {
+          throw new TeachingConflict("SWAP_SEARCH_TIMEOUT");
+        });
+    return task;
+  }
+
+  @ExceptionHandler(org.springframework.core.task.TaskRejectedException.class)
+  org.springframework.http.ResponseEntity<org.springframework.http.ProblemDetail> swapSearchBusy() {
+    return Errors.problem(503, "SWAP_SEARCH_BUSY");
   }
 
   @PostMapping(
@@ -227,6 +257,11 @@ class TeachingHttp {
   @PostMapping(value = "/api/teaching/classes/{id}/capacity", consumes = "application/json")
   ClassView updateClassCapacity(@PathVariable UUID id, @RequestBody UpdateClassCapacity command) {
     return commands.updateClassCapacity(id, command);
+  }
+
+  @PostMapping(value = "/api/teaching/classes/{id}/plan-dates", consumes = "application/json")
+  ClassView updateClassPlanDates(@PathVariable UUID id, @RequestBody UpdateClassPlanDates command) {
+    return commands.updateClassPlanDates(id, command);
   }
 
   @PostMapping(value = "/api/teaching/classes/{id}/close", consumes = "application/json")

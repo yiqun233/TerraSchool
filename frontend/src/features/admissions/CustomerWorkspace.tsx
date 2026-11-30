@@ -20,6 +20,7 @@ import {
   StateBlock,
 } from "../../shared/ui/Page";
 import { CustomerRecyclePolicyEditor } from "./CustomerRecyclePolicyEditor";
+import { StudentConversionPolicyEditor } from "./StudentConversionPolicyEditor";
 import { CustomerPoolCard, CustomerRemindersCard } from "./CustomerPanels";
 import {
   CustomerCreateFields,
@@ -107,6 +108,7 @@ export function CustomerWorkspace({
   const [conversionResult, setConversionResult] =
     useState<CustomerConversion | null>(null);
   const [conversionBusy, setConversionBusy] = useState(false);
+  const [conversionPolicySchool, setConversionPolicySchool] = useState<string>();
   const [assignmentTarget, setAssignmentTarget] = useState<Customer | null>(
     null,
   );
@@ -763,7 +765,10 @@ export function CustomerWorkspace({
         description="只显示您负责的客户。电话默认脱敏；查看完整号码、录入查重、同校公海和合并都需要单独授权。"
         actions={
           <>
-            {currentSchool?.maintainable ? (
+            {currentSchool?.canManageConversionOwner ? (
+              <Button onClick={() => setConversionPolicySchool(currentSchool.id)}>转学员规则</Button>
+            ) : null}
+            {currentSchool?.canManageRecyclePolicy ? (
               <Button onClick={() => setRecyclePolicyOpen(true)}>
                 自动回收规则
               </Button>
@@ -1090,8 +1095,9 @@ export function CustomerWorkspace({
           onUnauthorized={onUnauthorized}
         />
       ) : null}
-      {recyclePolicyOpen && currentSchool?.maintainable ? (
+      {recyclePolicyOpen && currentSchool?.canManageRecyclePolicy ? (
         <CustomerRecyclePolicyEditor
+          key={currentSchool.id}
           schoolId={currentSchool.id!}
           onClose={() => setRecyclePolicyOpen(false)}
           onUnauthorized={onUnauthorized}
@@ -1099,6 +1105,19 @@ export function CustomerWorkspace({
             setRecyclePolicyOpen(false);
             setNotice("自动回收规则已保存；未启用规则不会触发自动回收。");
           }}
+        />
+      ) : null}
+      {conversionPolicySchool && conversionPolicySchool === currentSchool?.id &&
+      currentSchool.canManageConversionOwner ? (
+        <StudentConversionPolicyEditor
+          key={conversionPolicySchool}
+          schoolId={conversionPolicySchool}
+          onClose={() => setConversionPolicySchool(undefined)}
+          onSaved={() => {
+            setConversionPolicySchool(undefined);
+            setNotice("转学员规则已保存。");
+          }}
+          onUnauthorized={onUnauthorized}
         />
       ) : null}
       <Modal

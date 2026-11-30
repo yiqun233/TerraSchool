@@ -11,7 +11,13 @@ public interface CustomerQueries {
       boolean phoneReadable,
       boolean poolReadable,
       boolean poolManageable,
-      boolean assignmentManageable) {}
+      boolean assignmentManageable,
+      boolean canManageConversionOwner,
+      boolean canManageRecyclePolicy) {}
+
+  record StudentConversionPolicy(boolean inheritOwner, long version) {}
+
+  StudentConversionPolicy studentConversionPolicy(UUID schoolId);
 
   record CustomerAssignee(UUID accountId, String name) {}
 

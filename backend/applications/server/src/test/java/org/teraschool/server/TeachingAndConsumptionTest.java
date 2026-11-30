@@ -856,7 +856,7 @@ class TeachingAndConsumptionTest {
   @Test
   void classCloseRequiresNoOpenLessonsAndEndsActiveMemberships() {
     var classView = classWithMember("结班状态机");
-    var openLesson = newLesson(classView.id(), "2026-11-20");
+    var openLesson = newLesson(classView.id(), "2026-11-27");
     assertThatThrownBy(
             () ->
                 asActor(
@@ -1036,7 +1036,7 @@ class TeachingAndConsumptionTest {
     String to = "2026-11-30";
     var before = asActor(READER, () -> queries.teachingOverviewReport(SCHOOL, from, to));
     var createdClass = newClass("综合汇总班" + UUID.randomUUID().toString().substring(0, 6));
-    newLesson(createdClass.id(), "2026-11-20");
+    newLesson(createdClass.id(), "2026-11-29");
 
     var report = asActor(READER, () -> queries.teachingOverviewReport(SCHOOL, from, to));
     assertThat(report.from()).isEqualTo(from);
@@ -1371,7 +1371,7 @@ class TeachingAndConsumptionTest {
   void absenceDoesNotConsumeHours() {
     var classView = classWithMember("缺勤班");
     var member = membershipOf(classView.id());
-    var lesson = published(classView.id(), "2026-03-05");
+    var lesson = published(classView.id(), "2026-03-19");
     var confirmed =
         asActor(
             TEACHER,
@@ -1392,7 +1392,7 @@ class TeachingAndConsumptionTest {
   void partialAttendanceConsumesProportionalHoursAndAmount() {
     var classView = classWithMember("部分缺勤按分钟折算");
     var member = membershipOf(classView.id());
-    var lesson = published(classView.id(), "2026-03-05");
+    var lesson = published(classView.id(), "2026-03-29");
     var confirmed =
         asActor(
             TEACHER,

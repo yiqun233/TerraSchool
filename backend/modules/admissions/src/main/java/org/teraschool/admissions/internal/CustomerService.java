@@ -77,6 +77,15 @@ class CustomerService implements CustomerQueries, CustomerCommands {
           var poolReadSchools = poolReadable;
           var poolManageSchools = poolManageable;
           var assignmentSchools = assignmentManageable;
+          var conversionSchools = studentAssignmentSchools();
+          Set<UUID> recycleSchools;
+          try {
+            recycleSchools =
+                actors.requireActionInTransaction("CUSTOMER_RECYCLE_POLICY_MANAGE").schools();
+          } catch (AccessDeniedException denied) {
+            recycleSchools = Set.of();
+          }
+          var recycleScope = recycleSchools;
           return new CustomerCapabilities(
               verified.readableSchoolIds().stream()
                   .filter(names::containsKey)
@@ -91,9 +100,95 @@ class CustomerService implements CustomerQueries, CustomerCommands {
                               phoneSchools.contains(id),
                               poolReadSchools.contains(id),
                               poolManageSchools.contains(id),
-                              assignmentSchools.contains(id)))
+                              assignmentSchools.contains(id),
+                              conversionSchools.contains(id)
+                                  && verified.maintainableSchoolIds().contains(id)
+                                  && schools.require(id).active(),
+                              recycleScope.contains(id)
+                                  && verified.maintainableSchoolIds().contains(id)
+                                  && schools.require(id).active()))
                   .toList());
         });
+  }
+
+  @Override
+  public StudentConversionPolicy studentConversionPolicy(UUID schoolId) {
+    var scope = actors.requireResourceScope("CUSTOMER");
+    return tx.execute(
+        scope.tenantId(),
+        () -> {
+          var verified = actors.requireResourceScopeInTransaction("CUSTOMER");
+          requireCustomerSchoolMaintenance(verified, schoolId);
+          return loadStudentConversionPolicy(schoolId);
+        });
+  }
+
+  @Override
+  public StudentConversionPolicy updateStudentConversionPolicy(
+      UUID schoolId, UpdateStudentConversionPolicy command) {
+    if (command == null
+        || command.requestId() == null
+        || command.inheritOwner() == null
+        || command.expectedVersion() == null
+        || command.expectedVersion() < 0) throw new IllegalArgumentException("需要请求身份、继承选项和有效版本");
+    try (var trace = RequestTrace.open(RequestTrace.Source.APPLICATION)) {
+      var scope = actors.requireResourceScope("CUSTOMER");
+      return tx.execute(
+          scope.tenantId(),
+          () -> {
+            schools.lockTenant(scope.tenantId());
+            var verified = actors.requireResourceScopeInTransaction("CUSTOMER");
+            requireCustomerSchoolMaintenance(verified, schoolId);
+            if (!studentAssignmentSchools().contains(schoolId))
+              throw new AccessDeniedException("无该校学员负责人分派权限");
+            if (!schools.require(schoolId).active()) throw new AccessDeniedException("学校已停用");
+            var previous = loadStudentConversionPolicy(schoolId);
+            if (previous.version() != command.expectedVersion())
+              throw new CustomerConflict("VERSION_CONFLICT");
+            if (previous.inheritOwner() == command.inheritOwner()) return previous;
+            sql.execute(
+                "insert into admissions.customer_conversion_policy(tenant_id,school_id,inherit_owner,version)"
+                    + " values (?,?,?,1) on conflict(tenant_id,school_id) do update"
+                    + " set inherit_owner=excluded.inherit_owner,version=admissions.customer_conversion_policy.version+1",
+                verified.tenantId(),
+                schoolId,
+                command.inheritOwner());
+            sql.execute(
+                "insert into audit.customer_event(tenant_id,actor_id,school_id,request_id,action,detail,trace_id)"
+                    + " values (?,?,?,?,'CONVERSION_POLICY_UPDATED',?,?)",
+                verified.tenantId(),
+                verified.accountId(),
+                schoolId,
+                command.requestId(),
+                "inherit_owner=" + command.inheritOwner(),
+                RequestTrace.id());
+            return loadStudentConversionPolicy(schoolId);
+          });
+    }
+  }
+
+  private StudentConversionPolicy loadStudentConversionPolicy(UUID schoolId) {
+    var row =
+        sql.fetchOne(
+            "select inherit_owner,version from admissions.customer_conversion_policy where school_id=?",
+            schoolId);
+    return row == null
+        ? new StudentConversionPolicy(false, 0)
+        : new StudentConversionPolicy(
+            row.get("inherit_owner", Boolean.class), row.get("version", Long.class));
+  }
+
+  private Set<UUID> studentAssignmentSchools() {
+    try {
+      return actors.requireActionInTransaction("STUDENT_ASSIGN").schools();
+    } catch (AccessDeniedException denied) {
+      return Set.of();
+    }
+  }
+
+  private void requireCustomerSchoolMaintenance(ResourceScope scope, UUID schoolId) {
+    if (schoolId == null || !scope.maintainableSchoolIds().contains(schoolId))
+      throw new AccessDeniedException("无该学校客户维护权限");
   }
 
   @Override
@@ -154,6 +249,10 @@ class CustomerService implements CustomerQueries, CustomerCommands {
           var verified = actors.requireResourceScopeInTransaction("CUSTOMER");
           if (!verified.maintainableSchoolIds().contains(schoolId))
             throw new AccessDeniedException("无该学校客户维护权限");
+          if (!actors
+              .requireActionInTransaction("CUSTOMER_RECYCLE_POLICY_MANAGE")
+              .schools()
+              .contains(schoolId)) throw new AccessDeniedException("无该学校自动回收规则维护权限");
           if (!schools.require(schoolId).active())
             throw new AccessDeniedException("学校已停用，不能修改自动回收规则");
           var previous =

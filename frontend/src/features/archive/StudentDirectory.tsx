@@ -1040,11 +1040,11 @@ export function StudentDetail({
     }
   }
 
-  async function assignOwner() {
-    if (!detail.data || !selectedOwner) return;
+  async function assignOwner(clearOwner = false) {
+    if (!detail.data || (clearOwner ? !detail.data.ownerAccountId : !selectedOwner)) return;
     const reason = window.prompt("请输入学员归属调整原因")?.trim();
     if (!reason) return;
-    const fingerprint = `${detail.data.version}|${selectedOwner}|${reason}`;
+    const fingerprint = `${detail.data.version}|${clearOwner ? "UNASSIGNED" : selectedOwner}|${reason}`;
     const requestId =
       pendingAssignment.current?.fingerprint === fingerprint
         ? pendingAssignment.current.requestId
@@ -1060,7 +1060,8 @@ export function StudentDetail({
         body: {
           requestId,
           expectedVersion: detail.data.version,
-          ownerAccountId: selectedOwner,
+          ownerAccountId: clearOwner ? undefined : selectedOwner,
+          clearOwner,
           reason,
         },
       });
@@ -1239,6 +1240,9 @@ export function StudentDetail({
               >
                 分派负责人
               </Button>
+              {detail.data.ownerAccountId ? (
+                <Button disabled={busy} onClick={() => void assignOwner(true)}>撤销负责人</Button>
+              ) : null}
             </Space>
           ) : null}
           {canMaintain && !detail.data.mergedIntoStudentId ? (
