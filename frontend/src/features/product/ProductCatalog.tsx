@@ -293,6 +293,7 @@ export function ProductCatalogWorkspace({
           size="small"
           loading={catalog.isPending}
           dataSource={catalog.data?.products ?? []}
+          scroll={{ x: 900 }}
           pagination={false}
           columns={[
             { title: "产品", dataIndex: "name" },

@@ -1,6 +1,6 @@
 import { useState } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { Alert, Button, Select, Table, Typography } from "antd";
+import { Alert, Button, Select, Table } from "antd";
 import { api } from "../../shared/http";
 import {
   LoadingBlock,
@@ -191,7 +191,7 @@ export function EnrollmentWorkspace({
     <Page>
       <PageHeader
         title="报名与收款"
-        description="报名只提交学员与价格版本，单价与课时由服务端从价格快照冻结；收款、分配与余额分开记账。"
+        description="报名时锁定单价与课时。收款、款项分配与余额分别记账。"
         actions={
           <>
             {school?.maintainable ? (
@@ -227,13 +227,38 @@ export function EnrollmentWorkspace({
                 登记学员预收款
               </Button>
             ) : null}
+            <Button onClick={() => setShowAdmissionSettings(true)}>
+              签约与收费规则
+            </Button>
+          </>
+        }
+      />
+      {error ? <Alert title={error} type="error" showIcon /> : null}
+      <Panel
+        ariaLabel="报名列表"
+        head={
+          <Toolbar>
+            <Select
+              aria-label="归属学校"
+              style={{ width: 220 }}
+              value={current}
+              options={schools.map((item) => ({
+                value: item.id,
+                label: item.name,
+              }))}
+              onChange={(value) => {
+                setSchoolId(value);
+                setPage(0);
+              }}
+            />
+          </Toolbar>
+        }
+        headEnd={
+          <>
             <PersistentCsvExportButton
               exportType="ENROLLMENT"
               schoolId={current}
             />
-            <Button onClick={() => setShowAdmissionSettings(true)}>
-              签约与收费规则
-            </Button>
             <PersistentCsvExportButton
               exportType="RECEIPTS"
               schoolId={current}
@@ -246,30 +271,8 @@ export function EnrollmentWorkspace({
             </Button>
           </>
         }
-      />
-      <Toolbar>
-        <Select
-          aria-label="归属学校"
-          style={{ width: 220 }}
-          value={current}
-          options={schools.map((item) => ({
-            value: item.id,
-            label: item.name,
-          }))}
-          onChange={(value) => {
-            setSchoolId(value);
-            setPage(0);
-          }}
-        />
-        <Typography.Text type="secondary">
-          报名冻结价格与课时；收款与分配分开记账
-        </Typography.Text>
-      </Toolbar>
-      {error ? <Alert title={error} type="error" showIcon /> : null}
-      <Panel
-        ariaLabel="报名列表"
         footer={
-          enrollments.error ? null : (
+          enrollments.error || enrollments.isPending ? null : (
             <TableFooter
               total={enrollments.data?.total ?? 0}
               page={page}
@@ -281,7 +284,9 @@ export function EnrollmentWorkspace({
           )
         }
       >
-        {enrollments.error ? (
+        {enrollments.isPending ? (
+          <LoadingBlock>正在读取报名记录…</LoadingBlock>
+        ) : enrollments.error ? (
           <StateBlock
             title="报名列表加载失败"
             hint={enrollments.error.message}
@@ -292,7 +297,8 @@ export function EnrollmentWorkspace({
         ) : (
           <Table
             rowKey="id"
-            loading={enrollments.isPending}
+            loading={enrollments.isFetching}
+            scroll={{ x: 760 }}
             dataSource={enrollments.data?.items ?? []}
             onRow={(row) => ({
               onClick: () => setDetailId(row.id ?? null),
@@ -319,7 +325,12 @@ export function EnrollmentWorkspace({
                     ? `仅服务费 ${row.serviceFee} 元`
                     : `${row.price} 元 / ${row.hours} 课时`,
               },
-              { title: "净应收", dataIndex: "netAmount" },
+              {
+                title: "净应收",
+                dataIndex: "netAmount",
+                align: "right",
+                className: "ts-numeric",
+              },
               {
                 title: "状态",
                 dataIndex: "status",

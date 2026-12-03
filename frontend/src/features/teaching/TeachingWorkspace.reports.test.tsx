@@ -219,7 +219,7 @@ it("按课次展示考勤状态统计", async () => {
   renderWithClient(<TeachingWorkspace onUnauthorized={vi.fn()} />);
   expect(await screen.findByText("课次考勤统计")).toBeTruthy();
   expect(await screen.findByText("统计班")).toBeTruthy();
-  expect(screen.getByText("部分缺勤")).toBeTruthy();
+  expect(screen.getByRole("columnheader", { name: "部分缺勤" })).toBeTruthy();
   expect(screen.getByText("10")).toBeTruthy();
 });
 

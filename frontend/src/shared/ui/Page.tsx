@@ -21,7 +21,7 @@ export function PageHeader({
 }) {
   return (
     <div className={styles.header}>
-      <div>
+      <div className={styles.headerText}>
         <h1 className={styles.title}>{title}</h1>
         {description ? (
           <p className={styles.description}>{description}</p>

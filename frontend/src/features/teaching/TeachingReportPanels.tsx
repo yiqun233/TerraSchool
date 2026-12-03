@@ -63,6 +63,7 @@ export function ResourceDailyPanel({
       {error ? <Alert type="error" title={error.message} showIcon /> : null}
       <Table
         rowKey="lessonId"
+        scroll={{ x: 720 }}
         size="small"
         loading={fetching}
         dataSource={data?.lessons ?? []}
@@ -225,6 +226,7 @@ export function AttendanceReportPanel({
       {error ? <Alert type="error" title={error.message} showIcon /> : null}
       <Table
         rowKey="lessonId"
+        scroll={{ x: 780 }}
         size="small"
         loading={fetching}
         dataSource={data?.lessons ?? []}

@@ -1,3 +1,12 @@
+.tabsHeader {
+  padding-inline: var(--ts-space-4);
+}
+
+.tabsContent {
+  padding: 0 var(--ts-space-4) var(--ts-space-4);
+  min-width: 0;
+}
+
 .summary {
   display: flex;
   flex-wrap: wrap;
@@ -7,7 +16,11 @@
 
 .grid {
   display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(280px, 1fr));
+  grid-template-columns: repeat(
+    auto-fill,
+    minmax(min(100%, max(18rem, 23%)), 1fr)
+  );
+  align-items: start;
   gap: var(--ts-space-3);
 }
 
@@ -19,6 +32,7 @@
   border: 1px solid var(--ts-line);
   border-radius: var(--ts-radius-card);
   background: var(--ts-surface);
+  overflow-wrap: anywhere;
 }
 
 /* 未开通的动作不能和已开通的一样显眼：虚线边框 + 透明底，扫一眼就能分出两类。 */
@@ -29,6 +43,7 @@
 
 .cardHead {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   justify-content: space-between;
   gap: var(--ts-space-2);
@@ -57,7 +72,26 @@
   gap: var(--ts-space-2);
   margin: var(--ts-space-4) 0 var(--ts-space-2);
   color: var(--ts-ink);
+  font-size: var(--ts-font-section);
+  line-height: var(--ts-line-section);
   font-weight: 600;
+}
+
+.schoolScope {
+  font-size: var(--ts-font-help);
+  line-height: var(--ts-line-help);
+  color: var(--ts-ink-2);
+}
+
+.schoolScope summary {
+  width: fit-content;
+  color: var(--ts-brand);
+  cursor: pointer;
+}
+
+.schoolScope ul {
+  margin: var(--ts-space-1) 0 0;
+  padding-inline-start: var(--ts-space-4);
 }
 
 .groupCount {

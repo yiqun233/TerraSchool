@@ -621,6 +621,7 @@ export function StudentDirectory({
         ) : (
           <Table<StudentSummary>
             rowKey="id"
+            scroll={{ x: 820 }}
             dataSource={students.data?.items ?? []}
             onRow={(row) => ({
               onClick: () => setDetailId(row.id ?? null),
@@ -1041,7 +1042,11 @@ export function StudentDetail({
   }
 
   async function assignOwner(clearOwner = false) {
-    if (!detail.data || (clearOwner ? !detail.data.ownerAccountId : !selectedOwner)) return;
+    if (
+      !detail.data ||
+      (clearOwner ? !detail.data.ownerAccountId : !selectedOwner)
+    )
+      return;
     const reason = window.prompt("请输入学员归属调整原因")?.trim();
     if (!reason) return;
     const fingerprint = `${detail.data.version}|${clearOwner ? "UNASSIGNED" : selectedOwner}|${reason}`;
@@ -1241,7 +1246,9 @@ export function StudentDetail({
                 分派负责人
               </Button>
               {detail.data.ownerAccountId ? (
-                <Button disabled={busy} onClick={() => void assignOwner(true)}>撤销负责人</Button>
+                <Button disabled={busy} onClick={() => void assignOwner(true)}>
+                  撤销负责人
+                </Button>
               ) : null}
             </Space>
           ) : null}

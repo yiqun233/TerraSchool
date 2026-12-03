@@ -1,8 +1,9 @@
-import { useRef, useState } from "react";
+import { useId, useRef, useState } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { Alert, Button, Form, Input, Modal, Select, Space } from "antd";
+import { Alert, Button, Form, Input, Modal, Select } from "antd";
 import { api, csrf } from "../../shared/http";
 import type { components } from "../../shared/generated/api";
+import styles from "./ResourceDetails.module.css";
 
 type Resource = components["schemas"]["ResourceView"];
 type Personnel = components["schemas"]["PersonnelData"];
@@ -23,50 +24,68 @@ const externalFields: { key: keyof External; label: string }[] = [
   { key: "seatExtension", label: "坐席分机" },
   { key: "teachingItemCode", label: "教学项目标识" },
 ];
-const personnelFields: {
-  key: keyof Personnel;
-  label: string;
-  date?: boolean;
+const personnelSections: {
+  title: string;
+  fields: { key: keyof Personnel; label: string; date?: boolean }[];
 }[] = [
-  { key: "employeeNumber", label: "工号" },
-  { key: "employeeType", label: "员工类型" },
-  { key: "post", label: "岗位" },
-  { key: "jobStatus", label: "任职状态" },
-  { key: "entryDate", label: "入职日期", date: true },
-  { key: "leaveDate", label: "离职日期", date: true },
-  { key: "contractStart", label: "合同开始日期", date: true },
-  { key: "contractEnd", label: "合同结束日期", date: true },
-  { key: "probationStart", label: "试用期开始", date: true },
-  { key: "probationEnd", label: "试用期结束", date: true },
-  { key: "gender", label: "性别" },
-  { key: "birthday", label: "出生日期", date: true },
-  { key: "idNumber", label: "身份证件号码" },
-  { key: "personalPhone", label: "手机号" },
-  { key: "officePhone", label: "办公电话" },
-  { key: "personalEmail", label: "个人邮箱" },
-  { key: "enterpriseEmail", label: "企业邮箱" },
-  { key: "bankName", label: "开户银行" },
-  { key: "bankAccount", label: "银行账号" },
-  { key: "emergencyContactName", label: "紧急联系人" },
-  { key: "emergencyContactRelation", label: "联系人关系" },
-  { key: "emergencyContactPhone", label: "联系人电话" },
-  { key: "education", label: "学历" },
-  { key: "graduateSchool", label: "毕业学校" },
-  { key: "major", label: "专业" },
-  { key: "householdCity", label: "户籍城市" },
-  { key: "householdType", label: "户籍类型" },
-  { key: "householdAddress", label: "户籍地址" },
-  { key: "residenceCity", label: "居住城市" },
-  { key: "residenceStreet", label: "居住街道" },
-  { key: "residenceAddress", label: "居住地址" },
-  { key: "maritalStatus", label: "婚姻状况" },
-  { key: "politicalStatus", label: "政治面貌" },
-  { key: "housingFundAccount", label: "公积金账号" },
-  { key: "teacherCertificateStatus", label: "教师资格证状态" },
-  { key: "baseSalary", label: "基本工资" },
-  { key: "employerSocialInsurance", label: "单位承担社保金额" },
-  { key: "employerHousingFund", label: "单位承担公积金金额" },
-  { key: "memo", label: "备注" },
+  {
+    title: "任职与合同",
+    fields: [
+      { key: "employeeNumber", label: "工号" },
+      { key: "employeeType", label: "员工类型" },
+      { key: "post", label: "岗位" },
+      { key: "jobStatus", label: "任职状态" },
+      { key: "entryDate", label: "入职日期", date: true },
+      { key: "leaveDate", label: "离职日期", date: true },
+      { key: "contractStart", label: "合同开始日期", date: true },
+      { key: "contractEnd", label: "合同结束日期", date: true },
+      { key: "probationStart", label: "试用期开始", date: true },
+      { key: "probationEnd", label: "试用期结束", date: true },
+      { key: "teacherCertificateStatus", label: "教师资格证状态" },
+    ],
+  },
+  {
+    title: "个人与联系方式",
+    fields: [
+      { key: "gender", label: "性别" },
+      { key: "birthday", label: "出生日期", date: true },
+      { key: "idNumber", label: "身份证件号码" },
+      { key: "personalPhone", label: "手机号" },
+      { key: "officePhone", label: "办公电话" },
+      { key: "personalEmail", label: "个人邮箱" },
+      { key: "enterpriseEmail", label: "企业邮箱" },
+      { key: "emergencyContactName", label: "紧急联系人" },
+      { key: "emergencyContactRelation", label: "联系人关系" },
+      { key: "emergencyContactPhone", label: "联系人电话" },
+    ],
+  },
+  {
+    title: "教育与户籍",
+    fields: [
+      { key: "education", label: "学历" },
+      { key: "graduateSchool", label: "毕业学校" },
+      { key: "major", label: "专业" },
+      { key: "householdCity", label: "户籍城市" },
+      { key: "householdType", label: "户籍类型" },
+      { key: "householdAddress", label: "户籍地址" },
+      { key: "residenceCity", label: "居住城市" },
+      { key: "residenceStreet", label: "居住街道" },
+      { key: "residenceAddress", label: "居住地址" },
+      { key: "maritalStatus", label: "婚姻状况" },
+      { key: "politicalStatus", label: "政治面貌" },
+    ],
+  },
+  {
+    title: "薪资与社保",
+    fields: [
+      { key: "bankName", label: "开户银行" },
+      { key: "bankAccount", label: "银行账号" },
+      { key: "housingFundAccount", label: "公积金账号" },
+      { key: "baseSalary", label: "基本工资" },
+      { key: "employerSocialInsurance", label: "单位承担社保金额" },
+      { key: "employerHousingFund", label: "单位承担公积金金额" },
+    ],
+  },
 ];
 const titles: Record<Mode, string> = {
   qualification: "教师资质与可授课程",
@@ -85,6 +104,7 @@ export function ResourceDetails({
   onSaved: () => void;
 }) {
   const queryClient = useQueryClient();
+  const formId = useId();
   const [open, setOpen] = useState(false),
     [busy, setBusy] = useState(false),
     [blocked, setBlocked] = useState(false),
@@ -290,10 +310,33 @@ export function ResourceDetails({
         open={open}
         onCancel={close}
         closable={!busy}
+        keyboard={!busy}
         mask={{ closable: !busy }}
-        footer={null}
+        centered
+        classNames={{ container: styles.dialog, body: styles.dialogBody }}
+        footer={
+          <>
+            {error ? (
+              <Alert className={styles.saveError} type="error" title={error} />
+            ) : null}
+            <Button onClick={close} disabled={busy}>
+              关闭
+            </Button>
+            {info && !details.error ? (
+              <Button
+                type="primary"
+                htmlType="submit"
+                form={formId}
+                loading={busy}
+                disabled={blocked || details.isFetching}
+              >
+                保存
+              </Button>
+            ) : null}
+          </>
+        }
         destroyOnHidden
-        width={mode === "personnel" ? 780 : 520}
+        width={mode === "personnel" ? 800 : mode === "external" ? 640 : 520}
       >
         {details.isFetching ? (
           <p>正在读取…</p>
@@ -301,15 +344,17 @@ export function ResourceDetails({
           <Alert type="error" title={details.error.message} />
         ) : info ? (
           <>
-            {error ? <Alert type="error" title={error} /> : null}
             {accounts.error ? (
               <Alert type="warning" title={(accounts.error as Error).message} />
             ) : null}
             <Form
+              id={formId}
+              name={formId}
               key={`${id}-${mode}-${info.version}`}
               layout="vertical"
               initialValues={initial}
               onFinish={save}
+              scrollToFirstError={{ focus: true }}
               disabled={busy || blocked}
             >
               {mode === "qualification" ? (
@@ -367,39 +412,48 @@ export function ResourceDetails({
               {mode === "external" ? (
                 <>
                   <p>这些标识仅用于人员资料，不会自动开通外部登录或权限。</p>
-                  {externalFields.map((field) => (
-                    <Form.Item
-                      key={field.key}
-                      name={field.key}
-                      label={field.label}
-                    >
-                      <Input maxLength={200} />
-                    </Form.Item>
-                  ))}
+                  <div className={styles.fields}>
+                    {externalFields.map((field) => (
+                      <Form.Item
+                        key={field.key}
+                        name={field.key}
+                        label={field.label}
+                      >
+                        <Input maxLength={200} />
+                      </Form.Item>
+                    ))}
+                  </div>
                 </>
               ) : null}
               {mode === "personnel"
-                ? personnelFields.map((field) => (
-                    <Form.Item
-                      key={field.key}
-                      name={field.key}
-                      label={field.label}
-                    >
-                      <Input
-                        maxLength={field.key === "memo" ? 2000 : 200}
-                        placeholder={field.date ? "YYYY-MM-DD" : undefined}
-                      />
-                    </Form.Item>
+                ? personnelSections.map(({ title, fields }) => (
+                    <section className={styles.section} key={title}>
+                      <h3>{title}</h3>
+                      <div className={styles.fields}>
+                        {fields.map((field) => (
+                          <Form.Item
+                            key={field.key}
+                            name={field.key}
+                            label={field.label}
+                          >
+                            <Input
+                              type={field.date ? "date" : "text"}
+                              maxLength={200}
+                            />
+                          </Form.Item>
+                        ))}
+                      </div>
+                    </section>
                   ))
                 : null}
               {mode === "personnel" ? (
                 <>
                   <Form.List name="children">
                     {(fields, { add, remove }) => (
-                      <>
-                        <h4>子女资料</h4>
+                      <section className={styles.section}>
+                        <h3>子女资料</h3>
                         {fields.map((field) => (
-                          <Space key={field.key} align="start" wrap>
+                          <div key={field.key} className={styles.detailRow}>
                             <Form.Item
                               name={[field.name, "name"]}
                               label="姓名"
@@ -417,30 +471,29 @@ export function ResourceDetails({
                               name={[field.name, "birthday"]}
                               label="出生日期"
                             >
-                              <Input placeholder="YYYY-MM-DD" />
+                              <Input type="date" />
                             </Form.Item>
                             <Button onClick={() => remove(field.name)}>
                               移除
                             </Button>
-                          </Space>
+                          </div>
                         ))}
                         <Button onClick={() => add()}>添加子女</Button>
-                      </>
+                      </section>
                     )}
                   </Form.List>
                   <Form.List name="contributionPeriods">
                     {(fields, { add, remove }) => (
-                      <>
-                        <h4>社保和公积金金额阶段</h4>
+                      <section className={styles.section}>
+                        <h3>社保和公积金金额阶段</h3>
                         {fields.map((field) => (
-                          <Space key={field.key} align="start" wrap>
+                          <div key={field.key} className={styles.detailRow}>
                             <Form.Item
                               name={[field.name, "type"]}
                               label="类型"
                               rules={[{ required: true }]}
                             >
                               <Select
-                                style={{ width: 150 }}
                                 options={[
                                   {
                                     value: "SOCIAL_INSURANCE",
@@ -458,7 +511,7 @@ export function ResourceDetails({
                               label="开始月份"
                               rules={[{ required: true }]}
                             >
-                              <Input placeholder="YYYY-MM" />
+                              <Input type="month" />
                             </Form.Item>
                             <Form.Item
                               name={[field.name, "amount"]}
@@ -470,25 +523,25 @@ export function ResourceDetails({
                             <Button onClick={() => remove(field.name)}>
                               移除
                             </Button>
-                          </Space>
+                          </div>
                         ))}
                         <Button onClick={() => add()}>添加金额阶段</Button>
-                      </>
+                      </section>
                     )}
                   </Form.List>
+                  <Form.Item
+                    className={styles.section}
+                    name="memo"
+                    label="备注"
+                  >
+                    <Input.TextArea
+                      autoSize={{ minRows: 2, maxRows: 5 }}
+                      maxLength={2000}
+                      showCount
+                    />
+                  </Form.Item>
                 </>
               ) : null}
-              <Space>
-                <Button
-                  type="primary"
-                  htmlType="submit"
-                  loading={busy}
-                  disabled={blocked}
-                >
-                  保存
-                </Button>
-                <Button onClick={close}>关闭</Button>
-              </Space>
             </Form>
           </>
         ) : null}

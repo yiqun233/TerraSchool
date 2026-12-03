@@ -7,6 +7,10 @@
 }
 
 .side {
+  position: sticky;
+  top: 0;
+  align-self: flex-start;
+  height: 100dvh;
   width: 212px;
   flex: 0 0 212px;
   background: var(--ts-surface);
@@ -277,6 +281,12 @@
   cursor: pointer;
 }
 
+.brand .navClose {
+  display: none;
+  flex: 0 0 auto;
+  margin-inline-start: auto;
+}
+
 .scrim {
   display: none;
 }
@@ -325,12 +335,14 @@
     position: fixed;
     inset: 0 auto 0 0;
     transform: translateX(-100%);
+    visibility: hidden;
     transition: transform 160ms ease;
     box-shadow: var(--ts-shadow-overlay);
   }
 
   .sideOpen {
     transform: translateX(0);
+    visibility: visible;
   }
 
   .scrim {
@@ -344,6 +356,10 @@
   .navToggle {
     display: inline-flex;
     align-items: center;
+  }
+
+  .sideOpen .brand .navClose {
+    display: inline-flex;
   }
 
   .topbar {
@@ -360,7 +376,8 @@
 }
 
 @media (max-width: 640px) {
-  .crumb {
+  .crumbPart,
+  .topActions .futureAction {
     display: none;
   }
 

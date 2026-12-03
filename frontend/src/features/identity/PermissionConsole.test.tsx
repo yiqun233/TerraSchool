@@ -114,6 +114,7 @@ function view() {
 it("按业务分组呈现本人权限，区分学校范围、仅功能与未开通", async () => {
   mockApi();
   session = { ...session, permissions: current, permissionsLoading: false };
+  const user = userEvent.setup();
   view();
   await screen.findByText("已开通 2 / 3 项");
   expect(screen.getByText("组织与身份")).toBeTruthy();
@@ -121,7 +122,8 @@ it("按业务分组呈现本人权限，区分学校范围、仅功能与未开�
   // 功能级允许不产生学校范围，必须显式说明。
   expect(screen.getByText("仅功能（无学校范围）")).toBeTruthy();
   expect(screen.getByText("未开通")).toBeTruthy();
-  expect(screen.getByText("学校：演示学校（总部）")).toBeTruthy();
+  await user.click(screen.getByText("查看学校"));
+  expect(screen.getByRole("listitem").textContent).toBe("演示学校（总部）");
 });
 
 it("动作目录与账号管理入口分别呈现，无管理权限时给出说明", async () => {

@@ -205,7 +205,11 @@ export function OrganizationEditor({
   }
   return (
     <>
-      <Button onClick={begin} disabled={open || busy}>
+      <Button
+        size={selected ? "small" : undefined}
+        onClick={begin}
+        disabled={open || busy}
+      >
         {selected
           ? selected.kind === "CAMPUS"
             ? "编辑校区资料"

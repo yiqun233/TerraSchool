@@ -1,4 +1,4 @@
-import { Suspense, useEffect, useState } from "react";
+import { Suspense, useEffect, useRef, useState } from "react";
 import { App as AntApp, Avatar, Button, Dropdown, Modal, Tooltip } from "antd";
 import { NavLink, Outlet, useLocation, useNavigate } from "react-router-dom";
 import { useQueryClient } from "@tanstack/react-query";
@@ -23,6 +23,9 @@ export function AppShell() {
   const location = useLocation();
   const navigate = useNavigate();
   const [navOpen, setNavOpen] = useState(false);
+  const navToggle = useRef<HTMLButtonElement>(null);
+  const navigation = useRef<HTMLElement>(null);
+  const restoreNavFocus = useRef(false);
   const [passwordOpen, setPasswordOpen] = useState(false);
   const [leaving, setLeaving] = useState(false);
   const env = currentEnvironment();
@@ -41,6 +44,32 @@ export function AppShell() {
   useEffect(() => {
     setNavOpen(false);
   }, [location.pathname]);
+
+  useEffect(() => {
+    if (!navOpen) {
+      if (restoreNavFocus.current) {
+        navToggle.current?.focus();
+        restoreNavFocus.current = false;
+      }
+      return;
+    }
+    const sidebar = navigation.current;
+    const link =
+      sidebar?.querySelector<HTMLAnchorElement>('a[aria-current="page"]') ??
+      sidebar?.querySelector<HTMLAnchorElement>("a");
+    link?.focus();
+    const narrowScreen = window.matchMedia("(max-width: 960px)");
+    function closeOnWideScreen(event: MediaQueryListEvent) {
+      if (!event.matches) setNavOpen(false);
+    }
+    narrowScreen.addEventListener("change", closeOnWideScreen);
+    return () => narrowScreen.removeEventListener("change", closeOnWideScreen);
+  }, [navOpen]);
+
+  function closeNavigation() {
+    restoreNavFocus.current = true;
+    setNavOpen(false);
+  }
 
   useEffect(() => {
     document.title = current
@@ -94,15 +123,46 @@ export function AppShell() {
   })).filter((section) => section.items.length > 0);
 
   return (
-    <div className={styles.shell}>
+    <div
+      className={styles.shell}
+      onKeyDown={(event) => {
+        if (navOpen && event.key === "Escape") closeNavigation();
+      }}
+    >
       {navOpen ? (
         <div
           className={styles.scrim}
           role="presentation"
-          onClick={() => setNavOpen(false)}
+          onClick={closeNavigation}
         />
       ) : null}
-      <aside className={`${styles.side} ${navOpen ? styles.sideOpen : ""}`}>
+      <aside
+        ref={navigation}
+        id="tenant-navigation"
+        aria-label="主导航"
+        className={`${styles.side} ${navOpen ? styles.sideOpen : ""}`}
+        onKeyDown={(event) => {
+          if (
+            !navOpen ||
+            event.key !== "Tab" ||
+            !navToggle.current?.getClientRects().length
+          )
+            return;
+          const controls =
+            event.currentTarget.querySelectorAll<HTMLElement>(
+              "button, a[href]",
+            );
+          const first = controls[0];
+          const last = controls[controls.length - 1];
+          if (event.shiftKey && event.target === first) {
+            event.preventDefault();
+            last?.focus();
+          } else if (!event.shiftKey && event.target === last) {
+            event.preventDefault();
+            first?.focus();
+          }
+        }}
+      >
         <div className={styles.brand}>
           {branding.logoWideUrl ? (
             <img
@@ -125,6 +185,15 @@ export function AppShell() {
               </span>
             </>
           )}
+          <Button
+            type="text"
+            size="small"
+            className={styles.navClose}
+            aria-label="关闭导航"
+            onClick={closeNavigation}
+          >
+            ×
+          </Button>
         </div>
         <div className={styles.navScroll}>
           {groups.map((section) => (
@@ -136,6 +205,9 @@ export function AppShell() {
                     <NavLink
                       key={item.path}
                       to={item.path}
+                      onClick={() => {
+                        if (navOpen) closeNavigation();
+                      }}
                       className={({ isActive }) =>
                         `${styles.navItem} ${isActive ? styles.navItemActive : ""}`
                       }
@@ -165,26 +237,29 @@ export function AppShell() {
         </div>
       </aside>
 
-      <main className={styles.main}>
+      <main className={styles.main} inert={navOpen}>
         <header className={styles.topbar}>
           <div className={styles.crumb}>
             <Button
+              ref={navToggle}
               type="text"
               size="small"
               className={styles.navToggle}
               aria-label="打开导航"
+              aria-controls="tenant-navigation"
+              aria-expanded={navOpen}
               onClick={() => setNavOpen((open) => !open)}
             >
               菜单
             </Button>
             {current ? (
               <>
-                <span>{current.group}</span>
-                <i>/</i>
-                <b>{current.title}</b>
+                <span className={styles.crumbPart}>{current.group}</span>
+                <i className={styles.crumbPart}>/</i>
+                <b className={styles.crumbPart}>{current.title}</b>
               </>
             ) : (
-              <b>TeraSchool</b>
+              <b className={styles.crumbPart}>TeraSchool</b>
             )}
           </div>
           <div className={styles.topActions}>
@@ -192,17 +267,32 @@ export function AppShell() {
               {env.label}
             </span>
             <Tooltip title="帮助将在后续版本开放">
-              <Button type="text" size="small" disabled>
+              <Button
+                className={styles.futureAction}
+                type="text"
+                size="small"
+                disabled
+              >
                 帮助
               </Button>
             </Tooltip>
             <Tooltip title="通知将在后续版本开放">
-              <Button type="text" size="small" disabled>
+              <Button
+                className={styles.futureAction}
+                type="text"
+                size="small"
+                disabled
+              >
                 通知
               </Button>
             </Tooltip>
             <Tooltip title="AI 助手将在后续版本开放">
-              <Button type="text" size="small" disabled>
+              <Button
+                className={styles.futureAction}
+                type="text"
+                size="small"
+                disabled
+              >
                 AI 助手
               </Button>
             </Tooltip>

@@ -1,1 +1,8 @@
-/* 旧版组织页壳层已由 app/AppShell 取代；文件保留为空占位，避免历史引用突然断链。 */
+.textCell {
+  overflow-wrap: anywhere;
+}
+
+.shortName {
+  color: var(--ts-ink-3);
+  font-size: var(--ts-font-help);
+}

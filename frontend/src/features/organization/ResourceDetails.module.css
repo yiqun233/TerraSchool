@@ -1,0 +1,67 @@
+.dialog {
+  display: flex;
+  flex-direction: column;
+  max-height: calc(100dvh - 2 * var(--ts-space-4));
+}
+
+.dialogBody {
+  min-height: 0;
+  overflow: auto;
+  overscroll-behavior: contain;
+  padding: var(--ts-space-1);
+}
+
+.saveError {
+  margin-bottom: var(--ts-space-2);
+  text-align: start;
+}
+
+.fields,
+.detailRow {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  column-gap: var(--ts-space-4);
+}
+
+.fields :global(.ant-form-item),
+.detailRow :global(.ant-form-item) {
+  margin-bottom: var(--ts-space-3);
+}
+
+.section + .section {
+  margin-top: var(--ts-space-3);
+  padding-top: var(--ts-space-3);
+  border-top: 1px solid var(--ts-line);
+}
+
+.section h3 {
+  margin: 0 0 var(--ts-space-2);
+  font-size: var(--ts-font-section);
+  line-height: var(--ts-line-section);
+  font-weight: 600;
+}
+
+.detailRow {
+  grid-template-columns: repeat(3, minmax(0, 1fr)) auto;
+  align-items: start;
+}
+
+.detailRow > button {
+  margin-top: calc(var(--ts-line-body) + var(--ts-space-2));
+}
+
+.dialog :global(.ant-modal-title) {
+  overflow-wrap: anywhere;
+}
+
+@media (max-width: 560px) {
+  .fields,
+  .detailRow {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .detailRow > button {
+    justify-self: start;
+    margin: 0 0 var(--ts-space-3);
+  }
+}

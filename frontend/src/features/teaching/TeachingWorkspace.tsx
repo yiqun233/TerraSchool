@@ -114,7 +114,9 @@ export function TeachingWorkspace({
   const [capacityFor, setCapacityFor] = useState<
     components["schemas"]["ClassView"] | null
   >(null);
-  const [planFor, setPlanFor] = useState<components["schemas"]["ClassView"] | null>(null);
+  const [planFor, setPlanFor] = useState<
+    components["schemas"]["ClassView"] | null
+  >(null);
   const [creatingLesson, setCreatingLesson] = useState(false);
   const [scheduling, setScheduling] = useState(false);
   const [batchScheduling, setBatchScheduling] = useState(false);
@@ -765,6 +767,7 @@ export function TeachingWorkspace({
           size="small"
           loading={teacherClassWorkbench.isFetching}
           dataSource={teacherClassWorkbench.data?.members ?? []}
+          scroll={{ x: 580 }}
           pagination={false}
           columns={[
             { title: "学员", dataIndex: "studentName" },
@@ -778,6 +781,7 @@ export function TeachingWorkspace({
           size="small"
           loading={teacherClassWorkbench.isFetching}
           dataSource={teacherClassWorkbench.data?.lessons ?? []}
+          scroll={{ x: 760 }}
           pagination={false}
           columns={[
             { title: "日期", dataIndex: "lessonDate" },
@@ -983,6 +987,7 @@ export function TeachingWorkspace({
             size="small"
             rowKey="enrollmentId"
             dataSource={studentConsumption.data?.items ?? []}
+            scroll={{ x: 760 }}
             pagination={{
               current: consumptionPage,
               pageSize: 50,
@@ -1041,6 +1046,7 @@ export function TeachingWorkspace({
           size="small"
           loading={classes.isPending}
           dataSource={classes.data ?? []}
+          scroll={{ x: 760 }}
           pagination={false}
           onRow={(row) => ({
             onClick: () => setClassId(row.id ?? undefined),
@@ -1060,9 +1066,10 @@ export function TeachingWorkspace({
             { title: "课程", dataIndex: "curriculumName" },
             {
               title: "计划日期",
-              render: (_, row) => row.beginsOn || row.endsOn
-                ? `${row.beginsOn ?? "待定"} 至 ${row.endsOn ?? "待定"}`
-                : "待定",
+              render: (_, row) =>
+                row.beginsOn || row.endsOn
+                  ? `${row.beginsOn ?? "待定"} 至 ${row.endsOn ?? "待定"}`
+                  : "待定",
             },
             {
               title: "名额上限",
@@ -1218,6 +1225,7 @@ export function TeachingWorkspace({
             size="small"
             loading={lessons.isPending}
             dataSource={lessons.data ?? []}
+            scroll={{ x: 900 }}
             pagination={false}
             columns={[
               { title: "日期", dataIndex: "lessonDate" },
@@ -1345,6 +1353,7 @@ export function TeachingWorkspace({
             rowKey="enrollmentId"
             size="small"
             dataSource={members.data ?? []}
+            scroll={{ x: 680 }}
             pagination={false}
             columns={[
               { title: "学员", dataIndex: "studentName" },

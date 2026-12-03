@@ -80,6 +80,10 @@ export function PermissionConsole() {
       />
       <Panel>
         <Tabs
+          classNames={{
+            header: styles.tabsHeader,
+            content: styles.tabsContent,
+          }}
           activeKey={tab}
           onChange={setTab}
           items={[
@@ -211,10 +215,10 @@ function MineTab({
       ) : (
         groups.map(({ group, actions }) => (
           <section key={group}>
-            <h3 className={styles.groupTitle}>
+            <h2 className={styles.groupTitle}>
               {group}
               <span className={styles.groupCount}>{actions.length} 项</span>
-            </h3>
+            </h2>
             <div className={styles.grid}>
               {actions.map((action) => (
                 <ActionCard
@@ -252,7 +256,16 @@ function ActionCard({
       </div>
       <span className={styles.meta}>{action.description}</span>
       {names.length > 0 ? (
-        <span className={styles.meta}>学校：{names.join("、")}</span>
+        <details className={styles.schoolScope}>
+          <summary aria-label={`查看学校范围（${action.label}）`}>
+            查看学校
+          </summary>
+          <ul>
+            {names.map((name, index) => (
+              <li key={index}>{name}</li>
+            ))}
+          </ul>
+        </details>
       ) : null}
     </div>
   );
@@ -352,10 +365,10 @@ function CatalogTab({
       </p>
       {groups.map(({ group, actions: items }) => (
         <section key={group}>
-          <h3 className={styles.groupTitle}>
+          <h2 className={styles.groupTitle}>
             {group}
             <span className={styles.groupCount}>{items.length} 项</span>
-          </h3>
+          </h2>
           <div className={styles.grid}>
             {items.map((action) => (
               <div key={action.code} className={styles.card}>

@@ -143,18 +143,21 @@ export function ResourceWorkspace({ kind }: { kind: Kind }) {
       <Panel
         ariaLabel={`${labels[kind]}列表`}
         footer={
-          <TableFooter
-            total={list.data?.total ?? 0}
-            page={page}
-            pageSize={20}
-            onChange={setPage}
-            unit={`名${labels[kind]}`}
-            noun={labels[kind]}
-          />
+          list.isPending ? null : (
+            <TableFooter
+              total={list.data?.total ?? 0}
+              page={page}
+              pageSize={20}
+              onChange={setPage}
+              unit={`名${labels[kind]}`}
+              noun={labels[kind]}
+            />
+          )
         }
       >
         <Table<Resource>
           rowKey="id"
+          scroll={{ x: kind === "EMPLOYEE" ? 760 : 560 }}
           loading={capability.isPending || list.isFetching}
           dataSource={
             capability.error || list.error ? [] : (list.data?.items ?? [])
@@ -183,6 +186,7 @@ export function ResourceWorkspace({ kind }: { kind: Kind }) {
             },
             {
               title: "操作",
+              width: kind === "EMPLOYEE" ? 380 : kind === "TEACHER" ? 220 : 96,
               render: (_: unknown, row: Resource) => (
                 <Space wrap>
                   <Button

@@ -1,6 +1,6 @@
 import { useEffect, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
-import { Button, InputNumber, Modal, Table } from "antd";
+import { Button, InputNumber, Modal, Space, Table } from "antd";
 import type { components } from "../../shared/generated/api";
 import { api, csrf } from "../../shared/http";
 import {
@@ -17,6 +17,7 @@ import { OnboardingGuide } from "./OnboardingGuide";
 import { OrganizationEditor } from "./OrganizationEditor";
 import { SchoolCreator } from "./SchoolCreator";
 import { SchoolEditor } from "./SchoolEditor";
+import styles from "./OrganizationPage.module.css";
 
 type Unit = components["schemas"]["OrganizationUnit"];
 
@@ -38,7 +39,9 @@ function CampusDistanceEditor({
   onSaved: () => void;
 }) {
   const [open, setOpen] = useState(false);
-  const [rows, setRows] = useState<components["schemas"]["CampusDistance"][]>([]);
+  const [rows, setRows] = useState<components["schemas"]["CampusDistance"][]>(
+    [],
+  );
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const detail = useQuery({
@@ -55,7 +58,9 @@ function CampusDistanceEditor({
   });
   useEffect(() => {
     if (detail.data)
-      setRows(detail.data.map((row) => ({ ...row, minutes: row.minutes ?? 0 })));
+      setRows(
+        detail.data.map((row) => ({ ...row, minutes: row.minutes ?? 0 })),
+      );
   }, [detail.data]);
   async function save() {
     if (busy) return;
@@ -78,7 +83,9 @@ function CampusDistanceEditor({
         },
       );
       if (!response.ok) {
-        setError(response.status === 403 ? "当前权限不足。" : "保存失败，请稍后重试。");
+        setError(
+          response.status === 403 ? "当前权限不足。" : "保存失败，请稍后重试。",
+        );
         return;
       }
       setOpen(false);
@@ -90,7 +97,7 @@ function CampusDistanceEditor({
   return (
     <>
       <Button size="small" onClick={() => setOpen(true)}>
-        通勤
+        通勤设置
       </Button>
       <Modal
         open={open}
@@ -102,7 +109,8 @@ function CampusDistanceEditor({
         destroyOnHidden
       >
         <p style={{ color: "var(--ts-ink-4)", fontSize: 12 }}>
-          填 0 表示未配置。教师同一天在两个校区上课时，两节课的空档小于该分钟数会被判为冲突。
+          填 0
+          表示未配置。教师同一天在两个校区上课时，两节课的空档小于该分钟数会被判为冲突。
         </p>
         {error ? <p style={{ color: "#cf1322" }}>{error}</p> : null}
         {detail.isLoading ? (
@@ -150,7 +158,8 @@ function CampusDistanceEditor({
  * 零学校时不再显示空表，而是给出“先建一所学校”的三步引导；
  * 引导是否出现由可读学校为空这一事实决定，不额外存“已引导”标记。
  */
-export function OrganizationDirectory() {  const { session, permissions, permissionsLoading, onUnauthorized, reload } =
+export function OrganizationDirectory() {
+  const { session, permissions, permissionsLoading, onUnauthorized, reload } =
     useSession();
   const [page, setPage] = useState(0);
   // 引导可以跳过，但跳过只在本次访问有效：不落库、不记住，刷新后仍按事实判定。
@@ -259,7 +268,7 @@ export function OrganizationDirectory() {  const { session, permissions, permiss
     <Page>
       <PageHeader
         title="组织目录"
-        description="学校、校区与部门按层级维护。校区与部门分别直属学校，不互相嵌套；停用只影响后续业务选择，历史资料保留。"
+        description="校区和部门直属学校。停用后不可用于新业务，历史资料仍可查看。"
         actions={
           <>
             <SchoolCreator onClosed={() => void units.refetch()} />
@@ -307,6 +316,7 @@ export function OrganizationDirectory() {  const { session, permissions, permiss
         ) : (
           <Table<Unit>
             rowKey="id"
+            scroll={{ x: 800 }}
             dataSource={items}
             pagination={false}
             loading={units.isFetching}
@@ -315,13 +325,13 @@ export function OrganizationDirectory() {  const { session, permissions, permiss
               {
                 title: "名称",
                 dataIndex: "name",
+                width: "24%",
+                className: styles.textCell,
                 render: (name: string, unit) => (
                   <div>
                     <div>{name}</div>
                     {unit.kind === "CAMPUS" && unit.shortName ? (
-                      <div style={{ color: "var(--ts-ink-4)", fontSize: 11.5 }}>
-                        {unit.shortName}
-                      </div>
+                      <div className={styles.shortName}>{unit.shortName}</div>
                     ) : null}
                   </div>
                 ),
@@ -335,6 +345,8 @@ export function OrganizationDirectory() {  const { session, permissions, permiss
               {
                 title: "所属学校",
                 dataIndex: "schoolId",
+                width: "22%",
+                className: styles.textCell,
                 render: (schoolId: string, unit) =>
                   unit.kind === "SCHOOL"
                     ? "—"
@@ -343,6 +355,7 @@ export function OrganizationDirectory() {  const { session, permissions, permiss
               {
                 title: "地址",
                 dataIndex: "address",
+                className: styles.textCell,
                 render: (address: string | undefined, unit) =>
                   unit.kind === "CAMPUS" ? address || "—" : "—",
               },
@@ -360,7 +373,7 @@ export function OrganizationDirectory() {  const { session, permissions, permiss
               {
                 title: "操作",
                 key: "actions",
-                width: 150,
+                width: 220,
                 render: (_, unit) =>
                   unit.kind === "SCHOOL" && canManage ? (
                     <SchoolEditor
@@ -368,7 +381,7 @@ export function OrganizationDirectory() {  const { session, permissions, permiss
                       onSaved={() => void units.refetch()}
                     />
                   ) : (
-                    <div style={{ display: "flex", gap: 6, flexWrap: "wrap" }}>
+                    <Space size="small">
                       <OrganizationEditor
                         selected={unit}
                         identityKey={session.accountId}
@@ -380,7 +393,7 @@ export function OrganizationDirectory() {  const { session, permissions, permiss
                           onSaved={() => void units.refetch()}
                         />
                       ) : null}
-                    </div>
+                    </Space>
                   ),
               },
             ]}

@@ -95,6 +95,7 @@ export function SchoolEditor({
   return (
     <>
       <Button
+        size="small"
         onClick={() => {
           setOpen(true);
           setError("");

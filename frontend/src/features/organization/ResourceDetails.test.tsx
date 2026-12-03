@@ -1,5 +1,5 @@
 import { expect, it, vi } from "vitest";
-import { render, screen, waitFor } from "@testing-library/react";
+import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { ResourceDetails } from "./ResourceDetails";
@@ -102,3 +102,36 @@ it("通讯资料使用独立接口和读取版本保存", async () => {
   expect(post.mock.calls[0][1].body.expectedVersion).toBe(9);
   expect(post.mock.calls[0][1].body.data.workWechatUserId).toBe("new-id");
 }, 10000);
+
+it("人事档案从弹窗底部保存各分区字段和日期", async () => {
+  vi.clearAllMocks();
+  get.mockResolvedValue({
+    response: { ok: true },
+    data: {
+      version: 5,
+      data: { employeeNumber: "E01", entryDate: "2025-03-10", memo: "原备注" },
+    },
+  });
+  post.mockResolvedValue({ response: { ok: true, status: 200 } });
+  csrf.mockResolvedValue({ headerName: "X-CSRF", token: "token" });
+  const user = userEvent.setup();
+  render(
+    <QueryClientProvider client={new QueryClient()}>
+      <ResourceDetails
+        row={{ id: "e", name: "员工" }}
+        mode="personnel"
+        onSaved={vi.fn()}
+      />
+    </QueryClientProvider>,
+  );
+  await user.click(screen.getByRole("button", { name: "人事档案" }));
+  const date = await screen.findByLabelText<HTMLInputElement>("入职日期");
+  expect(date.value).toBe("2025-03-10");
+  fireEvent.change(date, { target: { value: "2025-04-01" } });
+  await user.click(screen.getByRole("button", { name: /保\s*存/ }));
+  await waitFor(() => expect(post).toHaveBeenCalledTimes(1));
+  expect(post.mock.calls[0][1].body).toMatchObject({
+    expectedVersion: 5,
+    data: { employeeNumber: "E01", entryDate: "2025-04-01", memo: "原备注" },
+  });
+});

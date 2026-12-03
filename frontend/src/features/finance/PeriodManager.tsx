@@ -377,6 +377,7 @@ export function PeriodManager({
             rowKey={(row) => `${row.day}-${row.method}-${row.status}`}
             pagination={false}
             dataSource={receiptTotals.data ?? []}
+            scroll={{ x: 520 }}
             columns={[
               { title: "发生日", dataIndex: "day" },
               { title: "方式", dataIndex: "method" },
@@ -386,8 +387,18 @@ export function PeriodManager({
                 render: (status: string) =>
                   status === "VOIDED" ? "已撤销" : "已确认",
               },
-              { title: "单据数", dataIndex: "receiptCount" },
-              { title: "收款单原额", dataIndex: "grossAmount" },
+              {
+                title: "单据数",
+                dataIndex: "receiptCount",
+                align: "right",
+                className: "ts-numeric",
+              },
+              {
+                title: "收款单原额",
+                dataIndex: "grossAmount",
+                align: "right",
+                className: "ts-numeric",
+              },
             ]}
           />
         )}
@@ -493,11 +504,27 @@ export function PeriodManager({
             rowKey="classId"
             pagination={false}
             dataSource={classConsumption.data?.classes ?? []}
+            scroll={{ x: 520 }}
             columns={[
               { title: "班级", dataIndex: "className" },
-              { title: "已消费课次数", dataIndex: "lessonCount" },
-              { title: "已入账课时", dataIndex: "consumedHours" },
-              { title: "已入账消费金额", dataIndex: "consumedAmount" },
+              {
+                title: "已消费课次数",
+                dataIndex: "lessonCount",
+                align: "right",
+                className: "ts-numeric",
+              },
+              {
+                title: "已入账课时",
+                dataIndex: "consumedHours",
+                align: "right",
+                className: "ts-numeric",
+              },
+              {
+                title: "已入账消费金额",
+                dataIndex: "consumedAmount",
+                align: "right",
+                className: "ts-numeric",
+              },
             ]}
           />
         )}
@@ -520,6 +547,7 @@ export function PeriodManager({
       ) : null}
       <Table
         rowKey="period"
+        scroll={{ x: 620 }}
         size="small"
         loading={periods.isPending || periods.isFetching}
         dataSource={periods.error ? [] : (periods.data ?? [])}

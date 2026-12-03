@@ -92,18 +92,21 @@ body {
   font-variant-numeric: tabular-nums;
 }
 
-/* 可点击表格行保留键盘入口；焦点环用品牌线色，不依赖鼠标。 */
+/* 可点击表格行保留键盘入口，焦点环留在行内。 */
 .ts-row-clickable {
   cursor: pointer;
 }
 
 .ts-row-clickable:focus-visible {
-  outline: 2px solid var(--ts-brand-line, var(--ts-ink-2));
   outline-offset: -2px;
 }
 
-/* 键盘焦点不能被移除；颜色在品牌色下由主题变量覆盖 */
+/* 焦点环沿用满足文字对比度的品牌链接色。 */
 :focus-visible {
-  outline: 2px solid var(--ts-brand-line, var(--ts-ink-2));
+  outline: 2px solid var(--ts-brand-link, var(--ts-ink-2));
   outline-offset: 2px;
+}
+
+body .ant-btn:not(:disabled):focus-visible {
+  outline-color: var(--ts-brand-link, var(--ts-ink-2));
 }
