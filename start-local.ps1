@@ -1,6 +1,6 @@
 #Requires -Version 7.0
 <#
-本地启动入口：检查 WSL PostgreSQL、必要时迁移与构建，然后在前台运行前后端。
+本地启动入口：检查 WSL PostgreSQL、必要时迁移与构建，再自动选择空闲端口运行前后端。
 
 后端 Spring 与前端 Vite 的日志实时打印在本窗口，带 [backend] / [frontend] 前缀区分来源；
 同一份内容同时写入 .local\dev\backend.log、frontend.log。首次构建的 Maven/pnpm 输出也会上屏，
@@ -34,6 +34,7 @@ if (-not (Get-Command python -ErrorAction SilentlyContinue)) {
 
 Write-Host 'TeraSchool 本地环境' -ForegroundColor Cyan
 Write-Host '首次运行会迁移数据库并构建，可能几分钟；之后只启动前后端。' -ForegroundColor DarkGray
+Write-Host '前后端自动选择空闲端口，以启动完成后显示的地址为准。' -ForegroundColor DarkGray
 Write-Host '日志实时显示在本窗口，同一份写入 .local\dev\*.log。' -ForegroundColor DarkGray
 Write-Host '停止：按 Ctrl+C，或在另一个窗口运行 .\stop-local.ps1。' -ForegroundColor DarkGray
 Write-Host ''

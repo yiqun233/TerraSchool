@@ -1,6 +1,8 @@
 """本地启动工具的进程、互斥和秘密输出回归；不连接Docker或业务库。"""
+from contextlib import ExitStack
 import importlib.util
 from pathlib import Path
+import socket
 import subprocess
 import sys
 import tempfile
@@ -97,13 +99,26 @@ class LocalDevTests(unittest.TestCase):
         modules.write_text('fixture')
         dev.write_json(self.local / 'build.json', {'fingerprint': 'fixture'})
         with patch.object(dev, 'ROOT', self.local), patch.object(dev, 'JAR', fake_jar), \
-                patch.object(dev, 'tools', return_value=('java', 'pnpm')), patch.object(dev, 'available'), \
+                patch.object(dev, 'tools', return_value=('java', 'pnpm')), \
                 patch.object(dev, 'fingerprint', return_value='fixture'), patch.object(dev, 'ensure_database'), \
                 patch.object(dev, 'mail_credential_key', side_effect=RuntimeError('密钥不匹配')), \
+                patch.object(dev, 'select_port') as select_port, \
                 patch.object(dev.subprocess, 'Popen') as popen:
             with self.assertRaisesRegex(RuntimeError, '密钥不匹配'):
                 dev.start({'passwords': {'app': '', 'identity': '', 'session': '', 'audit': ''}})
             popen.assert_not_called()
+            select_port.assert_not_called()
+
+    def test_port_selection_skips_occupied_and_reserved_ports(self):
+        with socket.socket() as occupied, ExitStack() as probes:
+            occupied.bind(('127.0.0.1', 0))
+            preferred = occupied.getsockname()[1]
+            backend = dev.select_port(probes, preferred)
+            frontend = dev.select_port(probes, backend)
+
+        self.assertEqual(len({preferred, backend, frontend}), 3)
+        self.assertNotIn(backend, {dev.SETTINGS['backend_port'], dev.SETTINGS['frontend_port']})
+        self.assertNotIn(frontend, {dev.SETTINGS['backend_port'], dev.SETTINGS['frontend_port']})
     def test_foreign_wsl_role_is_rejected_without_writes(self):
         with patch.object(dev, 'wsl_admin', side_effect=['18.6', '{"ts_app":"foreign"}']) as admin:
             with self.assertRaisesRegex(RuntimeError, '已有角色不属于'):

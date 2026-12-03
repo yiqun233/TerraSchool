@@ -1,6 +1,6 @@
 #Requires -Version 7.0
 <#
-本地停止入口：通知由 start-local.ps1 启动的前后端进程退出。
+本地停止入口：根据运行记录通知由 start-local.ps1 启动的前后端进程退出。
 
 只停止本项目的前后端，不停止共享的 WSL PostgreSQL，也不停止 WSL 本身；
 演示账号与数据保留。启动窗口里按 Ctrl+C 的效果与此相同。

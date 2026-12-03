@@ -1,6 +1,6 @@
 """本地查看环境：WSL PostgreSQL专用项目库、迁移角色、合成账号与前后端进程。"""
 
-from contextlib import contextmanager
+from contextlib import ExitStack, contextmanager
 from http.cookiejar import CookieJar
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
@@ -218,13 +218,23 @@ def inspect_owned(kind, name, config):
     return rows[0]
 
 
-def available(port):
-    with socket.socket() as listener:
+def select_port(probes, preferred):
+    default_ports = {SETTINGS['backend_port'], SETTINGS['frontend_port']}
+    requested = preferred if preferred not in default_ports else 0
+    while True:
+        listener = probes.enter_context(socket.socket())
+        if os.name == 'nt':
+            listener.setsockopt(socket.SOL_SOCKET, socket.SO_EXCLUSIVEADDRUSE, 1)
         try:
-            listener.bind(('127.0.0.1', port))
-        except OSError as error:
-            raise RuntimeError('端口 ' + str(port) + ' 已被占用：可能上一次启动的进程没有退出。'
-                               '请先运行 .\\stop-local.ps1；仍被占用时，在任务管理器结束残留的 java / node 进程后重试。') from error
+            listener.bind(('127.0.0.1', requested))
+        except OSError:
+            if requested == 0:
+                raise
+        else:
+            port = listener.getsockname()[1]
+            if port not in default_ports:
+                return port
+        requested = 0
 
 
 def wsl_args(program, *arguments):
@@ -442,12 +452,6 @@ def wait_http(url, processes):
     raise RuntimeError('启动超时：' + url)
 
 
-def urls():
-    return {'frontend': 'http://127.0.0.1:' + str(SETTINGS['frontend_port']),
-            'backend': 'http://127.0.0.1:' + str(SETTINGS['backend_port']),
-            'database': '127.0.0.1:' + str(SETTINGS['database_port']) + '/teraschool_dev'}
-
-
 def relay(label, process, handle):
     """把子进程输出同时写入日志文件和当前控制台；文件保留完整原文。"""
     for line in process.stdout:
@@ -457,10 +461,8 @@ def relay(label, process, handle):
     process.stdout.close()
 
 
-def start(config):
+def start(config, no_open=False):
     java, pnpm = tools()
-    for port in [SETTINGS['backend_port'], SETTINGS['frontend_port']]:
-        available(port)
     build = LOCAL / 'build.json'
     required = [JAR, LOCAL / 'application-local.yml', ROOT / 'frontend/node_modules/.modules.yaml']
     if not build.exists() or not all(path.exists() for path in required) or json.loads(build.read_text())['fingerprint'] != fingerprint():
@@ -482,7 +484,7 @@ def start(config):
             self.send_response(200)
             self.send_header('Content-Type', 'application/json')
             self.end_headers()
-            self.wfile.write(json.dumps({'workspace': WORKSPACE, 'urls': urls()}).encode())
+            self.wfile.write(json.dumps({'workspace': WORKSPACE, 'urls': active_urls}).encode())
             if self.path == '/stop':
                 done.set()
         do_GET = handle_control
@@ -496,11 +498,20 @@ def start(config):
     logs = []
     readers = []
     try:
+        # 构建完成后再探测。保留探测套接字直到两个端口都确定，避免系统重复分配。
+        with ExitStack() as probes:
+            backend_port = select_port(probes, 18081)
+            frontend_port = select_port(probes, 15173)
+        active_urls = {
+            'frontend': f'http://127.0.0.1:{frontend_port}',
+            'backend': f'http://127.0.0.1:{backend_port}',
+            'database': f"127.0.0.1:{SETTINGS['database_port']}/teraschool_dev",
+        }
         for label, args, cwd, env in [
-            ('backend', [java, '-jar', str(JAR), '--spring.config.additional-location=file:' +
+            ('backend', [java, '-jar', str(JAR), f'--server.port={backend_port}', '--spring.config.additional-location=file:' +
                          (LOCAL / 'application-local.yml').as_posix()], ROOT, dict(os.environ)),
-            ('frontend', [pnpm, 'dev', '--port', str(SETTINGS['frontend_port'])], ROOT / 'frontend',
-             dict(os.environ, TERASCHOOL_BACKEND_URL=urls()['backend']))]:
+            ('frontend', [pnpm, 'dev', '--port', str(frontend_port)], ROOT / 'frontend',
+             dict(os.environ, TERASCHOOL_BACKEND_URL=active_urls['backend']))]:
             handle = (LOCAL / (label + '.log')).open('w', encoding='utf-8')
             logs.append(handle)
             child = subprocess.Popen(args, cwd=cwd, env=env, stdin=subprocess.DEVNULL,
@@ -511,21 +522,21 @@ def start(config):
             reader = threading.Thread(target=relay, args=(label, child, handle), daemon=True)
             reader.start()
             readers.append(reader)
-        wait_http(urls()['backend'] + '/api/session/csrf', children)
-        wait_http(urls()['frontend'], children)
+        wait_http(active_urls['backend'] + '/api/session/csrf', children)
+        wait_http(active_urls['frontend'], children)
         # 契约从实际开发后端导出，前端派生仍由固定生成器维护。
-        client = login(config, 'local-admin')
-        with client.open(urls()['backend'] + '/v3/api-docs') as response:
+        client = login(config, 'local-admin', active_urls['backend'])
+        with client.open(active_urls['backend'] + '/v3/api-docs') as response:
             (ROOT / 'backend/applications/server/target/openapi.json').write_bytes(response.read())
         command([pnpm, 'run', 'generate'], config, cwd=ROOT / 'frontend', log='contract.log',
                 echo=True, label='contract')
         write_json(RUNNING, {'workspace': WORKSPACE, 'port': server.server_port, 'token': token})
         threading.Thread(target=server.serve_forever, daemon=True).start()
         serving = True
-        print('启动完成：' + urls()['frontend'], flush=True)
-        if not getattr(start, 'no_open', False):
-            open_browser(urls()['frontend'])
-        print('后端：' + urls()['backend'] + '；数据库：' + urls()['database'], flush=True)
+        print('启动完成：' + active_urls['frontend'], flush=True)
+        if not no_open:
+            open_browser(active_urls['frontend'])
+        print('后端：' + active_urls['backend'] + '；数据库：' + active_urls['database'], flush=True)
         print('账号密码：' + str(LOCAL / 'accounts.txt'), flush=True)
         print('保持此终端运行；按 Ctrl+C 或在另一个窗口执行 .\\stop-local.ps1 停止前后端，WSL数据库继续运行。', flush=True)
         while not done.wait(0.5):
@@ -545,9 +556,8 @@ def start(config):
         server.server_close()
 
 
-def login(config, username):
+def login(config, username, base):
     client = build_opener(HTTPCookieProcessor(CookieJar()))
-    base = urls()['backend']
     with client.open(base + '/api/session/csrf') as response:
         csrf = json.load(response)
     body = urlencode({'username': username, 'password': config['passwords']['login'],
@@ -558,8 +568,9 @@ def login(config, username):
     return client
 
 
-def smoke(config, write=False):
+def smoke(config, active_urls, write=False):
     result = {}
+    frontend = active_urls['frontend']
     roles = json.loads(sql(config, "SELECT json_build_object("
         "'migration_super',(SELECT rolsuper FROM pg_roles WHERE rolname='ts_migrator'),"
         "'app_bypass',(SELECT rolbypassrls FROM pg_roles WHERE rolname='ts_app'),"
@@ -569,20 +580,20 @@ def smoke(config, write=False):
         raise RuntimeError('开发角色或重复装载检查不符合预期。')
     result['roles'] = roles
     for username, expected in [('local-admin', 6), ('local-reader', 3)]:
-        client = login(config, username)
-        with client.open(urls()['frontend'] + '/api/organization/units?size=100') as response:
+        client = login(config, username, active_urls['backend'])
+        with client.open(frontend + '/api/organization/units?size=100') as response:
             # 前后端同主机Cookie通用，通过Vite代理真实读取数据库。
             units = json.load(response)
-        with client.open(urls()['frontend'] + '/api/organization/capabilities') as response:
+        with client.open(frontend + '/api/organization/capabilities') as response:
             grants = json.load(response)['editableSchoolIds']
         if units['total'] < expected or (username == 'local-reader' and grants) or (username == 'local-admin' and len(grants) < 2):
             raise RuntimeError('演示范围/权限自检不符合预期。')
         result[username] = {'visible_units': units['total'], 'editable_schools': len(grants)}
         if username == 'local-reader':
             import uuid
-            with client.open(urls()['frontend'] + '/api/session/csrf') as response:
+            with client.open(frontend + '/api/session/csrf') as response:
                 token = json.load(response)
-            request = Request(urls()['frontend'] + '/api/organization/units',
+            request = Request(frontend + '/api/organization/units',
                 data=json.dumps({'requestId': str(uuid.uuid4()), 'schoolId': units['items'][0]['schoolId'],
                                  'kind': 'CAMPUS', 'name': '无权提交不应产生'}).encode(),
                 headers={'Content-Type': 'application/json', token['headerName']: token['token']})
@@ -601,9 +612,9 @@ def smoke(config, write=False):
                                     'kind': 'CAMPUS', 'name': '启动自检校区'})
             body = record.read_bytes()
             def post(path, payload):
-                with client.open(urls()['frontend'] + '/api/session/csrf') as response:
+                with client.open(frontend + '/api/session/csrf') as response:
                     token = json.load(response)
-                request = Request(urls()['frontend'] + path, data=payload, headers={
+                request = Request(frontend + path, data=payload, headers={
                     'Content-Type': 'application/json', token['headerName']: token['token']})
                 with client.open(request) as response:
                     return json.load(response)
@@ -611,7 +622,7 @@ def smoke(config, write=False):
             b = post('/api/organization/units', body)
             if a != b:
                 raise RuntimeError('新增重试结果不一致。')
-            with client.open(urls()['frontend'] + '/api/organization/units?size=100') as response:
+            with client.open(frontend + '/api/organization/units?size=100') as response:
                 current = next(row for row in json.load(response)['items'] if row['id'] == a['id'])
             target_name = '启动自检校区（已改名）'
             if current['name'] != target_name:
@@ -629,8 +640,12 @@ def main():
     parser.add_argument('--no-open', action='store_true', help='启动成功后不自动打开浏览器')
     args = parser.parse_args()
     if args.action == 'status':
-        print('运行中' if control('status') else '前后端未由本工具运行')
-        print(json.dumps(urls(), ensure_ascii=False, indent=2))
+        running = control('status')
+        if running:
+            print('运行中')
+            print(json.dumps(running['urls'], ensure_ascii=False, indent=2))
+        else:
+            print('前后端未由本工具运行')
         return
     if args.action == 'stop':
         was_running = bool(control('status'))
@@ -644,30 +659,23 @@ def main():
                 raise RuntimeError('停止尚未完成，请查看启动终端。')
         with operation_lock(wait=10 if was_running else 0):
             pass
-        lingering = []
-        for port in (SETTINGS['backend_port'], SETTINGS['frontend_port']):
-            with socket.socket() as listener:
-                try:
-                    listener.bind(('127.0.0.1', port))
-                except OSError:
-                    lingering.append(port)
-        if lingering:
-            print('警告：端口 ' + '、'.join(str(port) for port in lingering) +
-                  ' 仍有进程监听，说明是上次异常退出留下的服务。'
-                  '请在任务管理器结束残留的 java / node 进程后再启动。')
-        print('前后端已停止，WSL PostgreSQL服务保持运行，开发数据保留。')
+        message = '前后端已停止' if was_running else '前后端未由本工具运行'
+        print(message + '，WSL PostgreSQL服务保持运行，开发数据保留。')
         return
     if args.action == 'check':
-        if not STATE.exists() or not control('status'):
+        running = control('status')
+        if not STATE.exists() or not running:
             raise RuntimeError('请先通过 .\\start-local.ps1 启动本项目，再执行 check。')
-        smoke(configuration(), args.write)
+        smoke(configuration(), running['urls'], args.write)
         return
-    if control('status'):
-        print('前后端已经运行：' + urls()['frontend'])
+    running = control('status')
+    if running:
+        frontend = running['urls']['frontend']
+        print('前后端已经运行：' + frontend)
         print('如果浏览器没有自动打开，请手动访问上面的地址。')
         print('需要重启时，先运行 .\\stop-local.ps1 再运行本脚本。')
         if not args.no_open:
-            open_browser(urls()['frontend'])
+            open_browser(frontend)
         # 专用退出码：批处理据此区分“已在运行”和“启动失败”，避免窗口一闪而过。
         sys.exit(3)
     private_directory()
@@ -676,8 +684,7 @@ def main():
         if args.action == 'prepare':
             prepare(config)
         else:
-            start.no_open = args.no_open
-            start(config)
+            start(config, no_open=args.no_open)
 
 
 if __name__ == '__main__':
