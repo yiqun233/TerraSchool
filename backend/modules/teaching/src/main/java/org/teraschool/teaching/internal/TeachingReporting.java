@@ -272,7 +272,8 @@ class TeachingReporting {
               sql.fetch(
                   "select l.id,c.name as class_name,l.lesson_date,l.starts_at,l.ends_at,"
                       + "coalesce(t.name,l.teacher_name) as teacher_name,coalesce(r.name,l.room_name) as room_name,"
-                      + "l.topic,l.status,l.teacher_id,l.room_id from teaching.occupied_lesson l"
+                      + "l.topic,l.status,l.teacher_id,l.room_id,l.clash_flags"
+                      + " from teaching.occupied_lesson l"
                       + " join teaching.class c on c.id=l.class_id"
                       + " left join organization.teacher t on t.id=l.teacher_id"
                       + " left join organization.room r on r.id=l.room_id"
@@ -296,7 +297,8 @@ class TeachingReporting {
                           row.get("teacher_name", String.class),
                           row.get("room_name", String.class),
                           row.get("topic", String.class),
-                          row.get("status", String.class)));
+                          row.get("status", String.class),
+                          row.get("clash_flags", String.class)));
           return new DailyResourceSchedule(
               day.toString(),
               slots,

@@ -48,7 +48,8 @@ public interface TeachingQueries {
       String teacherName,
       String roomName,
       String topic,
-      String status) {}
+      String status,
+      String clashFlags) {}
 
   record DailyResourceSchedule(
       String day,

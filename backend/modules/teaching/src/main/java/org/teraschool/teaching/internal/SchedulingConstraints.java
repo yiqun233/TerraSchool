@@ -57,6 +57,20 @@ class SchedulingConstraints {
       return reserved != null && (saved == null || !reserved.warning()) ? reserved : saved;
     }
 
+    /** DEC-030：只收集不阻断的距离类冲突，用于保存时标红留痕与按旧系统口径剥离冲突资源。 */
+    List<Issue> distanceClashes(
+        LocalDate date, LocalTime start, LocalTime end, UUID teacher, UUID excluded) {
+      var out = new ArrayList<Issue>();
+      for (var peer : lessonsByDate.getOrDefault(date, List.of())) {
+        if (excluded != null && excluded.equals(peer.id())) continue;
+        var issue = compare(peer, start, end, teacher);
+        if (issue != null && issue.warning() && issue.code().endsWith("_DISTANCE_CLASH")) {
+          out.add(issue);
+        }
+      }
+      return out;
+    }
+
     private Issue firstIssue(
         List<Peer> peers,
         LocalDate date,
@@ -85,14 +99,15 @@ class SchedulingConstraints {
       if (campusId == null || peer.campusId() == null || campusId.equals(peer.campusId()))
         return null;
       var required = destinationMinutes.get(peer.campusId());
-      if (required == null) return new Issue("CAMPUS_DISTANCE_UNSET", !requireDistance, peer);
+      // DEC-030：通勤时间未维护与通勤不足都不阻断保存，只留作提示（旧系统查不到距离按 0 处理）。
+      if (required == null) return new Issue("CAMPUS_DISTANCE_UNSET", true, peer);
       long gap =
           !peer.end().isAfter(start)
               ? Duration.between(peer.end(), start).toMinutes()
               : Duration.between(end, peer.start()).toMinutes();
       if (gap >= required) return null;
       return new Issue(
-          sharedTeacher ? "TEACHER_DISTANCE_CLASH" : "STUDENT_DISTANCE_CLASH", false, peer);
+          sharedTeacher ? "TEACHER_DISTANCE_CLASH" : "STUDENT_DISTANCE_CLASH", true, peer);
     }
   }
 

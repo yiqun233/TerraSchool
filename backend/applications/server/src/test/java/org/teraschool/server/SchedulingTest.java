@@ -313,13 +313,17 @@ class SchedulingTest {
                 .contains("CAMPUS_DISTANCE_UNSET");
             scheduling.savePolicy(
                 SCHOOL, new SchedulePolicy(true, true, 0, initial.version(), 60, true));
-            assertThatThrownBy(
-                    () -> teaching.publishLesson(draft.id(), new LessonVersion(draft.version())))
-                .isInstanceOf(TeachingConflict.class)
-                .hasMessage("CAMPUS_DISTANCE_UNSET");
+            // DEC-030：通勤时间未维护不视为冲突，开关打开也不阻断发布。
+            assertThat(
+                    teaching.publishLesson(draft.id(), new LessonVersion(draft.version())).status())
+                .isEqualTo("PUBLISHED");
             assertThat(scheduling.preview(second.id(), timeRule(day, "12:00", "13:00")).slots())
                 .singleElement()
-                .satisfies(slot -> assertThat(slot.available()).isFalse());
+                .satisfies(
+                    slot -> {
+                      assertThat(slot.available()).isTrue();
+                      assertThat(slot.reason()).isEqualTo("CAMPUS_DISTANCE_UNSET");
+                    });
             return null;
           });
       update(
@@ -333,12 +337,15 @@ class SchedulingTest {
       asActor(
           OPS,
           () -> {
-            var draft = teachingQueries.lessons(second.id()).getFirst();
+            assertThat(teachingQueries.lessons(second.id()).getFirst().status()).isEqualTo("PUBLISHED");
+            // 通勤 30 分钟：11:20 距上一节 10:10–11:10 只有 10 分钟，保存放行但留痕，发布被开关拦住。
+            var travel = createLessonFor(first.id(), day, "11:20", "12:20");
+            assertThat(travel.clashFlags()).isEqualTo("STUDENT_DISTANCE_CLASH");
             assertThatThrownBy(
-                    () -> teaching.publishLesson(draft.id(), new LessonVersion(draft.version())))
+                    () -> teaching.publishLesson(travel.id(), new LessonVersion(travel.version())))
                 .isInstanceOf(TeachingConflict.class)
                 .hasMessage("STUDENT_DISTANCE_CLASH");
-            var later = createLessonFor(second.id(), day, "12:00", "13:00");
+            var later = createLessonFor(second.id(), day, "13:00", "14:00");
             assertThat(
                     teaching.publishLesson(later.id(), new LessonVersion(later.version())).status())
                 .isEqualTo("PUBLISHED");

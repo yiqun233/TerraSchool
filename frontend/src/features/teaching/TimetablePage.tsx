@@ -32,6 +32,7 @@ import {
 import type { components } from "../../shared/generated/api";
 import { businessError } from "../shared/commercial";
 import { LESSON_STATUS } from "./TeachingPanels";
+import { storedClashNotes } from "./clashNotes";
 import { BatchAttendanceDialog } from "./BatchAttendanceDialog";
 import { ClassLessonBatchDialog } from "./ClassLessonBatchDialog";
 import { BatchLessonDialog } from "./BatchLessonDialog";
@@ -306,9 +307,11 @@ function SlotChip({
 }) {
   const missingTeacher = !slot.teacherName;
   const missingRoom = !slot.roomName;
-  const hasConflicts = Boolean(conflicts?.length);
-  const clashing = conflicts?.some((item) => !item.warning) ?? false;
+  const storedClash = storedClashNotes(slot.clashFlags);
+  const hasConflicts = Boolean(conflicts?.length) || storedClash.length > 0;
+  const clashing = storedClash.length > 0 || (conflicts?.some((item) => !item.warning) ?? false);
   const conflictColor = clashing ? "#cf1322" : "#ad6800";
+  const notes = [...storedClash, ...(conflicts?.map((item) => item.message) ?? [])];
   return (
     <button
       type="button"
@@ -338,7 +341,7 @@ function SlotChip({
         fontSize: 12,
         lineHeight: 1.5,
       }}
-      title={hasConflicts ? conflicts!.map((item) => item.message).join("；") : undefined}
+      title={notes.length ? notes.join("；") : undefined}
     >
       <div style={{ fontWeight: 600 }}>
         {slot.startsAt}–{slot.endsAt}
@@ -347,7 +350,9 @@ function SlotChip({
         </span>
         {hasConflicts ? (
           <span style={{ color: conflictColor, marginLeft: 6 }}>
-            {conflicts!.length} 处{clashing ? "冲突或提示" : "提示"}
+            {conflicts?.length
+              ? `${conflicts.length} 处${clashing ? "冲突或提示" : "提示"}`
+              : "通勤冲突"}
           </span>
         ) : null}
       </div>

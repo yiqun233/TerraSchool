@@ -51,6 +51,7 @@ import {
   SwapLessonModal,
 } from "./TeachingDialogs";
 import { LESSON_STATUS, TeacherWorkbenchPanel } from "./TeachingPanels";
+import { storedClashNotes } from "./clashNotes";
 import {
   AttendanceReportPanel,
   ResourceDailyPanel,
@@ -1242,6 +1243,14 @@ export function TeachingWorkspace({
                 render: (status: string) => (
                   <Tag>{LESSON_STATUS[status] ?? status}</Tag>
                 ),
+              },
+              {
+                title: "冲突",
+                key: "clash",
+                render: (_: unknown, row: LessonView) => {
+                  const notes = storedClashNotes(row.clashFlags);
+                  return notes.length ? <Tag color="red">{notes.join("；")}</Tag> : "—";
+                },
               },
               { title: "考勤", dataIndex: "attendanceCount" },
               {
