@@ -25,6 +25,8 @@ import {
 import { ResourceDetails } from "./ResourceDetails";
 import { PersonnelAttachments } from "./PersonnelAttachments";
 import { newRequestId } from "../../shared/ids";
+import { typeLabel, typeOptions } from "./personTypes";
+import { PersonDetail } from "./PersonDetail";
 type Kind = "EMPLOYEE" | "TEACHER" | "ROOM";
 type Resource = components["schemas"]["ResourceView"];
 type Create = components["schemas"]["CreateResource"];
@@ -36,12 +38,16 @@ type Draft = {
   employeeId?: string;
   capacity?: number;
   active: boolean;
+  code?: string;
+  jobNumber?: string;
+  type?: string;
 };
 const labels: Record<Kind, string> = {
   EMPLOYEE: "员工",
   TEACHER: "教师",
   ROOM: "教室",
 };
+
 
 export function ResourceWorkspace({ kind }: { kind: Kind }) {
   const [page, setPage] = useState(0),
@@ -157,7 +163,7 @@ export function ResourceWorkspace({ kind }: { kind: Kind }) {
       >
         <Table<Resource>
           rowKey="id"
-          scroll={{ x: kind === "EMPLOYEE" ? 760 : 560 }}
+          scroll={{ x: kind === "EMPLOYEE" ? 1000 : kind === "TEACHER" ? 760 : 560 }}
           loading={capability.isPending || list.isFetching}
           dataSource={
             capability.error || list.error ? [] : (list.data?.items ?? [])
@@ -171,6 +177,41 @@ export function ResourceWorkspace({ kind }: { kind: Kind }) {
                     title: "容量",
                     dataIndex: "capacity",
                     render: (value: number | null) => value ?? "未设置",
+                  },
+                ]
+              : [
+                  {
+                    title: "编码",
+                    dataIndex: "code",
+                    render: (value: string | null) => value ?? "—",
+                  },
+                  {
+                    title: kind === "EMPLOYEE" ? "员工类型" : "教师类型",
+                    dataIndex: "type",
+                    render: (value: string) => typeLabel(kind, value),
+                  },
+                ]),
+            ...(kind === "EMPLOYEE"
+              ? [
+                  {
+                    title: "登录账号",
+                    dataIndex: "accountLogin",
+                    render: (value: string | null) =>
+                      value ?? <StatusTag tone="neutral">未开通</StatusTag>,
+                  },
+                  {
+                    title: "教师",
+                    dataIndex: "teacherId",
+                    render: (value: string | null) => (value ? "是" : "—"),
+                  },
+                ]
+              : []),
+            ...(kind === "TEACHER"
+              ? [
+                  {
+                    title: "对应员工",
+                    dataIndex: "employeeName",
+                    render: (value: string | null) => value ?? "—",
                   },
                 ]
               : []),
@@ -189,6 +230,9 @@ export function ResourceWorkspace({ kind }: { kind: Kind }) {
               width: kind === "EMPLOYEE" ? 380 : kind === "TEACHER" ? 220 : 96,
               render: (_: unknown, row: Resource) => (
                 <Space wrap>
+                  {kind === "EMPLOYEE" ? (
+                    <PersonDetail row={row} onSaved={() => void list.refetch()} />
+                  ) : null}
                   <Button
                     disabled={!row.schoolId || !writable.includes(row.schoolId)}
                     onClick={() => {
@@ -351,9 +395,19 @@ export function ResourceForm({
     return {
       name: values.name,
       ...(kind === "EMPLOYEE"
-        ? { campusId: values.campusId, departmentId: values.departmentId }
+        ? {
+            campusId: values.campusId,
+            departmentId: values.departmentId,
+            code: values.code?.trim() || undefined,
+            jobNumber: values.jobNumber?.trim() || undefined,
+            type: values.type,
+          }
         : kind === "TEACHER"
-          ? { employeeId: values.employeeId }
+          ? {
+              employeeId: values.employeeId,
+              code: values.code?.trim() || undefined,
+              type: values.type,
+            }
           : { campusId: values.campusId, capacity: values.capacity }),
     };
   }
@@ -467,6 +521,15 @@ export function ResourceForm({
         employeeId: selected?.employeeId,
         capacity: selected?.capacity,
         active: selected?.active ?? true,
+        code: selected?.code ?? "",
+        jobNumber: selected?.jobNumber ?? "",
+        type:
+          selected?.type ??
+          (kind === "EMPLOYEE"
+            ? "OFFICIAL"
+            : kind === "TEACHER"
+              ? "FULL_TIME"
+              : undefined),
       }}
       onFinish={save}
     >
@@ -521,6 +584,34 @@ export function ResourceForm({
       >
         <Input maxLength={100} disabled={disabled} />
       </Form.Item>
+      {kind !== "ROOM" ? (
+        <>
+          <Form.Item
+            name="code"
+            label="编码（可选）"
+            extra="旧系统员工编码/教师编码；留空表示不参与对账。"
+          >
+            <Input maxLength={50} disabled={disabled} />
+          </Form.Item>
+          {kind === "EMPLOYEE" ? (
+            <Form.Item name="jobNumber" label="工号（可选）">
+              <Input maxLength={50} disabled={disabled} />
+            </Form.Item>
+          ) : null}
+          <Form.Item
+            name="type"
+            label={kind === "EMPLOYEE" ? "员工类型" : "教师类型"}
+            rules={[{ required: true, message: "请选择类型" }]}
+            extra={
+              kind === "EMPLOYEE"
+                ? "雇佣关系：正式 / 试用期 / 临时。"
+                : "授课身份：全职 / 专职 / 兼职 / 实习 / 非全日制，与员工类型互不影响。"
+            }
+          >
+            <Select disabled={disabled} options={typeOptions(kind)} />
+          </Form.Item>
+        </>
+      ) : null}
       {kind !== "TEACHER" ? (
         <Form.Item name="campusId" label="所属校区（可选）">
           <Select

@@ -1,0 +1,33 @@
+.grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: var(--ts-space-2) var(--ts-space-4);
+}
+
+.item {
+  display: flex;
+  gap: var(--ts-space-2);
+  min-width: 0;
+}
+
+.label {
+  flex: none;
+  min-width: 84px;
+  color: var(--ts-ink-3);
+}
+
+.value {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.note {
+  margin: var(--ts-space-1) 0 0;
+  color: var(--ts-ink-3);
+}
+
+@media (max-width: 560px) {
+  .grid {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
