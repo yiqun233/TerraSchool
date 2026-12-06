@@ -28,6 +28,7 @@ class SchoolAndResourcesTest {
   @Autowired EmployeeAccountLinks links;
   @Autowired PersonnelManagement personnel;
   @Autowired OrganizationCommands organization;
+  @Autowired OrganizationQueries organizationQueries;
   @Autowired TenantTransactions tx;
   @Autowired org.teraschool.teaching.api.TeachingCommands teaching;
   @Autowired org.teraschool.teaching.api.TeachingQueries teachingQueries;
@@ -503,7 +504,7 @@ class SchoolAndResourcesTest {
     var item =
         resources.create(
             Kind.EMPLOYEE, input(UUID.randomUUID(), f.a, "员工甲", campus, department, null, null));
-    assertThat(resources.list(Kind.EMPLOYEE, 0, 20).items())
+    assertThat(resources.list(Kind.EMPLOYEE, null, 0, 20).items())
         .extracting(ResourceView::id)
         .contains(item.id());
     assertThatThrownBy(
@@ -512,10 +513,10 @@ class SchoolAndResourcesTest {
                     Kind.EMPLOYEE, input(UUID.randomUUID(), f.b, "越界员工", null, null, null, null)))
         .isInstanceOf(AccessDeniedException.class);
     f.as(f.target);
-    assertThatThrownBy(() -> resources.list(Kind.EMPLOYEE, 0, 20))
+    assertThatThrownBy(() -> resources.list(Kind.EMPLOYEE, null, 0, 20))
         .isInstanceOf(AccessDeniedException.class);
     f.grant(f.target, "EMPLOYEE_READ", f.a, "ALLOW");
-    assertThat(resources.list(Kind.EMPLOYEE, 0, 20).total()).isEqualTo(1);
+    assertThat(resources.list(Kind.EMPLOYEE, null, 0, 20).total()).isEqualTo(1);
     assertThatThrownBy(
             () ->
                 resources.update(
@@ -526,7 +527,32 @@ class SchoolAndResourcesTest {
     f.grant(f.target, "EMPLOYEE_MAINTAIN", f.a, "ALLOW");
     f.grant(f.target, "EMPLOYEE_MAINTAIN", f.a, "DENY");
     assertThat(resources.capabilities(Kind.EMPLOYEE).editableSchoolIds()).isEmpty();
-    assertThatThrownBy(() -> resources.list(Kind.TEACHER, 0, 20))
+    assertThatThrownBy(() -> resources.list(Kind.TEACHER, null, 0, 20))
+        .isInstanceOf(AccessDeniedException.class);
+  }
+
+  @Test
+  void overviewGroupsDirectChildrenAndCountsReadableResources() throws Exception {
+    f.grant(f.root, "ORGANIZATION_READ", f.a, "ALLOW");
+    var employee =
+        resources.create(
+            Kind.EMPLOYEE, input(UUID.randomUUID(), f.a, "员工甲", campus, department, null, null));
+    resources.create(
+        Kind.EMPLOYEE, input(UUID.randomUUID(), f.a, "员工乙", campus, department, null, null));
+    var school =
+        organizationQueries.overview().schools().stream()
+            .filter(node -> node.id().equals(f.a))
+            .findFirst()
+            .orElseThrow();
+    assertThat(school.campuses()).extracting(OrganizationUnit::id).containsExactly(campus);
+    assertThat(school.departments()).extracting(OrganizationUnit::id).containsExactly(department);
+    assertThat(school.employees()).isEqualTo(2);
+    assertThat(school.teachers()).isZero();
+    assertThat(school.rooms()).isZero();
+    assertThat(resources.list(Kind.EMPLOYEE, f.a, 0, 20).items())
+        .extracting(ResourceView::id)
+        .contains(employee.id());
+    assertThatThrownBy(() -> resources.list(Kind.EMPLOYEE, f.foreignSchool, 0, 20))
         .isInstanceOf(AccessDeniedException.class);
   }
 

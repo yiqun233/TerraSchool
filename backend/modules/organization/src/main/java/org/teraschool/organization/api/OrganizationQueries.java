@@ -5,6 +5,26 @@ public interface OrganizationQueries {
 
   OrganizationPage list(int page, int size);
 
+  /**
+   * 组织总览：学校节点连同其直属校区、部门与资源计数，供组织目录左树与学校页使用。
+   *
+   * <p>校区与部门是学校下的平行节点，各自成组；资源计数为 -1 表示当前账号没有该类资源的查看范围，调用方不应展示。
+   */
+  OrganizationOverview overview();
+
+  record SchoolOverview(
+      java.util.UUID id,
+      String name,
+      boolean active,
+      long version,
+      java.util.List<OrganizationUnit> campuses,
+      java.util.List<OrganizationUnit> departments,
+      long employees,
+      long teachers,
+      long rooms) {}
+
+  record OrganizationOverview(java.util.List<SchoolOverview> schools) {}
+
   java.util.List<OrganizationUnit> schoolOptions(String search);
 
   java.util.List<EmployeeAssignmentOption> customerAssignmentOptions(java.util.UUID schoolId);

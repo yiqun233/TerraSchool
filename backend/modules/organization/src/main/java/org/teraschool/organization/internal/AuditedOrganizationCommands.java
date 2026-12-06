@@ -171,8 +171,9 @@ public class AuditedOrganizationCommands
     return resources.capabilities(kind);
   }
 
-  public ResourceManagement.ResourcePage list(ResourceManagement.Kind kind, int page, int size) {
-    return resources.list(kind, page, size);
+  public ResourceManagement.ResourcePage list(
+      ResourceManagement.Kind kind, UUID school, int page, int size) {
+    return resources.list(kind, school, page, size);
   }
 
   public java.util.List<ResourceManagement.ResourceOption> options(

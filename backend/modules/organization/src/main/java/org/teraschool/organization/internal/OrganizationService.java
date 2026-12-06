@@ -2,6 +2,7 @@ package org.teraschool.organization.internal;
 
 import static org.teraschool.organization.internal.generated.tables.Unit.UNIT;
 
+import java.util.*;
 import org.jooq.DSLContext;
 import org.springframework.stereotype.Service;
 import org.teraschool.identity.api.CurrentActor;
@@ -48,6 +49,97 @@ public class OrganizationService implements OrganizationQueries {
                   .fetch(OrganizationMaintenance::view);
           return new OrganizationPage(rows, page, size, total);
         });
+  }
+
+  @Override
+  public OrganizationOverview overview() {
+    var actor = actors.requireOrganizationReader();
+    if (actor.schools().isEmpty()) return new OrganizationOverview(List.of());
+    var employeeSchools = readableSchoolsOrNull("EMPLOYEE");
+    var teacherSchools = readableSchoolsOrNull("TEACHER");
+    var roomSchools = readableSchoolsOrNull("ROOM");
+    return tx.execute(
+        actor.tenantId(),
+        () -> {
+          var units =
+              sql.selectFrom(UNIT)
+                  .where(UNIT.SCHOOL_ID.in(actor.schools()))
+                  .orderBy(UNIT.KIND, UNIT.NAME, UNIT.ID)
+                  .fetch(OrganizationMaintenance::view);
+          var employees = countBySchool("organization.employee", employeeSchools, actor.schools());
+          var teachers = countBySchool("organization.teacher", teacherSchools, actor.schools());
+          var rooms = countBySchool("organization.room", roomSchools, actor.schools());
+          var children = new HashMap<UUID, List<OrganizationUnit>>();
+          for (var unit : units) {
+            if ("SCHOOL".equals(unit.kind())) continue;
+            children.computeIfAbsent(unit.schoolId(), key -> new ArrayList<>()).add(unit);
+          }
+          var schools =
+              units.stream()
+                  .filter(unit -> "SCHOOL".equals(unit.kind()))
+                  .map(
+                      unit ->
+                          new SchoolOverview(
+                              unit.id(),
+                              unit.name(),
+                              unit.active(),
+                              unit.version(),
+                              childList(children, unit.id(), "CAMPUS"),
+                              childList(children, unit.id(), "DEPARTMENT"),
+                              count(employees, unit.id()),
+                              count(teachers, unit.id()),
+                              count(rooms, unit.id())))
+                  .toList();
+          return new OrganizationOverview(schools);
+        });
+  }
+
+  /**
+   * 该类资源可读的学校范围；没有读取权限时返回 null。
+   *
+   * <p>组织目录只持有组织读权限是常态（前台、教务常如此），此时资源计数按未知处理，不能让整页 403。
+   */
+  private Set<UUID> readableSchoolsOrNull(String kind) {
+    try {
+      return actors.requireResourceScope(kind).readableSchoolIds();
+    } catch (org.springframework.security.access.AccessDeniedException denied) {
+      return null;
+    }
+  }
+
+  /** 按学校统计在用资源；当前账号对该资源没有查看范围时返回 null，表示未知而不是零。 */
+  private Map<UUID, Long> countBySchool(
+      String target, Set<UUID> visible, Set<UUID> organizationSchools) {
+    if (visible == null) return null;
+    var scope = new LinkedHashSet<>(visible);
+    scope.retainAll(organizationSchools);
+    if (scope.isEmpty()) return null;
+    var placeholders = String.join(",", Collections.nCopies(scope.size(), "?"));
+    var counts = new HashMap<UUID, Long>();
+    sql.fetch(
+            "select school_id, count(*) as total from "
+                + target
+                + " where school_id in ("
+                + placeholders
+                + ") and active group by school_id",
+            scope.toArray())
+        .forEach(
+            row ->
+                counts.put(
+                    row.get("school_id", UUID.class), row.get("total", Long.class)));
+    return counts;
+  }
+
+  private long count(Map<UUID, Long> counts, UUID school) {
+    if (counts == null) return -1;
+    return counts.getOrDefault(school, 0L);
+  }
+
+  private List<OrganizationUnit> childList(
+      Map<UUID, List<OrganizationUnit>> children, UUID school, String kind) {
+    return children.getOrDefault(school, List.of()).stream()
+        .filter(unit -> kind.equals(unit.kind()))
+        .toList();
   }
 
   @Override

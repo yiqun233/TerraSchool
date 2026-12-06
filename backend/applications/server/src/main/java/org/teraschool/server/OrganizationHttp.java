@@ -85,6 +85,12 @@ class OrganizationHttp {
     return queries.list(page, size);
   }
 
+  /** 组织总览：学校连同直属校区、部门与资源计数，供左树与学校页一次取全。 */
+  @GetMapping("/api/organization/overview")
+  OrganizationQueries.OrganizationOverview overview() {
+    return queries.overview();
+  }
+
   /** 某校区到同校其他校区的通勤分钟数；未配置返回 0。 */
   @GetMapping("/api/organization/campuses/{campusId}/distances")
   java.util.List<CampusDistance> campusDistances(@PathVariable java.util.UUID campusId) {

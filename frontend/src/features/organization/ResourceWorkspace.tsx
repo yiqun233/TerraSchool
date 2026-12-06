@@ -1,4 +1,4 @@
-import { useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import {
   Alert,
@@ -21,6 +21,7 @@ import {
   Panel,
   StatusTag,
   TableFooter,
+  Toolbar,
 } from "../../shared/ui/Page";
 import { ResourceDetails } from "./ResourceDetails";
 import { PersonnelAttachments } from "./PersonnelAttachments";
@@ -49,9 +50,24 @@ const labels: Record<Kind, string> = {
 };
 
 
-export function ResourceWorkspace({ kind }: { kind: Kind }) {
+/**
+ * 资源工作区：员工、教师、教室共用一套列表与表单。
+ *
+ * <p>schoolId 用于把它嵌进某所学校的页面：只列该校资料、新增时学校固定；
+ * embedded 为 true 时不渲染自己的标题与面板，交给外层页面。
+ */
+export function ResourceWorkspace({
+  kind,
+  schoolId,
+  embedded = false,
+}: {
+  kind: Kind;
+  schoolId?: string;
+  embedded?: boolean;
+}) {
   const [page, setPage] = useState(0),
     [selected, setSelected] = useState<Resource>();
+  useEffect(() => setPage(0), [schoolId]);
   const [open, setOpen] = useState(false),
     [busy, setBusy] = useState(false),
     [locked, setLocked] = useState(false);
@@ -67,12 +83,12 @@ export function ResourceWorkspace({ kind }: { kind: Kind }) {
     },
   });
   const list = useQuery({
-    queryKey: ["resources", kind, page],
+    queryKey: ["resources", kind, schoolId ?? "all", page],
     enabled: !!capability.data && !capability.error,
     queryFn: async ({ signal }) => {
       const { data, response } = await api.GET(
         "/api/organization/resources/{kind}",
-        { signal, params: { path: { kind }, query: { page, size: 20 } } },
+        { signal, params: { path: { kind }, query: { page, size: 20, schoolId } } },
       );
       if (!response.ok || !data)
         throw new Error("无法读取资源，请核对当前权限");
@@ -114,54 +130,54 @@ export function ResourceWorkspace({ kind }: { kind: Kind }) {
       />
     );
 
-  return (
-    <Page>
-      <PageHeader
-        title={labels[kind]}
-        description={
-          kind === "EMPLOYEE"
-            ? "员工按学校维护；可绑定登录账号、维护资质附件与外部资料。停用只影响后续选择，历史业务保留。"
-            : kind === "TEACHER"
-              ? "教师按学校维护；可对应一名员工并维护授课资质。停用后不再参与新排课。"
-              : "教室按学校维护；容量参与排课校验，未设置容量视为不限。"
-        }
-        actions={
-          <>
-            <Button
-              type="primary"
-              disabled={!writable.length || !!capability.error}
-              onClick={() => {
-                setSelected(undefined);
-                setOpen(true);
-              }}
-            >
-              新增{labels[kind]}
-            </Button>
-            <Button
-              onClick={() => void list.refetch()}
-              disabled={!capability.data}
-            >
-              刷新
-            </Button>
-          </>
-        }
-      />
-      <Panel
-        ariaLabel={`${labels[kind]}列表`}
-        footer={
-          list.isPending ? null : (
-            <TableFooter
-              total={list.data?.total ?? 0}
-              page={page}
-              pageSize={20}
-              onChange={setPage}
-              unit={`名${labels[kind]}`}
-              noun={labels[kind]}
-            />
-          )
-        }
-      >
-        <Table<Resource>
+  const addButton = (
+    <Button
+      type="primary"
+      disabled={!writable.length || !!capability.error}
+      onClick={() => {
+        setSelected(undefined);
+        setOpen(true);
+      }}
+    >
+      新增{labels[kind]}
+    </Button>
+  );
+  const refreshButton = (
+    <Button onClick={() => void list.refetch()} disabled={!capability.data}>
+      刷新
+    </Button>
+  );
+  const formModal = (
+    <Modal
+      title={`${selected ? "编辑" : "新增"}${labels[kind]}`}
+      open={open}
+      onCancel={close}
+      closable={!busy && !locked}
+      mask={{ closable: !busy && !locked }}
+      keyboard={!busy && !locked}
+      footer={null}
+      destroyOnHidden
+    >
+      {open ? (
+        <ResourceForm
+          kind={kind}
+          schoolId={schoolId}
+          selected={selected}
+          onBusy={setBusy}
+          onLocked={setLocked}
+          onSaved={() => {
+            setOpen(false);
+            setSelected(undefined);
+            setLocked(false);
+            void list.refetch();
+          }}
+          onCancel={close}
+        />
+      ) : null}
+    </Modal>
+  );
+  const tableNode = (
+    <Table<Resource>
           rowKey="id"
           scroll={{ x: kind === "EMPLOYEE" ? 1000 : kind === "TEACHER" ? 760 : 560 }}
           loading={capability.isPending || list.isFetching}
@@ -170,7 +186,7 @@ export function ResourceWorkspace({ kind }: { kind: Kind }) {
           }
           columns={[
             { title: "名称", dataIndex: "name" },
-            { title: "学校", dataIndex: "schoolName" },
+            ...(embedded ? [] : [{ title: "学校", dataIndex: "schoolName" }]),
             ...(kind === "ROOM"
               ? [
                   {
@@ -275,34 +291,54 @@ export function ResourceWorkspace({ kind }: { kind: Kind }) {
           ]}
           pagination={false}
           locale={{ emptyText: "当前范围内暂无资料" }}
-        />
+    />
+  );
+  const footerNode = list.isPending ? null : (
+    <TableFooter
+      total={list.data?.total ?? 0}
+      page={page}
+      pageSize={20}
+      onChange={setPage}
+      unit={`名${labels[kind]}`}
+      noun={labels[kind]}
+    />
+  );
+
+  if (embedded)
+    return (
+      <>
+        <Toolbar>
+          {addButton}
+          {refreshButton}
+        </Toolbar>
+        {tableNode}
+        {footerNode}
+        {formModal}
+      </>
+    );
+
+  return (
+    <Page>
+      <PageHeader
+        title={labels[kind]}
+        description={
+          kind === "EMPLOYEE"
+            ? "员工按学校维护；可绑定登录账号、维护资质附件与外部资料。停用只影响后续选择，历史业务保留。"
+            : kind === "TEACHER"
+              ? "教师按学校维护；可对应一名员工并维护授课资质。停用后不再参与新排课。"
+              : "教室按学校维护；容量参与排课校验，未设置容量视为不限。"
+        }
+        actions={
+          <>
+            {addButton}
+            {refreshButton}
+          </>
+        }
+      />
+      <Panel ariaLabel={`${labels[kind]}列表`} footer={footerNode}>
+        {tableNode}
       </Panel>
-      <Modal
-        title={`${selected ? "编辑" : "新增"}${labels[kind]}`}
-        open={open}
-        onCancel={close}
-        closable={!busy && !locked}
-        mask={{ closable: !busy && !locked }}
-        keyboard={!busy && !locked}
-        footer={null}
-        destroyOnHidden
-      >
-        {open ? (
-          <ResourceForm
-            kind={kind}
-            selected={selected}
-            onBusy={setBusy}
-            onLocked={setLocked}
-            onSaved={() => {
-              setOpen(false);
-              setSelected(undefined);
-              setLocked(false);
-              void list.refetch();
-            }}
-            onCancel={close}
-          />
-        ) : null}
-      </Modal>
+      {formModal}
     </Page>
   );
 }
@@ -310,6 +346,7 @@ export function ResourceWorkspace({ kind }: { kind: Kind }) {
 export function ResourceForm({
   kind,
   selected,
+  schoolId,
   onBusy,
   onLocked,
   onSaved,
@@ -317,6 +354,7 @@ export function ResourceForm({
 }: {
   kind: Kind;
   selected?: Resource;
+  schoolId?: string;
   onBusy: (value: boolean) => void;
   onLocked: (value: boolean) => void;
   onSaved: () => void;
@@ -514,7 +552,7 @@ export function ResourceForm({
       form={form}
       layout="vertical"
       initialValues={{
-        schoolId: selected?.schoolId,
+        schoolId: selected?.schoolId ?? schoolId,
         name: selected?.name ?? "",
         campusId: selected?.campusId,
         departmentId: selected?.departmentId,
@@ -523,13 +561,8 @@ export function ResourceForm({
         active: selected?.active ?? true,
         code: selected?.code ?? "",
         jobNumber: selected?.jobNumber ?? "",
-        type:
-          selected?.type ??
-          (kind === "EMPLOYEE"
-            ? "OFFICIAL"
-            : kind === "TEACHER"
-              ? "FULL_TIME"
-              : undefined),
+        // 教师类型不写默认值：全职/专职/兼职/实习/非全日制必须由维护人选定。
+        type: selected?.type ?? (kind === "EMPLOYEE" ? "OFFICIAL" : undefined),
       }}
       onFinish={save}
     >
@@ -550,9 +583,9 @@ export function ResourceForm({
           }
         />
       ) : null}
-      {selected ? (
+      {selected || schoolId ? (
         <>
-          <p>所属学校：{selected.schoolName}</p>
+          <p>所属学校：{selected?.schoolName ?? "当前学校"}</p>
           <Form.Item name="schoolId" hidden>
             <Input type="hidden" />
           </Form.Item>
@@ -608,7 +641,11 @@ export function ResourceForm({
                 : "授课身份：全职 / 专职 / 兼职 / 实习 / 非全日制，与员工类型互不影响。"
             }
           >
-            <Select disabled={disabled} options={typeOptions(kind)} />
+            <Select
+              disabled={disabled}
+              options={typeOptions(kind)}
+              placeholder={kind === "EMPLOYEE" ? "请选择员工类型" : "请选择教师类型"}
+            />
           </Form.Item>
         </>
       ) : null}

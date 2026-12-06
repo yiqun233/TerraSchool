@@ -99,17 +99,23 @@ public class Resources {
     return new ResourceCapabilities(read.schools(), active);
   }
 
-  public ResourcePage list(Kind kind, int page, int size) {
+  public ResourcePage list(Kind kind, UUID school, int page, int size) {
     String target = table(kind);
     if (page < 0 || page > 100000 || size < 1 || size > 100)
       throw new IllegalArgumentException("分页超出范围");
     var actor = actors.requireResource(kind.name(), false);
-    if (actor.schools().isEmpty()) return new ResourcePage(List.of(), page, size, 0);
+    var schools = actor.schools();
+    if (school != null) {
+      if (!schools.contains(school)) throw new AccessDeniedException("学校不可访问");
+      schools = Set.of(school);
+    }
+    if (schools.isEmpty()) return new ResourcePage(List.of(), page, size, 0);
+    var scoped = schools;
     return tx.execute(
         actor.tenantId(),
         () -> {
-          var args = new ArrayList<Object>(actor.schools());
-          String where = " where school_id in (" + markers(actor.schools()) + ")";
+          var args = new ArrayList<Object>(scoped);
+          String where = " where school_id in (" + markers(scoped) + ")";
           long total =
               sql.fetchOne("select count(*) from " + target + where, args.toArray())
                   .get(0, Long.class);

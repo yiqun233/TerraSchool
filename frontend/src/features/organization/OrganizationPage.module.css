@@ -6,3 +6,36 @@
   color: var(--ts-ink-3);
   font-size: var(--ts-font-help);
 }
+
+/* 左树只回答“在哪”，右栏只显示选中节点的内容；窄屏时上下排列。 */
+.layout {
+  display: grid;
+  grid-template-columns: 300px minmax(0, 1fr);
+  gap: var(--ts-gap, 16px);
+  align-items: start;
+}
+
+@media (max-width: 1100px) {
+  .layout {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+
+.treeMeta {
+  color: var(--ts-ink-3);
+  font-size: var(--ts-font-help);
+  margin-left: 8px;
+}
+
+.schoolHead {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+
+.schoolTitle {
+  margin: 0;
+  font-size: 20px;
+  font-weight: 600;
+}

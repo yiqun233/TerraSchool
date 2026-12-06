@@ -46,14 +46,26 @@ function traceReference(response: Response) {
 }
 
 /** 修改通过完整业务动作提交，不使用查询重试或乐观名称覆盖。 */
+/**
+ * 新增或修改校区 / 部门。
+ *
+ * <p>传 schoolId 与 kind 时两者固定：挂在学校页的某个 tab 上用时，所属学校与类型由上下文决定，
+ * 不再让人每次重选；不传则沿用原来的“先选学校再选类型”。
+ */
 export function OrganizationEditor({
   selected,
   onSaved,
   identityKey,
+  schoolId,
+  kind,
+  label,
 }: {
   selected?: Unit;
   onSaved: () => void;
   identityKey: string;
+  schoolId?: string;
+  kind?: "CAMPUS" | "DEPARTMENT";
+  label?: string;
 }) {
   const [open, setOpen] = useState(false);
   const [busy, setBusy] = useState(false);
@@ -81,7 +93,7 @@ export function OrganizationEditor({
   const schools = grants.data?.editableSchoolIds ?? [];
   const schoolOptions = useQuery({
     queryKey: ["organization-school-options", identityKey, schoolSearch],
-    enabled: open && !selected,
+    enabled: open && !selected && !schoolId,
     queryFn: async ({ signal }) => {
       const { data, response } = await api.GET(
         "/api/organization/school-options",
@@ -93,7 +105,9 @@ export function OrganizationEditor({
   });
   const allowed = selected
     ? selected.kind !== "SCHOOL" && schools.includes(selected.schoolId ?? "")
-    : schools.length > 0;
+    : schoolId
+      ? schools.includes(schoolId)
+      : schools.length > 0;
   if (!allowed || grants.error) return null;
   function begin() {
     setError("");
@@ -103,8 +117,8 @@ export function OrganizationEditor({
       ? { id: selected.id!, version: selected.version }
       : null;
     form.setFieldsValue({
-      schoolId: selected?.schoolId,
-      kind: selected?.kind ?? "CAMPUS",
+      schoolId: selected?.schoolId ?? schoolId,
+      kind: selected?.kind ?? kind ?? "CAMPUS",
       name: selected?.name ?? "",
       shortName: selected?.shortName ?? "",
       address: selected?.address ?? "",
@@ -214,7 +228,7 @@ export function OrganizationEditor({
           ? selected.kind === "CAMPUS"
             ? "编辑校区资料"
             : "改名"
-          : "新增校区 / 部门"}
+          : (label ?? "新增校区 / 部门")}
       </Button>
       <Modal
         title={
@@ -249,38 +263,46 @@ export function OrganizationEditor({
           onFinish={save}
           disabled={busy || locked}
         >
-          {!selected ? (
-            <>
-              <Form.Item
-                name="schoolId"
-                label="所属学校"
-                rules={[{ required: true, message: "请选择学校" }]}
-              >
-                <Select
-                  disabled={locked || busy}
-                  showSearch={{
-                    filterOption: false,
-                    onSearch: setSchoolSearch,
-                  }}
-                  placeholder="输入学校名称查找"
-                  loading={schoolOptions.isFetching}
-                  options={(schoolOptions.data ?? []).map((unit) => ({
-                    value: unit.id,
-                    label: unit.name,
-                  }))}
-                />
-              </Form.Item>
-              <Form.Item name="kind" label="类型" rules={[{ required: true }]}>
-                <Select
-                  disabled={locked || busy}
-                  options={[
-                    { value: "CAMPUS", label: "校区" },
-                    { value: "DEPARTMENT", label: "部门" },
-                  ]}
-                />
-              </Form.Item>
-            </>
-          ) : null}
+          {!selected && !schoolId ? (
+            <Form.Item
+              name="schoolId"
+              label="所属学校"
+              rules={[{ required: true, message: "请选择学校" }]}
+            >
+              <Select
+                disabled={locked || busy}
+                showSearch={{
+                  filterOption: false,
+                  onSearch: setSchoolSearch,
+                }}
+                placeholder="输入学校名称查找"
+                loading={schoolOptions.isFetching}
+                options={(schoolOptions.data ?? []).map((unit) => ({
+                  value: unit.id,
+                  label: unit.name,
+                }))}
+              />
+            </Form.Item>
+          ) : (
+            <Form.Item name="schoolId" hidden>
+              <Input type="hidden" />
+            </Form.Item>
+          )}
+          {!selected && !kind ? (
+            <Form.Item name="kind" label="类型" rules={[{ required: true }]}>
+              <Select
+                disabled={locked || busy}
+                options={[
+                  { value: "CAMPUS", label: "校区" },
+                  { value: "DEPARTMENT", label: "部门" },
+                ]}
+              />
+            </Form.Item>
+          ) : (
+            <Form.Item name="kind" hidden>
+              <Input type="hidden" />
+            </Form.Item>
+          )}
           <Form.Item
             name="name"
             label="名称"

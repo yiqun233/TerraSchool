@@ -106,9 +106,10 @@ class ResourcesHttp {
   @GetMapping("/resources/{kind}")
   ResourcePage list(
       @PathVariable Kind kind,
+      @RequestParam(required = false) UUID schoolId,
       @RequestParam(defaultValue = "0") int page,
       @RequestParam(defaultValue = "20") int size) {
-    return resources.list(kind, page, size);
+    return resources.list(kind, schoolId, page, size);
   }
 
   @GetMapping("/resources/{kind}/options")

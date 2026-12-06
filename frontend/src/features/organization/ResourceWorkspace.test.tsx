@@ -145,6 +145,7 @@ it("教师关联员工支持搜索首批20项以外的员工", async () => {
           schoolName: "学校甲",
           kind: "TEACHER",
           name: "教师",
+          type: "FULL_TIME",
           active: true,
           version: 0,
         }}

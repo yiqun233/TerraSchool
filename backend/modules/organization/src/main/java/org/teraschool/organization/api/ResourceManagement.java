@@ -64,7 +64,7 @@ public interface ResourceManagement {
 
   ResourceCapabilities capabilities(Kind kind);
 
-  ResourcePage list(Kind kind, int page, int size);
+  ResourcePage list(Kind kind, UUID schoolId, int page, int size);
 
   List<ResourceOption> options(Kind kind, String type, UUID schoolId, String search);
 
