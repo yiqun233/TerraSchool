@@ -22,6 +22,9 @@ import org.teraschool.platform.api.TenantTransactions;
 @Service
 public class OrganizationMaintenance {
   private static final Pattern COORDINATE = Pattern.compile("[+-]?\\d{1,3}(?:\\.\\d{1,8})?");
+
+  /** 通勤分钟上限：一天（1440）。旧系统的“超过一天”存 2000，这里不再保留特例。 */
+  private static final int MAX_TRAVEL_MINUTES = 1440;
   private final CurrentActor actors;
   private final TenantTransactions tx;
   private final DSLContext sql;
@@ -294,7 +297,8 @@ public class OrganizationMaintenance {
                 == null) throw new IllegalArgumentException("目标校区不属于该学校");
             var minutes = item.minutes();
             if (minutes == null) throw new IllegalArgumentException("需要分钟数");
-            if (minutes < 0 || minutes > 600) throw new IllegalArgumentException("通勤分钟数须在 0–600");
+            if (minutes < 0 || minutes > MAX_TRAVEL_MINUTES)
+              throw new IllegalArgumentException("通勤分钟数须在 0–1440（一天）");
           }
           sql.execute(
               "delete from organization.campus_distance where from_campus_id=? or to_campus_id=?",
@@ -322,6 +326,78 @@ public class OrganizationMaintenance {
               "items=" + command.items().size());
           return distanceRows(campusId, schoolId);
         });
+  }
+
+  /**
+   * 单独保存一对校区的通勤分钟数：矩阵页逐格保存走这里。
+   *
+   * <p>库里一行表示一对（from 取小、to 取大），所以改一格双向生效；分钟 0 删除该行。
+   */
+  public CampusDistance saveCampusDistance(SaveCampusDistance command) {
+    var actor = actors.requireOrganizationMaintainer();
+    if (command == null
+        || command.requestId() == null
+        || command.fromCampusId() == null
+        || command.toCampusId() == null)
+      throw new IllegalArgumentException("需要请求身份与一对校区");
+    if (command.fromCampusId().equals(command.toCampusId()))
+      throw new IllegalArgumentException("同一校区无需配置通勤时间");
+    var minutes = command.minutes() == null ? 0 : command.minutes();
+    if (minutes < 0 || minutes > MAX_TRAVEL_MINUTES)
+      throw new IllegalArgumentException("通勤分钟数须在 0–1440（一天）");
+    return tx.execute(
+        actor.tenantId(),
+        () -> {
+          var current = actors.requireOrganizationMaintainerInTransaction();
+          var fromSchool = requireCampusOf(current, command.fromCampusId());
+          var toSchool = requireCampusOf(current, command.toCampusId());
+          if (!fromSchool.equals(toSchool))
+            throw new IllegalArgumentException("两所校区不属于同一学校");
+          schoolGuard.requireActive(fromSchool);
+          var a = command.fromCampusId().compareTo(command.toCampusId()) < 0
+              ? command.fromCampusId()
+              : command.toCampusId();
+          var b = a.equals(command.fromCampusId())
+              ? command.toCampusId()
+              : command.fromCampusId();
+          sql.execute(
+              "delete from organization.campus_distance where from_campus_id=? and to_campus_id=?",
+              a,
+              b);
+          if (minutes > 0)
+            sql.execute(
+                "insert into organization.campus_distance"
+                    + "(tenant_id,from_campus_id,to_campus_id,minutes) values (?,?,?,?)",
+                actor.tenantId(),
+                a,
+                b,
+                minutes);
+          audit(
+              actor,
+              "CAMPUS_DISTANCE_UPDATE",
+              command.fromCampusId(),
+              fromSchool,
+              null,
+              "to=" + command.toCampusId() + " minutes=" + minutes);
+          var name =
+              sql.fetchOne(
+                      "select name from organization.unit where id=?",
+                      command.toCampusId())
+                  .get("name", String.class);
+          return new CampusDistance(command.toCampusId(), name, minutes);
+        });
+  }
+
+  /** 校区所属学校；不可读或不存在时按调用方语义报错。 */
+  private UUID requireCampusOf(Actor current, UUID campusId) {
+    var row =
+        sql.fetchOne(
+            "select school_id from organization.unit where id=? and kind='CAMPUS'", campusId);
+    if (row == null) throw new IllegalArgumentException("校区不存在");
+    var schoolId = row.get("school_id", UUID.class);
+    if (!current.schools().contains(schoolId))
+      throw new AccessDeniedException("不在可写范围");
+    return schoolId;
   }
 
   List<CampusDistance> distanceRows(UUID campusId, UUID schoolId) {

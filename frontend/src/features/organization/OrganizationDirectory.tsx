@@ -1,8 +1,8 @@
 import { useEffect, useMemo, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
-import { Button, InputNumber, Modal, Space, Table, Tabs, Tree } from "antd";
+import { Button, Space, Table, Tabs, Tree } from "antd";
 import type { components } from "../../shared/generated/api";
-import { api, csrf } from "../../shared/http";
+import { api } from "../../shared/http";
 import {
   LoadingBlock,
   Page,
@@ -12,6 +12,7 @@ import {
   StatusTag,
 } from "../../shared/ui/Page";
 import { useSession } from "../../app/session";
+import { CampusDistanceEditor, CampusDistanceMatrixModal } from "./CampusDistances";
 import { OnboardingGuide } from "./OnboardingGuide";
 import { OrganizationEditor } from "./OrganizationEditor";
 import { ResourceWorkspace } from "./ResourceWorkspace";
@@ -41,130 +42,6 @@ type School = {
 /** 右侧分页：学校页的三个 tab。 */
 type TabKey = "CAMPUS" | "DEPARTMENT" | "PERSON";
 
-/**
- * 校区通勤分钟数维护：覆盖式保存到同校其他校区，0 表示未配置。
- * 排课时教师同一天跨校区的两节课空档小于该分钟数会被判为冲突。
- */
-function CampusDistanceEditor({
-  campus,
-  onSaved,
-}: {
-  campus: Unit;
-  onSaved: () => void;
-}) {
-  const [open, setOpen] = useState(false);
-  const [rows, setRows] = useState<components["schemas"]["CampusDistance"][]>(
-    [],
-  );
-  const [busy, setBusy] = useState(false);
-  const [error, setError] = useState("");
-  const detail = useQuery({
-    queryKey: ["campus-distances", campus.id],
-    enabled: open,
-    queryFn: async () => {
-      const { data, response } = await api.GET(
-        "/api/organization/campuses/{campusId}/distances",
-        { params: { path: { campusId: campus.id! } } },
-      );
-      if (!response.ok || !data) throw new Error("读取通勤距离失败");
-      return data;
-    },
-  });
-  useEffect(() => {
-    if (detail.data)
-      setRows(
-        detail.data.map((row) => ({ ...row, minutes: row.minutes ?? 0 })),
-      );
-  }, [detail.data]);
-  async function save() {
-    if (busy) return;
-    setBusy(true);
-    setError("");
-    try {
-      const token = await csrf();
-      const { response } = await api.POST(
-        "/api/organization/campuses/{campusId}/distances",
-        {
-          params: { path: { campusId: campus.id! } },
-          headers: { [token.headerName!]: token.token! },
-          body: {
-            requestId: crypto.randomUUID(),
-            items: rows.map((row) => ({
-              campusId: row.campusId!,
-              minutes: row.minutes ?? 0,
-            })),
-          },
-        },
-      );
-      if (!response.ok) {
-        setError(
-          response.status === 403 ? "当前权限不足。" : "保存失败，请稍后重试。",
-        );
-        return;
-      }
-      setOpen(false);
-      onSaved();
-    } finally {
-      setBusy(false);
-    }
-  }
-  return (
-    <>
-      <Button size="small" onClick={() => setOpen(true)}>
-        通勤设置
-      </Button>
-      <Modal
-        open={open}
-        title={`${campus.name} · 到其他校区的通勤分钟`}
-        onCancel={() => setOpen(false)}
-        onOk={() => void save()}
-        okText="保存"
-        confirmLoading={busy}
-        destroyOnHidden
-      >
-        <p style={{ color: "var(--ts-ink-4)", fontSize: 12 }}>
-          填 0
-          表示未配置。教师同一天在两个校区上课时，两节课的空档小于该分钟数会被判为冲突。
-        </p>
-        {error ? <p style={{ color: "#cf1322" }}>{error}</p> : null}
-        {detail.isLoading ? (
-          <LoadingBlock>正在读取…</LoadingBlock>
-        ) : (
-          <Table
-            rowKey="campusId"
-            dataSource={rows}
-            pagination={false}
-            size="small"
-            columns={[
-              { title: "校区", dataIndex: "campusName" },
-              {
-                title: "分钟",
-                dataIndex: "minutes",
-                width: 120,
-                render: (minutes: number | undefined, row) => (
-                  <InputNumber
-                    min={0}
-                    max={600}
-                    value={minutes ?? 0}
-                    onChange={(value) =>
-                      setRows((current) =>
-                        current.map((item) =>
-                          item.campusId === row.campusId
-                            ? { ...item, minutes: value ?? 0 }
-                            : item,
-                        ),
-                      )
-                    }
-                  />
-                ),
-              },
-            ]}
-          />
-        )}
-      </Modal>
-    </>
-  );
-}
 
 /** 树节点能定位到一所学校：学校、分组（校区/部门）与具体校区或部门。 */
 function locate(key: string, schools: School[]) {
@@ -336,6 +213,7 @@ export function OrganizationDirectory() {
       ? [`SCHOOL:${first.id}`]
       : [];
   const canManage = !!permissions?.canManageAuthorizations;
+  const [matrixOpen, setMatrixOpen] = useState(false);
   const refetch = () => void overview.refetch();
 
   return (
@@ -543,19 +421,35 @@ export function OrganizationDirectory() {
               ]}
               tabBarExtraContent={
                 tab === "PERSON" ? null : (
-                  <OrganizationEditor
-                    identityKey={session.accountId}
-                    schoolId={school.id}
-                    kind={tab === "CAMPUS" ? "CAMPUS" : "DEPARTMENT"}
-                    label={tab === "CAMPUS" ? "新增校区" : "新增部门"}
-                    onSaved={refetch}
-                  />
+                  <Space size="small">
+                    {tab === "CAMPUS" && canManage ? (
+                      <Button onClick={() => setMatrixOpen(true)}>
+                        通勤距离
+                      </Button>
+                    ) : null}
+                    <OrganizationEditor
+                      identityKey={session.accountId}
+                      schoolId={school.id}
+                      kind={tab === "CAMPUS" ? "CAMPUS" : "DEPARTMENT"}
+                      label={tab === "CAMPUS" ? "新增校区" : "新增部门"}
+                      onSaved={refetch}
+                    />
+                  </Space>
                 )
               }
             />
           )}
         </Panel>
       </div>
+      {school ? (
+        <CampusDistanceMatrixModal
+          schoolId={school.id}
+          schoolName={school.name}
+          open={matrixOpen}
+          onClose={() => setMatrixOpen(false)}
+          onSaved={refetch}
+        />
+      ) : null}
     </Page>
   );
 }

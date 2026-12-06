@@ -39,3 +39,37 @@
   font-size: 20px;
   font-weight: 600;
 }
+
+/* 通勤距离：单校区弹窗与全校矩阵共用的说明文字与矩阵表格。 */
+.hint {
+  color: var(--ts-ink-3);
+  font-size: var(--ts-font-help);
+  margin: 0 0 10px;
+}
+
+.matrixWrap {
+  overflow-x: auto;
+}
+
+.matrixTable {
+  border-collapse: collapse;
+  width: 100%;
+}
+
+.matrixTable th,
+.matrixTable td {
+  border: 1px solid var(--ts-line, #e5e7eb);
+  padding: 6px 8px;
+  text-align: center;
+  white-space: nowrap;
+}
+
+.matrixTable thead th {
+  color: var(--ts-ink-3);
+  font-weight: 500;
+}
+
+.matrixSelf {
+  color: var(--ts-ink-3);
+  background: var(--ts-soft, #fafafa);
+}

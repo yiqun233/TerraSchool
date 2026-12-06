@@ -84,6 +84,13 @@ public class AuditedOrganizationCommands
         () -> target.saveCampusDistances(campusId, command));
   }
 
+  public CampusDistance saveCampusDistance(SaveCampusDistance command) {
+    return invoke(
+        FailureAudit.Action.CAMPUS_DISTANCE_UPDATE,
+        command == null ? null : command.fromCampusId(),
+        () -> target.saveCampusDistance(command));
+  }
+
   public java.util.List<AttachmentView> listAttachments(UUID employee) {
     return attachments.list(employee);
   }

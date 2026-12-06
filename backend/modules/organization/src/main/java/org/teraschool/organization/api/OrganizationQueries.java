@@ -36,6 +36,9 @@ public interface OrganizationQueries {
   /** 某校区到同校其他校区的通勤分钟数；未配置的校区返回 0。 */
   java.util.List<CampusDistance> campusDistances(java.util.UUID campusId);
 
+  /** 一所学校的通勤距离矩阵；只返回已配置的格子，未配置视为不校验。 */
+  CampusDistanceMatrix campusDistanceMatrix(java.util.UUID schoolId);
+
   boolean isActiveStudentAssignee(java.util.UUID schoolId, java.util.UUID accountId);
 
   /** 转学员继承只能用本校在职的当前客户负责人，调用方不能指定其他账号。 */

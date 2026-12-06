@@ -242,4 +242,54 @@ public class OrganizationService implements OrganizationQueries {
                           row.get("minutes", Integer.class)));
         });
   }
+
+  @Override
+  public CampusDistanceMatrix campusDistanceMatrix(java.util.UUID schoolId) {
+    var actor = actors.requireOrganizationReader();
+    if (schoolId == null) throw new IllegalArgumentException("需要学校");
+    if (!actor.schools().contains(schoolId))
+      throw new org.springframework.security.access.AccessDeniedException("不在可读范围");
+    return tx.execute(
+        actor.tenantId(),
+        () -> {
+          var campuses =
+              sql.fetch(
+                      "select id,name,short_name from organization.unit"
+                          + " where school_id=? and kind='CAMPUS' and active order by name",
+                      schoolId)
+                  .map(
+                      row ->
+                          new CampusDistanceMatrix.Campus(
+                              row.get("id", java.util.UUID.class),
+                              row.get("name", String.class),
+                              row.get("short_name", String.class)));
+          var ids = campuses.stream().map(CampusDistanceMatrix.Campus::id).toList();
+          var entries =
+              ids.isEmpty()
+                  ? java.util.List.<CampusDistanceMatrix.Entry>of()
+                  : sql.fetch(
+                          "select from_campus_id,to_campus_id,minutes from"
+                              + " organization.campus_distance where from_campus_id in ("
+                              + marks(ids.size())
+                              + ") and to_campus_id in ("
+                              + marks(ids.size())
+                              + ") order by from_campus_id,to_campus_id",
+                          java.util.stream.Stream.concat(ids.stream(), ids.stream())
+                              .toArray())
+                      .map(
+                          row ->
+                              new CampusDistanceMatrix.Entry(
+                                  row.get("from_campus_id", java.util.UUID.class),
+                                  row.get("to_campus_id", java.util.UUID.class),
+                                  row.get("minutes", Integer.class)));
+          return new CampusDistanceMatrix(schoolId, campuses, entries);
+        });
+  }
+
+
+  /** n 个占位符，用于把集合展开成 IN 列表（jOOQ 不认 List 作为单值绑定）。 */
+  private static String marks(int n) {
+    return java.util.Collections.nCopies(n, "?").stream()
+        .collect(java.util.stream.Collectors.joining(","));
+  }
 }

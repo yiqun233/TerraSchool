@@ -97,6 +97,18 @@ class OrganizationHttp {
     return queries.campusDistances(campusId);
   }
 
+  /** 一所学校的通勤距离矩阵；只返回已配置的格子，未配置视为不校验。 */
+  @GetMapping("/api/organization/schools/{schoolId}/campus-distances")
+  CampusDistanceMatrix campusDistanceMatrix(@PathVariable java.util.UUID schoolId) {
+    return queries.campusDistanceMatrix(schoolId);
+  }
+
+  /** 保存一对校区之间的通勤分钟数；分钟 0 删除该条。 */
+  @PostMapping(value = "/api/organization/campus-distances", consumes = "application/json")
+  CampusDistance saveCampusDistance(@RequestBody SaveCampusDistance command) {
+    return commands.saveCampusDistance(command);
+  }
+
   /** 覆盖式保存校区通勤分钟数；分钟 0 删除该条。 */
   @PostMapping(
       value = "/api/organization/campuses/{campusId}/distances",

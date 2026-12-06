@@ -556,6 +556,70 @@ class SchoolAndResourcesTest {
         .isInstanceOf(AccessDeniedException.class);
   }
 
+
+  @Test
+  void campusDistanceMatrixSavesOnePairBothWaysAndCapsAtOneDay() throws Exception {
+    f.grant(f.root, "ORGANIZATION_READ", f.a, "ALLOW");
+    f.grant(f.root, "ORGANIZATION_MAINTAIN", f.a, "ALLOW");
+    var other = UUID.randomUUID();
+    update(
+        "insert into organization.unit(id,tenant_id,school_id,kind,name) values (?,?,?,?,?)",
+        other,
+        f.tenant,
+        f.a,
+        "CAMPUS",
+        "望京校区");
+    assertThat(organizationQueries.campusDistanceMatrix(f.a).campuses())
+        .extracting(CampusDistanceMatrix.Campus::id)
+        .containsExactlyInAnyOrder(campus, other);
+
+    organization.saveCampusDistance(new SaveCampusDistance(UUID.randomUUID(), campus, other, 25));
+    assertThat(organizationQueries.campusDistanceMatrix(f.a).entries())
+        .singleElement()
+        .satisfies(entry -> assertThat(entry.minutes()).isEqualTo(25));
+    // 一行表示一对，从任一侧读都是同一份距离。
+    assertThat(organizationQueries.campusDistances(other))
+        .anySatisfy(row -> assertThat(row.minutes()).isEqualTo(25));
+
+    assertThatThrownBy(
+            () ->
+                organization.saveCampusDistance(
+                    new SaveCampusDistance(UUID.randomUUID(), campus, other, 1441)))
+        .isInstanceOf(IllegalArgumentException.class)
+        .hasMessageContaining("1440");
+
+    organization.saveCampusDistance(new SaveCampusDistance(UUID.randomUUID(), campus, other, 0));
+    assertThat(organizationQueries.campusDistanceMatrix(f.a).entries()).isEmpty();
+
+    // 跨租户的校区对外不可见，按“不存在”处理，不泄露存在性。
+    assertThatThrownBy(
+            () ->
+                organization.saveCampusDistance(
+                    new SaveCampusDistance(UUID.randomUUID(), campus, foreignCampus, 10)))
+        .isInstanceOf(IllegalArgumentException.class)
+        .hasMessageContaining("校区不存在");
+    // 同租户但不在可写范围的校区，明确按越权拒绝。
+    var unreachable = UUID.randomUUID();
+    update(
+        "insert into organization.unit(id,tenant_id,school_id,kind,name) values (?,?,?,?,?)",
+        unreachable,
+        f.tenant,
+        f.b,
+        "CAMPUS",
+        "无权校区");
+    assertThatThrownBy(
+            () ->
+                organization.saveCampusDistance(
+                    new SaveCampusDistance(UUID.randomUUID(), campus, unreachable, 10)))
+        .isInstanceOf(AccessDeniedException.class);
+    assertThatThrownBy(
+            () ->
+                organization.saveCampusDistance(
+                    new SaveCampusDistance(UUID.randomUUID(), campus, campus, 10)))
+        .isInstanceOf(IllegalArgumentException.class)
+        .hasMessageContaining("同一校区");
+  }
+
   @Test
   void resourceCreationReplayVersionAndAuditAreConsistent() throws Exception {
     UUID request = UUID.randomUUID();
