@@ -8,6 +8,7 @@ import {
   type ReactNode,
 } from "react";
 import { ConfigProvider } from "antd";
+import zhCN from "antd/locale/zh_CN";
 import { useQuery } from "@tanstack/react-query";
 import {
   brandCssVariables,
@@ -138,7 +139,7 @@ export function TenantBrandingProvider({
 
   return (
     <BrandingContext.Provider value={value}>
-      <ConfigProvider theme={theme} button={{ autoInsertSpace: false }}>
+      <ConfigProvider theme={theme} locale={zhCN} button={{ autoInsertSpace: false }}>
         {children}
       </ConfigProvider>
     </BrandingContext.Provider>

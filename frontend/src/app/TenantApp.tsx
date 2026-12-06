@@ -1,5 +1,6 @@
 import { useState } from "react";
 import { App as AntApp, Button, ConfigProvider } from "antd";
+import zhCN from "antd/locale/zh_CN";
 import { RouterProvider } from "react-router-dom";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { ShellBoot } from "./AppShell";
@@ -50,7 +51,7 @@ export function TenantApp() {
 
   if (session.error) {
     return (
-      <ConfigProvider theme={bootTheme} button={{ autoInsertSpace: false }}>
+      <ConfigProvider theme={bootTheme} locale={zhCN} button={{ autoInsertSpace: false }}>
         <AntApp>
           <div style={{ padding: 24 }}>
             <Page>
@@ -75,7 +76,7 @@ export function TenantApp() {
 
   if (!session.data) {
     return (
-      <ConfigProvider theme={bootTheme} button={{ autoInsertSpace: false }}>
+      <ConfigProvider theme={bootTheme} locale={zhCN} button={{ autoInsertSpace: false }}>
         <AntApp>
           <LoginPage onSignedIn={signedIn} notice={notice} />
         </AntApp>
@@ -85,7 +86,7 @@ export function TenantApp() {
 
   if (session.data.passwordChangeRequired) {
     return (
-      <ConfigProvider theme={bootTheme} button={{ autoInsertSpace: false }}>
+      <ConfigProvider theme={bootTheme} locale={zhCN} button={{ autoInsertSpace: false }}>
         <AntApp>
           <PasswordChangePage
             onChanged={passwordChanged}
