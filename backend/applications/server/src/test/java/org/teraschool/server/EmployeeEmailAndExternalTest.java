@@ -49,7 +49,7 @@ class EmployeeEmailAndExternalTest {
         resources
             .create(
                 Kind.EMPLOYEE,
-                new CreateResource(UUID.randomUUID(), f.a, "邮箱员工", null, null, null, null))
+                new CreateResource(UUID.randomUUID(), f.a, "邮箱员工", null, null, null, null, null, null, null))
             .id();
     links.changeLink(employee, new EmployeeAccountLinks.ChangeAccountLink(0L, f.root));
   }

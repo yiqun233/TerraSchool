@@ -78,7 +78,7 @@ class PersonnelAttachmentTest {
         resources
             .create(
                 Kind.EMPLOYEE,
-                new CreateResource(UUID.randomUUID(), f.a, "附件员工", null, null, null, null))
+                new CreateResource(UUID.randomUUID(), f.a, "附件员工", null, null, null, null, null, null, null))
             .id();
   }
 

@@ -39,11 +39,18 @@ public class Resources {
   private String columns(Kind kind) {
     return switch (kind) {
           case EMPLOYEE ->
-              "id,school_id,name,campus_id,department_id,null::uuid employee_id,null::integer capacity,active,version";
+              "id,school_id,name,campus_id,department_id,null::uuid employee_id,null::integer capacity,active,version,code,job_number,"
+                  + "employee_type as person_type,(select a.login from identity.account a where a.id=r.account_id) as account_login,"
+                  + "(select t.id from organization.teacher t where t.employee_id=r.id and t.tenant_id=r.tenant_id) as teacher_id,"
+                  + "null::varchar employee_name";
           case TEACHER ->
-              "id,school_id,name,null::uuid campus_id,null::uuid department_id,employee_id,null::integer capacity,active,version";
+              "id,school_id,name,null::uuid campus_id,null::uuid department_id,employee_id,null::integer capacity,active,version,code,"
+                  + "null::varchar job_number,teacher_type as person_type,null::varchar account_login,"
+                  + "null::uuid teacher_id,(select e.name from organization.employee e where e.id=r.employee_id) as employee_name";
           case ROOM ->
-              "id,school_id,name,campus_id,null::uuid department_id,null::uuid employee_id,capacity,active,version";
+              "id,school_id,name,campus_id,null::uuid department_id,null::uuid employee_id,capacity,active,version,"
+                  + "null::varchar code,null::varchar job_number,null::varchar person_type,null::varchar account_login,"
+                  + "null::uuid teacher_id,null::varchar employee_name";
         }
         + ",(select u.name from organization.unit u where u.id=r.school_id) as school_name";
   }
@@ -60,7 +67,13 @@ public class Resources {
         row.get("employee_id", UUID.class),
         row.get("capacity", Integer.class),
         row.get("active", Boolean.class),
-        row.get("version", Long.class));
+        row.get("version", Long.class),
+        row.get("code", String.class),
+        row.get("job_number", String.class),
+        row.get("person_type", String.class),
+        row.get("account_login", String.class),
+        row.get("teacher_id", UUID.class),
+        row.get("employee_name", String.class));
   }
 
   private String markers(Set<UUID> ids) {
@@ -160,8 +173,54 @@ public class Resources {
         });
   }
 
+  private static final Set<String> EMPLOYEE_TYPES = Set.of("OFFICIAL", "TRIAL", "TEMP");
+
+  private static final Set<String> TEACHER_TYPES =
+      Set.of("FULL_TIME", "SPECIAL_TIME", "PART_TIME", "INTERNSHIP", "NO_FULL_TIME");
+
+  private static String text(String value, String label) {
+    if (value == null || value.isBlank()) return null;
+    String stripped = value.strip();
+    if (stripped.length() > 50 || stripped.codePoints().anyMatch(Character::isISOControl))
+      throw new IllegalArgumentException(label + "须为1到50字符且不含控制字符");
+    return stripped;
+  }
+
+  private static String code(Kind kind, String value) {
+    if (kind == Kind.ROOM && value != null && !value.isBlank())
+      throw new IllegalArgumentException("资源字段不适用于此类型");
+    return text(value, "编码");
+  }
+
+  private static String jobNumber(Kind kind, String value) {
+    if (kind != Kind.EMPLOYEE && value != null && !value.isBlank())
+      throw new IllegalArgumentException("资源字段不适用于此类型");
+    return text(value, "工号");
+  }
+
+  private static String type(Kind kind, String value) {
+    if (kind == Kind.ROOM) {
+      if (value != null && !value.isBlank())
+        throw new IllegalArgumentException("资源字段不适用于此类型");
+      return null;
+    }
+    String fallback = kind == Kind.EMPLOYEE ? "OFFICIAL" : "FULL_TIME";
+    if (value == null || value.isBlank()) return fallback;
+    if (!(kind == Kind.EMPLOYEE ? EMPLOYEE_TYPES : TEACHER_TYPES).contains(value))
+      throw new IllegalArgumentException("类型不在可选范围");
+    return value;
+  }
+
   private String validate(
-      Kind kind, String name, UUID campus, UUID department, UUID employee, Integer capacity) {
+      Kind kind,
+      String name,
+      UUID campus,
+      UUID department,
+      UUID employee,
+      Integer capacity,
+      String code,
+      String jobNumber,
+      String type) {
     if (name == null
         || name.isBlank()
         || name.length() > 100
@@ -237,7 +296,13 @@ public class Resources {
             input.campusId(),
             input.departmentId(),
             input.employeeId(),
-            input.capacity());
+            input.capacity(),
+            input.code(),
+            input.jobNumber(),
+            input.type());
+    String code = code(kind, input.code());
+    String jobNumber = jobNumber(kind, input.jobNumber());
+    String type = type(kind, input.type());
     try {
       return tx.execute(
           actor.tenantId(),
@@ -249,21 +314,17 @@ public class Resources {
                 actor.tenantId() + ":" + actor.accountId() + ":resource:" + input.requestId());
             String canonical =
                 json.writeValueAsString(
-                    Map.of(
-                        "kind",
-                        kind,
-                        "school",
-                        input.schoolId(),
-                        "name",
-                        name,
-                        "campus",
-                        Objects.toString(input.campusId(), ""),
-                        "department",
-                        Objects.toString(input.departmentId(), ""),
-                        "employee",
-                        Objects.toString(input.employeeId(), ""),
-                        "capacity",
-                        input.capacity() == null ? "" : input.capacity().toString()));
+                    Map.ofEntries(
+                        Map.entry("kind", kind),
+                        Map.entry("school", input.schoolId()),
+                        Map.entry("name", name),
+                        Map.entry("campus", Objects.toString(input.campusId(), "")),
+                        Map.entry("department", Objects.toString(input.departmentId(), "")),
+                        Map.entry("employee", Objects.toString(input.employeeId(), "")),
+                        Map.entry("capacity", input.capacity() == null ? "" : input.capacity().toString()),
+                        Map.entry("code", Objects.toString(code, "")),
+                        Map.entry("jobNumber", Objects.toString(jobNumber, "")),
+                        Map.entry("type", Objects.toString(type, ""))));
             var previous =
                 sql.fetchOne(
                     "select input_json,created_json from organization.resource_creation_request where tenant_id=? and actor_id=? and request_id=?",
@@ -287,20 +348,25 @@ public class Resources {
                 switch (kind) {
                   case EMPLOYEE ->
                       sql.fetchOne(
-                              "insert into organization.employee(tenant_id,school_id,name,campus_id,department_id) values (?,?,?,?,?) returning id",
+                              "insert into organization.employee(tenant_id,school_id,name,campus_id,department_id,code,job_number,employee_type) values (?,?,?,?,?,?,?,?) returning id",
                               actor.tenantId(),
                               input.schoolId(),
                               name,
                               input.campusId(),
-                              input.departmentId())
+                              input.departmentId(),
+                              code,
+                              jobNumber,
+                              type)
                           .get(0, UUID.class);
                   case TEACHER ->
                       sql.fetchOne(
-                              "insert into organization.teacher(tenant_id,school_id,name,employee_id) values (?,?,?,?) returning id",
+                              "insert into organization.teacher(tenant_id,school_id,name,employee_id,code,teacher_type) values (?,?,?,?,?,?) returning id",
                               actor.tenantId(),
                               input.schoolId(),
                               name,
-                              input.employeeId())
+                              input.employeeId(),
+                              code,
+                              type)
                           .get(0, UUID.class);
                   case ROOM ->
                       sql.fetchOne(
@@ -324,7 +390,13 @@ public class Resources {
                     input.employeeId(),
                     input.capacity(),
                     true,
-                    0);
+                    0,
+                    code,
+                    jobNumber,
+                    type,
+                    null,
+                    kind == Kind.TEACHER ? id : null,
+                    null);
             sql.execute(
                 "insert into organization.resource_creation_request(tenant_id,actor_id,request_id,school_id,kind,resource_id,input_json,created_json) values (?,?,?,?,?,?,?::jsonb,?::jsonb)",
                 actor.tenantId(),
@@ -339,7 +411,11 @@ public class Resources {
             return result;
           });
     } catch (org.springframework.dao.DuplicateKeyException duplicate) {
-      if (kind == Kind.TEACHER) throw new OrganizationConflict("EMPLOYEE_ALREADY_TEACHER");
+      String message = Objects.toString(duplicate.getMessage(), "");
+      if (message.contains("employee_tenant_code") || message.contains("teacher_school_code"))
+        throw new OrganizationConflict("CODE_DUPLICATED");
+      if (kind == Kind.TEACHER && message.contains("employee_id"))
+        throw new OrganizationConflict("EMPLOYEE_ALREADY_TEACHER");
       throw duplicate;
     }
   }
@@ -360,7 +436,13 @@ public class Resources {
             input.campusId(),
             input.departmentId(),
             input.employeeId(),
-            input.capacity());
+            input.capacity(),
+            input.code(),
+            input.jobNumber(),
+            input.type());
+    String code = code(kind, input.code());
+    String jobNumber = jobNumber(kind, input.jobNumber());
+    String type = type(kind, input.type());
     try {
       return tx.execute(
           actor.tenantId(),
@@ -390,18 +472,23 @@ public class Resources {
                 switch (kind) {
                   case EMPLOYEE ->
                       sql.execute(
-                          "update organization.employee set name=?,campus_id=?,department_id=?,active=?,version=version+1 where id=? and version=?",
+                          "update organization.employee set name=?,campus_id=?,department_id=?,code=?,job_number=?,employee_type=?,active=?,version=version+1 where id=? and version=?",
                           name,
                           input.campusId(),
                           input.departmentId(),
+                          code,
+                          jobNumber,
+                          type,
                           input.active(),
                           id,
                           input.expectedVersion());
                   case TEACHER ->
                       sql.execute(
-                          "update organization.teacher set name=?,employee_id=?,active=?,version=version+1 where id=? and version=?",
+                          "update organization.teacher set name=?,employee_id=?,code=?,teacher_type=?,active=?,version=version+1 where id=? and version=?",
                           name,
                           input.employeeId(),
+                          code,
+                          type,
                           input.active(),
                           id,
                           input.expectedVersion());
@@ -428,12 +515,22 @@ public class Resources {
                     input.employeeId(),
                     input.capacity(),
                     input.active(),
-                    before.version() + 1);
+                    before.version() + 1,
+                    code,
+                    jobNumber,
+                    type,
+                    before.accountLogin(),
+                    before.teacherId(),
+                    before.employeeName());
             audit(actor, "UPDATE", before, after);
             return after;
           });
     } catch (org.springframework.dao.DuplicateKeyException duplicate) {
-      if (kind == Kind.TEACHER) throw new OrganizationConflict("EMPLOYEE_ALREADY_TEACHER");
+      String message = Objects.toString(duplicate.getMessage(), "");
+      if (message.contains("employee_tenant_code") || message.contains("teacher_school_code"))
+        throw new OrganizationConflict("CODE_DUPLICATED");
+      if (kind == Kind.TEACHER && message.contains("employee_id"))
+        throw new OrganizationConflict("EMPLOYEE_ALREADY_TEACHER");
       throw duplicate;
     }
   }

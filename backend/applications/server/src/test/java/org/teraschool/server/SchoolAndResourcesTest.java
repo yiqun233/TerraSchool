@@ -77,7 +77,8 @@ class SchoolAndResourcesTest {
       UUID dept,
       UUID employee,
       Integer capacity) {
-    return new CreateResource(request, school, name, campus, dept, employee, capacity);
+    return new CreateResource(
+        request, school, name, campus, dept, employee, capacity, null, null, null);
   }
 
   @Test
@@ -520,7 +521,7 @@ class SchoolAndResourcesTest {
                 resources.update(
                     Kind.EMPLOYEE,
                     item.id(),
-                    new UpdateResource(0L, "无权", campus, department, null, null, true)))
+                    new UpdateResource(0L, "无权", campus, department, null, null, true, null, null, null)))
         .isInstanceOf(AccessDeniedException.class);
     f.grant(f.target, "EMPLOYEE_MAINTAIN", f.a, "ALLOW");
     f.grant(f.target, "EMPLOYEE_MAINTAIN", f.a, "DENY");
@@ -545,7 +546,7 @@ class SchoolAndResourcesTest {
         resources.update(
             Kind.EMPLOYEE,
             created.id(),
-            new UpdateResource(0L, "员工改名", campus, department, null, null, false));
+            new UpdateResource(0L, "员工改名", campus, department, null, null, false, null, null, null));
     assertThat(changed.version()).isEqualTo(1);
     assertThat(changed.active()).isFalse();
     assertThatThrownBy(
@@ -553,7 +554,7 @@ class SchoolAndResourcesTest {
                 resources.update(
                     Kind.EMPLOYEE,
                     created.id(),
-                    new UpdateResource(0L, "旧版", campus, department, null, null, true)))
+                    new UpdateResource(0L, "旧版", campus, department, null, null, true, null, null, null)))
         .isInstanceOf(OrganizationConflict.class)
         .hasMessage("VERSION_CONFLICT");
     assertThat(
@@ -645,11 +646,11 @@ class SchoolAndResourcesTest {
                 resources.update(
                     Kind.ROOM,
                     room.id(),
-                    new UpdateResource(0L, "异常", campus, null, null, -1, true)))
+                    new UpdateResource(0L, "异常", campus, null, null, -1, true, null, null, null)))
         .isInstanceOf(IllegalArgumentException.class);
     var result =
         resources.update(
-            Kind.ROOM, room.id(), new UpdateResource(0L, "可容纳40人", campus, null, null, 40, false));
+            Kind.ROOM, room.id(), new UpdateResource(0L, "可容纳40人", campus, null, null, 40, false, null, null, null));
     assertThat(result.capacity()).isEqualTo(40);
     assertThat(result.active()).isFalse();
     assertThat(resources.options(Kind.ROOM, "CAMPUS", f.a, ""))

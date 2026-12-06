@@ -12,6 +12,7 @@ public interface ResourceManagement {
     ROOM
   }
 
+  /** type 按 kind 解释：员工为 OFFICIAL/TRIAL/TEMP，教师为 FULL_TIME/SPECIAL_TIME/PART_TIME/INTERNSHIP/NO_FULL_TIME，教室为空。 */
   record ResourceView(
       UUID id,
       UUID schoolId,
@@ -23,7 +24,13 @@ public interface ResourceManagement {
       UUID employeeId,
       Integer capacity,
       boolean active,
-      long version) {}
+      long version,
+      String code,
+      String jobNumber,
+      String type,
+      String accountLogin,
+      UUID teacherId,
+      String employeeName) {}
 
   record ResourcePage(List<ResourceView> items, int page, int size, long total) {}
 
@@ -38,7 +45,10 @@ public interface ResourceManagement {
       UUID campusId,
       UUID departmentId,
       UUID employeeId,
-      Integer capacity) {}
+      Integer capacity,
+      String code,
+      String jobNumber,
+      String type) {}
 
   record UpdateResource(
       Long expectedVersion,
@@ -47,7 +57,10 @@ public interface ResourceManagement {
       UUID departmentId,
       UUID employeeId,
       Integer capacity,
-      Boolean active) {}
+      Boolean active,
+      String code,
+      String jobNumber,
+      String type) {}
 
   ResourceCapabilities capabilities(Kind kind);
 
