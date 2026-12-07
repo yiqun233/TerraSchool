@@ -11,7 +11,9 @@ vi.mock("../../shared/http", () => ({
       response: { ok: true },
       data: path.endsWith("school-options")
         ? [{ id: "school-a", name: "学校甲" }]
-        : { editableSchoolIds: ["school-a"] },
+        : path.includes("area-groups")
+          ? []
+          : { editableSchoolIds: ["school-a"] },
     })),
     POST: post,
   },
@@ -142,7 +144,8 @@ describe("组织维护提交保护", () => {
   });
   it(
     "编辑校区资料时提交当前资料和名称的同一版本更新",
-    { timeout: 30000 },
+    // 校区表单补齐证照、分组、合同模板后字段数翻倍，交互式输入在慢盘上更慢。
+    { timeout: 90000 },
     async () => {
       const user = userEvent.setup();
       const saved = vi.fn();

@@ -91,6 +91,20 @@ public class AuditedOrganizationCommands
         () -> target.saveCampusDistance(command));
   }
 
+  public AreaGroups.AreaGroup createAreaGroup(AreaGroups.CreateAreaGroup command) {
+    return invoke(
+        FailureAudit.Action.ORGANIZATION_AREA_GROUP_CREATE,
+        null,
+        () -> target.createAreaGroup(command));
+  }
+
+  public AreaGroups.AreaGroup renameAreaGroup(UUID id, AreaGroups.RenameAreaGroup command) {
+    return invoke(
+        FailureAudit.Action.ORGANIZATION_AREA_GROUP_UPDATE,
+        id,
+        () -> target.renameAreaGroup(id, command));
+  }
+
   public java.util.List<AttachmentView> listAttachments(UUID employee) {
     return attachments.list(employee);
   }

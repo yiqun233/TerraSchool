@@ -16,13 +16,29 @@ public record OrganizationUnit(
     String managerName,
     String longitude,
     String latitude,
-    String schoolLicenseNumber) {
+    String schoolLicenseNumber,
+    String code,
+    String taxpayerName,
+    String approvalAuthority,
+    String registrationAuthority,
+    String phone,
+    String fax,
+    String schoolLicenseValidFrom,
+    String schoolLicenseValidTo,
+    String icpRecordNumber,
+    String unifiedSocialCreditCode,
+    String businessLicenseValidFrom,
+    String businessLicenseValidTo,
+    String businessHours,
+    String district,
+    String contractTemplateType,
+    UUID areaGroupId) {
   public OrganizationUnit(UUID id, UUID schoolId, String kind, String name, long version) {
     this(id, schoolId, kind, name, version, true);
   }
 
   public OrganizationUnit(
       UUID id, UUID schoolId, String kind, String name, long version, boolean active) {
-    this(id, schoolId, kind, name, version, active, null, null, null, null, null, null, null, null);
+    this(id, schoolId, kind, name, version, true, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null);
   }
 }

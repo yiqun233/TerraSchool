@@ -1,6 +1,6 @@
 package org.teraschool.organization.api;
 
-public interface OrganizationQueries {
+public interface OrganizationQueries extends AreaGroups.Queries {
   record EmployeeAssignmentOption(java.util.UUID accountId, String name) {}
 
   OrganizationPage list(int page, int size);

@@ -118,6 +118,28 @@ class OrganizationHttp {
     return commands.saveCampusDistances(campusId, command);
   }
 
+  /** 一所学校的校区大区分组；默认只返回启用中的。 */
+  @GetMapping("/api/organization/schools/{schoolId}/area-groups")
+  java.util.List<AreaGroups.AreaGroup> areaGroups(
+      @PathVariable java.util.UUID schoolId,
+      @RequestParam(defaultValue = "false") boolean includeInactive) {
+    return queries.areaGroups(schoolId, includeInactive);
+  }
+
+  @PostMapping(value = "/api/organization/area-groups", consumes = "application/json")
+  @ResponseStatus(org.springframework.http.HttpStatus.CREATED)
+  AreaGroups.AreaGroup createAreaGroup(@RequestBody AreaGroups.CreateAreaGroup command) {
+    return commands.createAreaGroup(command);
+  }
+
+  @PostMapping(
+      value = "/api/organization/area-groups/{id}/rename",
+      consumes = "application/json")
+  AreaGroups.AreaGroup renameAreaGroup(
+      @PathVariable java.util.UUID id, @RequestBody AreaGroups.RenameAreaGroup command) {
+    return commands.renameAreaGroup(id, command);
+  }
+
   @GetMapping("/api/organization/schools/{schoolId}/dictionaries/{dictionaryCode}/items")
   java.util.List<DataDictionaries.Item> dictionaryItems(
       @PathVariable java.util.UUID schoolId,

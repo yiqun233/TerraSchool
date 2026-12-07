@@ -94,6 +94,23 @@ public class OrganizationService implements OrganizationQueries {
         });
   }
 
+  @Override
+  public List<AreaGroups.AreaGroup> areaGroups(UUID schoolId, boolean includeInactive) {
+    var actor = actors.requireOrganizationReader();
+    if (schoolId == null) throw new IllegalArgumentException("需要学校");
+    if (!actor.schools().contains(schoolId)) return List.of();
+    return tx.execute(
+        actor.tenantId(),
+        () ->
+            sql.fetch(
+                    "select id, school_id, name, active, version from organization.area_group"
+                        + " where school_id = ? and (? or active) order by name, id",
+                    schoolId,
+                    includeInactive)
+                .stream()
+                .map(OrganizationMaintenance::viewAreaGroup)
+                .toList());
+  }
   /**
    * 该类资源可读的学校范围；没有读取权限时返回 null。
    *

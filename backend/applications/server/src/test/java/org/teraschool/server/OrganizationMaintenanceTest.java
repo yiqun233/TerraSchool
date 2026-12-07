@@ -87,6 +87,103 @@ class OrganizationMaintenanceTest {
     return new CreateOrganizationUnit(UUID.randomUUID(), SCHOOL, "CAMPUS", "合成校区");
   }
 
+  /** 只填测试关心的几列，其余保持 null（表示不改），避免每次都要写满 26 个参数。 */
+  static RenameOrganizationUnit campusCommand(
+      Long version,
+      String name,
+      String code,
+      String licenseFrom,
+      String licenseTo,
+      String template) {
+    return new RenameOrganizationUnit(
+        version,
+        name,
+        null,
+        null,
+        null,
+        null,
+        null,
+        null,
+        null,
+        null,
+        code,
+        null,
+        null,
+        null,
+        null,
+        null,
+        licenseFrom,
+        licenseTo,
+        null,
+        null,
+        null,
+        null,
+        null,
+        null,
+        template,
+        null);
+  }
+
+  static RenameOrganizationUnit asTemplate(RenameOrganizationUnit base, String template) {
+    return new RenameOrganizationUnit(
+        base.expectedVersion(),
+        base.name(),
+        base.shortName(),
+        base.address(),
+        base.postalCode(),
+        base.busRoutes(),
+        base.managerName(),
+        base.longitude(),
+        base.latitude(),
+        base.schoolLicenseNumber(),
+        base.code(),
+        base.taxpayerName(),
+        base.approvalAuthority(),
+        base.registrationAuthority(),
+        base.phone(),
+        base.fax(),
+        base.schoolLicenseValidFrom(),
+        base.schoolLicenseValidTo(),
+        base.icpRecordNumber(),
+        base.unifiedSocialCreditCode(),
+        base.businessLicenseValidFrom(),
+        base.businessLicenseValidTo(),
+        base.businessHours(),
+        base.district(),
+        template,
+        base.areaGroupId());
+  }
+
+  static RenameOrganizationUnit asGroup(RenameOrganizationUnit base, UUID group) {
+    return new RenameOrganizationUnit(
+        base.expectedVersion(),
+        base.name(),
+        base.shortName(),
+        base.address(),
+        base.postalCode(),
+        base.busRoutes(),
+        base.managerName(),
+        base.longitude(),
+        base.latitude(),
+        base.schoolLicenseNumber(),
+        base.code(),
+        base.taxpayerName(),
+        base.approvalAuthority(),
+        base.registrationAuthority(),
+        base.phone(),
+        base.fax(),
+        base.schoolLicenseValidFrom(),
+        base.schoolLicenseValidTo(),
+        base.icpRecordNumber(),
+        base.unifiedSocialCreditCode(),
+        base.businessLicenseValidFrom(),
+        base.businessLicenseValidTo(),
+        base.businessHours(),
+        base.district(),
+        base.contractTemplateType(),
+        group.toString());
+  }
+
   long count(String table, UUID resource) throws Exception {
     try (var c = EngineeringTest.admin();
         var s =
@@ -185,14 +282,32 @@ class OrganizationMaintenanceTest {
         detailAfter = result.getString("detail_after");
       }
     }
+    // 留痕快照按字段全集输出，新增字段上线后也要保持在册，便于逐字段对比。
     assertThat(detailBefore)
         .isEqualTo(
             "{\"shortName\":null,\"address\":null,\"postalCode\":null,\"busRoutes\":null,"
-                + "\"managerName\":null,\"longitude\":null,\"latitude\":null,\"schoolLicenseNumber\":null}");
+                + "\"managerName\":null,\"longitude\":null,\"latitude\":null,"
+                + "\"schoolLicenseNumber\":null,"
+                + "\"code\":null,\"taxpayerName\":null,\"approvalAuthority\":null,"
+                + "\"registrationAuthority\":null,\"phone\":null,\"fax\":null,"
+                + "\"schoolLicenseValidFrom\":null,\"schoolLicenseValidTo\":null,"
+                + "\"icpRecordNumber\":null,\"unifiedSocialCreditCode\":null,"
+                + "\"businessLicenseValidFrom\":null,\"businessLicenseValidTo\":null,"
+                + "\"businessHours\":null,\"district\":null,"
+                + "\"contractTemplateType\":null,\"areaGroupId\":null}");
     assertThat(detailAfter)
         .isEqualTo(
-            "{\"shortName\":\"合成\",\"address\":\"新地址\",\"postalCode\":\"200000\",\"busRoutes\":\"2路、8路\","
-                + "\"managerName\":\"校区负责人\",\"longitude\":\"121.473701\",\"latitude\":\"31.230416\",\"schoolLicenseNumber\":\"TEST-001\"}");
+            "{\"shortName\":\"合成\",\"address\":\"新地址\",\"postalCode\":\"200000\","
+                + "\"busRoutes\":\"2路、8路\",\"managerName\":\"校区负责人\","
+                + "\"longitude\":\"121.473701\",\"latitude\":\"31.230416\","
+                + "\"schoolLicenseNumber\":\"TEST-001\",\"code\":null,"
+                + "\"taxpayerName\":null,\"approvalAuthority\":null,"
+                + "\"registrationAuthority\":null,\"phone\":null,\"fax\":null,"
+                + "\"schoolLicenseValidFrom\":null,\"schoolLicenseValidTo\":null,"
+                + "\"icpRecordNumber\":null,\"unifiedSocialCreditCode\":null,"
+                + "\"businessLicenseValidFrom\":null,\"businessLicenseValidTo\":null,"
+                + "\"businessHours\":null,\"district\":null,"
+                + "\"contractTemplateType\":null,\"areaGroupId\":null}");
     assertThatThrownBy(
             () ->
                 asActor(
@@ -373,6 +488,157 @@ class OrganizationMaintenanceTest {
                             new RenameOrganizationUnit(
                                 0L, "合成校区", "甲".repeat(21), null, null, null))))
         .isInstanceOf(IllegalArgumentException.class);
+  }
+
+  @Test
+  void areaGroupsAndExtendedCampusFieldsAreMaintained() throws Exception {
+    var create = new AreaGroups.CreateAreaGroup(UUID.randomUUID(), SCHOOL, "东大区");
+    var group = asActor(() -> commands.createAreaGroup(create));
+    assertThat(group.name()).isEqualTo("东大区");
+    assertThat(group.active()).isTrue();
+    // 同一请求身份重放返回同一结果，不会建出第二个分组。
+    assertThat(asActor(() -> commands.createAreaGroup(create))).isEqualTo(group);
+    assertThatThrownBy(
+            () ->
+            asActor(
+                () ->
+                commands.createAreaGroup(
+                    new AreaGroups.CreateAreaGroup(UUID.randomUUID(), SCHOOL, "东大区"))))
+        .isInstanceOf(OrganizationConflict.class)
+        .hasMessage("AREA_GROUP_DUPLICATED");
+    assertThatThrownBy(
+            () ->
+            asActor(
+                () ->
+                commands.createAreaGroup(
+                    new AreaGroups.CreateAreaGroup(UUID.randomUUID(), SCHOOL, " "))))
+        .isInstanceOf(IllegalArgumentException.class);
+
+    var campus = asActor(() -> commands.createChild(command()));
+    var saved =
+        asActor(
+            () ->
+            commands.rename(
+                campus.id(),
+                new RenameOrganizationUnit(
+                    0L,
+                    "合成校区",
+                    "合成",
+                    "新地址",
+                    "200000",
+                    "2路、8路",
+                    "校区负责人",
+                    "121.473701",
+                    "31.230416",
+                    "LIC-001",
+                    "CAMP01",
+                    "纳税人主体",
+                    "审批机关",
+                    "登记注册机关",
+                    "010-1234",
+                    "010-5678",
+                    "2024-01-01",
+                    "2029-12-31",
+                    "ICP-001",
+                    "91310000MA1K35Q123",
+                    "2024-01-01",
+                    "2029-12-31",
+                    "09:00-21:00",
+                    "浦东新区",
+                    "4",
+                    group.id().toString())));
+    assertThat(saved.code()).isEqualTo("CAMP01");
+    assertThat(saved.taxpayerName()).isEqualTo("纳税人主体");
+    assertThat(saved.schoolLicenseValidFrom()).isEqualTo("2024-01-01");
+    assertThat(saved.businessLicenseValidTo()).isEqualTo("2029-12-31");
+    assertThat(saved.district()).isEqualTo("浦东新区");
+    assertThat(saved.contractTemplateType()).isEqualTo("4");
+    assertThat(saved.areaGroupId()).isEqualTo(group.id());
+    assertThat(saved.version()).isEqualTo(1);
+
+    // 编号本校唯一；换一所学校可以重名。
+    var second = asActor(() -> commands.createChild(command()));
+    assertThatThrownBy(
+            () ->
+            asActor(
+                () ->
+                commands.rename(
+                    second.id(), campusCommand(0L, "另一个校区", "CAMP01", null, null, null))))
+        .isInstanceOf(OrganizationConflict.class)
+        .hasMessage("CAMPUS_CODE_DUPLICATED");
+    // 编号只允许数字字母，日期要能解析且顺序合理，合同模板只收内置代码。
+    assertThatThrownBy(
+            () ->
+            asActor(
+                () ->
+                commands.rename(
+                    second.id(), campusCommand(0L, "另一个校区", "校区-1", null, null, null))))
+        .isInstanceOf(IllegalArgumentException.class)
+        .hasMessageContaining("编号");
+    assertThatThrownBy(
+            () ->
+            asActor(
+                () ->
+                commands.rename(
+                    second.id(),
+                    campusCommand(
+                        0L, "另一个校区", "CAMP02", "2029-12-31", "2024-01-01", null))))
+        .isInstanceOf(IllegalArgumentException.class)
+        .hasMessageContaining("办学许可证有效期");
+    assertThatThrownBy(
+            () ->
+            asActor(
+                () ->
+                commands.rename(
+                    second.id(),
+                    asTemplate(campusCommand(0L, "另一个校区", "CAMP02", null, null, null), "10"))))
+        .isInstanceOf(IllegalArgumentException.class)
+        .hasMessageContaining("合同模板类型");
+
+    // 分组停用后不能再挂到校区上，但历史关联与列表仍可读。
+    var renamedGroup =
+        asActor(
+            () ->
+            commands.renameAreaGroup(
+                group.id(), new AreaGroups.RenameAreaGroup(0L, "东区", false)));
+    assertThat(renamedGroup.name()).isEqualTo("东区");
+    assertThat(renamedGroup.active()).isFalse();
+    assertThat(asActor(() -> queries.areaGroups(SCHOOL, true)))
+        .filteredOn(item -> item.id().equals(group.id()))
+        .singleElement()
+        .satisfies(item -> assertThat(item.active()).isFalse());
+    assertThat(asActor(() -> queries.areaGroups(SCHOOL, false)))
+        .noneMatch(item -> item.id().equals(group.id()));
+    assertThatThrownBy(
+            () ->
+            asActor(
+                () ->
+                commands.rename(
+                    second.id(),
+                    asGroup(
+                        campusCommand(0L, "另一个校区", "CAMP02", null, null, null),
+                        group.id()))))
+        .isInstanceOf(IllegalArgumentException.class)
+        .hasMessageContaining("已停用");
+    // 其他学校的分组不能借用；直接落库，避免受本用例的维护权限范围影响。
+    var foreignGroupId = UUID.randomUUID();
+    update(
+        "insert into organization.area_group(id,tenant_id,school_id,name) values (?,?,?,?)",
+        foreignGroupId,
+        TENANT,
+        OTHER,
+        "西大区");
+    assertThatThrownBy(
+            () ->
+            asActor(
+                () ->
+                commands.rename(
+                    second.id(),
+                    asGroup(
+                        campusCommand(0L, "另一个校区", "CAMP02", null, null, null),
+                        foreignGroupId))))
+        .isInstanceOf(IllegalArgumentException.class)
+        .hasMessageContaining("不属于该学校");
   }
 
   @Test

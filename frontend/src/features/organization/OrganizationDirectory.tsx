@@ -12,7 +12,10 @@ import {
   StatusTag,
 } from "../../shared/ui/Page";
 import { useSession } from "../../app/session";
-import { CampusDistanceEditor, CampusDistanceMatrixModal } from "./CampusDistances";
+import {
+  CampusDistanceEditor,
+  CampusDistanceMatrixModal,
+} from "./CampusDistances";
 import { OnboardingGuide } from "./OnboardingGuide";
 import { OrganizationEditor } from "./OrganizationEditor";
 import { ResourceWorkspace } from "./ResourceWorkspace";
@@ -42,7 +45,6 @@ type School = {
 /** 右侧分页：学校页的三个 tab。 */
 type TabKey = "CAMPUS" | "DEPARTMENT" | "PERSON";
 
-
 /** 树节点能定位到一所学校：学校、分组（校区/部门）与具体校区或部门。 */
 function locate(key: string, schools: School[]) {
   const [type, ...rest] = key.split(":");
@@ -52,7 +54,10 @@ function locate(key: string, schools: School[]) {
   for (const school of schools) {
     if (type === "CAMPUS" && school.campuses.some((unit) => unit.id === id))
       return { schoolId: school.id, tab: "CAMPUS" as TabKey };
-    if (type === "DEPARTMENT" && school.departments.some((unit) => unit.id === id))
+    if (
+      type === "DEPARTMENT" &&
+      school.departments.some((unit) => unit.id === id)
+    )
       return { schoolId: school.id, tab: "DEPARTMENT" as TabKey };
   }
   return { schoolId: undefined, tab: undefined };
@@ -84,7 +89,9 @@ export function OrganizationDirectory() {
     useSession();
   // 引导可以跳过，但跳过只在本次访问有效：不落库、不记住，刷新后仍按事实判定。
   const [guideSkipped, setGuideSkipped] = useState(false);
-  const [chosen, setChosen] = useState<{ key: string; tab: TabKey } | null>(null);
+  const [chosen, setChosen] = useState<{ key: string; tab: TabKey } | null>(
+    null,
+  );
   const [expanded, setExpanded] = useState<string[]>([]);
   const canRead = !!permissions?.canReadOrganizations;
   const needsOnboarding =
@@ -292,7 +299,10 @@ export function OrganizationDirectory() {
             <Tabs
               activeKey={tab}
               onChange={(key) =>
-                setChosen({ key: chosen?.key ?? `SCHOOL:${school.id}`, tab: key as TabKey })
+                setChosen({
+                  key: chosen?.key ?? `SCHOOL:${school.id}`,
+                  tab: key as TabKey,
+                })
               }
               items={[
                 {
@@ -319,6 +329,12 @@ export function OrganizationDirectory() {
                                 ) : null}
                               </div>
                             ),
+                          },
+                          {
+                            title: "编号",
+                            dataIndex: "code",
+                            width: 110,
+                            render: (value: string | undefined) => value || "—",
                           },
                           {
                             title: "地址",

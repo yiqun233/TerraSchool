@@ -137,7 +137,23 @@ public class OrganizationMaintenance {
                   || command.managerName() != null
                   || command.longitude() != null
                   || command.latitude() != null
-                  || command.schoolLicenseNumber() != null;
+                  || command.schoolLicenseNumber() != null
+                  || command.code() != null
+                  || command.taxpayerName() != null
+                  || command.approvalAuthority() != null
+                  || command.registrationAuthority() != null
+                  || command.phone() != null
+                  || command.fax() != null
+                  || command.schoolLicenseValidFrom() != null
+                  || command.schoolLicenseValidTo() != null
+                  || command.icpRecordNumber() != null
+                  || command.unifiedSocialCreditCode() != null
+                  || command.businessLicenseValidFrom() != null
+                  || command.businessLicenseValidTo() != null
+                  || command.businessHours() != null
+                  || command.district() != null
+                  || command.contractTemplateType() != null
+                  || command.areaGroupId() != null;
           if (campusProfileSupplied && !"CAMPUS".equals(current.getKind()))
             throw new OrganizationConflict("CAMPUS_PROFILE_NOT_EDITABLE");
           String shortName = profileValue(command.shortName(), current.getShortName(), 20, "简称");
@@ -153,21 +169,95 @@ public class OrganizationMaintenance {
           var latitude = coordinate(command.latitude(), current.getLatitude(), 90, "纬度");
           if ((longitude == null) != (latitude == null))
             throw new IllegalArgumentException("请同时填写或清空经度和纬度");
-          var changed =
-              sql.update(UNIT)
-                  .set(UNIT.NAME, name)
-                  .set(UNIT.SHORT_NAME, shortName)
-                  .set(UNIT.ADDRESS, address)
-                  .set(UNIT.POSTAL_CODE, postalCode)
-                  .set(UNIT.BUS_ROUTES, busRoutes)
-                  .set(UNIT.MANAGER_NAME, managerName)
-                  .set(UNIT.LONGITUDE, longitude)
-                  .set(UNIT.LATITUDE, latitude)
-                  .set(UNIT.SCHOOL_LICENSE_NUMBER, license)
-                  .set(UNIT.VERSION, UNIT.VERSION.plus(1L))
-                  .where(UNIT.ID.eq(id).and(UNIT.VERSION.eq(command.expectedVersion())))
-                  .returning()
-                  .fetchOne();
+          String code = campusCode(command.code(), current.getCode());
+          String taxpayer =
+              profileValue(command.taxpayerName(), current.getTaxpayerName(), 50, "纳税人主体");
+          String approval =
+              profileValue(
+                  command.approvalAuthority(), current.getApprovalAuthority(), 50, "审批机关");
+          String registration =
+              profileValue(
+                  command.registrationAuthority(),
+                  current.getRegistrationAuthority(),
+                  50,
+                  "登记注册机关");
+          String phone = profileValue(command.phone(), current.getPhone(), 50, "电话");
+          String fax = profileValue(command.fax(), current.getFax(), 50, "传真");
+          var licenseFrom =
+              dateValue(
+                  command.schoolLicenseValidFrom(),
+                  current.getSchoolLicenseValidFrom(),
+                  "办学许可证有效期开始");
+          var licenseTo =
+              dateValue(
+                  command.schoolLicenseValidTo(),
+                  current.getSchoolLicenseValidTo(),
+                  "办学许可证有效期结束");
+          requirePeriod(licenseFrom, licenseTo, "办学许可证有效期");
+          String icp = profileValue(command.icpRecordNumber(), current.getIcpRecordNumber(), 50, "ICP 备案号");
+          String credit =
+              profileValue(
+                  command.unifiedSocialCreditCode(),
+                  current.getUnifiedSocialCreditCode(),
+                  50,
+                  "统一社会信用代码");
+          var businessFrom =
+              dateValue(
+                  command.businessLicenseValidFrom(),
+                  current.getBusinessLicenseValidFrom(),
+                  "营业执照有效期开始");
+          var businessTo =
+              dateValue(
+                  command.businessLicenseValidTo(),
+                  current.getBusinessLicenseValidTo(),
+                  "营业执照有效期结束");
+          requirePeriod(businessFrom, businessTo, "营业执照有效期");
+          String businessHours =
+              profileValue(command.businessHours(), current.getBusinessHours(), 100, "营业时间");
+          String district = profileValue(command.district(), current.getDistrict(), 50, "区/县");
+          String contractTemplate =
+              contractTemplateType(command.contractTemplateType(), current.getContractTemplateType());
+          UUID areaGroup =
+              areaGroup(command.areaGroupId(), current.getAreaGroupId(), current.getSchoolId());
+          UnitRecord changed;
+          try {
+            changed =
+                sql.update(UNIT)
+                    .set(UNIT.NAME, name)
+                    .set(UNIT.SHORT_NAME, shortName)
+                    .set(UNIT.ADDRESS, address)
+                    .set(UNIT.POSTAL_CODE, postalCode)
+                    .set(UNIT.BUS_ROUTES, busRoutes)
+                    .set(UNIT.MANAGER_NAME, managerName)
+                    .set(UNIT.LONGITUDE, longitude)
+                    .set(UNIT.LATITUDE, latitude)
+                    .set(UNIT.SCHOOL_LICENSE_NUMBER, license)
+                    .set(UNIT.CODE, code)
+                    .set(UNIT.TAXPAYER_NAME, taxpayer)
+                    .set(UNIT.APPROVAL_AUTHORITY, approval)
+                    .set(UNIT.REGISTRATION_AUTHORITY, registration)
+                    .set(UNIT.PHONE, phone)
+                    .set(UNIT.FAX, fax)
+                    .set(UNIT.SCHOOL_LICENSE_VALID_FROM, licenseFrom)
+                    .set(UNIT.SCHOOL_LICENSE_VALID_TO, licenseTo)
+                    .set(UNIT.ICP_RECORD_NUMBER, icp)
+                    .set(UNIT.UNIFIED_SOCIAL_CREDIT_CODE, credit)
+                    .set(UNIT.BUSINESS_LICENSE_VALID_FROM, businessFrom)
+                    .set(UNIT.BUSINESS_LICENSE_VALID_TO, businessTo)
+                    .set(UNIT.BUSINESS_HOURS, businessHours)
+                    .set(UNIT.DISTRICT, district)
+                    .set(UNIT.CONTRACT_TEMPLATE_TYPE, contractTemplate)
+                    .set(UNIT.AREA_GROUP_ID, areaGroup)
+                    .set(UNIT.VERSION, UNIT.VERSION.plus(1L))
+                    .where(UNIT.ID.eq(id).and(UNIT.VERSION.eq(command.expectedVersion())))
+                    .returning()
+                    .fetchOne();
+          } catch (org.springframework.dao.DuplicateKeyException duplicate) {
+            String message = Objects.toString(duplicate.getMessage(), "");
+            if (message.contains("unit_campus_code"))
+              throw new OrganizationConflict("CAMPUS_CODE_DUPLICATED");
+            throw duplicate;
+          }
           if (changed == null) throw new OrganizationConflict("VERSION_CONFLICT");
           if (campusProfileSupplied) {
             audit.append(
@@ -193,6 +283,197 @@ public class OrganizationMaintenance {
         });
   }
 
+  /** 新增校区大区分组；同校重名由数据库唯一键拦下并转成稳定错误码。 */
+  public AreaGroups.AreaGroup createAreaGroup(AreaGroups.CreateAreaGroup command) {
+    var actor = actors.requireOrganizationMaintainer();
+    if (command == null || command.requestId() == null || command.schoolId() == null)
+      throw new IllegalArgumentException("需要请求身份与学校");
+    var name = areaGroupName(command.name());
+    requireSchool(actor, command.schoolId());
+    return tx.execute(
+        actor.tenantId(),
+        () -> {
+          schoolGuard.lock(actor.tenantId());
+          requireSchool(actors.requireOrganizationMaintainerInTransaction(), command.schoolId());
+          schoolGuard.requireActive(command.schoolId());
+          // 同一主体同一请求只落一次；重放返回最初建出的分组。
+          var key = actor.tenantId() + ":" + actor.accountId() + ":" + command.requestId();
+          sql.fetch("select pg_advisory_xact_lock(hashtextextended(?,0))", key);
+          var previous =
+              sql.fetchOne(
+                  "select * from organization.area_group_creation_request"
+                      + " where tenant_id=? and actor_id=? and request_id=?",
+                  actor.tenantId(),
+                  actor.accountId(),
+                  command.requestId());
+          if (previous != null) {
+            if (!command.schoolId().equals(previous.get("school_id", UUID.class))
+                || !name.equals(previous.get("name", String.class)))
+              throw new OrganizationConflict("IDEMPOTENCY_MISMATCH");
+            var existing =
+                sql.fetchOne(
+                    "select id, school_id, name, active, version from organization.area_group"
+                        + " where id=?",
+                    previous.get("area_group_id", UUID.class));
+            if (existing == null) throw new OrganizationConflict("AREA_GROUP_CREATE_FAILED");
+            return viewAreaGroup(existing);
+          }
+          org.jooq.Record row;
+          try {
+            row =
+                sql.fetchOne(
+                    "insert into organization.area_group(tenant_id,school_id,name) values (?,?,?)"
+                        + " returning id, school_id, name, active, version",
+                    actor.tenantId(),
+                    command.schoolId(),
+                    name);
+          } catch (org.springframework.dao.DuplicateKeyException duplicate) {
+            if (Objects.toString(duplicate.getMessage(), "").contains("area_group_tenant_school_name"))
+              throw new OrganizationConflict("AREA_GROUP_DUPLICATED");
+            throw duplicate;
+          }
+          if (row == null) throw new OrganizationConflict("AREA_GROUP_CREATE_FAILED");
+          sql.execute(
+              "insert into organization.area_group_creation_request"
+                  + "(tenant_id,actor_id,request_id,school_id,area_group_id,name)"
+                  + " values (?,?,?,?,?,?)",
+              actor.tenantId(),
+              actor.accountId(),
+              command.requestId(),
+              command.schoolId(),
+              row.get("id", UUID.class),
+              name);
+          audit(
+              actor,
+              "ORGANIZATION_AREA_GROUP_CREATED",
+              row.get("id", UUID.class),
+              command.schoolId(),
+              null,
+              name);
+          return viewAreaGroup(row);
+        });
+  }
+
+  /** 改名或启用/停用校区大区分组；停用不影响已有校区引用。 */
+  public AreaGroups.AreaGroup renameAreaGroup(UUID id, AreaGroups.RenameAreaGroup command) {
+    var actor = actors.requireOrganizationMaintainer();
+    if (id == null || command == null) throw new IllegalArgumentException("需要分组与版本");
+    var name = areaGroupName(command.name());
+    return tx.execute(
+        actor.tenantId(),
+        () -> {
+          schoolGuard.lock(actor.tenantId());
+          var verified = actors.requireOrganizationMaintainerInTransaction();
+          var current = sql.fetchOne("select * from organization.area_group where id = ?", id);
+          if (current == null) throw new AccessDeniedException("分组不可访问");
+          var schoolId = current.get("school_id", UUID.class);
+          requireSchool(verified, schoolId);
+          schoolGuard.requireActive(schoolId);
+          if (!current.get("version", Long.class).equals(command.expectedVersion()))
+            throw new OrganizationConflict("VERSION_CONFLICT");
+          org.jooq.Record changed;
+          try {
+            changed =
+                sql.fetchOne(
+                    "update organization.area_group set name=?, active=?, version=version+1"
+                        + " where id=? and version=?"
+                        + " returning id, school_id, name, active, version",
+                    name,
+                    command.active(),
+                    id,
+                    command.expectedVersion());
+          } catch (org.springframework.dao.DuplicateKeyException duplicate) {
+            if (Objects.toString(duplicate.getMessage(), "").contains("area_group_tenant_school_name"))
+              throw new OrganizationConflict("AREA_GROUP_DUPLICATED");
+            throw duplicate;
+          }
+          if (changed == null) throw new OrganizationConflict("VERSION_CONFLICT");
+          audit.append(
+              actor.tenantId(),
+              actor.accountId(),
+              "ORGANIZATION_AREA_GROUP_UPDATED",
+              id,
+              schoolId,
+              current.get("name", String.class),
+              name);
+          return viewAreaGroup(changed);
+        });
+  }
+
+  private static String areaGroupName(String raw) {
+    if (raw == null || raw.isBlank()) throw new IllegalArgumentException("分组名称不能为空");
+    String value = raw.strip();
+    if (value.length() > 20) throw new IllegalArgumentException("分组名称最多 20 个字");
+    return value;
+  }
+
+  static AreaGroups.AreaGroup viewAreaGroup(org.jooq.Record row) {
+    return new AreaGroups.AreaGroup(
+        row.get("id", UUID.class),
+        row.get("school_id", UUID.class),
+        row.get("name", String.class),
+        Boolean.TRUE.equals(row.get("active", Boolean.class)),
+        row.get("version", Long.class));
+  }
+  /** 校区编号：可空，非空时只允许数字字母，长度不超过 20 位（旧系统同规则）。 */
+  private static String campusCode(String incoming, String current) {
+    String value = profileValue(incoming, current, 20, "编号");
+    if (value != null && !value.matches("[A-Za-z0-9]{1,20}"))
+      throw new IllegalArgumentException("编号由数字和字母组成，长度不能超过20位");
+    return value;
+  }
+
+  /** 日期字段：null 表示不改，空串表示清空。 */
+  private static java.time.LocalDate dateValue(
+      String incoming, java.time.LocalDate current, String label) {
+    if (incoming == null) return current;
+    String value = incoming.strip();
+    if (value.isEmpty()) return null;
+    try {
+      return java.time.LocalDate.parse(value);
+    } catch (java.time.format.DateTimeParseException invalid) {
+      throw new IllegalArgumentException(label + "须为 yyyy-MM-dd 形式");
+    }
+  }
+
+  private static void requirePeriod(
+      java.time.LocalDate from, java.time.LocalDate to, String label) {
+    if (from != null && to != null && from.isAfter(to))
+      throw new IllegalArgumentException(label + "的开始日期不能晚于结束日期");
+  }
+
+  /** 合同模板类型：旧系统内置 9 个代码，不由客户维护。 */
+  private static final Set<String> CONTRACT_TEMPLATES =
+      Set.of("1", "2", "3", "4", "5", "6", "7", "8", "9");
+
+  private static String contractTemplateType(String incoming, String current) {
+    String value = profileValue(incoming, current, 20, "合同模板类型");
+    if (value != null && !CONTRACT_TEMPLATES.contains(value))
+      throw new IllegalArgumentException("合同模板类型不在可选范围内");
+    return value;
+  }
+
+  /** 校区大区分组：null 表示不改，空串表示清空；非空时必须是本校的有效分组。 */
+  private UUID areaGroup(String incoming, UUID current, UUID schoolId) {
+    if (incoming == null) return current;
+    String value = incoming.strip();
+    if (value.isEmpty()) return null;
+    UUID id;
+    try {
+      id = UUID.fromString(value);
+    } catch (IllegalArgumentException invalid) {
+      throw new IllegalArgumentException("校区大区分组无效");
+    }
+    boolean usable =
+        sql.fetchOne(
+                "select 1 from organization.area_group where id = ? and school_id = ? and active"
+                    + " and tenant_id = current_setting('app.tenant_id')::uuid",
+                id,
+                schoolId)
+            != null;
+    if (!usable) throw new IllegalArgumentException("校区大区分组不属于该学校或已停用");
+    return id;
+  }
   private String validName(String name) {
     if (name == null
         || name.isBlank()
@@ -224,23 +505,39 @@ public class OrganizationMaintenance {
   }
 
   private static String campusProfileJson(UnitRecord row) {
-    return "{\"shortName\":"
-        + json(row.getShortName())
-        + ",\"address\":"
-        + json(row.getAddress())
-        + ",\"postalCode\":"
-        + json(row.getPostalCode())
-        + ",\"busRoutes\":"
-        + json(row.getBusRoutes())
-        + ",\"managerName\":"
-        + json(row.getManagerName())
-        + ",\"longitude\":"
-        + json(decimalText(row.getLongitude()))
-        + ",\"latitude\":"
-        + json(decimalText(row.getLatitude()))
-        + ",\"schoolLicenseNumber\":"
-        + json(row.getSchoolLicenseNumber())
-        + "}";
+    var fields = new java.util.LinkedHashMap<String, String>();
+    fields.put("shortName", row.getShortName());
+    fields.put("address", row.getAddress());
+    fields.put("postalCode", row.getPostalCode());
+    fields.put("busRoutes", row.getBusRoutes());
+    fields.put("managerName", row.getManagerName());
+    fields.put("longitude", decimalText(row.getLongitude()));
+    fields.put("latitude", decimalText(row.getLatitude()));
+    fields.put("schoolLicenseNumber", row.getSchoolLicenseNumber());
+    fields.put("code", row.getCode());
+    fields.put("taxpayerName", row.getTaxpayerName());
+    fields.put("approvalAuthority", row.getApprovalAuthority());
+    fields.put("registrationAuthority", row.getRegistrationAuthority());
+    fields.put("phone", row.getPhone());
+    fields.put("fax", row.getFax());
+    fields.put("schoolLicenseValidFrom", dateText(row.getSchoolLicenseValidFrom()));
+    fields.put("schoolLicenseValidTo", dateText(row.getSchoolLicenseValidTo()));
+    fields.put("icpRecordNumber", row.getIcpRecordNumber());
+    fields.put("unifiedSocialCreditCode", row.getUnifiedSocialCreditCode());
+    fields.put("businessLicenseValidFrom", dateText(row.getBusinessLicenseValidFrom()));
+    fields.put("businessLicenseValidTo", dateText(row.getBusinessLicenseValidTo()));
+    fields.put("businessHours", row.getBusinessHours());
+    fields.put("district", row.getDistrict());
+    fields.put("contractTemplateType", row.getContractTemplateType());
+    fields.put(
+        "areaGroupId", row.getAreaGroupId() == null ? null : row.getAreaGroupId().toString());
+    StringBuilder json = new StringBuilder("{");
+    fields.forEach(
+        (key, value) -> {
+          if (json.length() > 1) json.append(',');
+          json.append(OrganizationMaintenance.json(key)).append(':').append(OrganizationMaintenance.json(value));
+        });
+    return json.append('}').toString();
   }
 
   private static String json(String value) {
@@ -435,7 +732,27 @@ public class OrganizationMaintenance {
         row.getManagerName(),
         decimalText(row.getLongitude()),
         decimalText(row.getLatitude()),
-        row.getSchoolLicenseNumber());
+        row.getSchoolLicenseNumber(),
+        row.getCode(),
+        row.getTaxpayerName(),
+        row.getApprovalAuthority(),
+        row.getRegistrationAuthority(),
+        row.getPhone(),
+        row.getFax(),
+        dateText(row.getSchoolLicenseValidFrom()),
+        dateText(row.getSchoolLicenseValidTo()),
+        row.getIcpRecordNumber(),
+        row.getUnifiedSocialCreditCode(),
+        dateText(row.getBusinessLicenseValidFrom()),
+        dateText(row.getBusinessLicenseValidTo()),
+        row.getBusinessHours(),
+        row.getDistrict(),
+        row.getContractTemplateType(),
+        row.getAreaGroupId());
+  }
+
+  private static String dateText(java.time.LocalDate value) {
+    return value == null ? null : value.toString();
   }
 
   private static String decimalText(BigDecimal value) {
