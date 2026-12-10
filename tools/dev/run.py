@@ -577,29 +577,42 @@ def write_runtime_config(config):
     (LOCAL / 'application-local.yml').write_text('\n'.join(lines) + '\n', encoding='utf-8')
 
 
-def prepare(config):
-    java, pnpm = tools()
-    print('[1/4] 检查WSL PostgreSQL及专用项目库', flush=True)
-    ensure_database(config)
+def maven_base(java):
+    """迁移与复位共用同一套Maven Wrapper、受控设置与本地仓库。"""
+    wrapper = ROOT / 'backend' / ('mvnw.cmd' if os.name == 'nt' else 'mvnw')
+    mvn = [str(wrapper)] if os.name == 'nt' else ['sh', str(wrapper)]
+    return mvn + ['-B', '-ntp', '-s', str(ROOT / 'backend/.mvn/settings.xml'), '-gs',
+                  str(ROOT / 'backend/.mvn/settings.xml'), '-Dmaven.repo.local=' + str(ROOT / '.local/maven/repository'),
+                  '-Dmigration.user=ts_migrator']
+
+
+def build_env(config, java):
     env = dict(os.environ, MAVEN_USER_HOME=str(ROOT / '.local/maven'),
                TS_JDBC_URL='jdbc:postgresql://127.0.0.1:' + str(SETTINGS['database_port']) + '/teraschool_dev',
                TS_ADMIN_PASSWORD=config['passwords']['migrator'])
     if os.name != 'nt' and not os.environ.get('JAVA_HOME'):
         # 从实际选中的 java 反推 JDK 根目录，Maven Wrapper 与编译使用同一套 JDK 25。
         env['JAVA_HOME'] = str(Path(java).resolve().parent.parent)
-    wrapper = ROOT / 'backend' / ('mvnw.cmd' if os.name == 'nt' else 'mvnw')
-    mvn = [str(wrapper)] if os.name == 'nt' else ['sh', str(wrapper)]
-    mvn += ['-B', '-ntp', '-s', str(ROOT / 'backend/.mvn/settings.xml'), '-gs',
-            str(ROOT / 'backend/.mvn/settings.xml'), '-Dmaven.repo.local=' + str(ROOT / '.local/maven/repository'),
-            '-Dmigration.user=ts_migrator']
+    return env
+
+
+def seed_demo(config):
+    seed = (ROOT / 'tools/dev/seed.sql').read_text(encoding='utf-8')
+    sql(config, seed.replace('@@LOGIN_PASSWORD@@', literal(config['passwords']['login'])))
+
+
+def prepare(config):
+    java, pnpm = tools()
+    print('[1/4] 检查WSL PostgreSQL及专用项目库', flush=True)
+    ensure_database(config)
+    env = build_env(config, java)
     print('[2/4] 以独立迁移账号迁移、生成类型并构建后端', flush=True)
     for label, arguments in [('backend-clean', ['clean']), ('migration', ['-N', 'flyway:migrate']), ('codegen', ['-N', 'jooq-codegen:generate']),
                              ('backend-build', ['package', '-DskipTests'])]:
-        command(mvn + arguments, config, env=env, cwd=ROOT / 'backend', log=label + '.log',
+        command(maven_base(java) + arguments, config, env=env, cwd=ROOT / 'backend', log=label + '.log',
                 echo=True, label=label)
     print('[3/4] 首次装载合成资料，已有修改不会重置', flush=True)
-    seed = (ROOT / 'tools/dev/seed.sql').read_text(encoding='utf-8')
-    sql(config, seed.replace('@@LOGIN_PASSWORD@@', literal(config['passwords']['login'])))
+    seed_demo(config)
     write_runtime_config(config)
     print('[4/4] 安装锁定的前端依赖', flush=True)
     command(pnpm + ['install', '--frozen-lockfile', '--ignore-scripts', '--strict-peer-dependencies',
@@ -607,6 +620,36 @@ def prepare(config):
             log='frontend-install.log', echo=True, label='pnpm')
     write_json(LOCAL / 'build.json', {'fingerprint': fingerprint()})
     print('开发环境已准备。演示账号密码见 ' + str(LOCAL / 'accounts.txt'), flush=True)
+
+
+def reset_demo(config):
+    """把合成演示数据复位到基线：只重建本工程标记的项目库，再迁移与装载，不迁移旧数据。"""
+    if control('status'):
+        raise RuntimeError('前后端正在运行：先停止再复位，避免连接占用和半截数据。')
+    java, _ = tools()
+    started = time.monotonic()
+    print('[1/5] 校验WSL PostgreSQL与专用项目库归属', flush=True)
+    ensure_database(config)
+    print('[2/5] 删除并重建项目库，保留本工程归属标记', flush=True)
+    wsl_admin(config, 'DROP DATABASE teraschool_dev WITH (FORCE);\n'
+              'CREATE DATABASE teraschool_dev OWNER ts_migrator;\n'
+              'COMMENT ON DATABASE teraschool_dev IS ' + literal(database_marker(config)) + ';')
+    wsl_admin(config, 'REVOKE ALL ON DATABASE teraschool_dev FROM PUBLIC; '
+              'GRANT CONNECT ON DATABASE teraschool_dev TO ts_app,ts_identity,ts_session,ts_audit,ts_scheduler,ts_platform;')
+    assert_wsl_database(config)
+    rebuilt = time.monotonic()
+    print('[3/5] 以独立迁移账号重跑数据库迁移', flush=True)
+    command(maven_base(java) + ['-N', 'flyway:migrate'], config, env=build_env(config, java),
+            cwd=ROOT / 'backend', log='reset-migration.log', echo=True, label='migration')
+    migrated = time.monotonic()
+    print('[4/5] 重新装载合成资料', flush=True)
+    seed_demo(config)
+    seeded = time.monotonic()
+    print('[5/5] 复核并重写本地运行配置', flush=True)
+    write_runtime_config(config)
+    print('已复位到基线：重建 {:.1f} 秒，迁移 {:.1f} 秒，装载 {:.1f} 秒，合计 {:.1f} 秒；'
+          '演示账号密码不变，见 {}。'.format(rebuilt - started, migrated - rebuilt, seeded - migrated,
+                                       time.monotonic() - started, LOCAL / 'accounts.txt'), flush=True)
 
 
 def control(action):
@@ -849,12 +892,16 @@ def smoke(config, active_urls, write=False):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument('action', choices=['prepare', 'start', 'stop', 'status', 'check'])
+    parser.add_argument('action', choices=['prepare', 'start', 'stop', 'status', 'check', 'reset-demo'])
     parser.add_argument('--write', action='store_true', help='check时实际创建一条合成校区并验证重试')
     parser.add_argument('--no-open', action='store_true', help='启动成功后不自动打开浏览器')
     parser.add_argument('--import-state', metavar='DIR',
                         help='仅start/prepare：从原Windows工作区的.local/dev复用现有开发库状态')
+    parser.add_argument('--yes', action='store_true',
+                        help='reset-demo 时确认重建本工程的项目库并重新装载合成资料')
     args = parser.parse_args()
+    if args.action == 'reset-demo' and not args.yes:
+        parser.error('reset-demo 会删除本工程 teraschool_dev 中的全部数据，必须加 --yes 明确确认。')
     if args.import_state and args.action not in ('start', 'prepare'):
         parser.error('--import-state 仅用于 start 或 prepare；stop/status/check 不导入状态。')
     if args.action == 'status':
@@ -886,6 +933,13 @@ def main():
             start_hint = '.\\start-local.ps1' if os.name == 'nt' else linux_launcher('start')
             raise RuntimeError('请先通过 ' + start_hint + ' 启动本项目，再执行 check。')
         smoke(configuration(), running['urls'], args.write)
+        return
+    if args.action == 'reset-demo':
+        if control('status'):
+            raise RuntimeError('前后端正在运行：先停止再复位，避免连接占用和半截数据。')
+        config = configuration()
+        with operation_lock():
+            reset_demo(config)
         return
     running = control('status')
     if running:

@@ -370,6 +370,47 @@ class LocalDevTests(unittest.TestCase):
         created = 'CREATE ROLE ts_platform LOGIN PASSWORD ' + dev.literal(config['passwords']['platform'])
         self.assertTrue(any(created in text for text in writes))
 
+    def test_reset_demo_refuses_while_services_are_running(self):
+        # 运行中的进程会占住连接，强行重建只会留下半截状态，必须拒绝。
+        with patch.object(dev, 'control', return_value={'urls': {}}), patch.object(dev, 'wsl_admin') as admin:
+            with self.assertRaisesRegex(RuntimeError, '正在运行'):
+                dev.reset_demo({'environment_id': 'ours', 'passwords': {'migrator': 'fixture', 'login': 'fixture'}})
+            admin.assert_not_called()
+
+    def test_reset_demo_requires_explicit_confirmation(self):
+        with patch.object(sys, 'argv', ['run.py', 'reset-demo']), patch.object(dev, 'reset_demo') as reset:
+            with self.assertRaises(SystemExit):
+                dev.main()
+            reset.assert_not_called()
+
+    def test_reset_demo_rebuilds_only_marked_project_database_then_migrates_and_seeds(self):
+        config = {'environment_id': 'ours', 'passwords': {'migrator': 'fixture', 'login': 'fixture'}}
+        writes = []
+        with patch.object(dev, 'control', return_value=None), \
+                patch.object(dev, 'ensure_database') as ensure, \
+                patch.object(dev, 'tools', return_value=('java', 'pnpm')), \
+                patch.object(dev, 'wsl_admin', side_effect=lambda _, text, database='postgres': writes.append(text) or ''), \
+                patch.object(dev, 'assert_wsl_database') as marker, \
+                patch.object(dev, 'command') as command, \
+                patch.object(dev, 'sql') as sql, \
+                patch.object(dev, 'write_runtime_config') as runtime:
+            dev.reset_demo(config)
+        ensure.assert_called_once_with(config)
+        # 只重建带本工程标记的库，标记与授权在重建后立刻补回。
+        self.assertIn('DROP DATABASE teraschool_dev WITH (FORCE)', writes[0])
+        self.assertIn('CREATE DATABASE teraschool_dev OWNER ts_migrator', writes[0])
+        self.assertIn(dev.database_marker(config), writes[0])
+        self.assertIn('GRANT CONNECT ON DATABASE teraschool_dev', writes[1])
+        marker.assert_called_once_with(config)
+        # 复位只重跑迁移与种子，不重编译后端，也不重新安装前端依赖。
+        self.assertIn('flyway:migrate', command.call_args.args[0])
+        self.assertEqual(command.call_args.kwargs['cwd'], dev.ROOT / 'backend')
+        self.assertEqual(command.call_args.kwargs['log'], 'reset-migration.log')
+        seeded = sql.call_args.args[1]
+        self.assertIn('seed_history', seeded)
+        self.assertNotIn('@@LOGIN_PASSWORD@@', seeded)
+        runtime.assert_called_once_with(config)
+
 
 if __name__ == '__main__':
     unittest.main()
