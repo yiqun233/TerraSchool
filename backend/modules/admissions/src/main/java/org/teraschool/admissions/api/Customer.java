@@ -11,11 +11,16 @@ public record Customer(
     UUID channelId,
     UUID sourceCategoryId,
     String sourceCategoryName,
+    String customerTypeCode,
+    String customerTypeLabel,
+    Integer studentStatus,
+    String studentStatusLabel,
+    String noSignReasonCode,
+    String noSignReasonLabel,
     long version,
     String effectiveConsultAt) {
 
-  public Customer(
-      UUID id, UUID schoolId, String name, String maskedPhone, UUID channelId, long version) {
-    this(id, schoolId, name, maskedPhone, channelId, null, null, version, null);
+  public Customer {
+    studentStatus = studentStatus == null ? 0 : studentStatus;
   }
 }

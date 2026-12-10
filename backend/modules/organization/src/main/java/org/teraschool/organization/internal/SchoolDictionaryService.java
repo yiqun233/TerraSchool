@@ -92,6 +92,11 @@ public class SchoolDictionaryService implements DataDictionaries {
         if (fundsActor.schools().contains(schoolId)) return fundsActor;
       }
     }
+    if (Set.of("CUSTOMER_TYPE", "CUSTOMER_NO_SIGN_REASON").contains(dictionaryCode)) {
+      var customerReader = actors.requireAction("CUSTOMER_READ");
+      requireSchool(customerReader, schoolId);
+      return customerReader;
+    }
     if (!"ATTENDANCE_REASON".equals(dictionaryCode)) throw new AccessDeniedException("无该业务字典查询权限");
 
     if (permissions.grantedActions().contains("TEACHING_READ")) {

@@ -36,6 +36,22 @@ class CustomerService implements CustomerQueries, CustomerCommands {
         + ".source_category_id) as source_category_name";
   }
 
+  /** 列表与详情共用的客户类型、签约状态标签列；学校级字典优先于租户默认值。 */
+  private static final String PROFILE_COLUMNS =
+      ",customer.customer_type_code"
+          + ",(select d.label from organization.dictionary_item d"
+          + " where d.tenant_id=customer.tenant_id and d.dictionary_code='CUSTOMER_TYPE'"
+          + " and d.item_code=customer.customer_type_code"
+          + " and (d.school_id=customer.school_id or d.school_id is null)"
+          + " order by d.school_id nulls last limit 1) as customer_type_label"
+          + ",customer.student_status"
+          + ",(select d.label from organization.dictionary_item d"
+          + " where d.tenant_id=customer.tenant_id and d.dictionary_code='CUSTOMER_NO_SIGN_REASON'"
+          + " and d.item_code=customer.no_sign_reason_code"
+          + " and (d.school_id=customer.school_id or d.school_id is null)"
+          + " order by d.school_id nulls last limit 1) as no_sign_reason_label"
+          + ",customer.no_sign_reason_code";
+
   private final CurrentActor actors;
   private final TenantTransactions tx;
   private final DSLContext sql;
@@ -855,6 +871,7 @@ class CustomerService implements CustomerQueries, CustomerCommands {
         new StringBuilder(
             "select id,school_id,name,normalized_phone,channel_id,"
                 + sourceColumns("customer")
+                + PROFILE_COLUMNS
                 + ",effective_consult_at,version from admissions.customer customer"
                 + " where school_id=? and in_pool=? and merged_into_id is null");
     var bindings = new ArrayList<Object>();
@@ -1449,6 +1466,12 @@ class CustomerService implements CustomerQueries, CustomerCommands {
                     command.channelId(),
                     command.sourceCategoryId(),
                     sourceCategoryName,
+                    null,
+                    null,
+                    0,
+                    null,
+                    null,
+                    null,
                     0,
                     null),
                 null);
@@ -1588,8 +1611,9 @@ class CustomerService implements CustomerQueries, CustomerCommands {
           return view(
               sql.fetchOne(
                   "select id,school_id,name,phone,normalized_phone,channel_id,"
-                      + SOURCE_COLUMNS
-                      + ",effective_consult_at,version from admissions.customer where id=?",
+                      + sourceColumns("customer")
+                      + PROFILE_COLUMNS
+                      + ",effective_consult_at,version from admissions.customer customer where customer.id=?",
                   id),
               canReadChannel(schoolId));
         });
@@ -1697,8 +1721,9 @@ class CustomerService implements CustomerQueries, CustomerCommands {
             var replay =
                 sql.fetchOne(
                     "select id,school_id,name,phone,normalized_phone,channel_id,"
-                        + SOURCE_COLUMNS
-                        + ",effective_consult_at,version from admissions.customer where id=?",
+                        + sourceColumns("customer")
+                        + PROFILE_COLUMNS
+                        + ",effective_consult_at,version from admissions.customer customer where customer.id=?",
                     id);
             if (replay == null || !verified.schools().contains(replay.get("school_id", UUID.class)))
               throw new CustomerConflict("CUSTOMER_UNAVAILABLE");
@@ -1766,8 +1791,9 @@ class CustomerService implements CustomerQueries, CustomerCommands {
           return view(
               sql.fetchOne(
                   "select id,school_id,name,phone,normalized_phone,channel_id,"
-                      + SOURCE_COLUMNS
-                      + ",effective_consult_at,version from admissions.customer where id=?",
+                      + sourceColumns("customer")
+                      + PROFILE_COLUMNS
+                      + ",effective_consult_at,version from admissions.customer customer where customer.id=?",
                   id),
               canReadChannel(schoolId));
         });
@@ -1959,8 +1985,9 @@ class CustomerService implements CustomerQueries, CustomerCommands {
             var current =
                 sql.fetchOne(
                     "select id,school_id,name,phone,normalized_phone,channel_id,"
-                        + SOURCE_COLUMNS
-                        + ",owner_id,effective_consult_at,version from admissions.customer where id=?",
+                        + sourceColumns("customer")
+                        + PROFILE_COLUMNS
+                        + ",owner_id,effective_consult_at,version from admissions.customer customer where customer.id=?",
                     id);
             var resultCustomer =
                 current != null
@@ -2101,8 +2128,9 @@ class CustomerService implements CustomerQueries, CustomerCommands {
     var customer =
         sql.fetchOne(
             "select id,school_id,name,phone,normalized_phone,channel_id,"
-                + SOURCE_COLUMNS
-                + ",effective_consult_at,version from admissions.customer where id=?",
+                + sourceColumns("customer")
+                + PROFILE_COLUMNS
+                + ",effective_consult_at,version from admissions.customer customer where customer.id=?",
             customerId);
     return new CustomerClaimResult(
         "CLAIMED", view(customer, canReadChannel(schoolId)), claimRequestId);
@@ -2512,8 +2540,9 @@ class CustomerService implements CustomerQueries, CustomerCommands {
     var row =
         sql.fetchOne(
             "select id,school_id,owner_id,name,phone,normalized_phone,channel_id,"
-                + SOURCE_COLUMNS
-                + ",effective_consult_at,version from admissions.customer where id=? and in_pool=false and merged_into_id is null",
+                + sourceColumns("customer")
+                + PROFILE_COLUMNS
+                + ",effective_consult_at,version from admissions.customer customer where customer.id=? and in_pool=false and merged_into_id is null",
             id);
     if (row == null) throw new AccessDeniedException("客户不存在或不可访问");
     var schoolId = row.get("school_id", UUID.class);
@@ -2784,6 +2813,12 @@ class CustomerService implements CustomerQueries, CustomerCommands {
             : null,
         row.get("source_category_id", UUID.class),
         row.get("source_category_name", String.class),
+        row.get("customer_type_code", String.class),
+        row.get("customer_type_label", String.class),
+        row.get("student_status", Integer.class),
+        CustomerStudentStatuses.label(row.get("student_status", Integer.class)),
+        row.get("no_sign_reason_code", String.class),
+        row.get("no_sign_reason_label", String.class),
         row.get("version", Long.class),
         effectiveConsultAt == null ? null : effectiveConsultAt.toString());
   }
