@@ -35,6 +35,7 @@ it("取得校级回收规则管理权限后可以保存版本化规则", async (
     assignmentAgeDays: 15,
     firstDayNoContactEnabled: false,
     firstDayCutoff: "23:59",
+    reminderDays: 2,
     version: 1,
   };
   get.mockImplementation(async (path: string) => {
@@ -54,12 +55,15 @@ it("取得校级回收规则管理权限后可以保存版本化规则", async (
     return response({ items: [], hasMore: false });
   });
   put.mockResolvedValue(response(saved));
+  post.mockResolvedValue(response({ affectedCount: 0, examples: [] }));
   renderWorkspace();
   await user.click(await screen.findByRole("button", { name: "自动回收规则" }));
   expect(await screen.findByRole("dialog")).toBeTruthy();
   fillText(screen.getByLabelText("修改原因"), "负责人确认初版规则");
   await user.click(screen.getByRole("switch", { name: "启用自动回收" }));
-  await user.click(screen.getByRole("button", { name: "保存规则" }));
+  await user.click(screen.getByRole("button", { name: "预览影响" }));
+  expect(await screen.findByText(/立即满足回收条件的客户：0 条/)).toBeTruthy();
+  await user.click(screen.getByRole("button", { name: "确认保存规则" }));
   await waitFor(() => expect(put).toHaveBeenCalledTimes(1));
   expect(put.mock.calls[0]?.[0]).toBe(
     "/api/admissions/customers/recycle-policy",
@@ -68,6 +72,7 @@ it("取得校级回收规则管理权限后可以保存版本化规则", async (
     expectedVersion: 0,
     enabled: true,
     reason: "负责人确认初版规则",
+    reminderDays: 2,
   });
   expect(await screen.findByText(/规则已保存/)).toBeTruthy();
 });

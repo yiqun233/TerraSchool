@@ -11,6 +11,8 @@ record StudentExportTask(
     String status,
     int attemptCount,
     Integer rowCount,
+    int columnCount,
+    Instant snapshotAt,
     String errorCode,
     Instant createdAt,
     Instant startedAt,

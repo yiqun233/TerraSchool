@@ -107,7 +107,35 @@ public interface TeachingQueries {
       long partial,
       long absent,
       long leave,
-      long recorded) {}
+      long recorded,
+      String reasonSummary) {
+    public LessonAttendanceSummary(
+        UUID lessonId,
+        String className,
+        String lessonDate,
+        String startsAt,
+        String endsAt,
+        String lessonStatus,
+        long present,
+        long partial,
+        long absent,
+        long leave,
+        long recorded) {
+      this(
+          lessonId,
+          className,
+          lessonDate,
+          startsAt,
+          endsAt,
+          lessonStatus,
+          present,
+          partial,
+          absent,
+          leave,
+          recorded,
+          "");
+    }
+  }
 
   record AttendanceReport(String from, String to, List<LessonAttendanceSummary> lessons) {
     public AttendanceReport {
@@ -158,7 +186,11 @@ public interface TeachingQueries {
   ClassConsumptionReport classConsumptionReport(UUID schoolId, String from, String to);
 
   /** 学校范围按课次和日期汇总已登记考勤；未登记课次的各状态计数为 0。 */
-  AttendanceReport attendanceReport(UUID schoolId, String from, String to);
+  AttendanceReport attendanceReport(UUID schoolId, String from, String to, String reasonCode);
+
+  default AttendanceReport attendanceReport(UUID schoolId, String from, String to) {
+    return attendanceReport(schoolId, from, to, null);
+  }
 
   /** 当前班级状态快照及指定课次日期范围的课次/考勤状态候选汇总。 */
   TeachingOverviewReport teachingOverviewReport(UUID schoolId, String from, String to);
@@ -216,7 +248,7 @@ public interface TeachingQueries {
   /** 课次 CSV 导出（学校 + 日期范围），导出写审计。 */
   String exportLessonsCsv(UUID schoolId, String from, String to);
 
-  List<AttendanceInput> attendance(UUID lessonId);
+  List<AttendanceView> attendance(UUID lessonId);
 
   EnrollmentReconciliation reconciliation(UUID enrollmentId);
 }

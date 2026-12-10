@@ -30,6 +30,21 @@ class AccountLifecycleHttp {
     return accounts.changeStatus(id, input);
   }
 
+  @PostMapping(value = "/status/preview", consumes = "application/json")
+  AccountStatusPreview previewStatuses(@RequestBody PreviewAccountStatuses input) {
+    return accounts.previewStatuses(input);
+  }
+
+  @PostMapping(value = "/status/batch", consumes = "application/json")
+  AccountStatusBatchResult statuses(@RequestBody ChangeAccountStatuses input) {
+    return accounts.changeStatuses(input);
+  }
+
+  @PostMapping(value = "/{id}/rename-login", consumes = "application/json")
+  AccountView renameLogin(@PathVariable UUID id, @RequestBody RenameAccountLogin input) {
+    return accounts.renameLogin(id, input);
+  }
+
   @PostMapping(value = "/{id}/reset-password", consumes = "application/json")
   AccountView password(@PathVariable UUID id, @RequestBody ResetAccountPassword input) {
     return accounts.resetPassword(id, input);

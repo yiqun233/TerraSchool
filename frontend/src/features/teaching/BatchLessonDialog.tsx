@@ -69,7 +69,10 @@ export function BatchLessonDialog({
   const [topic, setTopic] = useState("");
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState<string>();
-  const [result, setResult] = useState<{ created: number; skipped: string[] }>();
+  const [result, setResult] = useState<{
+    created: number;
+    skipped: string[];
+  }>();
 
   const curricula = useQuery({
     queryKey: ["timetable-class-curricula", classId],
@@ -162,29 +165,31 @@ export function BatchLessonDialog({
     setError(undefined);
     setResult(undefined);
     try {
-      const { data, response, error: failed } = await api.POST(
-        "/api/teaching/lessons/batch",
-        {
-          body: {
-            requestId: crypto.randomUUID(),
-            classId,
-            startText,
-            endText,
-            weekdays,
-            startsAt,
-            endsAt,
-            curriculumId: effectiveCurriculum,
-            teacherId,
-            roomId,
-            topic: topic || undefined,
-          },
+      const {
+        data,
+        response,
+        error: failed,
+      } = await api.POST("/api/teaching/lessons/batch", {
+        body: {
+          requestId: crypto.randomUUID(),
+          classId,
+          startText,
+          endText,
+          weekdays,
+          startsAt,
+          endsAt,
+          curriculumId: effectiveCurriculum,
+          teacherId,
+          roomId,
+          topic: topic || undefined,
         },
-      );
+      });
       if (response.status === 401) {
         onUnauthorized();
         return;
       }
-      if (!response.ok || !data) throw new Error(failure(failed, "批量添加失败"));
+      if (!response.ok || !data)
+        throw new Error(failure(failed, "批量添加失败"));
       setResult({ created: data.created ?? 0, skipped: data.skipped ?? [] });
       onCreated();
     } catch (problem) {
@@ -215,7 +220,12 @@ export function BatchLessonDialog({
       ]}
     >
       {error ? (
-        <Alert type="error" showIcon message={error} style={{ marginBottom: 12 }} />
+        <Alert
+          type="error"
+          showIcon
+          message={error}
+          style={{ marginBottom: 12 }}
+        />
       ) : null}
       {result ? (
         <Alert
@@ -256,7 +266,9 @@ export function BatchLessonDialog({
           />
         </div>
         <div>
-          <Typography.Text type="secondary">日期段（最长 90 天）</Typography.Text>
+          <Typography.Text type="secondary">
+            日期段（最长 90 天）
+          </Typography.Text>
           <Space.Compact style={{ width: "100%" }}>
             <Input
               type="date"
@@ -316,7 +328,9 @@ export function BatchLessonDialog({
           />
         </div>
         <div>
-          <Typography.Text type="secondary">教师（可留空，之后再补）</Typography.Text>
+          <Typography.Text type="secondary">
+            教师（可留空，之后再补）
+          </Typography.Text>
           <Select
             style={{ width: "100%" }}
             value={teacherId}
@@ -331,7 +345,9 @@ export function BatchLessonDialog({
           />
         </div>
         <div>
-          <Typography.Text type="secondary">教室（可留空，之后再补）</Typography.Text>
+          <Typography.Text type="secondary">
+            教室（可留空，之后再补）
+          </Typography.Text>
           <Select
             style={{ width: "100%" }}
             value={roomId}
@@ -341,7 +357,7 @@ export function BatchLessonDialog({
             options={(rooms.data ?? []).map((item) => ({
               value: item.id!,
               disabled: !item.available,
-              label: `${item.name}${item.campusName ? ` · ${item.campusName}` : ""}${
+              label: `${item.name}${item.code ? ` · ${item.code}` : ""}${item.campusName ? ` · ${item.campusName}` : ""}${
                 item.reason ? `（${item.reason}）` : ""
               }`,
             }))}
@@ -349,7 +365,10 @@ export function BatchLessonDialog({
         </div>
         <div>
           <Typography.Text type="secondary">课题（可留空）</Typography.Text>
-          <Input value={topic} onChange={(event) => setTopic(event.target.value)} />
+          <Input
+            value={topic}
+            onChange={(event) => setTopic(event.target.value)}
+          />
         </div>
       </Space>
     </Modal>

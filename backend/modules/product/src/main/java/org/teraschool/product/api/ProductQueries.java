@@ -4,7 +4,12 @@ import java.util.List;
 import java.util.UUID;
 
 public interface ProductQueries {
+  record CurriculumScopeOption(UUID id, UUID schoolId, String name, boolean active) {}
+
   ProductCapabilities capabilities();
+
+  /** 仅授权管理者可读取其可管理学校的课程名称，用于角色教学项目范围配置。 */
+  List<CurriculumScopeOption> curriculumScopeOptions(List<UUID> schoolIds);
 
   /** 按学校返回课程与产品；已发布价格随产品返回。 */
   ProductCatalog catalog(UUID schoolId);

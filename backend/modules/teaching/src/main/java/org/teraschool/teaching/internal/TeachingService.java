@@ -23,6 +23,8 @@ import org.teraschool.finance.api.PeriodGate;
 import org.teraschool.identity.api.Actor;
 import org.teraschool.identity.api.CurrentActor;
 import org.teraschool.identity.api.ResourceScope;
+import org.teraschool.organization.api.DataDictionaries;
+import org.teraschool.organization.api.RoomTeachingAccess;
 import org.teraschool.organization.api.SchoolAccess;
 import org.teraschool.platform.api.RequestTrace;
 import org.teraschool.platform.api.TenantTransactions;
@@ -44,6 +46,8 @@ public class TeachingService implements TeachingQueries, TeachingCommands, Consu
   private final TenantTransactions tx;
   private final DSLContext sql;
   private final SchoolAccess schools;
+  private final RoomTeachingAccess roomAccess;
+  private final DataDictionaries dictionaries;
   private final EnrollmentAccess enrollments;
   private final EnrollmentQueries enrollmentQueries;
   private final CurriculumAccess curricula;
@@ -64,6 +68,8 @@ public class TeachingService implements TeachingQueries, TeachingCommands, Consu
       TenantTransactions tx,
       DSLContext sql,
       SchoolAccess schools,
+      RoomTeachingAccess roomAccess,
+      DataDictionaries dictionaries,
       EnrollmentAccess enrollments,
       EnrollmentQueries enrollmentQueries,
       CurriculumAccess curricula,
@@ -82,6 +88,8 @@ public class TeachingService implements TeachingQueries, TeachingCommands, Consu
     this.tx = tx;
     this.sql = sql;
     this.schools = schools;
+    this.roomAccess = roomAccess;
+    this.dictionaries = dictionaries;
     this.enrollments = enrollments;
     this.enrollmentQueries = enrollmentQueries;
     this.curricula = curricula;
@@ -174,35 +182,47 @@ public class TeachingService implements TeachingQueries, TeachingCommands, Consu
       return tx.execute(
           scope.tenantId(),
           () -> {
+            var curriculumScope = curriculumReadScope(schoolId);
             var groups = new java.util.LinkedHashMap<String, java.util.List<TimetableCellView>>();
             var labels = new java.util.LinkedHashMap<String, String>();
             var sublabels = new java.util.LinkedHashMap<String, String>();
             if ("teacher".equals(mode)) {
+              var args = TeachingCurriculumScope.baseArguments(schoolId, from, to);
+              var curriculumPredicate =
+                  TeachingCurriculumScope.classPredicate(curriculumScope, "c", args);
               var rows =
                   sql.fetch(
                       "select l.id,l.class_id,l.lesson_date,l.starts_at,l.ends_at,c.name as class_name,"
-                          + "cur.name as curriculum_name,l.teacher_name,l.room_name,l.topic,l.status,"
+                          + "cur.name as curriculum_name,l.teacher_name,l.room_id,l.room_name,l.topic,l.status,"
                           + "l.teacher_id from teaching.lesson l"
                           + " join teaching.class c on c.id=l.class_id"
                           + " left join product.curriculum cur on cur.id=l.curriculum_id"
                           + " where c.school_id=? and l.lesson_date between ? and ?"
+                          + curriculumPredicate
                           + " order by l.teacher_name nulls last,l.lesson_date,l.starts_at",
-                      schoolId,
-                      from,
-                      to);
+                      args.toArray());
+              var visibleRooms =
+                  roomAccess.visibleRoomIds(
+                      schoolId, rows.map(row -> row.get("room_id", UUID.class)));
+              boolean unlinkedNamesVisible = roomAccess.visibleUnlinkedName(schoolId);
               for (var row : rows) {
                 var teacherId = row.get("teacher_id", UUID.class);
                 var key = teacherId == null ? "unassigned" : teacherId.toString();
                 labels.putIfAbsent(
                     key, teacherId == null ? "未排教师" : row.get("teacher_name", String.class));
                 sublabels.putIfAbsent(key, "教师");
-                groups.computeIfAbsent(key, ignored -> new ArrayList<>()).add(cellView(row));
+                groups
+                    .computeIfAbsent(key, ignored -> new ArrayList<>())
+                    .add(cellView(row, visibleRooms, unlinkedNamesVisible));
               }
             } else if ("student".equals(mode)) {
+              var args = TeachingCurriculumScope.baseArguments(schoolId, from, to);
+              var curriculumPredicate =
+                  TeachingCurriculumScope.classPredicate(curriculumScope, "c", args);
               var rows =
                   sql.fetch(
                       "select l.id,l.class_id,l.lesson_date,l.starts_at,l.ends_at,c.name as class_name,"
-                          + "cur.name as curriculum_name,l.teacher_name,l.room_name,l.topic,l.status,"
+                          + "cur.name as curriculum_name,l.teacher_name,l.room_id,l.room_name,l.topic,l.status,"
                           + "s.id as student_id,s.name as student_name"
                           + " from teaching.lesson l"
                           + " join teaching.class c on c.id=l.class_id"
@@ -211,29 +231,40 @@ public class TeachingService implements TeachingQueries, TeachingCommands, Consu
                           + " join enrollment.enrollment e on e.id=ec.enrollment_id"
                           + " join archive.student s on s.id=e.student_id"
                           + " where c.school_id=? and l.lesson_date between ? and ?"
+                          + curriculumPredicate
                           + " order by s.name,l.lesson_date,l.starts_at",
-                      schoolId,
-                      from,
-                      to);
+                      args.toArray());
+              var visibleRooms =
+                  roomAccess.visibleRoomIds(
+                      schoolId, rows.map(row -> row.get("room_id", UUID.class)));
+              boolean unlinkedNamesVisible = roomAccess.visibleUnlinkedName(schoolId);
               for (var row : rows) {
                 var key = row.get("student_id", UUID.class).toString();
                 labels.putIfAbsent(key, row.get("student_name", String.class));
                 sublabels.putIfAbsent(key, "学员");
-                groups.computeIfAbsent(key, ignored -> new ArrayList<>()).add(cellView(row));
+                groups
+                    .computeIfAbsent(key, ignored -> new ArrayList<>())
+                    .add(cellView(row, visibleRooms, unlinkedNamesVisible));
               }
             } else { // 月视图：按日期聚合成行，前端再铺成 7 列日历。
+              var args = TeachingCurriculumScope.baseArguments(schoolId, from, to);
+              var curriculumPredicate =
+                  TeachingCurriculumScope.classPredicate(curriculumScope, "c", args);
               var rows =
                   sql.fetch(
                       "select l.id,l.class_id,l.lesson_date,l.starts_at,l.ends_at,c.name as class_name,"
-                          + "cur.name as curriculum_name,l.teacher_name,l.room_name,l.topic,l.status"
+                          + "cur.name as curriculum_name,l.teacher_name,l.room_id,l.room_name,l.topic,l.status"
                           + " from teaching.lesson l"
                           + " join teaching.class c on c.id=l.class_id"
                           + " left join product.curriculum cur on cur.id=l.curriculum_id"
                           + " where c.school_id=? and l.lesson_date between ? and ?"
+                          + curriculumPredicate
                           + " order by l.lesson_date,l.starts_at",
-                      schoolId,
-                      from,
-                      to);
+                      args.toArray());
+              var visibleRooms =
+                  roomAccess.visibleRoomIds(
+                      schoolId, rows.map(row -> row.get("room_id", UUID.class)));
+              boolean unlinkedNamesVisible = roomAccess.visibleUnlinkedName(schoolId);
               for (var row : rows) {
                 var day = row.get("lesson_date", LocalDate.class);
                 var key = day.toString();
@@ -242,7 +273,9 @@ public class TeachingService implements TeachingQueries, TeachingCommands, Consu
                     key,
                     day.getDayOfWeek()
                         .getDisplayName(java.time.format.TextStyle.SHORT, java.util.Locale.CHINA));
-                groups.computeIfAbsent(key, ignored -> new ArrayList<>()).add(cellView(row));
+                groups
+                    .computeIfAbsent(key, ignored -> new ArrayList<>())
+                    .add(cellView(row, visibleRooms, unlinkedNamesVisible));
               }
             }
             var result = new ArrayList<TimetableGroupRow>();
@@ -255,7 +288,8 @@ public class TeachingService implements TeachingQueries, TeachingCommands, Consu
     }
   }
 
-  private TimetableCellView cellView(org.jooq.Record row) {
+  private TimetableCellView cellView(
+      org.jooq.Record row, Set<UUID> visibleRooms, boolean unlinkedNamesVisible) {
     return new TimetableCellView(
         row.get("id", UUID.class),
         row.get("class_id", UUID.class),
@@ -265,7 +299,11 @@ public class TeachingService implements TeachingQueries, TeachingCommands, Consu
         row.get("class_name", String.class),
         row.get("curriculum_name", String.class),
         row.get("teacher_name", String.class),
-        row.get("room_name", String.class),
+        visibleRoomName(
+            row.get("room_id", UUID.class),
+            row.get("room_name", String.class),
+            visibleRooms,
+            unlinkedNamesVisible),
         row.get("topic", String.class),
         row.get("status", String.class));
   }
@@ -282,8 +320,9 @@ public class TeachingService implements TeachingQueries, TeachingCommands, Consu
   }
 
   @Override
-  public AttendanceReport attendanceReport(UUID schoolId, String fromText, String toText) {
-    return reporting.attendanceReport(schoolId, fromText, toText);
+  public AttendanceReport attendanceReport(
+      UUID schoolId, String fromText, String toText, String reasonCode) {
+    return reporting.attendanceReport(schoolId, fromText, toText, reasonCode);
   }
 
   @Override
@@ -300,14 +339,21 @@ public class TeachingService implements TeachingQueries, TeachingCommands, Consu
         scope.tenantId(),
         () -> {
           var schoolName = schools.require(schoolId).name();
+          var curriculumScope = curriculumReadScope(schoolId);
+          var args = TeachingCurriculumScope.baseArguments(schoolId);
+          var curriculumPredicate =
+              TeachingCurriculumScope.classPredicate(curriculumScope, "c", args);
+          args.add(200);
           return sql.fetch(
                   "select c.id,c.school_id,c.curriculum_id,c.name,c.status,c.version,c.group_training,c.capacity,c.class_type,"
                       + "c.begins_on,c.ends_on,cur.name as curriculum_name,"
                       + "(select count(*) from teaching.enrollment_class m where m.class_id=c.id and m.active)"
                       + " as member_count from teaching.class c"
                       + " join product.curriculum cur on cur.id=c.curriculum_id"
-                      + " where c.school_id=? order by c.name, c.id limit 200",
-                  schoolId)
+                      + " where c.school_id=?"
+                      + curriculumPredicate
+                      + " order by c.name, c.id limit ?",
+                  args.toArray())
               .map(row -> classView(row, schoolName));
         });
   }
@@ -357,6 +403,18 @@ public class TeachingService implements TeachingQueries, TeachingCommands, Consu
           var schoolId = classRow.get("school_id", UUID.class);
           if (!scope.readableSchoolIds().contains(schoolId))
             throw new AccessDeniedException("无该学校的教务读取权限");
+          var verified = actors.requireResourceScopeInTransaction("TEACHING");
+          lookups.requireClass(verified, classId);
+          var projectScope = curriculumReadScope(schoolId);
+          var selectedCurriculum =
+              curriculumId == null ? classRow.get("curriculum_id", UUID.class) : curriculumId;
+          if (!projectScope.allows(selectedCurriculum)) throw new AccessDeniedException("教学项目不可访问");
+          if (!selectedCurriculum.equals(classRow.get("curriculum_id", UUID.class))
+              && !sql.fetchExists(
+                  sql.selectOne()
+                      .from("teaching.class_curriculum")
+                      .where("class_id=? and curriculum_id=?", classId, selectedCurriculum)))
+            throw new AccessDeniedException("教学项目不属于该班级");
           var policy =
               sql.fetchOne(
                   "select block_teacher_unavailable from teaching.schedule_policy where school_id=?",
@@ -376,7 +434,7 @@ public class TeachingService implements TeachingQueries, TeachingCommands, Consu
               block
                   ? sql.fetch(
                           "select distinct teacher_id from teaching.resource_block"
-                              + " where block_date=? and starts_at<? and ends_at>?",
+                              + " where block_date=? and starts_at<? and ends_at>? and revoked_at is null",
                           day,
                           endsAt,
                           startsAt)
@@ -423,11 +481,17 @@ public class TeachingService implements TeachingQueries, TeachingCommands, Consu
         () -> {
           var classRow =
               sql.fetchOne(
-                  "select school_id,campus_id,capacity from teaching.class where id=?", classId);
+                  "select school_id,campus_id,capacity,curriculum_id from teaching.class where id=?",
+                  classId);
           if (classRow == null) throw new AccessDeniedException("班级不存在或不可访问");
           var schoolId = classRow.get("school_id", UUID.class);
           if (!scope.readableSchoolIds().contains(schoolId))
             throw new AccessDeniedException("无该学校的教务读取权限");
+          var verified = actors.requireResourceScopeInTransaction("TEACHING");
+          lookups.requireClass(verified, classId);
+          var projectScope = curriculumReadScope(schoolId);
+          if (!projectScope.allows(classRow.get("curriculum_id", UUID.class)))
+            throw new AccessDeniedException("教学项目不可访问");
           var campusId = classRow.get("campus_id", UUID.class);
           var policy =
               sql.fetchOne(
@@ -448,21 +512,13 @@ public class TeachingService implements TeachingQueries, TeachingCommands, Consu
               block
                   ? sql.fetch(
                           "select distinct room_id from teaching.resource_block"
-                              + " where block_date=? and starts_at<? and ends_at>?",
+                              + " where block_date=? and starts_at<? and ends_at>? and revoked_at is null",
                           day,
                           endsAt,
                           startsAt)
                       .intoSet(row -> row.get("room_id", UUID.class))
                   : Set.<UUID>of();
-          var rows =
-              sql.fetch(
-                  "select r.id,r.name,r.capacity,u.name as campus_name from organization.room r"
-                      + " left join organization.unit u on u.id=r.campus_id and u.kind='CAMPUS'"
-                      + " where r.school_id=? and r.active and (?::uuid is null or r.campus_id=?)"
-                      + " order by u.name nulls last, r.name, r.id limit 200",
-                  schoolId,
-                  campusId,
-                  campusId);
+          var rows = roomAccess.candidates(schoolId, campusId, null, 200, false);
           var members =
               sql.fetchOne(
                       "select count(*) as total from teaching.enrollment_class where class_id=? and active",
@@ -470,19 +526,25 @@ public class TeachingService implements TeachingQueries, TeachingCommands, Consu
                   .get("total", Long.class);
           var options = new ArrayList<RoomOption>();
           for (var row : rows) {
-            var id = row.get("id", UUID.class);
-            var capacity = row.get("capacity", Integer.class);
+            var id = row.id();
+            var capacity = row.capacity();
+            // 有效期与启停、容量、临时不可用分开判断；候选仍返回，但原因使用与写入校验相同的业务码文案。
+            var availability =
+                RoomAvailability.issue(day, row.active(), row.effectiveFrom(), row.effectiveTo());
             var reason =
-                busy.contains(id)
-                    ? "该时段已有课"
-                    : blocked.contains(id)
-                        ? "该时段不可用"
-                        : capacity != null && capacity < members ? "教室容量不足" : "";
+                availability != null
+                    ? slotConflictLabel(availability)
+                    : busy.contains(id)
+                        ? "该时段已有课"
+                        : blocked.contains(id)
+                            ? "该时段不可用"
+                            : capacity != null && capacity < members ? "教室容量不足" : "";
             options.add(
                 new RoomOption(
                     id,
-                    row.get("name", String.class),
-                    row.get("campus_name", String.class),
+                    row.name(),
+                    row.code(),
+                    row.campusName(),
                     capacity,
                     busy.contains(id) ? 1 : 0,
                     reason.isEmpty(),
@@ -556,12 +618,12 @@ public class TeachingService implements TeachingQueries, TeachingCommands, Consu
                       + " order by l.lesson_date, l.starts_at, l.id limit 200",
                   classId);
           var guests = lookups.makeupGuests(rows.getValues("id", UUID.class));
-          return rows.map(row -> lookups.lessonView(row, guests));
+          return rows.map(row -> lessonView(row, guests));
         });
   }
 
   @Override
-  public List<AttendanceInput> attendance(UUID lessonId) {
+  public List<AttendanceView> attendance(UUID lessonId) {
     var reader = TeachingReporting.workbenchActor(actors::requireAction);
     return tx.execute(
         reader.tenantId(),
@@ -580,15 +642,18 @@ public class TeachingService implements TeachingQueries, TeachingCommands, Consu
               && !isAssignedTeacher(verified.accountId(), schoolId, lesson))
             throw new AccessDeniedException("只能查看本人任课的考勤");
           return sql.fetch(
-                  "select enrollment_id,status,attended_minutes from teaching.effective_attendance where lesson_id=?"
+                  "select enrollment_id,status,attended_minutes,reason_code,reason_label_snapshot "
+                      + "from teaching.effective_attendance where lesson_id=?"
                       + " order by enrollment_id",
                   lessonId)
               .map(
                   row ->
-                      new AttendanceInput(
+                      new AttendanceView(
                           row.get("enrollment_id", UUID.class),
                           row.get("status", String.class),
-                          row.get("attended_minutes", Integer.class)));
+                          row.get("attended_minutes", Integer.class),
+                          row.get("reason_code", String.class),
+                          row.get("reason_label_snapshot", String.class)));
         });
   }
 
@@ -598,9 +663,11 @@ public class TeachingService implements TeachingQueries, TeachingCommands, Consu
     return tx.execute(
         scope.tenantId(),
         () -> {
+          var verified = actors.requireResourceScopeInTransaction("TEACHING");
           var enrollment = enrollments.require(enrollmentId);
-          if (!scope.readableSchoolIds().contains(enrollment.schoolId()))
+          if (!verified.readableSchoolIds().contains(enrollment.schoolId()))
             throw new AccessDeniedException("无该报名的教务读取权限");
+          requireEnrollmentCurriculumRead(enrollmentId, curriculumReadScope(enrollment.schoolId()));
           var consumptions =
               sql.fetch(
                       "select c.id,c.enrollment_id,c.lesson_id,l.lesson_date,c.hours,c.amount,"
@@ -676,7 +743,7 @@ public class TeachingService implements TeachingQueries, TeachingCommands, Consu
           () -> {
             schools.lockTenant(scope.tenantId());
             var verified = actors.requireResourceScopeInTransaction("TEACHING");
-            var row = requireClass(verified, classId);
+            var row = requireClassForMaintenance(verified, classId);
             var schoolId = row.get("school_id", UUID.class);
             if (!verified.maintainableSchoolIds().contains(schoolId))
               throw new AccessDeniedException("无班级维护权限");
@@ -734,13 +801,14 @@ public class TeachingService implements TeachingQueries, TeachingCommands, Consu
             var verified = actors.requireResourceScopeInTransaction("TEACHING");
             var current =
                 sql.fetchOne(
-                    "select c.school_id,c.status,c.version,c.capacity,"
+                    "select c.school_id,c.curriculum_id,c.status,c.version,c.capacity,"
                         + "(select count(*) from teaching.enrollment_class m"
                         + " where m.class_id=c.id and m.active) as member_count"
                         + " from teaching.class c where c.id=? for update",
                     classId);
             if (current == null) throw new AccessDeniedException("班级不存在或不可访问");
             var schoolId = current.get("school_id", UUID.class);
+            requireClassForMaintenance(verified, classId);
             if (!verified.maintainableSchoolIds().contains(schoolId))
               throw new AccessDeniedException("无该学校班级维护权限");
             var school = schools.require(schoolId);
@@ -798,10 +866,11 @@ public class TeachingService implements TeachingQueries, TeachingCommands, Consu
             var verified = actors.requireResourceScopeInTransaction("TEACHING");
             var current =
                 sql.fetchOne(
-                    "select school_id,status,version from teaching.class where id=? for update",
+                    "select school_id,curriculum_id,status,version from teaching.class where id=? for update",
                     classId);
             if (current == null) throw new AccessDeniedException("班级不存在或不可访问");
             var schoolId = current.get("school_id", UUID.class);
+            requireClassForMaintenance(verified, classId);
             if (!verified.maintainableSchoolIds().contains(schoolId))
               throw new AccessDeniedException("无该学校班级维护权限");
             var school = schools.require(schoolId);
@@ -846,7 +915,7 @@ public class TeachingService implements TeachingQueries, TeachingCommands, Consu
           () -> {
             schools.lockTenant(scope.tenantId());
             var verified = actors.requireResourceScopeInTransaction("TEACHING");
-            var row = requireClass(verified, classId);
+            var row = requireClassForMaintenance(verified, classId);
             var schoolId = row.get("school_id", UUID.class);
             requireMaintainable(verified, schoolId);
             var school = schools.require(schoolId);
@@ -935,20 +1004,15 @@ public class TeachingService implements TeachingQueries, TeachingCommands, Consu
           var school = schools.require(command.schoolId());
           if (!school.active()) throw new AccessDeniedException("学校已停用，不能新建班级");
           var previous = previousRequest(scope, command.requestId(), "CLASS", fingerprint);
-          if (previous != null) return classView(requireClass(verified, previous), school.name());
-          var curriculum = curricula.require(command.curriculumId());
+          if (previous != null)
+            return classView(requireClassForMaintenance(verified, previous), school.name());
+          var curriculum = curricula.require(command.curriculumId(), "TEACHING_MAINTAIN", true);
           if (!command.schoolId().equals(curriculum.schoolId()))
             throw new AccessDeniedException("课程不属于该学校");
           if (!curriculum.active()) throw new TeachingConflict("CURRICULUM_INACTIVE");
           var campusId = command.campusId();
-          if (campusId != null
-              && sql.fetchOne(
-                      "select id from organization.unit"
-                          + " where tenant_id=? and id=? and school_id=? and kind='CAMPUS'",
-                      scope.tenantId(),
-                      campusId,
-                      command.schoolId())
-                  == null) throw new IllegalArgumentException("班级校区不属于该校");
+          // 新开班必须落在启用校区；校区停用后历史班级仍可读，但不能再用它开新班。
+          if (campusId != null) schools.requireCampus(command.schoolId(), campusId);
           var id = UUID.randomUUID();
           try {
             sql.execute(
@@ -1005,7 +1069,11 @@ public class TeachingService implements TeachingQueries, TeachingCommands, Consu
                   command.requestId(),
                   "CLASS",
                   fingerprint("ONE_ON_ONE_CLASS", enrollmentId.toString()));
-          if (previous != null) return classView(requireClass(verified, previous), school.name());
+          if (previous != null)
+            return classView(requireClassForMaintenance(verified, previous), school.name());
+          if (!school.active()) throw new AccessDeniedException("学校已停用，不能新建班级");
+          if (enrollment.campusId() != null)
+            schools.requireCampus(enrollment.schoolId(), enrollment.campusId());
           var existing =
               sql.fetchOne(
                   "select c.id from teaching.class c"
@@ -1014,11 +1082,13 @@ public class TeachingService implements TeachingQueries, TeachingCommands, Consu
                       + " limit 1",
                   enrollmentId);
           if (existing != null)
-            return classView(requireClass(verified, existing.get("id", UUID.class)), school.name());
+            return classView(
+                requireClassForMaintenance(verified, existing.get("id", UUID.class)),
+                school.name());
           // 使用报名时的产品快照。历史已成班记录继续按原班级返回。
           if (!enrollment.oneOnOne()) throw new TeachingConflict("ENROLLMENT_NOT_ONE_ON_ONE");
           var course = enrollment.courses().getFirst();
-          var curriculum = curricula.require(course.curriculumId());
+          var curriculum = curricula.require(course.curriculumId(), "TEACHING_MAINTAIN", true);
           var studentName =
               sql.fetchOne("select name from archive.student where id=?", enrollment.studentId())
                   .get("name", String.class);
@@ -1133,7 +1203,7 @@ public class TeachingService implements TeachingQueries, TeachingCommands, Consu
             throw new AccessDeniedException("学校已停用，不能调整班级成员");
           var classes = new ArrayList<Record>();
           for (var classId : command.classIds()) {
-            var target = requireClass(verified, classId);
+            var target = requireClassForMaintenance(verified, classId);
             if (!schoolId.equals(target.get("school_id", UUID.class)))
               throw new AccessDeniedException("报名与目标班级须属于同一学校");
             if (!"ACTIVE".equals(target.get("status", String.class)))
@@ -1229,13 +1299,14 @@ public class TeachingService implements TeachingQueries, TeachingCommands, Consu
                 previousRequest(
                     verifiedTeaching, command.requestId(), "CLASS_TRANSFER", requestFingerprint);
             if (previous != null) {
-              var previousClass = requireClass(verifiedTeaching, previous);
+              var previousClass = requireClassForMaintenance(verifiedTeaching, previous);
               return classView(
                   previousClass,
                   schools.require(previousClass.get("school_id", UUID.class)).name());
             }
-            var source = requireClass(verifiedTeaching, command.expectedFromClassId());
-            var target = requireClass(verifiedTeaching, command.toClassId());
+            var source =
+                requireClassForMaintenance(verifiedTeaching, command.expectedFromClassId());
+            var target = requireClassForMaintenance(verifiedTeaching, command.toClassId());
             var schoolId = source.get("school_id", UUID.class);
             if (!verified.schools().contains(schoolId)
                 || !schoolId.equals(target.get("school_id", UUID.class)))
@@ -1331,8 +1402,11 @@ public class TeachingService implements TeachingQueries, TeachingCommands, Consu
           || command == null
           || command.requestId() == null
           || command.classId() == null) throw new IllegalArgumentException("需要请求身份、班级和报名");
-      var reason = text(command.reason(), 200, "退班原因");
-      if (reason == null) throw new IllegalArgumentException("退班原因必填");
+      var reasonCode = text(command.reasonCode(), 64, "退班原因代码");
+      if (reasonCode != null && !reasonCode.matches("[A-Z][A-Z0-9_]{0,63}"))
+        throw new IllegalArgumentException("退班原因代码无效");
+      var reasonText = text(command.reason(), 200, "退班原因");
+      if (reasonCode == null && reasonText == null) throw new IllegalArgumentException("退班原因必填");
       var scope = actors.requireAction("TEACHING_MAINTAIN");
       var resourceScope = actors.requireResourceScope("TEACHING");
       if (!scope.tenantId().equals(resourceScope.tenantId())
@@ -1344,7 +1418,7 @@ public class TeachingService implements TeachingQueries, TeachingCommands, Consu
               enrollmentId.toString(),
               command.classId().toString(),
               Objects.toString(command.approvalId(), ""),
-              reason);
+              reasonCode == null ? "TEXT:" + reasonText : "CODE:" + reasonCode);
       return tx.execute(
           scope.tenantId(),
           () -> {
@@ -1355,15 +1429,16 @@ public class TeachingService implements TeachingQueries, TeachingCommands, Consu
                 previousRequest(
                     verifiedTeaching, command.requestId(), "CLASS_WITHDRAWAL", requestFingerprint);
             if (previous != null) {
-              var previousClass = requireClass(verifiedTeaching, previous);
+              var previousClass = requireClassForMaintenance(verifiedTeaching, previous);
               return classView(
                   previousClass,
                   schools.require(previousClass.get("school_id", UUID.class)).name());
             }
-            var classRow = requireClass(verifiedTeaching, command.classId());
+            var classRow = requireClassForMaintenance(verifiedTeaching, command.classId());
             var schoolId = classRow.get("school_id", UUID.class);
             if (!verified.schools().contains(schoolId)) throw new AccessDeniedException("无权维护该校班级");
             if (!schools.require(schoolId).active()) throw new AccessDeniedException("学校已停用，不能退班");
+            var reason = enrollmentWithdrawalReason(schoolId, reasonCode, reasonText);
             if (!"ACTIVE".equals(classRow.get("status", String.class)))
               throw new TeachingConflict("CLASS_NOT_ACTIVE");
             var enrollment = enrollments.require(enrollmentId);
@@ -1392,13 +1467,14 @@ public class TeachingService implements TeachingQueries, TeachingCommands, Consu
                     command.classId());
             if (ended != 1) throw new TeachingConflict("CLASS_MEMBERSHIP_CHANGED");
             sql.execute(
-                "insert into teaching.class_withdrawal(tenant_id,enrollment_id,class_id,approval_id,reason,actor_id)"
-                    + " values (?,?,?,?,?,?)",
+                "insert into teaching.class_withdrawal(tenant_id,enrollment_id,class_id,approval_id,reason,reason_code,actor_id)"
+                    + " values (?,?,?,?,?,?,?)",
                 scope.tenantId(),
                 enrollmentId,
                 command.classId(),
                 command.approvalId(),
                 reason,
+                reasonCode,
                 scope.accountId());
             rememberRequest(
                 verifiedTeaching,
@@ -1437,7 +1513,7 @@ public class TeachingService implements TeachingQueries, TeachingCommands, Consu
         () -> {
           schools.lockTenant(scope.tenantId());
           var verified = actors.requireResourceScopeInTransaction("TEACHING");
-          var row = requireClass(verified, command.classId());
+          var row = requireClassForMaintenance(verified, command.classId());
           var schoolId = row.get("school_id", UUID.class);
           if (!verified.maintainableSchoolIds().contains(schoolId))
             throw new AccessDeniedException("无课次维护权限");
@@ -1620,7 +1696,8 @@ public class TeachingService implements TeachingQueries, TeachingCommands, Consu
                 "LESSON_RESCHEDULED",
                 "课次调课",
                 "课次 " + oldDate + " " + oldStartsAt + " 已调整到 " + date + " " + startsAt,
-                id);
+                id,
+                command.requestId().toString());
             return lessonView(requireLessonForUpdate(id));
           });
     }
@@ -1720,19 +1797,28 @@ public class TeachingService implements TeachingQueries, TeachingCommands, Consu
   private LessonResourceView resourceView(UUID id) {
     var row =
         sql.fetchOne(
-            "select l.id,l.curriculum_id,cur.name as curriculum_name,l.teacher_id,l.teacher_name,"
+            "select l.id,l.class_id,l.curriculum_id,cur.name as curriculum_name,l.teacher_id,l.teacher_name,"
                 + "l.room_id,l.room_name,l.version from teaching.lesson l"
                 + " left join product.curriculum cur on cur.id=l.curriculum_id where l.id=?",
             id);
     if (row == null) throw new AccessDeniedException("课次不存在或不可访问");
+    var schoolId = classSchool(row.get("class_id", UUID.class));
+    var roomId = row.get("room_id", UUID.class);
+    var roomName = row.get("room_name", String.class);
+    var visibleRooms =
+        roomAccess.visibleRoomIds(schoolId, roomId == null ? List.of() : List.of(roomId));
+    boolean roomVisible =
+        roomId == null
+            ? roomName == null || roomAccess.visibleUnlinkedName(schoolId)
+            : visibleRooms.contains(roomId);
     return new LessonResourceView(
         row.get("id", UUID.class),
         row.get("curriculum_id", UUID.class),
         row.get("curriculum_name", String.class),
         row.get("teacher_id", UUID.class),
         row.get("teacher_name", String.class),
-        row.get("room_id", UUID.class),
-        row.get("room_name", String.class),
+        roomVisible ? roomId : null,
+        roomVisible ? roomName : null,
         row.get("version", Long.class));
   }
 
@@ -1762,7 +1848,7 @@ public class TeachingService implements TeachingQueries, TeachingCommands, Consu
         () -> {
           schools.lockTenant(scope.tenantId());
           var verified = actors.requireResourceScopeInTransaction("TEACHING");
-          var row = requireClass(verified, command.classId());
+          var row = requireClassForMaintenance(verified, command.classId());
           var schoolId = row.get("school_id", UUID.class);
           if (!verified.maintainableSchoolIds().contains(schoolId))
             throw new AccessDeniedException("无课次维护权限");
@@ -1848,96 +1934,100 @@ public class TeachingService implements TeachingQueries, TeachingCommands, Consu
 
   @Override
   public BatchLessonOutcome shiftLessons(UUID classId, ShiftLessons command) {
-    if (command == null || command.requestId() == null) throw new IllegalArgumentException("需要请求号");
-    if (classId == null) throw new IllegalArgumentException("需要班级");
-    if (command.minutes() == 0) throw new IllegalArgumentException("平移分钟不能为 0");
-    if (Math.abs(command.minutes()) > 720) throw new IllegalArgumentException("一次平移不能超过 12 小时");
-    var from = businessDate(command.fromDate(), "起始日期");
-    var to = businessDate(command.toDate(), "结束日期");
-    if (to.isBefore(from)) throw new IllegalArgumentException("结束日期不能早于起始日期");
-    if (from.plusDays(31).isBefore(to)) throw new IllegalArgumentException("一次最多平移 31 天");
-    var scope = actors.requireResourceScope("TEACHING");
-    return tx.execute(
-        scope.tenantId(),
-        () -> {
-          schools.lockTenant(scope.tenantId());
-          var verified = actors.requireResourceScopeInTransaction("TEACHING");
-          var row = requireClass(verified, classId);
-          var schoolId = row.get("school_id", UUID.class);
-          if (!verified.maintainableSchoolIds().contains(schoolId))
-            throw new AccessDeniedException("无课次维护权限");
-          var today = LocalDate.now();
-          var done = new ArrayList<UUID>();
-          var skipped = new ArrayList<BatchLessonOutcome.Skipped>();
-          for (var lesson :
-              sql.fetch(
-                  "select id,status,version,lesson_date,starts_at,ends_at,teacher_id,teacher_name,"
-                      + "room_id,room_name from teaching.lesson where class_id=?"
-                      + " and lesson_date>=? and lesson_date<=? order by lesson_date,starts_at",
-                  classId,
-                  from,
-                  to)) {
-            var id = lesson.get("id", UUID.class);
-            var status = lesson.get("status", String.class);
-            if (!"DRAFT".equals(status) && !"PUBLISHED".equals(status)) {
-              skipped.add(new BatchLessonOutcome.Skipped(id, "LESSON_NOT_RESCHEDULABLE"));
-              continue;
-            }
-            var date = lesson.get("lesson_date", LocalDate.class);
-            if (date.isBefore(today)) {
-              skipped.add(new BatchLessonOutcome.Skipped(id, "LESSON_IN_PAST"));
-              continue;
-            }
-            var startMinute = lesson.get("starts_at", LocalTime.class).toSecondOfDay() / 60;
-            var endMinute = lesson.get("ends_at", LocalTime.class).toSecondOfDay() / 60;
-            var newStartMinute = startMinute + command.minutes();
-            var newEndMinute = endMinute + command.minutes();
-            if (newStartMinute < 0 || newEndMinute > 1439) {
-              skipped.add(new BatchLessonOutcome.Skipped(id, "LESSON_TIME_OUT_OF_RANGE"));
-              continue;
-            }
-            var newStart = LocalTime.of(newStartMinute / 60, newStartMinute % 60);
-            var newEnd = LocalTime.of(newEndMinute / 60, newEndMinute % 60);
-            SlotPlan slot;
-            try {
-              admission.requireAppointment(classId, Checkpoint.HOLD, date);
-              slot =
-                  assertSlotFree(
-                      classId,
-                      schoolId,
-                      date,
+    try (var trace = RequestTrace.open(RequestTrace.Source.APPLICATION)) {
+      if (command == null || command.requestId() == null)
+        throw new IllegalArgumentException("需要请求号");
+      if (classId == null) throw new IllegalArgumentException("需要班级");
+      if (command.minutes() == 0) throw new IllegalArgumentException("平移分钟不能为 0");
+      if (Math.abs(command.minutes()) > 720) throw new IllegalArgumentException("一次平移不能超过 12 小时");
+      var from = businessDate(command.fromDate(), "起始日期");
+      var to = businessDate(command.toDate(), "结束日期");
+      if (to.isBefore(from)) throw new IllegalArgumentException("结束日期不能早于起始日期");
+      if (from.plusDays(31).isBefore(to)) throw new IllegalArgumentException("一次最多平移 31 天");
+      var scope = actors.requireResourceScope("TEACHING");
+      return tx.execute(
+          scope.tenantId(),
+          () -> {
+            schools.lockTenant(scope.tenantId());
+            var verified = actors.requireResourceScopeInTransaction("TEACHING");
+            var row = requireClassForMaintenance(verified, classId);
+            var schoolId = row.get("school_id", UUID.class);
+            if (!verified.maintainableSchoolIds().contains(schoolId))
+              throw new AccessDeniedException("无课次维护权限");
+            var today = LocalDate.now();
+            var done = new ArrayList<UUID>();
+            var skipped = new ArrayList<BatchLessonOutcome.Skipped>();
+            for (var lesson :
+                sql.fetch(
+                    "select id,status,version,lesson_date,starts_at,ends_at,teacher_id,teacher_name,"
+                        + "room_id,room_name from teaching.lesson where class_id=?"
+                        + " and lesson_date>=? and lesson_date<=? order by lesson_date,starts_at",
+                    classId,
+                    from,
+                    to)) {
+              var id = lesson.get("id", UUID.class);
+              var status = lesson.get("status", String.class);
+              if (!"DRAFT".equals(status) && !"PUBLISHED".equals(status)) {
+                skipped.add(new BatchLessonOutcome.Skipped(id, "LESSON_NOT_RESCHEDULABLE"));
+                continue;
+              }
+              var date = lesson.get("lesson_date", LocalDate.class);
+              if (date.isBefore(today)) {
+                skipped.add(new BatchLessonOutcome.Skipped(id, "LESSON_IN_PAST"));
+                continue;
+              }
+              var startMinute = lesson.get("starts_at", LocalTime.class).toSecondOfDay() / 60;
+              var endMinute = lesson.get("ends_at", LocalTime.class).toSecondOfDay() / 60;
+              var newStartMinute = startMinute + command.minutes();
+              var newEndMinute = endMinute + command.minutes();
+              if (newStartMinute < 0 || newEndMinute > 1439) {
+                skipped.add(new BatchLessonOutcome.Skipped(id, "LESSON_TIME_OUT_OF_RANGE"));
+                continue;
+              }
+              var newStart = LocalTime.of(newStartMinute / 60, newStartMinute % 60);
+              var newEnd = LocalTime.of(newEndMinute / 60, newEndMinute % 60);
+              SlotPlan slot;
+              try {
+                admission.requireAppointment(classId, Checkpoint.HOLD, date);
+                slot =
+                    assertSlotFree(
+                        classId,
+                        schoolId,
+                        date,
+                        newStart,
+                        newEnd,
+                        lesson.get("teacher_id", UUID.class),
+                        lesson.get("teacher_name", String.class),
+                        lesson.get("room_id", UUID.class),
+                        lesson.get("room_name", String.class),
+                        id);
+              } catch (TeachingConflict conflict) {
+                skipped.add(new BatchLessonOutcome.Skipped(id, conflict.code()));
+                continue;
+              }
+              var changed =
+                  sql.execute(
+                      "update teaching.lesson set starts_at=?,ends_at=?,teacher_id=?,teacher_name=?,"
+                          + "clash_flags=?,version=version+1"
+                          + " where id=? and version=? and status in ('DRAFT','PUBLISHED')",
                       newStart,
                       newEnd,
-                      lesson.get("teacher_id", UUID.class),
-                      lesson.get("teacher_name", String.class),
-                      lesson.get("room_id", UUID.class),
-                      lesson.get("room_name", String.class),
-                      id);
-            } catch (TeachingConflict conflict) {
-              skipped.add(new BatchLessonOutcome.Skipped(id, conflict.code()));
-              continue;
+                      slot.teacherId(),
+                      slot.teacherName(),
+                      slot.clashFlags(),
+                      id,
+                      lesson.get("version", Long.class));
+              if (changed != 1) {
+                skipped.add(new BatchLessonOutcome.Skipped(id, "VERSION_CONFLICT"));
+                continue;
+              }
+              audit(
+                  verified, "LESSON_RESCHEDULED", id, schoolId, "shift=" + command.minutes() + "m");
+              done.add(id);
             }
-            var changed =
-                sql.execute(
-                    "update teaching.lesson set starts_at=?,ends_at=?,teacher_id=?,teacher_name=?,"
-                        + "clash_flags=?,version=version+1"
-                        + " where id=? and version=? and status in ('DRAFT','PUBLISHED')",
-                    newStart,
-                    newEnd,
-                    slot.teacherId(),
-                    slot.teacherName(),
-                    slot.clashFlags(),
-                    id,
-                    lesson.get("version", Long.class));
-            if (changed != 1) {
-              skipped.add(new BatchLessonOutcome.Skipped(id, "VERSION_CONFLICT"));
-              continue;
-            }
-            audit(verified, "LESSON_RESCHEDULED", id, schoolId, "shift=" + command.minutes() + "m");
-            done.add(id);
-          }
-          return new BatchLessonOutcome(done.size(), List.copyOf(done), List.copyOf(skipped));
-        });
+            return new BatchLessonOutcome(done.size(), List.copyOf(done), List.copyOf(skipped));
+          });
+    }
   }
 
   @Override
@@ -1952,7 +2042,7 @@ public class TeachingService implements TeachingQueries, TeachingCommands, Consu
         () -> {
           schools.lockTenant(scope.tenantId());
           var verified = actors.requireResourceScopeInTransaction("TEACHING");
-          var row = requireClass(verified, classId);
+          var row = requireClassForMaintenance(verified, classId);
           var schoolId = row.get("school_id", UUID.class);
           if (!verified.maintainableSchoolIds().contains(schoolId))
             throw new AccessDeniedException("无课次维护权限");
@@ -2066,6 +2156,8 @@ public class TeachingService implements TeachingQueries, TeachingCommands, Consu
       case "TEACHER_UNAVAILABLE" -> "教师该时段不可用";
       case "TEACHER_DISTANCE_CLASH" -> "与上一节课跨校区的通勤时间不足";
       case "ROOM_UNAVAILABLE" -> "教室该时段不可用";
+      case "ROOM_OUTSIDE_EFFECTIVE_PERIOD" -> "教室不在有效期内";
+      case "RESOURCE_INACTIVE" -> "教室已停用";
       default -> "时段冲突";
     };
   }
@@ -2086,6 +2178,11 @@ public class TeachingService implements TeachingQueries, TeachingCommands, Consu
               throw new AccessDeniedException("无课次维护权限");
             if (!"DRAFT".equals(row.get("status", String.class)))
               throw new TeachingConflict("LESSON_NOT_DRAFT");
+            // 待调整关联是历史事实：OPEN 记录未处理、RESOLVED 记录已处理，都不能随草稿删除消失。
+            // 先做显式检查返回稳定业务码，数据库外键限制作为并发兜底，避免调用方只收到约束异常。
+            if (sql.fetchExists(
+                sql.selectOne().from("teaching.lesson_adjustment").where("lesson_id=?", id)))
+              throw new TeachingConflict("LESSON_HAS_ADJUSTMENT_HISTORY");
             var changed =
                 sql.execute(
                     "delete from teaching.lesson where id=? and version=? and status='DRAFT'",
@@ -2130,7 +2227,7 @@ public class TeachingService implements TeachingQueries, TeachingCommands, Consu
           if (teacherId != null) {
             for (var other :
                 sql.fetch(
-                    "select l.id,c.name as class_name,l.lesson_date,l.starts_at from teaching.occupied_lesson l"
+                    "select l.id,c.name as class_name,c.school_id,l.lesson_date,l.starts_at from teaching.occupied_lesson l"
                         + " join teaching.class c on c.id=l.class_id"
                         + " where l.teacher_id=? and l.id<>? and l.lesson_date=?"
                         + " and l.starts_at<? and l.ends_at>? order by l.starts_at",
@@ -2139,7 +2236,14 @@ public class TeachingService implements TeachingQueries, TeachingCommands, Consu
                     date,
                     endsAt,
                     startsAt)) {
-              out.add(conflict("TEACHER_CLASH", "该教师在同一时段已有课", other));
+              if (schoolId.equals(other.get("school_id", UUID.class))) {
+                out.add(conflict("TEACHER_CLASH", "该教师在同一时段已有课", other));
+              } else {
+                // 跨校共享只需要说明资源被占用，不向目标学校泄露对方课次和班级身份。
+                out.add(
+                    new LessonConflict(
+                        "TEACHER_CLASH", "该教师在另一所学校同一时段已有课", null, null, null, null));
+              }
             }
           }
           if (roomId != null) {
@@ -2176,6 +2280,18 @@ public class TeachingService implements TeachingQueries, TeachingCommands, Consu
                     issue.warning()));
           }
           if (roomId != null) {
+            // 只读冲突列表也复用同一日期规则；已有课次仍可读取，只标出当前教室事实不再放行。
+            var roomAvailability = roomAvailabilityIssue(roomId, schoolId, date);
+            if (roomAvailability != null)
+              out.add(
+                  new LessonConflict(
+                      roomAvailability,
+                      slotConflictLabel(roomAvailability),
+                      null,
+                      null,
+                      null,
+                      null,
+                      false));
             var roomCapacityIssue = roomCapacityIssue(classId, schoolId, roomId);
             if (roomCapacityIssue != null)
               out.add(
@@ -2195,7 +2311,7 @@ public class TeachingService implements TeachingQueries, TeachingCommands, Consu
           if (teacherId != null
               && sql.fetchOne(
                       "select 1 from teaching.resource_block where teacher_id=? and block_date=?"
-                          + " and starts_at<? and ends_at>?",
+                          + " and starts_at<? and ends_at>? and revoked_at is null",
                       teacherId,
                       date,
                       endsAt,
@@ -2213,7 +2329,7 @@ public class TeachingService implements TeachingQueries, TeachingCommands, Consu
           if (roomId != null
               && sql.fetchOne(
                       "select 1 from teaching.resource_block where room_id=? and block_date=?"
-                          + " and starts_at<? and ends_at>?",
+                          + " and starts_at<? and ends_at>? and revoked_at is null",
                       roomId,
                       date,
                       endsAt,
@@ -2255,25 +2371,32 @@ public class TeachingService implements TeachingQueries, TeachingCommands, Consu
         scope.tenantId(),
         () -> {
           requireReadable(scope, schoolId);
+          var curriculumScope = curriculumReadScope(schoolId);
           var out = new ArrayList<SchoolConflict>();
           var seen = new HashSet<String>(); // 两两重叠：同班、同教师、同教室
+          var conflictRoomIds = new HashMap<UUID, UUID>();
+          var pairArgs = TeachingCurriculumScope.baseArguments(schoolId, begin, end);
+          var pairPredicate =
+              TeachingCurriculumScope.classPredicate(curriculumScope, "ac", pairArgs)
+                  + TeachingCurriculumScope.classPredicate(curriculumScope, "bc", pairArgs);
           for (var row :
               sql.fetch(
                   "select a.id aid,a.class_id aclass,a.teacher_id ateacher,a.room_id aroom,"
                       + " a.teacher_name atname,a.room_name arname,a.lesson_date adate,"
                       + " a.starts_at astart,a.ends_at aend,ac.name aname,"
                       + " b.id bid,b.class_id bclass,b.lesson_date bdate,b.starts_at bstart,"
-                      + " b.teacher_id bteacher,b.room_id broom,bc.name bname"
+                      + " b.teacher_id bteacher,b.room_id broom,bc.name bname,"
+                      + " (bc.school_id<>ac.school_id) b_cross_school"
                       + " from teaching.occupied_lesson a"
                       + " join teaching.class ac on ac.id=a.class_id"
                       + " join teaching.occupied_lesson b on b.id<>a.id and b.lesson_date=a.lesson_date"
                       + "   and b.starts_at<a.ends_at and b.ends_at>a.starts_at"
                       + " join teaching.class bc on bc.id=b.class_id"
-                      + " where ac.school_id=? and a.lesson_date between ? and ? and a.id<b.id"
+                      + " where ac.school_id=? and a.lesson_date between ? and ?"
+                      + pairPredicate
                       + " order by a.lesson_date,a.starts_at,a.id limit 5000",
-                  schoolId,
-                  begin,
-                  end)) {
+                  pairArgs.toArray())) {
+            rememberConflictRoom(conflictRoomIds, row);
             var aclass = row.get("aclass", UUID.class);
             var ateacher = row.get("ateacher", UUID.class);
             var aroom = row.get("aroom", UUID.class);
@@ -2284,12 +2407,16 @@ public class TeachingService implements TeachingQueries, TeachingCommands, Consu
             if (aroom != null && aroom.equals(row.get("broom", UUID.class)))
               addPairConflict(out, seen, "ROOM_CLASH", "该教室在同一时段已被占用", row);
           } // 学员跨班重叠
+          var studentPairArgs = TeachingCurriculumScope.baseArguments(schoolId, begin, end);
+          var studentPairPredicate =
+              TeachingCurriculumScope.classPredicate(curriculumScope, "ac", studentPairArgs)
+                  + TeachingCurriculumScope.classPredicate(curriculumScope, "bc", studentPairArgs);
           for (var row :
               sql.fetch(
-                  "select a.id aid,a.class_id aclass,a.teacher_name atname,a.room_name arname,"
+                  "select a.id aid,a.class_id aclass,a.room_id aroom,a.teacher_name atname,a.room_name arname,"
                       + " a.lesson_date adate,a.starts_at astart,a.ends_at aend,ac.name aname,"
                       + " b.id bid,b.class_id bclass,b.lesson_date bdate,b.starts_at bstart,"
-                      + " bc.name bname,s.name student_name"
+                      + " bc.name bname,s.name student_name,false as b_cross_school"
                       + " from teaching.occupied_lesson a"
                       + " join teaching.class ac on ac.id=a.class_id"
                       + " join teaching.enrollment_class ea on ea.class_id=a.class_id and ea.active"
@@ -2301,10 +2428,10 @@ public class TeachingService implements TeachingQueries, TeachingCommands, Consu
                       + " join enrollment.enrollment en on en.id=ea.enrollment_id"
                       + " join archive.student s on s.id=en.student_id"
                       + " where ac.school_id=? and a.lesson_date between ? and ?"
+                      + studentPairPredicate
                       + " order by a.lesson_date,a.starts_at limit 2000",
-                  schoolId,
-                  begin,
-                  end)) {
+                  studentPairArgs.toArray())) {
+            rememberConflictRoom(conflictRoomIds, row);
             addPairConflict(
                 out,
                 seen,
@@ -2312,9 +2439,12 @@ public class TeachingService implements TeachingQueries, TeachingCommands, Consu
                 "有学员在另一班同一时段有课：" + row.get("student_name", String.class),
                 row);
           } // 停课日
+          var closureArgs = TeachingCurriculumScope.baseArguments(schoolId, begin, end);
+          var closurePredicate =
+              TeachingCurriculumScope.classPredicate(curriculumScope, "c", closureArgs);
           for (var row :
               sql.fetch(
-                  "select l.id aid,l.class_id aclass,l.teacher_name atname,l.room_name arname,"
+                  "select l.id aid,l.class_id aclass,l.room_id aroom,l.teacher_name atname,l.room_name arname,"
                       + " l.lesson_date adate,l.starts_at astart,l.ends_at aend,c.name aname,sc.reason"
                       + " from teaching.occupied_lesson l"
                       + " join teaching.class c on c.id=l.class_id"
@@ -2322,29 +2452,33 @@ public class TeachingService implements TeachingQueries, TeachingCommands, Consu
                       + "   on sc.school_id=c.school_id and sc.closed_on=l.lesson_date and sc.active"
                       + " where c.school_id=? and l.lesson_date between ? and ?"
                       + " and l.status in ('DRAFT','PUBLISHED')"
+                      + closurePredicate
                       + " order by l.lesson_date,l.starts_at,l.id limit 2000",
-                  schoolId,
-                  begin,
-                  end)) {
+                  closureArgs.toArray())) {
+            rememberConflictRoom(conflictRoomIds, row);
             addSingleConflict(
                 out, seen, "SCHOOL_CLOSED", "该日期学校已停课：" + row.get("reason", String.class), row);
           } // 教师/教室被设为不可用
+          var unavailableArgs = TeachingCurriculumScope.baseArguments(schoolId, begin, end);
+          var unavailablePredicate =
+              TeachingCurriculumScope.classPredicate(curriculumScope, "c", unavailableArgs);
           for (var row :
               sql.fetch(
-                  "select l.id aid,l.class_id aclass,l.teacher_name atname,l.room_name arname,"
+                  "select l.id aid,l.class_id aclass,l.room_id aroom,l.teacher_name atname,l.room_name arname,"
                       + " l.lesson_date adate,l.starts_at astart,l.ends_at aend,c.name aname,rb.reason,"
                       + " case when rb.teacher_id is not null then 'TEACHER_UNAVAILABLE'"
                       + "      else 'ROOM_UNAVAILABLE' end as type"
                       + " from teaching.occupied_lesson l"
                       + " join teaching.class c on c.id=l.class_id"
                       + " join teaching.resource_block rb on rb.block_date=l.lesson_date"
+                      + "   and rb.revoked_at is null"
                       + "   and rb.starts_at<l.ends_at and rb.ends_at>l.starts_at"
                       + "   and (rb.teacher_id=l.teacher_id or rb.room_id=l.room_id)"
                       + " where c.school_id=? and l.lesson_date between ? and ?"
+                      + unavailablePredicate
                       + " order by l.lesson_date,l.starts_at limit 2000",
-                  schoolId,
-                  begin,
-                  end)) {
+                  unavailableArgs.toArray())) {
+            rememberConflictRoom(conflictRoomIds, row);
             var kind = row.get("type", String.class);
             addSingleConflict(
                 out,
@@ -2354,8 +2488,11 @@ public class TeachingService implements TeachingQueries, TeachingCommands, Consu
                     + row.get("reason", String.class),
                 row);
           }
-          if (filter.isEmpty()) return out;
-          return out.stream().filter(item -> filter.equals(item.type())).toList();
+          var selected =
+              filter.isEmpty()
+                  ? out
+                  : out.stream().filter(item -> filter.equals(item.type())).toList();
+          return scopeSchoolConflicts(schoolId, selected, conflictRoomIds);
         });
   }
 
@@ -2368,7 +2505,11 @@ public class TeachingService implements TeachingQueries, TeachingCommands, Consu
         () -> {
           requireReadable(scope, schoolId);
           return sql.fetch(
-                  "select id,name from organization.teacher where school_id=? and active order by name limit 200",
+                  "select t.id,t.name from organization.teacher t where t.active and"
+                      + " (t.school_id=? or exists (select 1 from organization.teacher_school_share s"
+                      + " where s.teacher_id=t.id and s.target_school_id=?))"
+                      + " order by t.name,t.id limit 200",
+                  schoolId,
                   schoolId)
               .map(r -> new TeacherBrief(r.get("id", UUID.class), r.get("name", String.class)));
         });
@@ -2438,10 +2579,18 @@ public class TeachingService implements TeachingQueries, TeachingCommands, Consu
         scope.tenantId(),
         () -> {
           requireReadable(scope, schoolId);
+          var curriculumScope = curriculumReadScope(schoolId);
+          var args = TeachingCurriculumScope.baseArguments(schoolId);
+          var curriculumPredicate =
+              TeachingCurriculumScope.predicate(curriculumScope, "ec.curriculum_id", args);
+          if (!term.isEmpty()) {
+            args.add("%" + term + "%");
+            args.add("%" + term + "%");
+          }
           var rows =
               term.isEmpty()
-                  ? sql.fetch(base + tail, schoolId)
-                  : sql.fetch(base + filter + tail, schoolId, "%" + term + "%", "%" + term + "%");
+                  ? sql.fetch(base + curriculumPredicate + tail, args.toArray())
+                  : sql.fetch(base + curriculumPredicate + filter + tail, args.toArray());
           return rows.stream()
               .map(
                   r -> {
@@ -2482,6 +2631,10 @@ public class TeachingService implements TeachingQueries, TeachingCommands, Consu
         scope.tenantId(),
         () -> {
           requireReadable(scope, schoolId);
+          var args = TeachingCurriculumScope.baseArguments(schoolId, begin, end);
+          var curriculumPredicate =
+              TeachingCurriculumScope.predicate(
+                  curriculumReadScope(schoolId), "cs.curriculum_id", args);
           return sql.fetch(
                   "select c.id class_id,c.name class_name,cur.id curriculum_id,cur.name curriculum_name,"
                       + " count(*) filter (where cs.hours>0) lessons,coalesce(sum(cs.hours),0) hours,coalesce(sum(cs.amount),0) amount"
@@ -2491,11 +2644,10 @@ public class TeachingService implements TeachingQueries, TeachingCommands, Consu
                       + " join teaching.class c on c.id=l.class_id"
                       + " left join product.curriculum cur on cur.id=cs.curriculum_id"
                       + " where c.school_id=? and l.lesson_date between ? and ?"
+                      + curriculumPredicate
                       + " group by c.id,c.name,cur.id,cur.name"
                       + " order by amount desc,c.name limit 200",
-                  schoolId,
-                  begin,
-                  end)
+                  args.toArray())
               .map(
                   r ->
                       new RevenueRow(
@@ -2521,6 +2673,13 @@ public class TeachingService implements TeachingQueries, TeachingCommands, Consu
         scope.tenantId(),
         () -> {
           requireReadable(scope, schoolId);
+          var classRow = requireClass(scope, classId);
+          if (!schoolId.equals(classRow.get("school_id", UUID.class)))
+            throw new AccessDeniedException("班级不存在或不可访问");
+          var args = TeachingCurriculumScope.baseArguments(schoolId, classId, begin, end);
+          var curriculumPredicate =
+              TeachingCurriculumScope.predicate(
+                  curriculumReadScope(schoolId), "cs.curriculum_id", args);
           return sql.fetch(
                   "select cs.lesson_id,l.lesson_date,c.name class_name,s.name student_name,"
                       + " cur.name curriculum_name,cs.hours,cs.amount,cs.source,cs.id as consumption_id"
@@ -2531,11 +2690,9 @@ public class TeachingService implements TeachingQueries, TeachingCommands, Consu
                       + " join archive.student s on s.id=e.student_id"
                       + " left join product.curriculum cur on cur.id=cs.curriculum_id"
                       + " where c.school_id=? and c.id=? and l.lesson_date between ? and ?"
+                      + curriculumPredicate
                       + " order by l.lesson_date,l.starts_at,s.name,cs.posted_at,cs.id limit 500",
-                  schoolId,
-                  classId,
-                  begin,
-                  end)
+                  args.toArray())
               .map(
                   r ->
                       new RevenueDetail(
@@ -2553,18 +2710,48 @@ public class TeachingService implements TeachingQueries, TeachingCommands, Consu
 
   @Override
   public List<NotificationView> notifications(UUID schoolId, boolean unreadOnly) {
-    var scope = actors.requireResourceScope("TEACHING");
-    if (schoolId == null) throw new IllegalArgumentException("需要学校");
+    var session = actors.sessionContext();
+    var legacySchools = new LinkedHashSet<UUID>();
+    if (schoolId != null) {
+      try {
+        if (actors.requireResourceScope("TEACHING").readableSchoolIds().contains(schoolId))
+          legacySchools.add(schoolId);
+      } catch (AccessDeniedException ignored) {
+        // 新消息按账号授权读取；只有旧学校广播需要 TEACHING 查看范围。
+      }
+    } else {
+      try {
+        legacySchools.addAll(actors.requireResourceScope("TEACHING").readableSchoolIds());
+      } catch (AccessDeniedException ignored) {
+        // 不具备教务查看范围的账号仍可读取分配给自己的审批与回访消息。
+      }
+    }
+    var legacySchoolIds = List.copyOf(legacySchools);
     return tx.execute(
-        scope.tenantId(),
+        session.tenantId(),
         () -> {
-          requireReadable(scope, schoolId);
-          return sql.fetch(
-                  "select id,kind,title,body,created_at,read_at from teaching.notification"
-                      + " where school_id=?"
+          var actor = actors.requireIdentityInTransaction();
+          var authorizedLegacySchools = legacySchoolIds;
+          if (!authorizedLegacySchools.isEmpty()) {
+            var scope = actors.requireResourceScopeInTransaction("TEACHING");
+            authorizedLegacySchools =
+                authorizedLegacySchools.stream()
+                    .filter(scope.readableSchoolIds()::contains)
+                    .toList();
+          }
+          var rows =
+              sql.fetch(
+                  "select id,kind,title,body,created_at,read_at,business_url,todo_status"
+                      + " from teaching.notification where (?::uuid is null or school_id=?)"
+                      + " and (recipient_account_id=? or (recipient_account_id is null"
+                      + " and school_id=any(cast(? as uuid[]))))"
                       + (unreadOnly ? " and read_at is null" : "")
-                      + " order by created_at desc limit 100",
-                  schoolId)
+                      + " order by created_at desc,id desc limit 100",
+                  schoolId,
+                  schoolId,
+                  actor.accountId(),
+                  (Object) authorizedLegacySchools.toArray(UUID[]::new));
+          return rows.stream()
               .map(
                   r ->
                       new NotificationView(
@@ -2573,26 +2760,44 @@ public class TeachingService implements TeachingQueries, TeachingCommands, Consu
                           r.get("title", String.class),
                           r.get("body", String.class),
                           String.valueOf(r.get("created_at", java.time.OffsetDateTime.class)),
-                          r.get("read_at", java.time.OffsetDateTime.class) != null));
+                          r.get("read_at", java.time.OffsetDateTime.class) != null,
+                          r.get("business_url", String.class),
+                          r.get("todo_status", String.class)))
+              .toList();
         });
   }
 
   @Override
   public void markNotificationRead(UUID id) {
-    var scope = actors.requireResourceScope("TEACHING");
+    var session = actors.sessionContext();
     if (id == null) throw new IllegalArgumentException("需要通知");
     tx.execute(
-        scope.tenantId(),
+        session.tenantId(),
         () -> {
-          var notice = sql.fetchOne("select school_id from teaching.notification where id=?", id);
-          if (notice == null) throw new TeachingConflict("NOTIFICATION_NOT_FOUND");
-          requireReadable(
-              actors.requireResourceScopeInTransaction("TEACHING"),
-              notice.get("school_id", UUID.class));
-          var changed =
-              sql.execute(
-                  "update teaching.notification set read_at=coalesce(read_at,now()) where id=?",
+          var actor = actors.requireIdentityInTransaction();
+          var notice =
+              sql.fetchOne(
+                  "select school_id,recipient_account_id from teaching.notification where id=?",
                   id);
+          if (notice == null) throw new TeachingConflict("NOTIFICATION_NOT_FOUND");
+          var recipient = notice.get("recipient_account_id", UUID.class);
+          if (recipient == null) {
+            var scope = actors.requireResourceScopeInTransaction("TEACHING");
+            if (!scope.readableSchoolIds().contains(notice.get("school_id", UUID.class)))
+              throw new AccessDeniedException("无权读取该通知");
+          } else if (!recipient.equals(actor.accountId())) {
+            throw new AccessDeniedException("无权读取该通知");
+          }
+          var changed =
+              recipient == null
+                  ? sql.execute(
+                      "update teaching.notification set read_at=coalesce(read_at,now()) where id=?",
+                      id)
+                  : sql.execute(
+                      "update teaching.notification set read_at=coalesce(read_at,now())"
+                          + " where id=? and recipient_account_id=?",
+                      id,
+                      actor.accountId());
           if (changed != 1) throw new TeachingConflict("NOTIFICATION_NOT_FOUND");
           return null;
         });
@@ -2690,7 +2895,9 @@ public class TeachingService implements TeachingQueries, TeachingCommands, Consu
                   "TEACHER_REASSIGNED",
                   "教师课次改派",
                   "共 " + done.size() + " 节课改派给 " + target.name(),
-                  done.get(0));
+                  done.get(0),
+                  command.requestId().toString(),
+                  teacherId);
             return new BatchLessonOutcome(done.size(), List.copyOf(done), List.copyOf(skipped));
           });
     }
@@ -2701,6 +2908,47 @@ public class TeachingService implements TeachingQueries, TeachingCommands, Consu
     audit(actor, "LESSONS_REASSIGNED", lessonId, schoolId, "teacher=" + teacherName);
   }
 
+  private void rememberConflictRoom(Map<UUID, UUID> roomIds, Record row) {
+    roomIds.put(row.get("aid", UUID.class), row.get("aroom", UUID.class));
+  }
+
+  private List<SchoolConflict> scopeSchoolConflicts(
+      UUID schoolId, List<SchoolConflict> conflicts, Map<UUID, UUID> conflictRoomIds) {
+    var ids = conflictRoomIds.values().stream().filter(Objects::nonNull).distinct().toList();
+    var visibleRooms = new HashSet<UUID>();
+    for (int from = 0; from < ids.size(); from += 5000)
+      visibleRooms.addAll(
+          roomAccess.visibleRoomIds(
+              schoolId, ids.subList(from, Math.min(from + 5000, ids.size()))));
+    boolean unlinkedNamesVisible = roomAccess.visibleUnlinkedName(schoolId);
+    var scoped = new ArrayList<SchoolConflict>();
+    for (var conflict : conflicts) {
+      var roomId = conflictRoomIds.get(conflict.lessonId());
+      boolean visible =
+          conflictRoomIds.containsKey(conflict.lessonId())
+              && (roomId == null ? unlinkedNamesVisible : visibleRooms.contains(roomId));
+      if (conflict.type().startsWith("ROOM_") && !visible) continue;
+      scoped.add(
+          visible
+              ? conflict
+              : new SchoolConflict(
+                  conflict.lessonId(),
+                  conflict.className(),
+                  conflict.lessonDate(),
+                  conflict.startsAt(),
+                  conflict.endsAt(),
+                  conflict.teacherName(),
+                  null,
+                  conflict.type(),
+                  conflict.message(),
+                  conflict.otherLessonId(),
+                  conflict.otherClassName(),
+                  conflict.otherLessonDate(),
+                  conflict.otherStartsAt()));
+    }
+    return List.copyOf(scoped);
+  }
+
   /** 冲突中心按“类型 + 课次对”去重；两节课的先后不影响去重键。 */
   private static void addPairConflict(
       List<SchoolConflict> out, Set<String> seen, String type, String message, Record row) {
@@ -2709,6 +2957,7 @@ public class TeachingService implements TeachingQueries, TeachingCommands, Consu
     var first = lessonId.toString().compareTo(otherId.toString()) < 0 ? lessonId : otherId;
     var second = first.equals(lessonId) ? otherId : lessonId;
     if (!seen.add(type + "|" + first + "|" + second)) return;
+    boolean crossSchool = Boolean.TRUE.equals(row.get("b_cross_school", Boolean.class));
     out.add(
         new SchoolConflict(
             lessonId,
@@ -2719,11 +2968,13 @@ public class TeachingService implements TeachingQueries, TeachingCommands, Consu
             row.get("atname", String.class),
             row.get("arname", String.class),
             type,
-            message,
-            otherId,
-            row.get("bname", String.class),
-            String.valueOf(row.get("bdate", LocalDate.class)),
-            String.valueOf(row.get("bstart", LocalTime.class))));
+            crossSchool
+                ? ("TEACHER_CLASH".equals(type) ? "教师在另一所学校同一时段已有课" : "另一所学校同一时段存在资源占用")
+                : message,
+            crossSchool ? null : otherId,
+            crossSchool ? null : row.get("bname", String.class),
+            crossSchool ? null : String.valueOf(row.get("bdate", LocalDate.class)),
+            crossSchool ? null : String.valueOf(row.get("bstart", LocalTime.class))));
   }
 
   /** 单课次冲突（停课、教师/教室不可用），没有对照课次。 */
@@ -2795,6 +3046,14 @@ public class TeachingService implements TeachingQueries, TeachingCommands, Consu
               policy == null || policy.get("block_teacher_unavailable", Boolean.class);
           var blockRoom = policy == null || policy.get("block_room_unavailable", Boolean.class);
           var capacityIssue = roomId == null ? null : roomCapacityIssue(classId, schoolId, roomId);
+          var roomState =
+              roomId == null
+                  ? null
+                  : sql.fetchOne(
+                      "select active,effective_from,effective_to from organization.room"
+                          + " where id=? and school_id=?",
+                      roomId,
+                      schoolId);
           var closures = new HashSet<LocalDate>();
           for (var row :
               sql.fetch(
@@ -2845,7 +3104,7 @@ public class TeachingService implements TeachingQueries, TeachingCommands, Consu
                   ? Map.<LocalDate, List<LocalTime[]>>of()
                   : busyByDate(
                       "select block_date as lesson_date,starts_at,ends_at from teaching.resource_block"
-                          + " where teacher_id=? and block_date between ? and ?",
+                          + " where teacher_id=? and block_date between ? and ? and revoked_at is null",
                       teacherId,
                       start,
                       end);
@@ -2854,7 +3113,7 @@ public class TeachingService implements TeachingQueries, TeachingCommands, Consu
                   ? Map.<LocalDate, List<LocalTime[]>>of()
                   : busyByDate(
                       "select block_date as lesson_date,starts_at,ends_at from teaching.resource_block"
-                          + " where room_id=? and block_date between ? and ?",
+                          + " where room_id=? and block_date between ? and ? and revoked_at is null",
                       roomId,
                       start,
                       end);
@@ -2863,6 +3122,14 @@ public class TeachingService implements TeachingQueries, TeachingCommands, Consu
           var days = new ArrayList<MoveScheme.Day>();
           for (var date = start; !date.isAfter(end); date = date.plusDays(1)) {
             var cells = new ArrayList<MoveScheme.Cell>();
+            var roomIssue =
+                roomState == null
+                    ? null
+                    : RoomAvailability.issue(
+                        date,
+                        Boolean.TRUE.equals(roomState.get("active", Boolean.class)),
+                        roomState.get("effective_from", LocalDate.class),
+                        roomState.get("effective_to", LocalDate.class));
             for (var space : spaces) {
               var begin = LocalTime.of(space[0] / 60, space[0] % 60);
               var finish = LocalTime.of(space[1] / 60, space[1] % 60); // 落到该时段的起点，课次保持原时长；放不下才判不可用。
@@ -2887,6 +3154,9 @@ public class TeachingService implements TeachingQueries, TeachingCommands, Consu
               } else if (overlaps(teacherBusy.get(date), begin, targetFinish, gap)) {
                 status = "TEACHER_CLASH";
                 reason = "该教师同一时段已有课";
+              } else if (roomIssue != null) {
+                status = "ROOM_CLASH";
+                reason = slotConflictLabel(roomIssue);
               } else if (overlaps(roomBusy.get(date), begin, targetFinish, 0)) {
                 status = "ROOM_CLASH";
                 reason = "该教室同一时段已被占用";
@@ -3391,12 +3661,14 @@ public class TeachingService implements TeachingQueries, TeachingCommands, Consu
             }
             for (var move : command.moves()) {
               var row = requireLessonForUpdate(move.lessonId());
-              ensureLessonSlotAvailable(
-                  row,
-                  schoolId,
-                  row.get("lesson_date", LocalDate.class),
-                  row.get("starts_at", LocalTime.class),
-                  row.get("ends_at", LocalTime.class));
+              var slot =
+                  ensureLessonSlotAvailable(
+                      row,
+                      schoolId,
+                      row.get("lesson_date", LocalDate.class),
+                      row.get("starts_at", LocalTime.class),
+                      row.get("ends_at", LocalTime.class));
+              applyClashFlags(move.lessonId(), slot);
             }
             sql.execute(
                 "insert into teaching.lesson_reschedule_request(tenant_id,actor_id,request_id,lesson_id,fingerprint)"
@@ -3703,7 +3975,8 @@ public class TeachingService implements TeachingQueries, TeachingCommands, Consu
     var schoolId = classSchool(lesson.get("class_id", UUID.class));
     var policy =
         sql.fetchOne(
-            "select require_campus_distance from teaching.schedule_policy where school_id=?", schoolId);
+            "select require_campus_distance from teaching.schedule_policy where school_id=?",
+            schoolId);
     if (policy == null
         || !Boolean.TRUE.equals(policy.get("require_campus_distance", Boolean.class))) return null;
     var date = lesson.get("lesson_date", LocalDate.class);
@@ -3732,6 +4005,11 @@ public class TeachingService implements TeachingQueries, TeachingCommands, Consu
         slot.teacherName(),
         slot.clashFlags(),
         lessonId);
+  }
+
+  /** 发布/链式调课只更新冲突留痕，不改写既有教师、教室和时间。 */
+  private void applyClashFlags(UUID lessonId, SlotPlan slot) {
+    sql.execute("update teaching.lesson set clash_flags=? where id=?", slot.clashFlags(), lessonId);
   }
 
   private SlotPlan ensureLessonSlotAvailable(
@@ -3797,11 +4075,22 @@ public class TeachingService implements TeachingQueries, TeachingCommands, Consu
       UUID roomId,
       String roomName,
       UUID excludeLessonId) {
+    requireRoomReference(schoolId, roomId, roomName);
+    // 所有手工建课、批量建课、调课、换教室和发布都经过这里；校区停用后不能再用旧校区排新课。
+    var campus = sql.fetchOne("select campus_id from teaching.class where id=?", classId);
+    if (campus != null && campus.get("campus_id", UUID.class) != null)
+      schools.requireCampus(schoolId, campus.get("campus_id", UUID.class));
     if (lookups.schoolClosed(schoolId, date)) throw new TeachingConflict("SCHOOL_CLOSED");
     var self =
         excludeLessonId == null
             ? UUID.fromString("00000000-0000-0000-0000-000000000000")
             : excludeLessonId;
+    if (roomId != null) {
+      // 实体教室的启停与有效期是当前事实，晚于草稿保存也必须在这类写入/发布入口重新阻断；
+      // 只有教室名称的存量文本课次没有实体可核，继续沿用原来的名称口径。
+      var availability = roomAvailabilityIssue(roomId, schoolId, date);
+      if (availability != null) throw new TeachingConflict(availability);
+    }
     if (roomId != null
         && "ROOM_SEAT_NOT_ENOUGH".equals(roomCapacityIssue(classId, schoolId, roomId)))
       throw new TeachingConflict("ROOM_SEAT_NOT_ENOUGH");
@@ -3823,6 +4112,7 @@ public class TeachingService implements TeachingQueries, TeachingCommands, Consu
     boolean blockTeacher = policy == null || policy.get("block_teacher_unavailable", Boolean.class);
     boolean blockRoom = policy == null || policy.get("block_room_unavailable", Boolean.class);
     int minGap = policy == null ? 0 : policy.get("min_gap_minutes", Integer.class);
+    var codes = new java.util.LinkedHashSet<String>();
     if (teacherId != null || teacherName != null) {
       var clash =
           sql.fetchExists(
@@ -3852,45 +4142,50 @@ public class TeachingService implements TeachingQueries, TeachingCommands, Consu
                         endsAt.plusMinutes(minGap)));
         if (gapClash) throw new TeachingConflict("TEACHER_MIN_GAP");
       }
-      if (blockTeacher
-          && sql.fetchExists(
+      boolean teacherUnavailable =
+          sql.fetchExists(
               sql.selectOne()
                   .from("teaching.resource_block")
                   .where(
-                      "teacher_id=? and block_date=? and starts_at<? and ends_at>?",
+                      "teacher_id=? and block_date=? and starts_at<? and ends_at>? and revoked_at is null",
                       teacherId,
                       date,
                       endsAt,
-                      startsAt))) throw new TeachingConflict("TEACHER_UNAVAILABLE");
+                      startsAt));
+      if (blockTeacher && teacherUnavailable) throw new TeachingConflict("TEACHER_UNAVAILABLE");
+      if (!blockTeacher && teacherUnavailable) codes.add("TEACHER_UNAVAILABLE");
     }
     if (roomId != null || roomName != null) {
-      if (sql.fetchExists(
-          sql.selectOne()
-              .from("teaching.occupied_lesson")
-              .where(
-                  "id<>? and lesson_date=? and starts_at<? and ends_at>? and (room_id=? or room_name=?)",
-                  self,
-                  date,
-                  endsAt,
-                  startsAt,
-                  roomId,
-                  roomName))) throw new TeachingConflict("ROOM_CLASH");
-      if (blockRoom
-          && sql.fetchExists(
+      // 教室身份与自动排课共用 RoomIdentity：实体 ID 优先，存量文本课次才按名称比较。
+      var roomClash =
+          sql.fetchExists(
+              sql.selectOne()
+                  .from("teaching.occupied_lesson")
+                  .where(
+                      "id<>? and lesson_date=? and starts_at<? and ends_at>?",
+                      self,
+                      date,
+                      endsAt,
+                      startsAt)
+                  .and(RoomIdentity.matches(roomId, roomName)));
+      if (roomClash) throw new TeachingConflict("ROOM_CLASH");
+      boolean roomUnavailable =
+          sql.fetchExists(
               sql.selectOne()
                   .from("teaching.resource_block")
                   .where(
-                      "room_id=? and block_date=? and starts_at<? and ends_at>?",
+                      "room_id=? and block_date=? and starts_at<? and ends_at>? and revoked_at is null",
                       roomId,
                       date,
                       endsAt,
-                      startsAt))) throw new TeachingConflict("ROOM_UNAVAILABLE");
+                      startsAt));
+      if (blockRoom && roomUnavailable) throw new TeachingConflict("ROOM_UNAVAILABLE");
+      if (!blockRoom && roomUnavailable) codes.add("ROOM_UNAVAILABLE");
     }
     var constraints = schedulingConstraints.load(classId, date, date);
     // 硬冲突（超计划日期、学员撞课等）照旧阻断；只有通勤类降级为提示 + 留痕（DEC-030）。
     var hard = constraints.issue(date, startsAt, endsAt, teacherId, self, java.util.List.of());
     if (hard != null && !hard.warning()) throw new TeachingConflict(hard.code());
-    var codes = new java.util.LinkedHashSet<String>();
     var plannedTeacherId = teacherId;
     var plannedTeacherName = teacherName;
     for (var clash : constraints.distanceClashes(date, startsAt, endsAt, teacherId, self)) {
@@ -3905,6 +4200,22 @@ public class TeachingService implements TeachingQueries, TeachingCommands, Consu
         plannedTeacherId, plannedTeacherName, codes.isEmpty() ? null : String.join(";", codes));
   }
 
+  /** 读取实体教室并交给共用日期规则判断；没有实体（旧文本教室）或不属于本校时返回 null，保持原口径。 */
+  private String roomAvailabilityIssue(UUID roomId, UUID schoolId, LocalDate date) {
+    var row =
+        sql.fetchOne(
+            "select active,effective_from,effective_to from organization.room"
+                + " where id=? and school_id=?",
+            roomId,
+            schoolId);
+    if (row == null) return null;
+    return RoomAvailability.issue(
+        date,
+        Boolean.TRUE.equals(row.get("active", Boolean.class)),
+        row.get("effective_from", LocalDate.class),
+        row.get("effective_to", LocalDate.class));
+  }
+
   private String roomCapacityIssue(UUID classId, UUID schoolId, UUID roomId) {
     var row =
         sql.fetchOne(
@@ -3917,6 +4228,45 @@ public class TeachingService implements TeachingQueries, TeachingCommands, Consu
     var capacity = row.get("capacity", Integer.class);
     if (capacity == null) return "ROOM_CAPACITY_UNSET";
     return capacity < row.get("members", Long.class) ? "ROOM_SEAT_NOT_ENOUGH" : null;
+  }
+
+  private Map<String, String> activeAttendanceReasonLabels(
+      UUID schoolId, Collection<AttendanceInput> inputs) {
+    var requested = new TreeSet<String>();
+    if (inputs != null) {
+      for (var input : inputs) {
+        if (input == null) continue;
+        var code = input.reasonCode();
+        if (code == null) continue;
+        if (code.isBlank()) throw new IllegalArgumentException("考勤原因代码不能为空");
+        if (!code.matches("[A-Z][A-Z0-9_]{0,63}")) throw new IllegalArgumentException("考勤原因代码无效");
+        if (!"ABSENT".equals(input.status()) && !"LEAVE".equals(input.status()))
+          throw new IllegalArgumentException("仅缺勤或请假可以选择原因");
+        requested.add(code);
+      }
+    }
+    if (requested.isEmpty()) return Map.of();
+
+    var labels = new HashMap<String, String>();
+    for (var item : dictionaries.list(schoolId, "ATTENDANCE_REASON", false))
+      if (item.active() && requested.contains(item.itemCode()))
+        labels.put(item.itemCode(), item.label());
+    if (!labels.keySet().containsAll(requested))
+      throw new IllegalArgumentException("考勤原因已停用或不存在，请重新选择");
+    return Map.copyOf(labels);
+  }
+
+  private String enrollmentWithdrawalReason(UUID schoolId, String reasonCode, String reasonText) {
+    var configured = dictionaries.list(schoolId, "ENROLLMENT_REASON", true);
+    if (reasonCode != null) {
+      return configured.stream()
+          .filter(item -> item.active() && reasonCode.equals(item.itemCode()))
+          .map(DataDictionaries.Item::label)
+          .findFirst()
+          .orElseThrow(() -> new IllegalArgumentException("退班原因已停用或不存在，请重新选择"));
+    }
+    if (!configured.isEmpty()) throw new IllegalArgumentException("当前已配置退班原因，请从启用项中选择");
+    return reasonText;
   }
 
   @Override
@@ -3936,7 +4286,7 @@ public class TeachingService implements TeachingQueries, TeachingCommands, Consu
           schools.lockTenant(record.tenantId());
           var verified = actors.requireActionInTransaction("ATTENDANCE_RECORD");
           var teaching = actors.requireResourceScopeInTransaction("TEACHING");
-          var row = requireLessonForUpdate(id);
+          var row = requireLessonForUpdate(id, "ATTENDANCE_RECORD");
           var schoolId = classSchool(row.get("class_id", UUID.class));
           if (!verified.schools().contains(schoolId)
               || !teaching.maintainableSchoolIds().contains(schoolId))
@@ -3948,6 +4298,7 @@ public class TeachingService implements TeachingQueries, TeachingCommands, Consu
             throw new TeachingConflict("VERSION_CONFLICT");
           var members = lookups.attendanceRoster(id);
           if (members.isEmpty()) throw new TeachingConflict("CLASS_HAS_NO_MEMBER");
+          var reasonLabels = activeAttendanceReasonLabels(schoolId, command.records());
           var provided = new HashMap<UUID, AttendanceInput>();
           for (var input : command.records()) {
             if (input == null
@@ -4010,15 +4361,20 @@ public class TeachingService implements TeachingQueries, TeachingCommands, Consu
                   row.get("hours", BigDecimal.class),
                   entry.getValue());
             sql.execute(
-                "insert into teaching.attendance(tenant_id,lesson_id,enrollment_id,status,attended_minutes)"
-                    + " values (?,?,?,?,?) on conflict (lesson_id,enrollment_id)"
+                "insert into teaching.attendance(tenant_id,lesson_id,enrollment_id,status,attended_minutes,reason_code,reason_label_snapshot)"
+                    + " values (?,?,?,?,?,?,?) on conflict (lesson_id,enrollment_id)"
                     + " do update set status=excluded.status,attended_minutes=excluded.attended_minutes,"
+                    + "reason_code=excluded.reason_code,reason_label_snapshot=excluded.reason_label_snapshot,"
                     + " recorded_at=CURRENT_TIMESTAMP",
                 record.tenantId(),
                 id,
                 entry.getKey(),
                 entry.getValue().status(),
-                entry.getValue().attendedMinutes());
+                entry.getValue().attendedMinutes(),
+                entry.getValue().reasonCode(),
+                entry.getValue().reasonCode() == null
+                    ? null
+                    : reasonLabels.get(entry.getValue().reasonCode()));
           }
           int updated =
               sql.execute(
@@ -4036,7 +4392,7 @@ public class TeachingService implements TeachingQueries, TeachingCommands, Consu
                   command.expectedVersion());
           if (updated != 1) throw new TeachingConflict("VERSION_CONFLICT");
           audit(record, "ATTENDANCE_CONFIRMED", id, schoolId, "attendance");
-          return lessonView(requireLessonForUpdate(id));
+          return lessonView(requireLessonForUpdate(id, "ATTENDANCE_RECORD"));
         });
   }
 
@@ -4057,7 +4413,7 @@ public class TeachingService implements TeachingQueries, TeachingCommands, Consu
         () -> {
           schools.lockTenant(record.tenantId());
           var verified = actors.requireActionInTransaction("ATTENDANCE_RECORD");
-          var row = requireLessonForUpdate(id);
+          var row = requireLessonForUpdate(id, "ATTENDANCE_RECORD");
           var schoolId = classSchool(row.get("class_id", UUID.class));
           if (!verified.schools().contains(schoolId))
             throw new AccessDeniedException("无该学校的考勤登记权限");
@@ -4074,6 +4430,7 @@ public class TeachingService implements TeachingQueries, TeachingCommands, Consu
           if (members.isEmpty()) throw new TeachingConflict("CLASS_HAS_NO_MEMBER");
           var inputs = command.records() == null ? List.<AttendanceInput>of() : command.records();
           if (inputs.isEmpty()) throw new IllegalArgumentException("需要至少一条考勤");
+          var reasonLabels = activeAttendanceReasonLabels(schoolId, inputs);
           var duration =
               java.time.Duration.between(
                       row.get("starts_at", LocalTime.class), row.get("ends_at", LocalTime.class))
@@ -4107,18 +4464,23 @@ public class TeachingService implements TeachingQueries, TeachingCommands, Consu
                   row.get("lesson_date", LocalDate.class),
                   null);
             sql.execute(
-                "insert into teaching.attendance(tenant_id,lesson_id,enrollment_id,status,attended_minutes)"
-                    + " values (?,?,?,?,?) on conflict (lesson_id,enrollment_id)"
+                "insert into teaching.attendance(tenant_id,lesson_id,enrollment_id,status,attended_minutes,reason_code,reason_label_snapshot)"
+                    + " values (?,?,?,?,?,?,?) on conflict (lesson_id,enrollment_id)"
                     + " do update set status=excluded.status,attended_minutes=excluded.attended_minutes,"
+                    + "reason_code=excluded.reason_code,reason_label_snapshot=excluded.reason_label_snapshot,"
                     + " recorded_at=CURRENT_TIMESTAMP",
                 record.tenantId(),
                 id,
                 entry.getKey(),
                 entry.getValue().status(),
-                entry.getValue().attendedMinutes());
+                entry.getValue().attendedMinutes(),
+                entry.getValue().reasonCode(),
+                entry.getValue().reasonCode() == null
+                    ? null
+                    : reasonLabels.get(entry.getValue().reasonCode()));
           }
           audit(record, "ATTENDANCE_SAVED", id, schoolId, "records=" + provided.size());
-          return lessonView(requireLessonForUpdate(id));
+          return lessonView(requireLessonForUpdate(id, "ATTENDANCE_RECORD"));
         });
   }
 
@@ -4181,7 +4543,7 @@ public class TeachingService implements TeachingQueries, TeachingCommands, Consu
         () -> {
           schools.lockTenant(close.tenantId());
           var verified = actors.requireActionInTransaction("LESSON_CLOSE");
-          var row = requireLessonForUpdate(id);
+          var row = requireLessonForUpdate(id, "LESSON_CLOSE");
           var schoolId = classSchool(row.get("class_id", UUID.class));
           if (!verified.schools().contains(schoolId))
             throw new AccessDeniedException("无该学校的课次关闭权限");
@@ -4280,7 +4642,7 @@ public class TeachingService implements TeachingQueries, TeachingCommands, Consu
           if (updated != 1) throw new TeachingConflict("VERSION_CONFLICT");
           audit(
               close, "LESSON_CLOSED", id, schoolId, lessonDate + "/" + lessonHours.toPlainString());
-          return lessonView(requireLessonForUpdate(id));
+          return lessonView(requireLessonForUpdate(id, "LESSON_CLOSE"));
         });
   } // ---------------------------------------------------------------- 内部
 
@@ -4356,7 +4718,8 @@ public class TeachingService implements TeachingQueries, TeachingCommands, Consu
   private BatchAttendanceInput batchAttendance(UUID id) {
     var records =
         sql.fetch(
-                "select enrollment_id,status,attended_minutes from teaching.attendance"
+                "select enrollment_id,status,attended_minutes,reason_code,reason_label_snapshot "
+                    + "from teaching.attendance"
                     + " where lesson_id=? order by enrollment_id",
                 id)
             .map(
@@ -4364,7 +4727,8 @@ public class TeachingService implements TeachingQueries, TeachingCommands, Consu
                     new AttendanceInput(
                         row.get("enrollment_id", UUID.class),
                         row.get("status", String.class),
-                        row.get("attended_minutes", Integer.class)));
+                        row.get("attended_minutes", Integer.class),
+                        row.get("reason_code", String.class)));
     if (!records.isEmpty()) return new BatchAttendanceInput(records, true);
     if (!lookups.makeupGuests(id).isEmpty())
       throw new TeachingConflict("BATCH_MAKEUP_ATTENDANCE_REQUIRED");
@@ -4428,7 +4792,7 @@ public class TeachingService implements TeachingQueries, TeachingCommands, Consu
         () -> {
           schools.lockTenant(actor.tenantId());
           var verified = actors.requireActionInTransaction(requiredAction);
-          var row = requireLessonForUpdate(id);
+          var row = requireLessonForUpdate(id, requiredAction);
           var schoolId = classSchool(row.get("class_id", UUID.class));
           if (!verified.schools().contains(schoolId))
             throw new AccessDeniedException("无该学校的课次操作权限");
@@ -4438,12 +4802,13 @@ public class TeachingService implements TeachingQueries, TeachingCommands, Consu
           if (!row.get("version", Long.class).equals(command.expectedVersion()))
             throw new TeachingConflict("VERSION_CONFLICT");
           var lessonDate = row.get("lesson_date", LocalDate.class);
-          ensureLessonSlotAvailable(
-              row,
-              schoolId,
-              lessonDate,
-              row.get("starts_at", LocalTime.class),
-              row.get("ends_at", LocalTime.class));
+          var slot =
+              ensureLessonSlotAvailable(
+                  row,
+                  schoolId,
+                  lessonDate,
+                  row.get("starts_at", LocalTime.class),
+                  row.get("ends_at", LocalTime.class));
           // DEC-030：只有学校打开“通勤时间不足阻断”开关时，才在发布这一步拦住冲突课次；默认关闭。
           var blockedByDistance = distanceClashBlock(row);
           if (blockedByDistance != null) throw new TeachingConflict(blockedByDistance);
@@ -4457,9 +4822,11 @@ public class TeachingService implements TeachingQueries, TeachingCommands, Consu
               row.get("class_id", UUID.class), Checkpoint.JOIN, lessonDate);
           int updated =
               sql.execute(
-                  "update teaching.lesson set status=?,published_at=CURRENT_TIMESTAMP,version=version+1,exception_rule_id=?"
+                  "update teaching.lesson set status=?,published_at=CURRENT_TIMESTAMP,"
+                      + "clash_flags=?,version=version+1,exception_rule_id=?"
                       + " where id=? and version=? and status='DRAFT'",
                   to,
+                  slot.clashFlags(),
                   exceptions.ruleForPublication(schoolId, row.get("class_id", UUID.class)),
                   id,
                   command.expectedVersion());
@@ -4482,9 +4849,10 @@ public class TeachingService implements TeachingQueries, TeachingCommands, Consu
                     + row.get("lesson_date", LocalDate.class)
                     + " "
                     + time(row.get("starts_at", LocalTime.class)),
-                id);
+                id,
+                "version:" + command.expectedVersion());
           }
-          return lessonView(requireLessonForUpdate(id));
+          return lessonView(requireLessonForUpdate(id, requiredAction));
         });
   }
 
@@ -4536,22 +4904,47 @@ public class TeachingService implements TeachingQueries, TeachingCommands, Consu
     return lookups.requireClass(scope, id);
   }
 
+  private void requireEnrollmentCurriculumRead(
+      UUID enrollmentId, org.teraschool.identity.api.EntityIdScope curriculumScope) {
+    var curriculumIds =
+        sql.fetch(
+                "select curriculum_id from enrollment.enrollment_course where enrollment_id=?",
+                enrollmentId)
+            .map(row -> row.get("curriculum_id", UUID.class));
+    if (curriculumIds.isEmpty()
+        || curriculumIds.stream().anyMatch(id -> !curriculumScope.allows(id)))
+      throw new AccessDeniedException("报名不存在或不可访问");
+  }
+
+  private Record requireClassForMaintenance(ResourceScope scope, UUID id) {
+    return lookups.requireClass(scope, id, "TEACHING_MAINTAIN", true);
+  }
+
   private Record requireLesson(ResourceScope scope, UUID id) {
     var row =
         sql.fetchOne(
-            "select l.id,l.class_id,l.lesson_date,l.starts_at,l.ends_at,l.teacher_name,l.room_name,"
+            "select l.id,l.class_id,l.curriculum_id,l.lesson_date,l.starts_at,l.ends_at,l.teacher_name,l.room_name,"
                 + "l.topic,l.hours,l.status,l.version,l.teacher_id,l.room_id,l.closed_at,l.clash_flags,"
                 + "l.actual_teacher_id,l.actual_room_id,l.actual_teacher_name,l.actual_room_name,l.memo,"
                 + "(select count(*) from teaching.attendance a where a.lesson_id=l.id) as attendance_count"
                 + " from teaching.lesson l where l.id=?",
             id);
     if (row == null) throw new AccessDeniedException("课次不存在或不可访问");
-    if (!scope.readableSchoolIds().contains(classSchool(row.get("class_id", UUID.class))))
+    var classId = row.get("class_id", UUID.class);
+    var schoolId = classSchool(classId);
+    if (!scope.readableSchoolIds().contains(schoolId))
+      throw new AccessDeniedException("课次不存在或不可访问");
+    lookups.requireClass(scope, classId);
+    if (!curriculumReadScope(schoolId).allows(row.get("curriculum_id", UUID.class)))
       throw new AccessDeniedException("课次不存在或不可访问");
     return row;
   }
 
   private Record requireLessonForUpdate(UUID id) {
+    return requireLessonForUpdate(id, "TEACHING_MAINTAIN");
+  }
+
+  private Record requireLessonForUpdate(UUID id, String action) {
     var row =
         sql.fetchOne(
             "select l.id,l.class_id,l.lesson_date,l.starts_at,l.ends_at,l.teacher_name,l.room_name,"
@@ -4561,7 +4954,32 @@ public class TeachingService implements TeachingQueries, TeachingCommands, Consu
                 + " from teaching.lesson l where l.id=? for update",
             id);
     if (row == null) throw new AccessDeniedException("课次不存在或不可访问");
+    var classId = row.get("class_id", UUID.class);
+    var schoolId = classSchool(classId);
+    var classRow = sql.fetchOne("select curriculum_id from teaching.class where id=?", classId);
+    if (classRow == null) throw new AccessDeniedException("班级不存在或不可访问");
+    lookups.requireClassCurriculumScope(
+        schoolId, classId, classRow.get("curriculum_id", UUID.class), action, true);
+    if (!actors
+        .requireCurriculumScopeInTransaction(schoolId, action, true)
+        .allows(row.get("curriculum_id", UUID.class)))
+      throw new AccessDeniedException("课次不存在或不可访问");
+    requireRoomReference(
+        schoolId, row.get("room_id", UUID.class), row.get("room_name", String.class));
     return row;
+  }
+
+  private org.teraschool.identity.api.EntityIdScope curriculumReadScope(UUID schoolId) {
+    try {
+      return actors.requireCurriculumScopeInTransaction(schoolId, "TEACHING_READ", false);
+    } catch (AccessDeniedException noSchoolRead) {
+      return actors.requireCurriculumScopeInTransaction(schoolId, "TEACHING_SELF_READ", false);
+    }
+  }
+
+  private void requireRoomReference(UUID schoolId, UUID roomId, String roomName) {
+    if (roomId != null) roomAccess.requireRoom(schoolId, roomId);
+    else roomAccess.requireUnlinkedNameAllowed(schoolId, roomName);
   }
 
   private UUID classSchool(UUID classId) {
@@ -4591,13 +5009,26 @@ public class TeachingService implements TeachingQueries, TeachingCommands, Consu
 
   /** 课次的教师/教室：给了实体就校验并取名称快照，否则退回自由文本。 */
   private ResourceRef resource(UUID id, String kind, UUID schoolId, String fallbackName) {
-    if (id == null) return new ResourceRef(null, text(fallbackName, 50, "教师"));
-    var table = "TEACHER".equals(kind) ? "organization.teacher" : "organization.room";
+    if (id == null) {
+      if ("ROOM".equals(kind)) roomAccess.requireUnlinkedNameAllowed(schoolId, fallbackName);
+      return new ResourceRef(null, text(fallbackName, 50, "教师"));
+    }
     var row =
-        sql.fetchOne(
-            "select id,name,active from " + table + " where id=? and school_id=?", id, schoolId);
+        "TEACHER".equals(kind)
+            ? sql.fetchOne(
+                "select t.id,t.name,t.active from organization.teacher t where t.id=? and"
+                    + " (t.school_id=? or exists (select 1 from organization.teacher_school_share s"
+                    + " where s.teacher_id=t.id and s.target_school_id=?))",
+                id,
+                schoolId,
+                schoolId)
+            : sql.fetchOne(
+                "select id,name,active from organization.room where id=? and school_id=?",
+                id,
+                schoolId);
     if (row == null) throw new TeachingConflict("RESOURCE_NOT_IN_SCHOOL");
     if (!row.get("active", Boolean.class)) throw new TeachingConflict("RESOURCE_INACTIVE");
+    if ("ROOM".equals(kind)) roomAccess.requireRoom(schoolId, id);
     return new ResourceRef(row.get("id", UUID.class), row.get("name", String.class));
   }
 
@@ -4650,19 +5081,26 @@ public class TeachingService implements TeachingQueries, TeachingCommands, Consu
       return tx.execute(
           scope.tenantId(),
           () -> {
+            var args = TeachingCurriculumScope.baseArguments(schoolId, start, end);
+            var curriculumPredicate =
+                TeachingCurriculumScope.classPredicate(curriculumReadScope(schoolId), "c", args);
+            var rowsLimit = 5001;
+            args.add(rowsLimit);
             var rows =
                 sql.fetch(
                     "select c.name as class_name,cl.curriculum_id,l.lesson_date,l.starts_at,"
-                        + "l.ends_at,l.teacher_name,l.room_name,l.hours,l.status"
+                        + "l.ends_at,l.teacher_name,l.room_id,l.room_name,l.hours,l.status"
                         + " from teaching.lesson l"
                         + " join teaching.class c on c.id=l.class_id"
                         + " left join teaching.class cl on cl.id=l.class_id"
                         + " where c.school_id=? and l.lesson_date between ? and ?"
-                        + " order by l.lesson_date, l.starts_at limit 5001",
-                    schoolId,
-                    start,
-                    end);
+                        + curriculumPredicate
+                        + " order by l.lesson_date, l.starts_at limit ?",
+                    args.toArray());
             org.teraschool.platform.api.CsvExport.requireComplete(rows.size());
+            var roomIds = rows.map(row -> row.get("room_id", UUID.class));
+            var visibleRooms = roomAccess.visibleRoomIds(schoolId, roomIds);
+            boolean unlinkedNamesVisible = roomAccess.visibleUnlinkedName(schoolId);
             var csv = new StringBuilder();
             csv.append("班级,日期,开始,结束,教师,教室,课时,状态").append(NEWLINE);
             for (var row : rows) {
@@ -4676,7 +5114,13 @@ public class TeachingService implements TeachingQueries, TeachingCommands, Consu
                   .append(',')
                   .append(cell(row.get("teacher_name", String.class)))
                   .append(',')
-                  .append(cell(row.get("room_name", String.class)))
+                  .append(
+                      cell(
+                          visibleRoomName(
+                              row.get("room_id", UUID.class),
+                              row.get("room_name", String.class),
+                              visibleRooms,
+                              unlinkedNamesVisible)))
                   .append(',')
                   .append(cell(hours(row.get("hours", BigDecimal.class))))
                   .append(',')
@@ -4705,6 +5149,12 @@ public class TeachingService implements TeachingQueries, TeachingCommands, Consu
 
   private String cell(String value) {
     return org.teraschool.platform.api.CsvExport.cell(value);
+  }
+
+  private String visibleRoomName(
+      UUID roomId, String roomName, Set<UUID> visibleRooms, boolean unlinkedNamesVisible) {
+    if (roomId != null) return visibleRooms.contains(roomId) ? roomName : null;
+    return unlinkedNamesVisible ? roomName : null;
   }
 
   @Override
@@ -4766,7 +5216,59 @@ public class TeachingService implements TeachingQueries, TeachingCommands, Consu
   }
 
   private LessonView lessonView(Record row) {
-    return lookups.lessonView(row);
+    return visibleLessonView(lookups.lessonView(row));
+  }
+
+  private LessonView lessonView(Record row, Map<UUID, List<ClassMemberView>> guests) {
+    return visibleLessonView(lookups.lessonView(row, guests));
+  }
+
+  private LessonView visibleLessonView(LessonView view) {
+    var roomIds = new ArrayList<UUID>();
+    if (view.roomId() != null) roomIds.add(view.roomId());
+    if (view.actualRoomId() != null) roomIds.add(view.actualRoomId());
+    UUID schoolId = null;
+    if (view.roomId() != null
+        || view.roomName() != null
+        || view.actualRoomId() != null
+        || view.actualRoomName() != null) schoolId = classSchool(view.classId());
+    var visibleRooms = roomAccess.visibleRoomIds(schoolId, roomIds);
+    boolean unlinkedNameVisible = schoolId != null && roomAccess.visibleUnlinkedName(schoolId);
+    boolean roomVisible =
+        view.roomId() == null
+            ? view.roomName() == null || unlinkedNameVisible
+            : visibleRooms.contains(view.roomId());
+    boolean actualRoomVisible =
+        view.actualRoomId() == null
+            ? view.actualRoomName() == null || unlinkedNameVisible
+            : visibleRooms.contains(view.actualRoomId());
+    if (roomVisible && actualRoomVisible) return view;
+    return new LessonView(
+        view.id(),
+        view.classId(),
+        view.lessonDate(),
+        view.startsAt(),
+        view.endsAt(),
+        view.teacherName(),
+        roomVisible ? view.roomName() : null,
+        view.topic(),
+        view.hours(),
+        view.status(),
+        view.version(),
+        view.attendanceCount(),
+        view.teacherId(),
+        roomVisible ? view.roomId() : null,
+        view.makeupSourceLessonId(),
+        view.makeupEnrollmentIds(),
+        view.actualTeacherId(),
+        actualRoomVisible ? view.actualRoomId() : null,
+        view.actualTeacherName(),
+        actualRoomVisible ? view.actualRoomName() : null,
+        view.memo(),
+        view.clashFlags(),
+        view.cancellationSettlementPending(),
+        view.makeupAvailable(),
+        view.makeupGuests());
   }
 
   private String text(String value, int max, String label) {

@@ -10,11 +10,17 @@ import org.teraschool.finance.api.*;
 @RequestMapping(produces = "application/json")
 class FinanceHttp {
   private final PeriodQueries queries;
+  private final PeriodLockPreviewQueries previews;
   private final PeriodCommands commands;
   private final FinancialReportQueries reports;
 
-  FinanceHttp(PeriodQueries queries, PeriodCommands commands, FinancialReportQueries reports) {
+  FinanceHttp(
+      PeriodQueries queries,
+      PeriodLockPreviewQueries previews,
+      PeriodCommands commands,
+      FinancialReportQueries reports) {
     this.queries = queries;
+    this.previews = previews;
     this.commands = commands;
     this.reports = reports;
   }
@@ -46,6 +52,16 @@ class FinanceHttp {
     return queries.periods(schoolId, year);
   }
 
+  @GetMapping("/api/finance/periods/{period}/preview")
+  PeriodLockPreview preview(@RequestParam UUID schoolId, @PathVariable String period) {
+    return previews.preview(schoolId, period);
+  }
+
+  @PostMapping(value = "/api/finance/periods/batch-preview", consumes = "application/json")
+  List<PeriodLockPreview> previewBatch(@RequestBody PeriodBatchPreviewRequest request) {
+    return previews.preview(request);
+  }
+
   /** 锁定某月：之后该月的收款、分配、退费与课次消费一律拒绝写入。 */
   @PostMapping(value = "/api/finance/periods/{period}/lock", consumes = "application/json")
   PeriodView lock(@PathVariable String period, @RequestBody LockPeriod command) {
@@ -60,5 +76,15 @@ class FinanceHttp {
     return commands.unlock(
         command.schoolId(),
         new LockPeriod(command.schoolId(), period, command.reason(), command.expectedVersion()));
+  }
+
+  @PostMapping(value = "/api/finance/periods/batch-lock", consumes = "application/json")
+  PeriodBatchResult batchLock(@RequestBody PeriodBatchRequest request) {
+    return commands.batchLock(request);
+  }
+
+  @PostMapping(value = "/api/finance/periods/batch-unlock", consumes = "application/json")
+  PeriodBatchResult batchUnlock(@RequestBody PeriodBatchRequest request) {
+    return commands.batchUnlock(request);
   }
 }

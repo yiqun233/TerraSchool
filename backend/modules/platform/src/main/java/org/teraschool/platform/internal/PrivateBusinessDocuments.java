@@ -1,7 +1,5 @@
 package org.teraschool.platform.internal;
 
-import java.time.LocalDate;
-import java.util.Locale;
 import java.util.UUID;
 import org.jooq.DSLContext;
 import org.slf4j.LoggerFactory;
@@ -20,21 +18,6 @@ class PrivateBusinessDocuments implements BusinessDocumentFiles {
   PrivateBusinessDocuments(DSLContext sql, ObjectStorage storage) {
     this.sql = sql;
     this.storage = storage;
-  }
-
-  @Override
-  public String number(UUID tenant, String kind, LocalDate date) {
-    var serial =
-        sql.fetchOne(
-                "insert into infra.business_document_number(tenant_id,kind,year,last_number)"
-                    + " values (?,?,?,1) on conflict (tenant_id,kind,year)"
-                    + " do update set last_number=infra.business_document_number.last_number+1"
-                    + " returning last_number",
-                tenant,
-                kind,
-                date.getYear())
-            .get(0, Long.class);
-    return String.format(Locale.ROOT, "%s-%d-%06d", kind, date.getYear(), serial);
   }
 
   @Override

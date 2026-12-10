@@ -5,6 +5,18 @@ import java.util.UUID;
 public interface StudentQueries {
   StudentPage list(int page, int size, String search, String status, java.util.UUID schoolId);
 
+  /** 学员目录排序在服务端执行，兼容旧调用者仍按学员号升序。 */
+  default StudentPage list(
+      int page,
+      int size,
+      String search,
+      String status,
+      java.util.UUID schoolId,
+      String sort,
+      String direction) {
+    return list(page, size, search, status, schoolId);
+  }
+
   /** 兼容既有调用：不按状态、学校过滤。 */
   default StudentPage list(int page, int size, String search) {
     return list(page, size, search, "", null);
@@ -32,7 +44,29 @@ public interface StudentQueries {
 
   StudentCsvExport exportCsvArtifact(UUID schoolId);
 
-  void authorizeCsvDownload(UUID schoolId, java.util.Set<String> exposedFields);
+  StudentCsvExport exportCsvArtifact(
+      UUID schoolId, String search, String status, java.util.List<UUID> studentIds);
+
+  /** 按本次任务选择的列再次检查字段权限后读取导出快照。 */
+  StudentCsvExport exportCsvArtifact(
+      UUID schoolId,
+      String search,
+      String status,
+      java.util.List<UUID> studentIds,
+      java.util.List<String> selectedColumns);
+
+  long countExportRows(
+      UUID schoolId, String search, String status, java.util.List<UUID> studentIds);
+
+  java.util.List<StudentExportField> exportableFields(UUID schoolId);
+
+  void authorizeCsvDownload(
+      UUID schoolId,
+      String search,
+      String status,
+      java.util.List<UUID> studentIds,
+      long expectedRows,
+      java.util.Set<String> exposedFields);
 
   java.util.List<StudentMergeHistory> mergeHistory(UUID primaryStudentId);
 }

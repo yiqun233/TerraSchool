@@ -11,7 +11,9 @@ vi.mock("../../shared/http", () => ({
       response: { ok: true },
       data: path.endsWith("school-options")
         ? [{ id: "school-a", name: "学校甲" }]
-        : { editableSchoolIds: ["school-a"] },
+        : path.endsWith("/options")
+          ? [{ id: "employee-a", name: "员工甲" }]
+          : { editableSchoolIds: ["school-a"] },
     })),
     POST: post,
   },
@@ -175,9 +177,11 @@ describe("组织维护提交保护", () => {
       );
       await user.clear(screen.getByRole("textbox", { name: "地址" }));
       await user.type(screen.getByRole("textbox", { name: "地址" }), "新地址");
-      await user.clear(screen.getByRole("textbox", { name: "负责人" }));
+      await user.clear(
+        screen.getByRole("textbox", { name: "负责人原姓名（未匹配时保留）" }),
+      );
       await user.type(
-        screen.getByRole("textbox", { name: "负责人" }),
+        screen.getByRole("textbox", { name: "负责人原姓名（未匹配时保留）" }),
         "新负责人",
       );
       await user.clear(screen.getByRole("textbox", { name: "经度" }));

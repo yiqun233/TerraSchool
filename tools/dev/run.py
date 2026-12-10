@@ -19,6 +19,7 @@ import shutil
 import socket
 import subprocess
 import sys
+import tempfile
 import threading
 import time
 
@@ -41,6 +42,30 @@ def write_json(path, value):
     temporary = path.with_suffix('.tmp')
     temporary.write_text(json.dumps(value, ensure_ascii=False, indent=2) + '\n', encoding='utf-8')
     temporary.replace(path)
+
+
+def atomic_write_bytes(path, data, mode=0o600):
+    """先写同目录临时文件再替换；导入的 state 与密钥不会以半个文件出现。"""
+    path.parent.mkdir(parents=True, exist_ok=True)
+    descriptor, temporary = tempfile.mkstemp(prefix=path.name + '.', suffix='.tmp', dir=str(path.parent))
+    try:
+        with os.fdopen(descriptor, 'wb') as handle:
+            handle.write(data)
+            handle.flush()
+            os.fsync(handle.fileno())
+        if os.name != 'nt':
+            os.chmod(temporary, mode)
+        os.replace(temporary, path)
+    except BaseException:
+        try:
+            os.unlink(temporary)
+        except OSError:
+            pass
+        raise
+
+
+def write_private_json(path, value):
+    atomic_write_bytes(path, (json.dumps(value, ensure_ascii=False, indent=2) + '\n').encode('utf-8'))
 
 
 def private_directory():
@@ -210,6 +235,98 @@ def configuration():
     return value
 
 
+def read_import_state(directory):
+    """只读校验原 Windows 工作区的 state；错误信息只报字段名，不输出任何秘密值。"""
+    source = Path(directory).expanduser()
+    if not source.is_dir():
+        raise RuntimeError('--import-state 指定的目录不存在或不是目录：' + str(source))
+    state_path = source / 'environment.json'
+    if not state_path.is_file():
+        raise RuntimeError('源目录缺少 environment.json，无法导入本地开发状态。')
+    try:
+        value = json.loads(state_path.read_text(encoding='utf-8'))
+    except (OSError, ValueError):
+        raise RuntimeError('源 environment.json 无法读取或不是有效 JSON，拒绝导入。') from None
+    if not isinstance(value, dict):
+        raise RuntimeError('源 environment.json 结构不正确，拒绝导入。')
+    for key in ['workspace', 'environment_id', 'settings', 'passwords']:
+        if key not in value:
+            raise RuntimeError('源 environment.json 缺少字段：' + key)
+    if not isinstance(value['workspace'], str) or not value['workspace']:
+        raise RuntimeError('源 environment.json 的 workspace 字段无效。')
+    if not isinstance(value['environment_id'], str) or not value['environment_id']:
+        raise RuntimeError('源 environment.json 的 environment_id 字段无效。')
+    if value['settings'] != SETTINGS:
+        raise RuntimeError('源环境 settings 与当前仓库 tools/dev/settings.json 不一致，拒绝导入。')
+    if not isinstance(value['passwords'], dict):
+        raise RuntimeError('源 environment.json 的 passwords 字段无效。')
+    required = [key for key, _ in ROLE_CREDENTIALS] + ['login']
+    missing = [key for key in required
+               if not isinstance(value['passwords'].get(key), str) or not value['passwords'][key]]
+    if missing:
+        raise RuntimeError('源 environment.json 缺少有效口令字段：' + '、'.join(missing) + '；未导入任何状态。')
+    # 只重写工作区标识；settings 已逐项相等，原环境编号用于核对现有数据库。
+    imported = dict(value, workspace=WORKSPACE, settings=SETTINGS, passwords=dict(value['passwords']))
+    return source, imported
+
+
+def import_payload(source, config):
+    """只读取已知需要的本地文件；账号文件缺失时按源登录口令重新生成。"""
+    payload = {}
+    accounts = source / 'accounts.txt'
+    if accounts.exists():
+        if not accounts.is_file():
+            raise RuntimeError('源 accounts.txt 不是普通文件，拒绝导入。')
+        payload['accounts.txt'] = accounts.read_bytes()
+    else:
+        payload['accounts.txt'] = (
+            '仅供本机合成演示，不是正式管理员。\n维护账号：local-admin\n只读账号：local-reader\n两账号密码：' +
+            config['passwords']['login'] + '\n').encode('utf-8')
+    for name in ['mail-credential-key.json', 'storage.json']:
+        path = source / name
+        if path.exists():
+            if not path.is_file():
+                raise RuntimeError('源 ' + name + ' 不是普通文件，拒绝导入。')
+            payload[name] = path.read_bytes()
+    return payload
+
+
+def check_import_destination(config, payload):
+    """拒绝覆盖不同的已有状态或文件；相同文件视为上次中断后的安全续做。"""
+    if STATE.exists():
+        try:
+            destination = json.loads(STATE.read_text(encoding='utf-8'))
+        except (OSError, ValueError):
+            raise RuntimeError('目标 .local/dev/environment.json 无法读取，拒绝覆盖。') from None
+        if destination != config:
+            raise RuntimeError('目标 .local/dev 已有不同的开发状态，拒绝覆盖；请先备份并移走原状态后重试。')
+    for name in ['mail-credential-key.json', 'storage.json']:
+        if name not in payload and (LOCAL / name).exists():
+            raise RuntimeError('目标 .local/dev/' + name + ' 已存在但源状态没有该文件，拒绝混合导入；请先备份并移走该文件。')
+    for name, data in payload.items():
+        path = LOCAL / name
+        if path.exists():
+            if not path.is_file() or path.read_bytes() != data:
+                raise RuntimeError('目标 .local/dev/' + name + ' 与源状态不一致，拒绝混合导入；请先备份并移走该文件。')
+
+
+def import_state(directory):
+    """一次性复用原 Windows 工作区的开发库身份与本地秘密；提交 state 放在最后。"""
+    source, config = read_import_state(directory)
+    payload = import_payload(source, config)
+    check_import_destination(config, payload)
+    # 只读核对数据库标记；角色权限仍由后续 start/prepare 的 ensure_database 检查。
+    # 服务未启动时只在此首次探针启动一次；连接等真实错误不再伪装成标记不匹配。
+    assert_wsl_database(config, start_service=True)
+    for name in ['mail-credential-key.json', 'storage.json', 'accounts.txt']:
+        if name in payload and not (LOCAL / name).exists():
+            atomic_write_bytes(LOCAL / name, payload[name])
+    # state 最后提交；在此之前的文件都按相同内容幂等续做，不留半套新环境。
+    write_private_json(STATE, config)
+    print('已导入本地开发状态并复用现有 teraschool_dev；未复制日志、缓存、运行记录或构建产物。', flush=True)
+    return config
+
+
 def inspect_owned(kind, name, config):
     rows = json.loads(command([docker(), kind, 'inspect', name], config))
     labels = rows[0].get('Config', {}).get('Labels', {}) if kind == 'container' else rows[0].get('Labels', {})
@@ -237,10 +354,31 @@ def select_port(probes, preferred):
         requested = 0
 
 
+def wsl_root(*arguments):
+    """WSL 管理命令前缀：Windows 用 wsl，WSL 内用互操作的 wsl.exe 调同一发行版。"""
+    distribution = SETTINGS['wsl_distribution']
+    if os.name == 'nt':
+        executable = 'wsl'
+    else:
+        # wsl.exe 只用于限定发行版内的 PostgreSQL 管理，不用于 Java/Node。
+        running = os.environ.get('WSL_DISTRO_NAME', '')
+        if not running:
+            raise RuntimeError('未检测到 WSL_DISTRO_NAME，无法确认当前发行版；请在 WSL 的 ' + distribution + ' 中运行。')
+        if running != distribution:
+            raise RuntimeError('当前 WSL 发行版为 ' + running + '，与配置的 ' + distribution +
+                               ' 不一致；请切换到配置的发行版后重试。')
+        executable = 'wsl.exe'
+    return [executable, '-d', distribution, '-u', 'root', '--', *arguments]
+
+
 def wsl_args(program, *arguments):
     local_socket = ['--host=/var/run/postgresql'] if program in ['psql', 'pg_dump', 'pg_restore'] else []
-    return ['wsl', '-d', SETTINGS['wsl_distribution'], '-u', 'root', '--',
-            'runuser', '-u', 'postgres', '--', program, *local_socket, *arguments]
+    return wsl_root('runuser', '-u', 'postgres', '--', program, *local_socket, *arguments)
+
+
+def start_wsl_service(config):
+    """只启动本机 WSL PostgreSQL 服务，使用与数据库管理相同的发行版前缀。"""
+    command(wsl_root('systemctl', 'start', 'postgresql'), config, timeout=60)
 
 
 def wsl_admin(config, text, database='postgres'):
@@ -251,6 +389,21 @@ def wsl_admin(config, text, database='postgres'):
                    '-v', 'ON_ERROR_STOP=1', '-d', database), config, input_text=text, timeout=60)
 
 
+def wsl_admin_with_start(config, text, database='postgres'):
+    """首次管理查询失败时启动一次 WSL PostgreSQL 并重试；再次失败保留真实错误。"""
+    try:
+        return wsl_admin(config, text, database)
+    except RuntimeError:
+        start_wsl_service(config)
+        return wsl_admin(config, text, database)
+
+
+def wsl_database_exists(config):
+    """只读检查项目库是否存在；服务未运行时先按既有行为启动，不做迁移或写入。"""
+    query = "SELECT count(*) FROM pg_database WHERE datname='teraschool_dev';"
+    return wsl_admin_with_start(config, query) == '1'
+
+
 def literal(value):
     return "'" + value.replace("'", "''") + "'"
 
@@ -259,9 +412,10 @@ def database_marker(config):
     return 'teraschool-local-dev:' + config['environment_id']
 
 
-def assert_wsl_database(config):
-    marker = wsl_admin(config, "SELECT coalesce(shobj_description(oid,'pg_database'),'') "
-                       "FROM pg_database WHERE datname='teraschool_dev';")
+def assert_wsl_database(config, start_service=False):
+    query = ("SELECT coalesce(shobj_description(oid,'pg_database'),'') "
+             "FROM pg_database WHERE datname='teraschool_dev';")
+    marker = wsl_admin_with_start(config, query) if start_service else wsl_admin(config, query)
     if marker != database_marker(config):
         raise RuntimeError('WSL项目库标记不匹配，拒绝接管或写入已有数据库。')
 
@@ -276,12 +430,7 @@ def sql(config, text, database=None):
 def ensure_database(config):
     if SETTINGS['database_name'] != 'teraschool_dev' or SETTINGS['database_provider'] != 'wsl':
         raise RuntimeError('本地入口只支持WSL内的teraschool_dev。')
-    try:
-        version = wsl_admin(config, "SELECT current_setting('server_version');")
-    except RuntimeError:
-        command(['wsl', '-d', SETTINGS['wsl_distribution'], '-u', 'root', '--',
-                 'systemctl', 'start', 'postgresql'], config, timeout=60)
-        version = wsl_admin(config, "SELECT current_setting('server_version');")
+    version = wsl_admin_with_start(config, "SELECT current_setting('server_version');")
     if not version.startswith('18.'):
         raise RuntimeError('当前工程需要已验证的PostgreSQL18。')
     roles = json.loads(wsl_admin(config, "SELECT coalesce(json_object_agg(rolname, "
@@ -309,15 +458,63 @@ def ensure_database(config):
               'GRANT CONNECT ON DATABASE teraschool_dev TO ts_app,ts_identity,ts_session,ts_audit,ts_scheduler,ts_platform;')
 
 
+def java_tool():
+    """选择 JDK 25：Windows 只认 JAVA_HOME；WSL 依次认显式 JAVA_HOME、项目内 JDK、PATH。"""
+    if os.name == 'nt':
+        home = os.environ.get('JAVA_HOME', '')
+        java = Path(home) / 'bin' / 'java.exe'
+        if not home or not java.is_file():
+            raise RuntimeError('请配置 JDK 25 的 JAVA_HOME。')
+    elif os.environ.get('JAVA_HOME'):
+        java = Path(os.environ['JAVA_HOME']) / 'bin' / 'java'
+        if not java.is_file():
+            raise RuntimeError('JAVA_HOME 未指向可用的 JDK 25（缺少 bin/java）。')
+    else:
+        local = ROOT / '.local/tools/jdk-25/bin/java'
+        if local.is_file():
+            java = local
+        else:
+            found = shutil.which('java')
+            if not found:
+                raise RuntimeError('未找到 JDK 25：请设置 JAVA_HOME，或将 Linux JDK 25 放到 .local/tools/jdk-25。')
+            java = Path(found).resolve()
+    try:
+        version = command([str(java), '--version'], timeout=60)
+    except (OSError, RuntimeError):
+        raise RuntimeError('无法运行 Java 25；请检查 JAVA_HOME 或 .local/tools/jdk-25。') from None
+    match = re.search(r'(?mi)^\s*(?:openjdk|java)\s+(?:version\s+)?["\']?(\d+)\b', version)
+    if not match or int(match.group(1)) != 25:
+        raise RuntimeError('当前 Java 不是 JDK 25；请设置 JAVA_HOME，或检查 .local/tools/jdk-25。')
+    return str(java)
+
+
+def is_windows_appdata(path):
+    """识别 WSL 中误从 Windows PATH 找到的 AppData pnpm 代理。"""
+    try:
+        parts = Path(path).resolve().parts
+    except OSError:
+        parts = Path(path).parts
+    return any(part.lower() == 'appdata' for part in parts)
+
+
+def pnpm_tool():
+    """返回 pnpm 命令前缀；WSL 优先 Corepack 读取前端固定版本，绝不选 Windows shim。"""
+    if os.name == 'nt':
+        pnpm = shutil.which('pnpm.cmd')
+        if not pnpm:
+            raise RuntimeError('请安装 pnpm 11.23.0。')
+        return [pnpm]
+    corepack = shutil.which('corepack')
+    if corepack and not is_windows_appdata(corepack):
+        return ['corepack', 'pnpm']
+    pnpm = shutil.which('pnpm')
+    if not pnpm or is_windows_appdata(pnpm):
+        raise RuntimeError('未找到 Linux 原生 pnpm 或 Corepack；请安装 Node 24 并启用 Corepack，本工具不会自动全局安装。')
+    return [pnpm]
+
+
 def tools():
-    home = os.environ.get('JAVA_HOME', '')
-    java = Path(home) / 'bin' / ('java.exe' if os.name == 'nt' else 'java')
-    if not java.exists() or '25.' not in command([str(java), '--version']).splitlines()[0]:
-        raise RuntimeError('请配置 JDK25 的 JAVA_HOME。')
-    pnpm = shutil.which('pnpm.cmd' if os.name == 'nt' else 'pnpm')
-    if not pnpm:
-        raise RuntimeError('请安装 pnpm 11.23.0。')
-    return str(java), pnpm
+    return java_tool(), pnpm_tool()
 
 
 def fingerprint():
@@ -387,6 +584,9 @@ def prepare(config):
     env = dict(os.environ, MAVEN_USER_HOME=str(ROOT / '.local/maven'),
                TS_JDBC_URL='jdbc:postgresql://127.0.0.1:' + str(SETTINGS['database_port']) + '/teraschool_dev',
                TS_ADMIN_PASSWORD=config['passwords']['migrator'])
+    if os.name != 'nt' and not os.environ.get('JAVA_HOME'):
+        # 从实际选中的 java 反推 JDK 根目录，Maven Wrapper 与编译使用同一套 JDK 25。
+        env['JAVA_HOME'] = str(Path(java).resolve().parent.parent)
     wrapper = ROOT / 'backend' / ('mvnw.cmd' if os.name == 'nt' else 'mvnw')
     mvn = [str(wrapper)] if os.name == 'nt' else ['sh', str(wrapper)]
     mvn += ['-B', '-ntp', '-s', str(ROOT / 'backend/.mvn/settings.xml'), '-gs',
@@ -402,7 +602,7 @@ def prepare(config):
     sql(config, seed.replace('@@LOGIN_PASSWORD@@', literal(config['passwords']['login'])))
     write_runtime_config(config)
     print('[4/4] 安装锁定的前端依赖', flush=True)
-    command([pnpm, 'install', '--frozen-lockfile', '--ignore-scripts', '--strict-peer-dependencies',
+    command(pnpm + ['install', '--frozen-lockfile', '--ignore-scripts', '--strict-peer-dependencies',
              '--store-dir', str(ROOT / '.local/pnpm-store')], config, cwd=ROOT / 'frontend',
             log='frontend-install.log', echo=True, label='pnpm')
     write_json(LOCAL / 'build.json', {'fingerprint': fingerprint()})
@@ -436,6 +636,16 @@ def open_browser(url):
             webbrowser.open(url)
     except Exception:
         print('无法自动打开浏览器，请手动访问：' + url, flush=True)
+
+
+def linux_launcher(action):
+    """WSL 提示使用可直接复制执行的入口；不在仓库根目录时输出绝对路径。"""
+    script = ROOT / 'start-local.sh'
+    try:
+        prefix = './start-local.sh' if Path.cwd().resolve() == ROOT else str(script)
+    except OSError:
+        prefix = str(script)
+    return prefix + ' ' + action
 
 
 def wait_http(url, processes):
@@ -510,7 +720,7 @@ def start(config, no_open=False):
         for label, args, cwd, env in [
             ('backend', [java, '-jar', str(JAR), f'--server.port={backend_port}', '--spring.config.additional-location=file:' +
                          (LOCAL / 'application-local.yml').as_posix()], ROOT, dict(os.environ)),
-            ('frontend', [pnpm, 'dev', '--port', str(frontend_port)], ROOT / 'frontend',
+            ('frontend', pnpm + ['dev', '--port', str(frontend_port)], ROOT / 'frontend',
              dict(os.environ, TERASCHOOL_BACKEND_URL=active_urls['backend']))]:
             handle = (LOCAL / (label + '.log')).open('w', encoding='utf-8')
             logs.append(handle)
@@ -528,7 +738,7 @@ def start(config, no_open=False):
         client = login(config, 'local-admin', active_urls['backend'])
         with client.open(active_urls['backend'] + '/v3/api-docs') as response:
             (ROOT / 'backend/applications/server/target/openapi.json').write_bytes(response.read())
-        command([pnpm, 'run', 'generate'], config, cwd=ROOT / 'frontend', log='contract.log',
+        command(pnpm + ['run', 'generate'], config, cwd=ROOT / 'frontend', log='contract.log',
                 echo=True, label='contract')
         write_json(RUNNING, {'workspace': WORKSPACE, 'port': server.server_port, 'token': token})
         threading.Thread(target=server.serve_forever, daemon=True).start()
@@ -538,7 +748,11 @@ def start(config, no_open=False):
             open_browser(active_urls['frontend'])
         print('后端：' + active_urls['backend'] + '；数据库：' + active_urls['database'], flush=True)
         print('账号密码：' + str(LOCAL / 'accounts.txt'), flush=True)
-        print('保持此终端运行；按 Ctrl+C 或在另一个窗口执行 .\\stop-local.ps1 停止前后端，WSL数据库继续运行。', flush=True)
+        if os.name == 'nt':
+            print('保持此终端运行；按 Ctrl+C 或在另一个窗口执行 .\\stop-local.ps1 停止前后端，WSL数据库继续运行。', flush=True)
+        else:
+            print('保持此终端运行；按 Ctrl+C 或在另一个终端执行 ' + linux_launcher('stop') +
+                  ' 停止前后端，WSL PostgreSQL继续运行。', flush=True)
         while not done.wait(0.5):
             if any(p.poll() is not None for p in children):
                 raise RuntimeError('服务退出，原因见上面的日志（同一份在 .local/dev/backend.log、frontend.log）。')
@@ -638,7 +852,11 @@ def main():
     parser.add_argument('action', choices=['prepare', 'start', 'stop', 'status', 'check'])
     parser.add_argument('--write', action='store_true', help='check时实际创建一条合成校区并验证重试')
     parser.add_argument('--no-open', action='store_true', help='启动成功后不自动打开浏览器')
+    parser.add_argument('--import-state', metavar='DIR',
+                        help='仅start/prepare：从原Windows工作区的.local/dev复用现有开发库状态')
     args = parser.parse_args()
+    if args.import_state and args.action not in ('start', 'prepare'):
+        parser.error('--import-state 仅用于 start 或 prepare；stop/status/check 不导入状态。')
     if args.action == 'status':
         running = control('status')
         if running:
@@ -665,7 +883,8 @@ def main():
     if args.action == 'check':
         running = control('status')
         if not STATE.exists() or not running:
-            raise RuntimeError('请先通过 .\\start-local.ps1 启动本项目，再执行 check。')
+            start_hint = '.\\start-local.ps1' if os.name == 'nt' else linux_launcher('start')
+            raise RuntimeError('请先通过 ' + start_hint + ' 启动本项目，再执行 check。')
         smoke(configuration(), running['urls'], args.write)
         return
     running = control('status')
@@ -673,14 +892,27 @@ def main():
         frontend = running['urls']['frontend']
         print('前后端已经运行：' + frontend)
         print('如果浏览器没有自动打开，请手动访问上面的地址。')
-        print('需要重启时，先运行 .\\stop-local.ps1 再运行本脚本。')
+        if os.name == 'nt':
+            print('需要重启时，先运行 .\\stop-local.ps1 再运行本脚本。')
+        else:
+            print('需要重启时，先运行 ' + linux_launcher('stop') + ' 再运行 ' + linux_launcher('start') + '。')
         if not args.no_open:
             open_browser(frontend)
         # 专用退出码：批处理据此区分“已在运行”和“启动失败”，避免窗口一闪而过。
         sys.exit(3)
     private_directory()
     with operation_lock():
-        config = configuration()
+        if args.import_state:
+            config = import_state(args.import_state)
+        else:
+            # 无本地state时先只读判断库是否已存在；已有库必须导入原身份，不能生成新口令。
+            if os.name != 'nt' and not STATE.exists() and \
+                    SETTINGS.get('database_provider') == 'wsl' and wsl_database_exists({'passwords': {}}):
+                raise RuntimeError('检测到 WSL PostgreSQL 已有 teraschool_dev，但当前工作区没有 .local/dev 状态。'
+                                   '请使用 --import-state 指向原 Windows 工作区的 .local/dev（例如 '
+                                   '/mnt/d/TeraSchool/.local/dev）复用原数据库和口令，不要新建不匹配的本地秘密。'
+                                   '只有全新数据库才直接使用当前新状态流程。')
+            config = configuration()
         if args.action == 'prepare':
             prepare(config)
         else:

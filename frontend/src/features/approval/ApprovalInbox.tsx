@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useState, type ReactNode } from "react";
 import { useQuery } from "@tanstack/react-query";
 import {
   Alert,
@@ -10,6 +10,7 @@ import {
   Modal,
   Select,
   Space,
+  Switch,
   Table,
   Typography,
 } from "antd";
@@ -26,6 +27,7 @@ import { newRequestId } from "../../shared/ids";
 
 type ApprovalRequestView = components["schemas"]["ApprovalRequestView"];
 type ApprovalPolicyView = components["schemas"]["ApprovalPolicyView"];
+type ApprovalApproverOption = components["schemas"]["ApprovalApproverOption"];
 
 const ACTION_LABEL: Record<string, string> = {
   REFUND_HOURS: "退课时",
@@ -48,7 +50,7 @@ const STATUS_LABEL: Record<string, string> = {
 };
 
 /**
- * 审批工作台：策略维护（免批额度）与待办审批。
+ * 审批工作台：策略维护（免批额度、顺序节点）与待办审批。
  *
  * 申请人不能审批自己的单据；审批通过的单据由退费动作一次性消耗。
  */
@@ -61,6 +63,9 @@ export function ApprovalInbox({
   const [editing, setEditing] = useState<ApprovalPolicyView | null>(null);
   const [requesting, setRequesting] = useState(false);
   const [expiring, setExpiring] = useState<ApprovalRequestView | null>(null);
+  const [reassigning, setReassigning] = useState<ApprovalRequestView | null>(
+    null,
+  );
   const [error, setError] = useState("");
 
   const capabilities = useQuery({
@@ -372,17 +377,23 @@ export function ApprovalInbox({
                 ),
             },
             {
+              title: "顺序节点",
+              dataIndex: "stages",
+              render: (stages: ApprovalPolicyView["stages"]) =>
+                stages?.length ? `${stages.length} 级` : "通用审批权限",
+            },
+            {
               title: "操作",
               key: "actions",
               render: (_: unknown, policy: ApprovalPolicyView) =>
                 school?.canManage ? (
                   <Button size="small" onClick={() => setEditing(policy)}>
-                    调整额度
+                    调整规则
                   </Button>
                 ) : null,
             },
           ]}
-          locale={{ emptyText: "未配置策略：当前视为免审批（生产应显式配置）" }}
+          locale={{ emptyText: "未配置策略：相关业务操作将被拒绝" }}
         />
         {policies.error ? (
           <Alert
@@ -433,7 +444,7 @@ export function ApprovalInbox({
             {
               title: "状态",
               dataIndex: "status",
-              render: (status: string) => (
+              render: (status: string, request: ApprovalRequestView) => (
                 <StatusTag
                   tone={
                     status === "PENDING"
@@ -445,60 +456,90 @@ export function ApprovalInbox({
                           : "neutral"
                   }
                 >
-                  {STATUS_LABEL[status] ?? status}
+                  {status === "PENDING" && (request.stageCount ?? 1) > 1
+                    ? `待第 ${request.currentStage ?? 1}/${request.stageCount} 级审批`
+                    : (STATUS_LABEL[status] ?? status)}
                 </StatusTag>
               ),
             },
             {
               title: "操作",
               key: "actions",
-              render: (_: unknown, request: ApprovalRequestView) =>
-                request.status === "PENDING" &&
-                request.requestedBy === capabilities.data?.currentAccountId ? (
-                  <Button
-                    size="small"
-                    danger
-                    disabled={acting}
-                    onClick={() => void withdraw(request)}
-                  >
-                    撤回
-                  </Button>
-                ) : school?.canDecide && request.status === "PENDING" ? (
-                  <Space>
+              render: (_: unknown, request: ApprovalRequestView) => {
+                const actions: ReactNode[] = [];
+                if (
+                  request.status === "PENDING" &&
+                  request.requestedBy === capabilities.data?.currentAccountId
+                )
+                  actions.push(
                     <Button
-                      size="small"
-                      disabled={acting}
-                      onClick={() => setExpiring(request)}
-                    >
-                      设为失效
-                    </Button>
-                    <Button
-                      size="small"
-                      disabled={acting}
-                      onClick={() => void decide(request, "APPROVED")}
-                    >
-                      通过
-                    </Button>
-                    <Button
+                      key="withdraw"
                       size="small"
                       danger
                       disabled={acting}
-                      onClick={() => void decide(request, "REJECTED")}
+                      onClick={() => void withdraw(request)}
                     >
-                      驳回
-                    </Button>
-                  </Space>
-                ) : request.action === "ENROLLMENT_DEFER" &&
+                      撤回
+                    </Button>,
+                  );
+                else if (school?.canDecide && request.status === "PENDING")
+                  actions.push(
+                    <Space key="decisions">
+                      <Button
+                        key="expire"
+                        size="small"
+                        disabled={acting}
+                        onClick={() => setExpiring(request)}
+                      >
+                        设为失效
+                      </Button>
+                      <Button
+                        key="approve"
+                        size="small"
+                        disabled={acting}
+                        onClick={() => void decide(request, "APPROVED")}
+                      >
+                        通过
+                      </Button>
+                      <Button
+                        key="reject"
+                        size="small"
+                        danger
+                        disabled={acting}
+                        onClick={() => void decide(request, "REJECTED")}
+                      >
+                        驳回
+                      </Button>
+                    </Space>,
+                  );
+                if (school?.canManage && request.status === "PENDING")
+                  actions.push(
+                    <Button
+                      key="reassign"
+                      size="small"
+                      disabled={acting}
+                      onClick={() => setReassigning(request)}
+                    >
+                      转交节点
+                    </Button>,
+                  );
+                if (
+                  request.action === "ENROLLMENT_DEFER" &&
                   request.status === "APPROVED" &&
-                  !request.usedAt ? (
-                  <Button
-                    size="small"
-                    disabled={acting}
-                    onClick={() => void executeDefer(request)}
-                  >
-                    执行延期
-                  </Button>
-                ) : null,
+                  !request.usedAt
+                )
+                  actions.push(
+                    <Button
+                      key="execute-defer"
+                      size="small"
+                      disabled={acting}
+                      onClick={() => void executeDefer(request)}
+                    >
+                      执行延期
+                    </Button>,
+                  );
+                return actions.length ? <Space>{actions}</Space> : null;
+              },
             },
           ]}
           locale={{ emptyText: "没有待审批单据" }}
@@ -508,6 +549,7 @@ export function ApprovalInbox({
         <PolicyEditor
           schoolId={current}
           policy={editing}
+          onUnauthorized={onUnauthorized}
           onCancel={() => setEditing(null)}
           onSaved={() => {
             setEditing(null);
@@ -523,6 +565,18 @@ export function ApprovalInbox({
             void requests.refetch();
           }}
           onError={setError}
+        />
+      ) : null}
+      {reassigning && current ? (
+        <ApprovalStageReassignment
+          schoolId={current}
+          request={reassigning}
+          onUnauthorized={onUnauthorized}
+          onCancel={() => setReassigning(null)}
+          onSaved={() => {
+            setReassigning(null);
+            void requests.refetch();
+          }}
         />
       ) : null}
       <Modal
@@ -727,17 +781,35 @@ function RequestEditor({
 export function PolicyEditor({
   schoolId,
   policy,
+  onUnauthorized = () => undefined,
   onCancel,
   onSaved,
 }: {
   schoolId: string;
   policy: ApprovalPolicyView;
+  onUnauthorized?: () => void;
   onCancel: () => void;
   onSaved: () => void;
 }) {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
+  const [search, setSearch] = useState("");
   const [form] = Form.useForm();
+  const approvers = useQuery({
+    queryKey: ["approval-approvers", schoolId, search],
+    queryFn: async ({ signal }) => {
+      const { data, response } = await api.GET("/api/approval/approvers", {
+        params: { query: { schoolId, search } },
+        signal,
+      });
+      if (response.status === 401) {
+        onUnauthorized();
+        throw new Error("登录已失效，请重新登录");
+      }
+      if (!response.ok || !data) throw new Error("无法读取当前学校的审批人");
+      return data;
+    },
+  });
 
   async function save() {
     let values;
@@ -756,12 +828,20 @@ export function PolicyEditor({
           schoolId,
           action: policy.action,
           freeBelow: String(values.freeBelow),
-          active: true,
+          active: values.active,
           expectedVersion: policy.version,
+          stages: values.stages.map(
+            (stage: { targetType: string; targetId: string }) =>
+              stage.targetType === "ROLE"
+                ? { roleId: stage.targetId }
+                : { accountId: stage.targetId },
+          ),
         },
       });
       if (response.status === 409) {
-        setError("策略已被他人修改，请刷新后重试。");
+        setError(
+          "策略或审批人范围已变化，请刷新后重试并选择仍有权限的审批人。",
+        );
         return;
       }
       if (!response.ok) {
@@ -778,7 +858,7 @@ export function PolicyEditor({
 
   return (
     <Modal
-      title={`调整免批额度：${ACTION_LABEL[policy.action ?? ""] ?? policy.action}`}
+      title={`调整审批规则：${ACTION_LABEL[policy.action ?? ""] ?? policy.action}`}
       open
       onCancel={onCancel}
       mask={{ closable: !busy }}
@@ -788,7 +868,16 @@ export function PolicyEditor({
       <Form
         form={form}
         layout="vertical"
-        initialValues={{ freeBelow: Number(policy.freeBelow) }}
+        initialValues={{
+          freeBelow: Number(policy.freeBelow),
+          active: policy.active ?? true,
+          stages: policy.stages?.length
+            ? policy.stages.map((stage) => ({
+                targetType: stage.roleId ? "ROLE" : "ACCOUNT",
+                targetId: stage.roleId ?? stage.accountId,
+              }))
+            : [{ targetType: "ROLE", targetId: undefined }],
+        }}
       >
         <Form.Item
           label={
@@ -812,16 +901,297 @@ export function PolicyEditor({
             ? "延期不按金额免批，执行时始终要求匹配且未消耗的已批准申请。"
             : "金额低于该额度免审批；填 0 表示所有金额都要审批。"}
         </Typography.Text>
+        <Form.Item label="策略状态" name="active" valuePropName="checked">
+          <Switch
+            disabled={busy}
+            checkedChildren="启用"
+            unCheckedChildren="停用"
+          />
+        </Form.Item>
+        {approvers.error ? (
+          <Alert
+            type="error"
+            title={approvers.error.message}
+            showIcon
+            action={
+              <Button size="small" onClick={() => void approvers.refetch()}>
+                重试
+              </Button>
+            }
+          />
+        ) : null}
+        <Form.List
+          name="stages"
+          rules={[
+            {
+              validator: async (_, value) => {
+                if (!value?.length) throw new Error("至少保留一个审批节点");
+              },
+            },
+          ]}
+        >
+          {(fields, { add, remove }, { errors }) => (
+            <>
+              <Typography.Text strong>顺序审批节点</Typography.Text>
+              {fields.map((field, index) => (
+                <Space
+                  key={field.key}
+                  align="start"
+                  style={{ display: "flex" }}
+                >
+                  <Typography.Text style={{ paddingTop: 8 }}>
+                    第 {index + 1} 级
+                  </Typography.Text>
+                  <Form.Item
+                    name={[field.name, "targetType"]}
+                    rules={[{ required: true, message: "请选择审批人类型" }]}
+                  >
+                    <Select
+                      aria-label={`第 ${index + 1} 级审批人类型`}
+                      style={{ width: 130 }}
+                      disabled={busy}
+                      options={[
+                        { value: "ROLE", label: "指定角色" },
+                        { value: "ACCOUNT", label: "指定账号" },
+                      ]}
+                      onChange={() =>
+                        form.setFieldValue(
+                          ["stages", field.name, "targetId"],
+                          undefined,
+                        )
+                      }
+                    />
+                  </Form.Item>
+                  <Form.Item
+                    noStyle
+                    shouldUpdate={(before, after) =>
+                      before.stages?.[field.name]?.targetType !==
+                      after.stages?.[field.name]?.targetType
+                    }
+                  >
+                    {({ getFieldValue }) => {
+                      const type = getFieldValue([
+                        "stages",
+                        field.name,
+                        "targetType",
+                      ]);
+                      const options = (approvers.data ?? [])
+                        .filter(
+                          (item: ApprovalApproverOption) => item.type === type,
+                        )
+                        .map((item: ApprovalApproverOption) => ({
+                          value: item.id,
+                          label: item.name,
+                        }));
+                      return (
+                        <Form.Item
+                          name={[field.name, "targetId"]}
+                          rules={[
+                            {
+                              required: true,
+                              message: "请选择有审批权限的对象",
+                            },
+                          ]}
+                        >
+                          <Select
+                            aria-label={`第 ${index + 1} 级审批对象`}
+                            style={{ width: 220 }}
+                            loading={
+                              approvers.isPending || approvers.isFetching
+                            }
+                            disabled={busy || approvers.isError}
+                            showSearch
+                            filterOption={false}
+                            options={options}
+                            placeholder="选择角色；账号请搜索至少两个字符"
+                            onSearch={setSearch}
+                            notFoundContent={
+                              type === "ACCOUNT" && search.trim().length < 2
+                                ? "输入至少两个字符搜索账号"
+                                : "没有符合条件的审批对象"
+                            }
+                          />
+                        </Form.Item>
+                      );
+                    }}
+                  </Form.Item>
+                  <Button
+                    aria-label={`移除第 ${index + 1} 级审批节点`}
+                    disabled={busy || fields.length <= 1}
+                    onClick={() => remove(field.name)}
+                  >
+                    移除
+                  </Button>
+                </Space>
+              ))}
+              <Button
+                onClick={() => add({ targetType: "ROLE" })}
+                disabled={busy || approvers.isError}
+              >
+                添加审批级别
+              </Button>
+              <Form.ErrorList errors={errors} />
+            </>
+          )}
+        </Form.List>
         <Button
           type="primary"
           style={{ marginTop: 12 }}
           onClick={() => void save()}
           loading={busy}
-          disabled={busy}
+          disabled={busy || approvers.isPending || approvers.isError}
         >
           保存
         </Button>
       </Form>
+    </Modal>
+  );
+}
+
+export function ApprovalStageReassignment({
+  schoolId,
+  request,
+  onUnauthorized = () => undefined,
+  onCancel,
+  onSaved,
+}: {
+  schoolId: string;
+  request: ApprovalRequestView;
+  onUnauthorized?: () => void;
+  onCancel: () => void;
+  onSaved: () => void;
+}) {
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState("");
+  const [reason, setReason] = useState("");
+  const [target, setTarget] = useState<string>();
+  const [search, setSearch] = useState("");
+  const approvers = useQuery({
+    queryKey: ["approval-approvers", schoolId, search],
+    queryFn: async ({ signal }) => {
+      const { data, response } = await api.GET("/api/approval/approvers", {
+        params: { query: { schoolId, search } },
+        signal,
+      });
+      if (response.status === 401) {
+        onUnauthorized();
+        throw new Error("登录已失效，请重新登录");
+      }
+      if (!response.ok || !data) throw new Error("无法读取当前学校的审批人");
+      return data;
+    },
+  });
+
+  async function save() {
+    if (!target || !reason.trim()) {
+      setError("请选择新的审批人并填写转交原因。");
+      return;
+    }
+    const [type, id] = target.split(":", 2);
+    if (!id || (type !== "ROLE" && type !== "ACCOUNT")) {
+      setError("审批人选择无效，请重新选择。");
+      return;
+    }
+    setBusy(true);
+    setError("");
+    try {
+      const token = await csrf();
+      const { response } = await api.POST(
+        "/api/approval/requests/{id}/reassign-stage",
+        {
+          params: { path: { id: request.id! } },
+          headers: { [token.headerName!]: token.token! },
+          body: {
+            expectedVersion: request.version,
+            target: type === "ROLE" ? { roleId: id } : { accountId: id },
+            reason: reason.trim(),
+          },
+        },
+      );
+      if (response.status === 401) {
+        onUnauthorized();
+        setError("登录已失效，请重新登录。");
+      } else if (response.status === 409) {
+        setError("审批状态或授权已变化，请刷新后重试。");
+      } else if (!response.ok) {
+        setError("转交失败，请核对审批管理权限和审批人资格。");
+      } else {
+        onSaved();
+      }
+    } catch {
+      setError("无法获取安全令牌或网络中断，请重试。");
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  const options = (approvers.data ?? []).map((item) => ({
+    value: `${item.type}:${item.id}`,
+    label: `${item.type === "ROLE" ? "角色" : "账号"} · ${item.name}`,
+  }));
+
+  return (
+    <Modal
+      title="转交当前审批节点"
+      open
+      onCancel={onCancel}
+      onOk={() => void save()}
+      okText="确认转交"
+      okButtonProps={{
+        loading: busy,
+        disabled: busy || !target || !reason.trim(),
+      }}
+      cancelButtonProps={{ disabled: busy }}
+      cancelText="返回"
+    >
+      <Typography.Paragraph>
+        当前为第 {request.currentStage ?? 1}/{request.stageCount ?? 1}{" "}
+        级。转交会保留原审批人、接收人和原因记录。
+      </Typography.Paragraph>
+      {approvers.error ? (
+        <Alert
+          type="error"
+          title={approvers.error.message}
+          showIcon
+          action={
+            <Button size="small" onClick={() => void approvers.refetch()}>
+              重试
+            </Button>
+          }
+        />
+      ) : null}
+      {error ? <Alert type="error" title={error} showIcon /> : null}
+      <Typography.Paragraph>新审批人</Typography.Paragraph>
+      <Select
+        aria-label="新的审批人"
+        showSearch
+        filterOption={false}
+        style={{ width: "100%" }}
+        loading={approvers.isPending || approvers.isFetching}
+        disabled={busy || approvers.isError}
+        options={options}
+        value={target}
+        placeholder="输入至少两个字符查找账号，也可选择有权角色"
+        onSearch={setSearch}
+        onChange={setTarget}
+        notFoundContent={
+          search.trim().length < 2
+            ? "输入至少两个字符搜索账号"
+            : "没有符合条件的审批人"
+        }
+      />
+      <Typography.Paragraph style={{ marginTop: 16 }}>
+        转交原因
+      </Typography.Paragraph>
+      <Input.TextArea
+        rows={3}
+        maxLength={200}
+        showCount
+        disabled={busy}
+        value={reason}
+        placeholder="说明转交原因"
+        onChange={(event) => setReason(event.target.value)}
+      />
     </Modal>
   );
 }

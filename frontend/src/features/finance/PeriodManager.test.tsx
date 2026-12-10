@@ -63,6 +63,11 @@ it("列出十二个月并按状态标注，锁定月份显示解锁按钮", asyn
       return { response: { ok: false, status: 403 } };
     if (path === "/api/teaching/reports/class-consumption")
       return { response: { ok: false, status: 403 } };
+    if (
+      path ===
+      "/api/organization/schools/{schoolId}/dictionaries/{dictionaryCode}/items"
+    )
+      return { response: { ok: true, status: 200 }, data: [] };
     throw new Error("unexpected path " + path);
   });
   renderWithClient(<PeriodManager onUnauthorized={vi.fn()} />);
@@ -99,6 +104,11 @@ it("对账卡片显示累计平衡式分项和差额", async () => {
       return { response: { ok: false, status: 403 } };
     if (path === "/api/teaching/reports/class-consumption")
       return { response: { ok: false, status: 403 } };
+    if (
+      path ===
+      "/api/organization/schools/{schoolId}/dictionaries/{dictionaryCode}/items"
+    )
+      return { response: { ok: true, status: 200 }, data: [] };
     throw new Error("unexpected path " + path);
   });
   renderWithClient(<PeriodManager onUnauthorized={vi.fn()} />);
@@ -123,13 +133,23 @@ it("展示按日收款原额并把撤销单据单独列示", async () => {
           {
             day: "2026-04-12",
             method: "CASH",
+            purpose: "DEPOSIT",
             status: "CONFIRMED",
-            receiptCount: 2,
-            grossAmount: "150.00",
+            receiptCount: 1,
+            grossAmount: "100.00",
+          },
+          {
+            day: "2026-04-12",
+            method: "CASH",
+            purpose: "TUITION",
+            status: "CONFIRMED",
+            receiptCount: 1,
+            grossAmount: "50.00",
           },
           {
             day: "2026-04-13",
             method: "BANK",
+            purpose: "UNSPECIFIED",
             status: "VOIDED",
             receiptCount: 1,
             grossAmount: "40.00",
@@ -168,14 +188,43 @@ it("展示按日收款原额并把撤销单据单独列示", async () => {
           ],
         },
       };
+    if (
+      path ===
+      "/api/organization/schools/{schoolId}/dictionaries/{dictionaryCode}/items"
+    ) {
+      return {
+        response: { ok: true, status: 200 },
+        data: [
+          {
+            id: "cash-method",
+            itemCode: "CASH",
+            label: "柜台现金",
+            active: true,
+            version: 0,
+          },
+          {
+            id: "deposit-purpose",
+            itemCode: "DEPOSIT",
+            label: "报名定金",
+            active: true,
+            version: 0,
+          },
+        ],
+      };
+    }
     throw new Error("unexpected path " + path);
   });
   renderWithClient(<PeriodManager onUnauthorized={vi.fn()} />);
   expect(await screen.findByText("按日收款统计（单据原额）")).toBeTruthy();
-  expect(await screen.findByText("2026-04-12")).toBeTruthy();
+  expect(await screen.findAllByText("2026-04-12")).toHaveLength(2);
   expect(screen.getByText("2026-04-13")).toBeTruthy();
+  expect(await screen.findAllByText("柜台现金")).toHaveLength(2);
+  expect(await screen.findByText("报名定金")).toBeTruthy();
+  expect(screen.getByText("学费")).toBeTruthy();
   expect(screen.getByText("已撤销")).toBeTruthy();
-  expect(screen.getAllByText("150.00")).toHaveLength(2);
+  expect(screen.getByText("100.00")).toBeTruthy();
+  expect(screen.getByText("50.00")).toBeTruthy();
+  expect(screen.getByText("150.00")).toBeTruthy();
   expect(await screen.findByText("每日运营概况（候选口径）")).toBeTruthy();
   expect(screen.getByText("18")).toBeTruthy();
   expect(
@@ -211,6 +260,7 @@ it("解锁必须填写原因并携带版本", async () => {
         } as never
       }
       lock={false}
+      onUnauthorized={vi.fn()}
       onCancel={vi.fn()}
       onDone={done}
       onError={vi.fn()}

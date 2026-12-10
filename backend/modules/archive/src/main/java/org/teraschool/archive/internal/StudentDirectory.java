@@ -15,6 +15,7 @@ import org.springframework.stereotype.Service;
 import org.teraschool.archive.api.*;
 import org.teraschool.identity.api.CurrentActor;
 import org.teraschool.identity.api.ResourceScope;
+import org.teraschool.organization.api.BusinessNumbering;
 import org.teraschool.organization.api.SchoolAccess;
 import org.teraschool.platform.api.RequestTrace;
 import org.teraschool.platform.api.TenantTransactions;
@@ -27,10 +28,6 @@ import org.teraschool.platform.api.TenantTransactions;
  */
 @Service
 public class StudentDirectory implements StudentQueries, StudentCommands {
-  /** 学员号前缀与位数只是当前可读标识，正式编号规则仍待业务确认。 */
-  private static final String NUMBER_PREFIX = "S";
-
-  private static final int NUMBER_WIDTH = 6;
   private static final Set<String> SEX = Set.of("MALE", "FEMALE", "UNKNOWN");
   private static final Set<String> CERT_TYPES = Set.of("ID_CARD", "PASSPORT", "OTHER");
   private static final Set<String> RELATIONS = Set.of("FATHER", "MOTHER", "GUARDIAN", "OTHER");
@@ -44,9 +41,11 @@ public class StudentDirectory implements StudentQueries, StudentCommands {
   private final TenantTransactions tx;
   private final DSLContext sql;
   private final SchoolAccess schools;
+  private final BusinessNumbering businessNumbering;
   private final org.teraschool.organization.api.OrganizationQueries organizationQueries;
 
   private final org.teraschool.identity.api.FieldAccess fieldAccess;
+  private final StudentProfileFormPolicyService formPolicies;
   private final List<StudentMergeGuard> mergeGuards;
 
   public StudentDirectory(
@@ -54,15 +53,19 @@ public class StudentDirectory implements StudentQueries, StudentCommands {
       TenantTransactions tx,
       DSLContext sql,
       SchoolAccess schools,
+      BusinessNumbering businessNumbering,
       org.teraschool.organization.api.OrganizationQueries organizationQueries,
       org.teraschool.identity.api.FieldAccess fieldAccess,
+      StudentProfileFormPolicyService formPolicies,
       List<StudentMergeGuard> mergeGuards) {
     this.actors = actors;
     this.tx = tx;
     this.sql = sql;
     this.schools = schools;
+    this.businessNumbering = businessNumbering;
     this.organizationQueries = organizationQueries;
     this.fieldAccess = fieldAccess;
+    this.formPolicies = formPolicies;
     this.mergeGuards = List.copyOf(mergeGuards);
   }
 
@@ -70,9 +73,31 @@ public class StudentDirectory implements StudentQueries, StudentCommands {
 
   @Override
   public StudentPage list(int page, int size, String search, String status, UUID schoolId) {
+    return list(page, size, search, status, schoolId, "studentNo", "ASC");
+  }
+
+  @Override
+  public StudentPage list(
+      int page,
+      int size,
+      String search,
+      String status,
+      UUID schoolId,
+      String sort,
+      String direction) {
     if (page < 0 || page > 100000 || size < 1 || size > 100)
       throw new IllegalArgumentException("分页超出范围");
     if (search != null && search.length() > 50) throw new IllegalArgumentException("检索条件过长");
+    var sortColumn =
+        switch (sort == null ? "studentNo" : sort) {
+          case "studentNo" -> "s.student_no";
+          case "name" -> "s.name";
+          case "status" -> "s.status";
+          default -> throw new IllegalArgumentException("学员排序字段无效");
+        };
+    var sortDirection = direction == null ? "ASC" : direction.toUpperCase(Locale.ROOT);
+    if (!Set.of("ASC", "DESC").contains(sortDirection))
+      throw new IllegalArgumentException("学员排序方向无效");
     var cleanStatus = status == null ? "" : status.strip().toUpperCase(Locale.ROOT);
     if (!cleanStatus.isEmpty() && !STATUS.contains(cleanStatus))
       throw new IllegalArgumentException("学员状态无效");
@@ -103,7 +128,11 @@ public class StudentDirectory implements StudentQueries, StudentCommands {
                           + "(select count(*) from archive.student_contact c where c.student_id=s.id)"
                           + " as contact_count"
                           + filter.where()
-                          + " order by s.student_no, s.id limit ? offset ?",
+                          + " order by "
+                          + sortColumn
+                          + " "
+                          + sortDirection
+                          + ", s.student_no, s.id limit ? offset ?",
                       pageArgs.toArray())
                   .map(
                       row -> {
@@ -150,7 +179,7 @@ public class StudentDirectory implements StudentQueries, StudentCommands {
     return List.of(schoolId);
   }
 
-  /** 列表与计数共用的过滤条件：未合并、学校范围、姓名/学员号/有权限的电话检索。 */
+  /** 列表与计数共用的过滤条件：数据范围先于检索、计数和分页应用。 */
   private Filter baseFilter(ResourceScope scope, String value, List<UUID> selectedSchools) {
     var keyword = "%" + value + "%";
     var phoneDigits = value.replaceAll("[^0-9]", "");
@@ -183,10 +212,131 @@ public class StudentDirectory implements StudentQueries, StudentCommands {
         args.add("%" + phoneDigits + "%");
       }
     }
-    return new Filter(filter + ")", args);
+    var dataScope = studentDataScopeFilter(scope, false);
+    args.addAll(dataScope.args());
+    return new Filter(filter + ")" + dataScope.sql(), args);
   }
 
   private record Filter(String where, List<Object> args) {}
+
+  private record OwnerScopeFilter(String sql, List<Object> args) {}
+
+  /** 同一授权来源同时满足团队和校区限制；旧的未配置维度与直接授权保持原学校范围。 */
+  private OwnerScopeFilter studentDataScopeFilter(ResourceScope scope, boolean maintenance) {
+    if (scope.tenantAdmin()) return new OwnerScopeFilter("", List.of());
+    var action = "STUDENT_" + (maintenance ? "MAINTAIN" : "READ");
+    var accessLevel = maintenance ? "MAINTAIN" : "READ";
+    var departmentScope =
+        """
+        and (
+          not exists (select 1 from identity.role_department_scope configured
+            where configured.tenant_id=assignment.tenant_id
+              and configured.role_id=assignment.role_id
+              and configured.school_id=assignment.school_id
+              and configured.resource_kind='STUDENT' and configured.access_level=?)
+          or exists (select 1 from identity.role_department_scope configured
+            where configured.tenant_id=assignment.tenant_id
+              and configured.role_id=assignment.role_id
+              and configured.school_id=assignment.school_id
+              and configured.resource_kind='STUDENT' and configured.access_level=?
+              and exists (select 1 from organization.employee employee
+                where employee.tenant_id=assignment.tenant_id
+                  and employee.school_id=assignment.school_id
+                  and employee.account_id=s.owner_id
+                  and (
+                    (configured.scope_mode='ALL_CURRENT_AND_FUTURE'
+                      and employee.department_id is not null)
+                    or exists (select 1 from identity.role_department_member member
+                      where member.tenant_id=configured.tenant_id
+                        and member.role_id=configured.role_id
+                        and member.school_id=configured.school_id
+                        and member.resource_kind=configured.resource_kind
+                        and member.access_level=configured.access_level
+                        and (
+                          member.department_id=employee.department_id
+                          or (member.include_subdepartments and exists (
+                            with recursive ancestors(id,parent_id) as (
+                              select unit.id,unit.parent_id from organization.unit unit
+                                where unit.tenant_id=configured.tenant_id
+                                  and unit.id=employee.department_id
+                                  and unit.school_id=assignment.school_id
+                                  and unit.kind='DEPARTMENT'
+                              union
+                              select parent.id,parent.parent_id from organization.unit parent
+                                join ancestors child on child.parent_id=parent.id
+                                where parent.tenant_id=configured.tenant_id
+                                  and parent.school_id=assignment.school_id
+                                  and parent.kind='DEPARTMENT')
+                            select 1 from ancestors
+                              where ancestors.id=member.department_id
+                          ))
+                        )
+                    )
+                  )
+              )
+          )
+        )
+        """;
+    var predicate =
+        " and (exists (select 1 from identity.account_permission direct_grant"
+            + " where direct_grant.tenant_id=? and direct_grant.account_id=?"
+            + " and direct_grant.action=? and direct_grant.school_id=s.school_id"
+            + " and direct_grant.effect='ALLOW')"
+            + " or exists (select 1 from identity.account_role assignment"
+            + " join identity.permission_role role on role.tenant_id=assignment.tenant_id"
+            + " and role.id=assignment.role_id and role.active"
+            + " join identity.role_action grant_rule on grant_rule.tenant_id=role.tenant_id"
+            + " and grant_rule.role_id=role.id and grant_rule.action=? and grant_rule.effect='ALLOW'"
+            + " where assignment.tenant_id=? and assignment.account_id=?"
+            + " and assignment.school_id=s.school_id"
+            + " and (not exists (select 1 from identity.role_team_scope configured"
+            + " where configured.tenant_id=assignment.tenant_id"
+            + " and configured.role_id=assignment.role_id"
+            + " and configured.school_id=assignment.school_id"
+            + " and configured.resource_kind='STUDENT' and configured.access_level=?)"
+            + " or s.owner_id=?"
+            + " or exists (select 1 from identity.role_team_member member"
+            + " where member.tenant_id=assignment.tenant_id"
+            + " and member.role_id=assignment.role_id and member.school_id=assignment.school_id"
+            + " and member.resource_kind='STUDENT' and member.access_level=?"
+            + " and member.member_account_id=s.owner_id))"
+            + " "
+            + departmentScope
+            + " and (not exists (select 1 from identity.role_campus_scope configured"
+            + " where configured.tenant_id=assignment.tenant_id"
+            + " and configured.role_id=assignment.role_id"
+            + " and configured.school_id=assignment.school_id"
+            + " and configured.resource_kind='STUDENT' and configured.access_level=?)"
+            + " or exists (select 1 from identity.role_campus_scope configured"
+            + " where configured.tenant_id=assignment.tenant_id"
+            + " and configured.role_id=assignment.role_id and configured.school_id=assignment.school_id"
+            + " and configured.resource_kind='STUDENT' and configured.access_level=?"
+            + " and ((configured.scope_mode='ALL_CURRENT_AND_FUTURE' and s.campus_id is not null"
+            + " and exists (select 1 from organization.unit campus"
+            + " where campus.tenant_id=assignment.tenant_id and campus.id=s.campus_id"
+            + " and campus.school_id=s.school_id and campus.kind='CAMPUS'))"
+            + " or exists (select 1 from identity.role_campus_member member"
+            + " where member.tenant_id=configured.tenant_id and member.role_id=configured.role_id"
+            + " and member.school_id=configured.school_id"
+            + " and member.resource_kind=configured.resource_kind"
+            + " and member.access_level=configured.access_level and member.campus_id=s.campus_id))))))";
+    return new OwnerScopeFilter(
+        predicate,
+        List.of(
+            scope.tenantId(),
+            scope.accountId(),
+            action,
+            action,
+            scope.tenantId(),
+            scope.accountId(),
+            accessLevel,
+            scope.accountId(),
+            accessLevel,
+            accessLevel,
+            accessLevel,
+            accessLevel,
+            accessLevel));
+  }
 
   @Override
   public StudentProfile detail(UUID id) {
@@ -213,6 +363,8 @@ public class StudentDirectory implements StudentQueries, StudentCommands {
           false,
           !scope.sensitiveSchoolIds().isEmpty(),
           !assignable.isEmpty(),
+          false,
+          false,
           List.of(),
           false,
           List.of(),
@@ -224,16 +376,29 @@ public class StudentDirectory implements StudentQueries, StudentCommands {
           var readableOptions = schoolOptions(scope.readableSchoolIds(), readableNames);
           var options = schoolOptions(maintainable, readableNames);
           var exportOptions = schoolOptions(exportable, readableNames);
+          var fieldPolicyScope = fieldPolicyScope();
           return new StudentCapabilities(
               true,
               !options.isEmpty(),
               !scope.sensitiveSchoolIds().isEmpty(),
               !assignable.isEmpty(),
+              fieldPolicyScope != null && !fieldPolicyScope.schools().isEmpty(),
+              fieldPolicyScope != null
+                  && !schools.allSchoolIds().isEmpty()
+                  && fieldPolicyScope.schools().containsAll(schools.allSchoolIds()),
               options,
               !exportOptions.isEmpty(),
               exportOptions,
               readableOptions);
         });
+  }
+
+  private org.teraschool.identity.api.Actor fieldPolicyScope() {
+    try {
+      return actors.requireActionInTransaction("ORGANIZATION_MAINTAIN");
+    } catch (AccessDeniedException denied) {
+      return null;
+    }
   }
 
   private List<StudentCapabilities.StudentSchoolOption> schoolOptions(
@@ -331,8 +496,11 @@ public class StudentDirectory implements StudentQueries, StudentCommands {
             return new StudentCreation(
                 profile(verified, stored, requireReadable(verified, stored)), List.of(), List.of());
           }
-          var studentNo = nextStudentNo(scope.tenantId());
+          formPolicies.validateNewStudent(scope.tenantId(), command);
           var studentId = UUID.randomUUID();
+          var studentNo =
+              businessNumbering.next(
+                  studentId, "STUDENT", command.schoolId(), input.campusId(), LocalDate.now());
           insertStudent(scope, studentId, studentNo, command.schoolId(), input);
           if (inheritCustomerOwner
               && organizationQueries.isActiveCustomerConversionOwner(command.schoolId())) {
@@ -348,6 +516,17 @@ public class StudentDirectory implements StudentQueries, StudentCommands {
                 command.schoolId(),
                 "inherited_customer_owner");
           }
+          if ((inputOwnerScopeRestricted(verified, command.schoolId(), false)
+                  || inputOwnerScopeRestricted(verified, command.schoolId(), true))
+              && sql.fetchOne("select owner_id from archive.student where id=?", studentId)
+                      .get("owner_id", UUID.class)
+                  == null) {
+            sql.execute(
+                "update archive.student set owner_id=? where id=?",
+                verified.accountId(),
+                studentId);
+            writeOwnerHistory(verified, studentId, null, verified.accountId(), "受限范围内新建默认本人负责");
+          }
           var reused = new ArrayList<UUID>();
           var contacts = input.contacts();
           for (int index = 0; index < contacts.size(); index++)
@@ -360,7 +539,7 @@ public class StudentDirectory implements StudentQueries, StudentCommands {
               command.requestId(),
               studentId,
               fingerprint);
-          var hints = duplicates(scope, studentId, input);
+          var hints = duplicates(verified, studentId, input);
           // 只记录发生过重复提示/人工确认这一事实，不复制姓名、证件号等正文。
           audit(
               scope,
@@ -370,8 +549,8 @@ public class StudentDirectory implements StudentQueries, StudentCommands {
               hints.isEmpty()
                   ? ""
                   : command.confirmDuplicate() ? "duplicate_confirmed" : "duplicate_hinted");
-          return new StudentCreation(
-              profile(verified, studentId, requireReadable(verified, studentId)), hints, reused);
+          var created = requireReadable(verified, studentId, true);
+          return new StudentCreation(profile(verified, studentId, created), hints, reused);
         });
   }
 
@@ -386,23 +565,46 @@ public class StudentDirectory implements StudentQueries, StudentCommands {
     if (id == null || command == null || command.expectedVersion() == null)
       throw new IllegalArgumentException("需要学员、请求身份和版本");
     if (command.expectedVersion() < 0) throw new IllegalArgumentException("版本无效");
-    var input = normalise(command);
     var scope = actors.requireResourceScope("STUDENT");
     return tx.execute(
         scope.tenantId(),
         () -> {
           schools.lockTenant(scope.tenantId());
           var verified = actors.requireResourceScopeInTransaction("STUDENT");
-          var current = requireReadable(verified, id);
+          var current = requireReadable(verified, id, true);
           requireUnmerged(current);
           var schoolId = current.get("school_id", UUID.class);
           if (!verified.maintainableSchoolIds().contains(schoolId))
             throw new AccessDeniedException("无学员档案维护权限");
           if (!schools.require(schoolId).active())
             throw new AccessDeniedException("学校已停用，不能修改学员档案");
-          if (input.campusId() != null) schools.requireCampus(schoolId, input.campusId());
           if (!current.get("version", Long.class).equals(command.expectedVersion()))
             throw new StudentConflict("VERSION_CONFLICT");
+          var safeCommand = preserveUnreadableFields(verified, schoolId, current, command);
+          var writeInput = normalise(safeCommand);
+          if (writeInput.campusId() != null) schools.requireCampus(schoolId, writeInput.campusId());
+          var formValues = new HashMap<String, String>();
+          formValues.put("nameEnglish", writeInput.nameEnglish());
+          formValues.put("birthday", writeInput.birthday());
+          formValues.put("certCode", writeInput.certCode());
+          formValues.put("phone", writeInput.phone());
+          formValues.put("email", writeInput.email());
+          var contactsForValidation = writeInput.contacts();
+          formValues.put(
+              "guardianName",
+              contactsForValidation.stream()
+                  .map(Contact::name)
+                  .filter(Objects::nonNull)
+                  .findFirst()
+                  .orElse(null));
+          formValues.put(
+              "guardianPhone",
+              contactsForValidation.stream()
+                  .map(Contact::phone)
+                  .filter(Objects::nonNull)
+                  .findFirst()
+                  .orElse(null));
+          formPolicies.validateExistingValues(scope.tenantId(), schoolId, formValues);
           var changed = new LinkedHashSet<String>();
           for (var field :
               List.of(
@@ -416,30 +618,34 @@ public class StudentDirectory implements StudentQueries, StudentCommands {
                   "email",
                   "campus_id",
                   "status"))
-            if (!Objects.equals(current.get(field), column(input, field))) changed.add(field);
+            if (!Objects.equals(current.get(field), column(writeInput, field))) changed.add(field);
           int updated =
               sql.execute(
                   "update archive.student set name=?,name_english=?,sex=?,birthday=?,cert_type=?,"
                       + "cert_code=?,phone=?,email=?,campus_id=?,campus_kind=?,status=?,"
                       + "version=version+1,updated_at=CURRENT_TIMESTAMP where id=? and version=?",
-                  input.name(),
-                  input.nameEnglish(),
-                  input.sex(),
-                  dateOf(input.birthday()),
-                  input.certType(),
-                  input.certCode(),
-                  input.phone(),
-                  input.email(),
-                  input.campusId(),
-                  input.campusId() == null ? null : "CAMPUS",
-                  input.status(),
+                  writeInput.name(),
+                  writeInput.nameEnglish(),
+                  writeInput.sex(),
+                  dateOf(writeInput.birthday()),
+                  writeInput.certType(),
+                  writeInput.certCode(),
+                  writeInput.phone(),
+                  writeInput.email(),
+                  writeInput.campusId(),
+                  writeInput.campusId() == null ? null : "CAMPUS",
+                  writeInput.status(),
                   id,
                   command.expectedVersion());
           if (updated != 1) throw new StudentConflict("VERSION_CONFLICT");
-          var reused = replaceContacts(scope.tenantId(), id, input.contacts());
-          if (!reused.isEmpty() || !input.contacts().isEmpty()) changed.add("contacts");
+          var oldContacts =
+              currentContactInputs(scope.tenantId(), id).stream()
+                  .map(this::normaliseContact)
+                  .toList();
+          if (!oldContacts.equals(writeInput.contacts())) changed.add("contacts");
+          replaceContacts(scope.tenantId(), id, writeInput.contacts());
           audit(scope, "STUDENT_UPDATED", id, schoolId, String.join(",", changed));
-          return profile(verified, id, requireReadable(verified, id));
+          return profile(verified, id, requireReadable(verified, id, true));
         });
   }
 
@@ -496,9 +702,11 @@ public class StudentDirectory implements StudentQueries, StudentCommands {
                 throw new StudentConflict("IDEMPOTENCY_MISMATCH");
               var previousStudent = existing.get("student_id", UUID.class);
               return profile(
-                  verifiedScope, previousStudent, requireReadable(verifiedScope, previousStudent));
+                  verifiedScope,
+                  previousStudent,
+                  requireReadable(verifiedScope, previousStudent, true));
             }
-            var current = requireReadable(verifiedScope, id);
+            var current = requireReadable(verifiedScope, id, true);
             requireUnmerged(current);
             var schoolId = current.get("school_id", UUID.class);
             if (!verifiedAssign.schools().contains(schoolId))
@@ -591,7 +799,7 @@ public class StudentDirectory implements StudentQueries, StudentCommands {
                 command.primaryStudentId());
             var existing =
                 sql.fetchOne(
-                    "select action,merge_id,fingerprint from archive.student_merge_request"
+                    "select action,merge_id,fingerprint,source_student_id from archive.student_merge_request"
                         + " where tenant_id=? and actor_id=? and request_id=?",
                     verified.tenantId(),
                     verified.accountId(),
@@ -600,10 +808,19 @@ public class StudentDirectory implements StudentQueries, StudentCommands {
               if (!"MERGE".equals(existing.get("action", String.class))
                   || !fingerprint.equals(existing.get("fingerprint", String.class)))
                 throw new StudentConflict("IDEMPOTENCY_MISMATCH");
-              return mergeResult(existing.get("merge_id", UUID.class));
+              var existingMergeId = existing.get("merge_id", UUID.class);
+              var existingMerge =
+                  sql.fetchOne(
+                      "select primary_student_id from archive.student_merge where id=? and tenant_id=?",
+                      existingMergeId,
+                      verified.tenantId());
+              if (existingMerge == null) throw new StudentConflict("MERGE_RESULT_NOT_FOUND");
+              requireReadable(verified, existing.get("source_student_id", UUID.class), true);
+              requireReadable(verified, existingMerge.get("primary_student_id", UUID.class), true);
+              return mergeResult(existingMergeId);
             }
-            var source = requireReadable(verified, sourceId);
-            var primary = requireReadable(verified, command.primaryStudentId());
+            var source = requireReadable(verified, sourceId, true);
+            var primary = requireReadable(verified, command.primaryStudentId(), true);
             var schoolId = source.get("school_id", UUID.class);
             if (!verified.maintainableSchoolIds().contains(schoolId)
                 || !verified.maintainableSchoolIds().contains(primary.get("school_id", UUID.class)))
@@ -702,7 +919,7 @@ public class StudentDirectory implements StudentQueries, StudentCommands {
             var verified = actors.requireResourceScopeInTransaction("STUDENT");
             var existing =
                 sql.fetchOne(
-                    "select action,merge_id,fingerprint from archive.student_merge_request"
+                    "select action,merge_id,fingerprint,source_student_id from archive.student_merge_request"
                         + " where tenant_id=? and actor_id=? and request_id=?",
                     verified.tenantId(),
                     verified.accountId(),
@@ -711,9 +928,18 @@ public class StudentDirectory implements StudentQueries, StudentCommands {
               if (!"REVERSE".equals(existing.get("action", String.class))
                   || !fingerprint.equals(existing.get("fingerprint", String.class)))
                 throw new StudentConflict("IDEMPOTENCY_MISMATCH");
-              return mergeResult(existing.get("merge_id", UUID.class));
+              requireReadable(verified, existing.get("source_student_id", UUID.class), true);
+              var existingMergeId = existing.get("merge_id", UUID.class);
+              var existingMerge =
+                  sql.fetchOne(
+                      "select primary_student_id from archive.student_merge where id=? and tenant_id=?",
+                      existingMergeId,
+                      verified.tenantId());
+              if (existingMerge == null) throw new StudentConflict("MERGE_RESULT_NOT_FOUND");
+              requireReadable(verified, existingMerge.get("primary_student_id", UUID.class), true);
+              return mergeResult(existingMergeId);
             }
-            var source = requireReadable(verified, sourceId);
+            var source = requireReadable(verified, sourceId, true);
             var schoolId = source.get("school_id", UUID.class);
             if (!verified.maintainableSchoolIds().contains(schoolId))
               throw new AccessDeniedException("无学员档案维护权限");
@@ -956,7 +1182,7 @@ public class StudentDirectory implements StudentQueries, StudentCommands {
         () -> {
           schools.lockTenant(scope.tenantId());
           var verified = actors.requireResourceScopeInTransaction("STUDENT");
-          var current = requireReadable(verified, id);
+          var current = requireReadable(verified, id, true);
           requireUnmerged(current);
           var schoolId = current.get("school_id", UUID.class);
           if (!verified.maintainableSchoolIds().contains(schoolId))
@@ -997,6 +1223,103 @@ public class StudentDirectory implements StudentQueries, StudentCommands {
       String email,
       String wechat,
       boolean primary) {}
+
+  /** 未获敏感字段权限时沿用数据库原值，避免脱敏响应或隐藏控件覆盖原档。 */
+  private UpdateStudent preserveUnreadableFields(
+      ResourceScope scope, UUID schoolId, Record current, UpdateStudent input) {
+    var storedBirthday = Objects.toString(current.get("birthday", LocalDate.class), null);
+    var birthday =
+        canReadField(scope, schoolId, "STUDENT_BIRTHDAY") || storedBirthday == null
+            ? input.birthday()
+            : storedBirthday;
+    var storedCertType = current.get("cert_type", String.class);
+    var storedCertCode = current.get("cert_code", String.class);
+    var storedPhone = current.get("phone", String.class);
+    var storedEmail = current.get("email", String.class);
+    var contacts =
+        preserveUnreadableContactFields(
+            scope, schoolId, current.get("id", UUID.class), input.contacts());
+    return new UpdateStudent(
+        input.expectedVersion(),
+        input.campusId(),
+        input.name(),
+        input.nameEnglish(),
+        input.sex(),
+        birthday,
+        canReadField(scope, schoolId, "STUDENT_CERT") || storedCertType == null
+            ? input.certType()
+            : storedCertType,
+        canReadField(scope, schoolId, "STUDENT_CERT") || storedCertCode == null
+            ? input.certCode()
+            : storedCertCode,
+        canReadField(scope, schoolId, "STUDENT_PHONE") || storedPhone == null
+            ? input.phone()
+            : storedPhone,
+        canReadField(scope, schoolId, "STUDENT_EMAIL") || storedEmail == null
+            ? input.email()
+            : storedEmail,
+        input.status(),
+        contacts,
+        input.confirmDuplicate());
+  }
+
+  /** 遮住的联系人电话/邮箱沿用原值；可读字段和新建联系人仍按本次维护输入处理。 */
+  private List<StudentContactInput> preserveUnreadableContactFields(
+      ResourceScope scope, UUID schoolId, UUID studentId, List<StudentContactInput> requested) {
+    var stored = currentContactInputs(scope.tenantId(), studentId);
+    boolean phoneReadable = canReadField(scope, schoolId, "CONTACT_PHONE");
+    boolean emailReadable = canReadField(scope, schoolId, "STUDENT_EMAIL");
+    if (stored.isEmpty() || (phoneReadable && emailReadable)) return requested;
+    var result = new ArrayList<StudentContactInput>(requested.size());
+    for (int index = 0; index < requested.size(); index++) {
+      var input = requested.get(index);
+      if (index >= stored.size()) {
+        result.add(input);
+        continue;
+      }
+      var original = stored.get(index);
+      result.add(
+          new StudentContactInput(
+              input.name(),
+              input.relation(),
+              phoneReadable || original.phone() == null ? input.phone() : original.phone(),
+              phoneReadable || original.phoneAlt() == null ? input.phoneAlt() : original.phoneAlt(),
+              emailReadable || original.email() == null ? input.email() : original.email(),
+              input.wechat(),
+              input.primary()));
+    }
+    return List.copyOf(result);
+  }
+
+  private List<StudentContactInput> currentContactInputs(UUID tenantId, UUID studentId) {
+    return sql.fetch(
+            "select c.name,sc.relation,c.phone,c.phone_alt,c.email,c.wechat,sc.is_primary"
+                + " from archive.student_contact sc join archive.contact c"
+                + " on c.tenant_id=sc.tenant_id and c.id=sc.contact_id"
+                + " where sc.tenant_id=? and sc.student_id=? order by sc.position,c.name",
+            tenantId,
+            studentId)
+        .map(
+            row ->
+                new StudentContactInput(
+                    row.get("name", String.class),
+                    row.get("relation", String.class),
+                    row.get("phone", String.class),
+                    row.get("phone_alt", String.class),
+                    row.get("email", String.class),
+                    row.get("wechat", String.class),
+                    row.get("is_primary", Boolean.class)));
+  }
+
+  private Contact normaliseContact(StudentContactInput input) {
+    return contacts(List.of(input)).get(0);
+  }
+
+  private boolean canReadField(ResourceScope scope, UUID schoolId, String field) {
+    if (fieldAccess.deniedFields(scope.accountId(), schoolId).contains(field)) return false;
+    return scope.sensitiveSchoolIds().contains(schoolId)
+        || fieldAccess.readableFields(scope.accountId(), schoolId).contains(field);
+  }
 
   private Normalised normalise(CreateStudent command) {
     return normalise(
@@ -1173,20 +1496,76 @@ public class StudentDirectory implements StudentQueries, StudentCommands {
   }
 
   private Record requireReadable(ResourceScope scope, UUID id) {
+    return requireReadable(scope, id, false);
+  }
+
+  private Record requireReadable(ResourceScope scope, UUID id, boolean maintenance) {
     if (scope.readableSchoolIds().isEmpty()) throw new AccessDeniedException("无学员档案读取权限");
+    if (maintenance && scope.maintainableSchoolIds().isEmpty())
+      throw new AccessDeniedException("无学员档案维护权限");
     var args = new ArrayList<Object>();
     args.add(id);
     args.addAll(scope.readableSchoolIds());
+    var readDataScope = studentDataScopeFilter(scope, false);
+    var dataScopeSql = new StringBuilder(readDataScope.sql());
+    args.addAll(readDataScope.args());
+    if (maintenance) {
+      var maintainDataScope = studentDataScopeFilter(scope, true);
+      dataScopeSql.append(maintainDataScope.sql());
+      args.addAll(maintainDataScope.args());
+    }
     var row =
         sql.fetchOne(
             "select id,student_no,name,name_english,sex,birthday,cert_type,cert_code,phone,email,"
-                + "school_id,campus_id,owner_id,status,version,merged_into_id,merged_at from archive.student"
-                + " where id=? and school_id in ("
+                + "school_id,campus_id,owner_id,status,version,merged_into_id,merged_at from archive.student s"
+                + " where s.id=? and s.school_id in ("
                 + marks(scope.readableSchoolIds().size())
-                + ")",
+                + ")"
+                + dataScopeSql,
             args.toArray());
     if (row == null) throw new AccessDeniedException("学员档案不存在或不可访问");
     return row;
+  }
+
+  /** 当前范围限制负责人团队或部门时，新建档案归到当前账号，避免创建后立即失去可见性。 */
+  private boolean inputOwnerScopeRestricted(
+      ResourceScope scope, UUID schoolId, boolean maintenance) {
+    if (scope.tenantAdmin()) return false;
+    var action = "STUDENT_" + (maintenance ? "MAINTAIN" : "READ");
+    return !sql.fetchOne(
+            "select exists (select 1 from identity.account_permission direct_grant"
+                + " where direct_grant.tenant_id=? and direct_grant.account_id=?"
+                + " and direct_grant.action=? and direct_grant.school_id=?"
+                + " and direct_grant.effect='ALLOW'"
+                + " union all select 1 from identity.account_role assignment"
+                + " join identity.permission_role role on role.tenant_id=assignment.tenant_id"
+                + " and role.id=assignment.role_id and role.active"
+                + " join identity.role_action grant_rule on grant_rule.tenant_id=role.tenant_id"
+                + " and grant_rule.role_id=role.id and grant_rule.action=? and grant_rule.effect='ALLOW'"
+                + " where assignment.tenant_id=? and assignment.account_id=?"
+                + " and assignment.school_id=? and not exists ("
+                + " select 1 from identity.role_team_scope configured"
+                + " where configured.tenant_id=assignment.tenant_id"
+                + " and configured.role_id=assignment.role_id"
+                + " and configured.school_id=assignment.school_id"
+                + " and configured.resource_kind='STUDENT' and configured.access_level=?)"
+                + " and not exists (select 1 from identity.role_department_scope configured_department"
+                + " where configured_department.tenant_id=assignment.tenant_id"
+                + " and configured_department.role_id=assignment.role_id"
+                + " and configured_department.school_id=assignment.school_id"
+                + " and configured_department.resource_kind='STUDENT'"
+                + " and configured_department.access_level=?))",
+            scope.tenantId(),
+            scope.accountId(),
+            action,
+            schoolId,
+            action,
+            scope.tenantId(),
+            scope.accountId(),
+            schoolId,
+            maintenance ? "MAINTAIN" : "READ",
+            maintenance ? "MAINTAIN" : "READ")
+        .get(0, Boolean.class);
   }
 
   private void requireUnmerged(Record row) {
@@ -1322,19 +1701,6 @@ public class StudentDirectory implements StudentQueries, StudentCommands {
     return false;
   }
 
-  private String nextStudentNo(UUID tenant) {
-    // 按租户递增：跨租户不共享序列，避免从编号看出其他机构的业务量。
-    var row =
-        sql.fetchOne(
-            "insert into archive.student_number(tenant_id,next_value) values (?,2)"
-                + " on conflict (tenant_id) do update set next_value=archive.student_number.next_value+1"
-                + " returning next_value-1 as used",
-            tenant);
-    if (row == null) throw new IllegalStateException("无法分配学员号");
-    return NUMBER_PREFIX
-        + String.format(Locale.ROOT, "%0" + NUMBER_WIDTH + "d", row.get("used", Long.class));
-  }
-
   private void linkContact(
       UUID tenant, UUID studentId, Contact contact, int position, List<UUID> reused) {
     UUID contactId = findReusableContact(tenant, contact);
@@ -1407,13 +1773,17 @@ public class StudentDirectory implements StudentQueries, StudentCommands {
       condition.append(condition.isEmpty() ? "" : " or ").append("s.phone=?");
       args.add(input.phone());
     }
+    var dataScope = studentDataScopeFilter(scope, false);
+    args.addAll(dataScope.args());
     return sql.fetch(
             "select s.id,s.student_no,s.name,s.birthday from archive.student s"
                 + " where s.merged_into_id is null and s.school_id in ("
                 + marks(scope.readableSchoolIds().size())
                 + ") and s.name=? and s.id<>? and ("
                 + condition
-                + ") order by s.student_no limit 5",
+                + ")"
+                + dataScope.sql()
+                + " order by s.student_no limit 5",
             args.toArray())
         .map(
             row -> {
@@ -1471,6 +1841,110 @@ public class StudentDirectory implements StudentQueries, StudentCommands {
 
   @Override
   public StudentCsvExport exportCsvArtifact(UUID schoolId) {
+    return exportCsvArtifact(schoolId, "", "", List.of());
+  }
+
+  @Override
+  public long countExportRows(UUID schoolId, String search, String status, List<UUID> studentIds) {
+    validateExportCriteria(search, status, studentIds);
+    var scope = actors.requireResourceScope("STUDENT");
+    var export = actors.requireAction("STUDENT_EXPORT");
+    if (schoolId == null
+        || !scope.readableSchoolIds().contains(schoolId)
+        || !export.schools().contains(schoolId)) throw new AccessDeniedException("无该学校的学员读取权限");
+    return tx.execute(
+        scope.tenantId(),
+        () -> {
+          var verifiedScope = actors.requireResourceScopeInTransaction("STUDENT");
+          if (!verifiedScope.readableSchoolIds().contains(schoolId))
+            throw new AccessDeniedException("无该学校的学员读取权限");
+          if (!actors.requireActionInTransaction("STUDENT_EXPORT").schools().contains(schoolId))
+            throw new AccessDeniedException("导出权限已撤销");
+          var filter = exportFilter(verifiedScope, schoolId, search, status, studentIds);
+          return sql.fetchOne("select count(*)" + filter.where(), filter.args().toArray())
+              .get(0, Long.class);
+        });
+  }
+
+  @Override
+  public List<StudentExportField> exportableFields(UUID schoolId) {
+    var scope = actors.requireResourceScope("STUDENT");
+    var export = actors.requireAction("STUDENT_EXPORT");
+    if (schoolId == null
+        || !scope.readableSchoolIds().contains(schoolId)
+        || !export.schools().contains(schoolId)) throw new AccessDeniedException("无该学校的学员读取权限");
+    return tx.execute(
+        scope.tenantId(),
+        () -> {
+          var verifiedScope = actors.requireResourceScopeInTransaction("STUDENT");
+          if (!verifiedScope.readableSchoolIds().contains(schoolId))
+            throw new AccessDeniedException("无该学校的学员读取权限");
+          if (!actors.requireActionInTransaction("STUDENT_EXPORT").schools().contains(schoolId))
+            throw new AccessDeniedException("导出权限已撤销");
+          var granted = fieldAccess.readableFields(verifiedScope.accountId(), schoolId);
+          var denied = fieldAccess.deniedFields(verifiedScope.accountId(), schoolId);
+          var full = verifiedScope.sensitiveSchoolIds().contains(schoolId);
+          var fields =
+              new ArrayList<>(
+                  List.of(
+                      new StudentExportField("studentNo", "学员号"),
+                      new StudentExportField("name", "姓名"),
+                      new StudentExportField("sex", "性别")));
+          if (full
+              || (granted.contains("STUDENT_BIRTHDAY") && !denied.contains("STUDENT_BIRTHDAY")))
+            fields.add(new StudentExportField("birthday", "出生日期"));
+          if (full || (granted.contains("STUDENT_CERT") && !denied.contains("STUDENT_CERT")))
+            fields.add(new StudentExportField("certCode", "证件号"));
+          if (full || (granted.contains("STUDENT_PHONE") && !denied.contains("STUDENT_PHONE")))
+            fields.add(new StudentExportField("phone", "电话"));
+          if (full || (granted.contains("STUDENT_EMAIL") && !denied.contains("STUDENT_EMAIL")))
+            fields.add(new StudentExportField("email", "邮箱"));
+          return List.copyOf(fields);
+        });
+  }
+
+  private void validateExportCriteria(String search, String status, List<UUID> studentIds) {
+    if (search != null && search.length() > 50) throw new IllegalArgumentException("检索条件过长");
+    var cleanStatus = status == null ? "" : status.strip().toUpperCase(Locale.ROOT);
+    if (!cleanStatus.isEmpty() && !STATUS.contains(cleanStatus))
+      throw new IllegalArgumentException("学员状态无效");
+    if (studentIds != null
+        && (studentIds.size() > org.teraschool.platform.api.CsvExport.MAX_ROWS
+            || studentIds.stream().anyMatch(Objects::isNull)))
+      throw new IllegalArgumentException("所选学员超出导出上限");
+  }
+
+  private Filter exportFilter(
+      ResourceScope scope, UUID schoolId, String search, String status, List<UUID> studentIds) {
+    var filter = baseFilter(scope, search == null ? "" : search.strip(), List.of(schoolId));
+    var where = filter.where();
+    var args = new ArrayList<>(filter.args());
+    var cleanStatus = status == null ? "" : status.strip().toUpperCase(Locale.ROOT);
+    if (!cleanStatus.isEmpty()) {
+      where += " and s.status=?";
+      args.add(cleanStatus);
+    }
+    if (studentIds != null && !studentIds.isEmpty()) {
+      where += " and s.id in (" + marks(studentIds.size()) + ")";
+      args.addAll(studentIds);
+    }
+    return new Filter(where, args);
+  }
+
+  @Override
+  public StudentCsvExport exportCsvArtifact(
+      UUID schoolId, String search, String status, List<UUID> studentIds) {
+    return exportCsvArtifact(schoolId, search, status, studentIds, null);
+  }
+
+  @Override
+  public StudentCsvExport exportCsvArtifact(
+      UUID schoolId,
+      String search,
+      String status,
+      List<UUID> studentIds,
+      List<String> selectedColumns) {
+    validateExportCriteria(search, status, studentIds);
     try (var trace = RequestTrace.open(RequestTrace.Source.APPLICATION)) {
       var scope = actors.requireResourceScope("STUDENT");
       var export = actors.requireAction("STUDENT_EXPORT");
@@ -1480,12 +1954,15 @@ public class StudentDirectory implements StudentQueries, StudentCommands {
       return tx.execute(
           scope.tenantId(),
           () -> {
+            var verifiedScope = actors.requireResourceScopeInTransaction("STUDENT");
+            if (!verifiedScope.readableSchoolIds().contains(schoolId))
+              throw new AccessDeniedException("无该学校的学员读取权限");
             if (!actors.requireActionInTransaction("STUDENT_EXPORT").schools().contains(schoolId))
               throw new AccessDeniedException("导出权限已撤销");
             // 导出与详情用同一套字段授权：没有字段权限的列一律输出脱敏值。
-            var granted = fieldAccess.readableFields(scope.accountId(), schoolId);
-            var denied = fieldAccess.deniedFields(scope.accountId(), schoolId);
-            var full = scope.sensitiveSchoolIds().contains(schoolId);
+            var granted = fieldAccess.readableFields(verifiedScope.accountId(), schoolId);
+            var denied = fieldAccess.deniedFields(verifiedScope.accountId(), schoolId);
+            var full = verifiedScope.sensitiveSchoolIds().contains(schoolId);
             var phoneOk =
                 (full || granted.contains("STUDENT_PHONE")) && !denied.contains("STUDENT_PHONE");
             var certOk =
@@ -1500,11 +1977,22 @@ public class StudentDirectory implements StudentQueries, StudentCommands {
             if (certOk) exposedFields.add("STUDENT_CERT");
             if (phoneOk) exposedFields.add("STUDENT_PHONE");
             if (emailOk) exposedFields.add("STUDENT_EMAIL");
+            if (selectedColumns != null) {
+              var availableColumns = new HashSet<>(List.of("studentNo", "name", "sex"));
+              if (birthdayOk) availableColumns.add("birthday");
+              if (certOk) availableColumns.add("certCode");
+              if (phoneOk) availableColumns.add("phone");
+              if (emailOk) availableColumns.add("email");
+              if (!availableColumns.containsAll(selectedColumns))
+                throw new AccessDeniedException("所选导出列权限已变更");
+            }
+            var filter = exportFilter(verifiedScope, schoolId, search, status, studentIds);
             var rows =
                 sql.fetch(
-                    "select student_no,name,sex,birthday,cert_code,phone,email from archive.student"
-                        + " where school_id=? and merged_into_id is null order by student_no limit 5001",
-                    schoolId);
+                    "select s.student_no,s.name,s.sex,s.birthday,s.cert_code,s.phone,s.email"
+                        + filter.where()
+                        + " order by s.student_no limit 5001",
+                    filter.args().toArray());
             org.teraschool.platform.api.CsvExport.requireComplete(rows.size());
             var csv = new StringBuilder();
             csv.append("学员号,姓名,性别,出生日期,证件号,电话,邮箱").append(NEWLINE);
@@ -1532,14 +2020,22 @@ public class StudentDirectory implements StudentQueries, StudentCommands {
                   .append(cell(masked(emailOk, Masking::email, row.get("email", String.class))))
                   .append(NEWLINE);
             }
-            audit(scope, "STUDENT_EXPORTED", schoolId, schoolId, "rows=" + rows.size());
+            audit(verifiedScope, "STUDENT_EXPORTED", schoolId, schoolId, "rows=" + rows.size());
             return new StudentCsvExport(csv.toString(), exposedFields);
           });
     }
   }
 
   @Override
-  public void authorizeCsvDownload(UUID schoolId, Set<String> exposedFields) {
+  public void authorizeCsvDownload(
+      UUID schoolId,
+      String search,
+      String status,
+      List<UUID> studentIds,
+      long expectedRows,
+      Set<String> exposedFields) {
+    if (expectedRows < 0) throw new IllegalArgumentException("导出快照行数无效");
+    validateExportCriteria(search, status, studentIds);
     try (var trace = RequestTrace.open(RequestTrace.Source.APPLICATION)) {
       var scope = actors.requireResourceScope("STUDENT");
       var export = actors.requireAction("STUDENT_EXPORT");
@@ -1549,13 +2045,23 @@ public class StudentDirectory implements StudentQueries, StudentCommands {
       tx.execute(
           scope.tenantId(),
           () -> {
+            var verifiedScope = actors.requireResourceScopeInTransaction("STUDENT");
+            if (!verifiedScope.readableSchoolIds().contains(schoolId))
+              throw new AccessDeniedException("无该学校的学员读取权限");
             if (!actors.requireActionInTransaction("STUDENT_EXPORT").schools().contains(schoolId))
               throw new AccessDeniedException("导出权限已撤销");
-            var granted = fieldAccess.readableFields(scope.accountId(), schoolId);
-            var denied = fieldAccess.deniedFields(scope.accountId(), schoolId);
+            var filter = exportFilter(verifiedScope, schoolId, search, status, studentIds);
+            var currentlyReadableRows =
+                sql.fetchOne("select count(*)" + filter.where(), filter.args().toArray())
+                    .get(0, Long.class);
+            if (currentlyReadableRows < expectedRows)
+              throw new AccessDeniedException("导出数据范围已变化，请重新生成文件");
+            var granted = fieldAccess.readableFields(verifiedScope.accountId(), schoolId);
+            var denied = fieldAccess.deniedFields(verifiedScope.accountId(), schoolId);
             for (var field : exposedFields) {
               if (denied.contains(field)
-                  || !(scope.sensitiveSchoolIds().contains(schoolId) || granted.contains(field)))
+                  || !(verifiedScope.sensitiveSchoolIds().contains(schoolId)
+                      || granted.contains(field)))
                 throw new AccessDeniedException("导出文件包含当前无权读取的敏感字段");
             }
             return null;

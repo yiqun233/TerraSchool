@@ -20,7 +20,6 @@ class LegacyMigrationTest {
   static final UUID TENANT = UUID.randomUUID(), SCHOOL = UUID.randomUUID(), OPS = UUID.randomUUID();
 
   @Autowired LegacyMigration migration;
-  @Autowired org.jooq.DSLContext sql;
 
   @DynamicPropertySource
   static void config(DynamicPropertyRegistry r) {
@@ -42,7 +41,7 @@ class LegacyMigrationTest {
         "insert into identity.account(id,tenant_id,login,password_hash) values (?,?,?,?)",
         OPS,
         TENANT,
-        "migration-ops",
+        "migration-ops-" + OPS,
         encoder.encode(UUID.randomUUID().toString()));
     update(
         "insert into identity.account_permission(tenant_id,account_id,school_id,action,effect)"
@@ -63,6 +62,8 @@ class LegacyMigrationTest {
   @BeforeEach
   void reset() throws Exception {
     update("delete from migration.import_log where tenant_id=?", TENANT);
+    update("delete from migration.legacy_personnel_attachment where tenant_id=?", TENANT);
+    update("delete from migration.legacy_personnel_file where tenant_id=?", TENANT);
     update("delete from migration.legacy_receipt where tenant_id=?", TENANT);
     update("delete from migration.legacy_student where tenant_id=?", TENANT);
     // 先删关联关系再删学员，避免外键约束。
@@ -75,6 +76,124 @@ class LegacyMigrationTest {
             + " (select 1 from archive.student_contact sc where sc.contact_id=c.id)",
         TENANT);
     update("delete from archive.student where school_id=? and student_no like 'L%'", SCHOOL);
+  }
+
+  @Test
+  void personnelAttachmentManifestResolvesEmployeeAndReportsFileBlockers() throws Exception {
+    var employee = UUID.randomUUID();
+    update(
+        "insert into organization.employee(id,tenant_id,school_id,name,code) values (?,?,?,'迁移员工','E-100')",
+        employee,
+        TENANT,
+        SCHOOL);
+    var manifest =
+        new LegacyPersonnelAttachments.Manifest(
+            List.of(
+                new LegacyPersonnelAttachments.Attachment("A-1", "e-100", 1, "劳动合同", "F-1"),
+                new LegacyPersonnelAttachments.Attachment("A-2", "MISSING", 99, "历史附件", "F-2")),
+            List.of(
+                new LegacyPersonnelAttachments.FileStore(
+                    "F-1",
+                    "pdf",
+                    5L,
+                    true,
+                    true,
+                    "2cf24dba5fb0a30e26e83b2ac5b9e29e1b161e5c1fa7425e73043362938b9824"),
+                new LegacyPersonnelAttachments.FileStore(
+                    "F-2",
+                    "bin",
+                    6L,
+                    true,
+                    true,
+                    "2cf24dba5fb0a30e26e83b2ac5b9e29e1b161e5c1fa7425e73043362938b9824")));
+
+    var first = asActor(OPS, () -> migration.stagePersonnelAttachments(SCHOOL, manifest));
+    var again = asActor(OPS, () -> migration.preflightPersonnelAttachments(SCHOOL));
+
+    assertThat(first.attachmentsStaged()).isEqualTo(2);
+    assertThat(first.filesStaged()).isEqualTo(2);
+    assertThat(first.ready()).isEqualTo(1);
+    assertThat(first.blocked()).isEqualTo(1);
+    assertThat(first.rows())
+        .anySatisfy(
+            row -> {
+              assertThat(row.legacyCode()).isEqualTo("A-1");
+              assertThat(row.status()).isEqualTo("READY");
+              assertThat(row.targetEmployeeId()).isEqualTo(employee);
+            });
+    assertThat(first.rows())
+        .anySatisfy(
+            row -> {
+              assertThat(row.legacyCode()).isEqualTo("A-2");
+              assertThat(row.status()).isEqualTo("BLOCKED");
+              assertThat(row.issues())
+                  .contains("EMPLOYEE_NOT_FOUND", "UNKNOWN_LEGACY_TYPE_RETAINED");
+            });
+    assertThat(again).isEqualTo(first);
+  }
+
+  @Test
+  void personnelAttachmentManifestRejectsDuplicateCodesAndMissingReadStatus() {
+    var duplicateCodes =
+        new LegacyPersonnelAttachments.Manifest(
+            List.of(),
+            List.of(
+                new LegacyPersonnelAttachments.FileStore("F-1", "pdf", 1L, true, true, null),
+                new LegacyPersonnelAttachments.FileStore(" f-1 ", "pdf", 1L, true, true, null)));
+    assertThatThrownBy(
+            () -> asActor(OPS, () -> migration.stagePersonnelAttachments(SCHOOL, duplicateCodes)))
+        .isInstanceOf(IllegalArgumentException.class)
+        .hasMessage("清单内旧文件编码重复");
+
+    var unknownStatus =
+        new LegacyPersonnelAttachments.Manifest(
+            List.of(),
+            List.of(new LegacyPersonnelAttachments.FileStore("F-1", "pdf", 1L, null, true, null)));
+    assertThatThrownBy(
+            () -> asActor(OPS, () -> migration.stagePersonnelAttachments(SCHOOL, unknownStatus)))
+        .isInstanceOf(IllegalArgumentException.class)
+        .hasMessage("旧文件上传状态和内容可读状态必填");
+  }
+
+  @Test
+  void personnelAttachmentImportRejectsContentThatDoesNotMatchTheExtractedManifest()
+      throws Exception {
+    var employee = UUID.randomUUID();
+    update(
+        "insert into organization.employee(id,tenant_id,school_id,name,code) values (?,?,?,'摘要员工','E-HASH')",
+        employee,
+        TENANT,
+        SCHOOL);
+    byte[] expected = "verified bytes".getBytes(java.nio.charset.StandardCharsets.UTF_8);
+    String sha256 =
+        java.util.HexFormat.of()
+            .formatHex(java.security.MessageDigest.getInstance("SHA-256").digest(expected));
+    asActor(
+        OPS,
+        () ->
+            migration.stagePersonnelAttachments(
+                SCHOOL,
+                new LegacyPersonnelAttachments.Manifest(
+                    List.of(
+                        new LegacyPersonnelAttachments.Attachment(
+                            "A-HASH", "E-HASH", 1, "合同", "F-HASH")),
+                    List.of(
+                        new LegacyPersonnelAttachments.FileStore(
+                            "F-HASH", "pdf", (long) expected.length, true, true, sha256)))));
+
+    assertThatThrownBy(
+            () ->
+                asActor(
+                    OPS,
+                    () ->
+                        migration.importPersonnelAttachment(
+                            SCHOOL,
+                            "A-HASH",
+                            "modified bytes".getBytes(java.nio.charset.StandardCharsets.UTF_8))))
+        .isInstanceOf(MigrationConflict.class)
+        .hasMessage("LEGACY_PERSONNEL_ATTACHMENT_CONTENT_MISMATCH");
+    assertThat(asActor(OPS, () -> migration.preflightPersonnelAttachments(SCHOOL)).ready())
+        .isEqualTo(1);
   }
 
   <T> T asActor(UUID account, Supplier<T> work) {
@@ -417,6 +536,66 @@ class LegacyMigrationTest {
       return rows.getInt(1);
     } catch (Exception error) {
       throw new IllegalStateException(error);
+    }
+  }
+
+  @Test
+  void deactivatedSchoolCanStillBePreflightedAndStagedForHistoryButCannotCommit() throws Exception {
+    update("update organization.unit set active=false where id=?", SCHOOL);
+    try {
+      var input =
+          new LegacyPreflight.PreflightRequest(
+              "legacy-closed",
+              "snapshot-closed",
+              "mapping-closed",
+              List.of(
+                  new StageStudent(
+                      "L-CLOSED-1",
+                      "L9001",
+                      "停用校历史学员",
+                      "FEMALE",
+                      "2014-05-06",
+                      null,
+                      null,
+                      null,
+                      null)),
+              List.of());
+      var preview = asActor(OPS, () -> migration.previewLegacyLoad(SCHOOL, input));
+      assertThat(preview.issues()).isEmpty();
+      var report =
+          asActor(
+              OPS,
+              () ->
+                  migration.stage(
+                      SCHOOL,
+                      List.of(
+                          new StageStudent(
+                              "L-CLOSED-1",
+                              "L9001",
+                              "停用校历史学员",
+                              "FEMALE",
+                              "2014-05-06",
+                              null,
+                              null,
+                              null,
+                              null)),
+                      List.of()));
+      assertThat(report.mode()).isEqualTo("DRY_RUN");
+      assertThatThrownBy(() -> asActor(OPS, () -> migration.commit(SCHOOL)))
+          .isInstanceOf(MigrationConflict.class)
+          .hasMessage("LEGACY_COMMIT_DISABLED");
+      // 停用状态用管理连接核对；普通业务 DSL 受租户 RLS 约束，不能在这里直接读到无租户上下文的行。
+      try (var connection = EngineeringTest.admin();
+          var statement =
+              connection.prepareStatement("select active from organization.unit where id=?")) {
+        statement.setObject(1, SCHOOL);
+        try (var rows = statement.executeQuery()) {
+          assertThat(rows.next()).isTrue();
+          assertThat(rows.getBoolean(1)).isFalse();
+        }
+      }
+    } finally {
+      update("update organization.unit set active=true where id=?", SCHOOL);
     }
   }
 }

@@ -21,6 +21,7 @@ class PersonnelAttachmentService {
   private final DSLContext sql;
   private final SchoolWriteGuard guard;
   private final org.teraschool.platform.api.ObjectStorage storage;
+  private final EmployeeDepartmentAccess employeeDepartmentAccess;
   private final JsonMapper json = JsonMapper.builder().build();
 
   PersonnelAttachmentService(
@@ -28,12 +29,14 @@ class PersonnelAttachmentService {
       TenantTransactions tx,
       DSLContext sql,
       SchoolWriteGuard guard,
-      org.teraschool.platform.api.ObjectStorage storage) {
+      org.teraschool.platform.api.ObjectStorage storage,
+      EmployeeDepartmentAccess employeeDepartmentAccess) {
     this.actors = actors;
     this.tx = tx;
     this.sql = sql;
     this.guard = guard;
     this.storage = storage;
+    this.employeeDepartmentAccess = employeeDepartmentAccess;
   }
 
   private DSLContext privateSql() {
@@ -48,6 +51,7 @@ class PersonnelAttachmentService {
     if (!actor.schools().contains(school)
         || !actors.requireResourceInTransaction("EMPLOYEE", write).schools().contains(school))
       throw new AccessDeniedException("档案不可访问");
+    employeeDepartmentAccess.requireInTransaction(employee, write);
     return school;
   }
 

@@ -19,6 +19,9 @@ type Draft = {
   longitude: string;
   latitude: string;
   schoolLicenseNumber: string;
+  code: string;
+  contactPhone: string;
+  managerEmployeeId?: string;
 };
 
 function coordinateRule(limit: number) {
@@ -71,6 +74,7 @@ export function OrganizationEditor({
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const [schoolSearch, setSchoolSearch] = useState("");
+  const [managerSearch, setManagerSearch] = useState("");
   const [locked, setLocked] = useState(false);
   const [form] = Form.useForm<Draft>();
   const pending = useRef<Create | null>(null);
@@ -91,6 +95,36 @@ export function OrganizationEditor({
     },
   });
   const schools = grants.data?.editableSchoolIds ?? [];
+  const editorKind = selected?.kind ?? kind;
+  const editorSchoolId = selected?.schoolId ?? schoolId;
+  const managerOptions = useQuery({
+    queryKey: [
+      "campus-manager-options",
+      identityKey,
+      editorSchoolId,
+      managerSearch,
+    ],
+    enabled: open && editorKind === "CAMPUS" && !!editorSchoolId,
+    queryFn: async ({ signal }) => {
+      const { data, response } = await api.GET(
+        "/api/organization/resources/{kind}/options",
+        {
+          signal,
+          params: {
+            path: { kind: "EMPLOYEE" },
+            query: {
+              type: "EMPLOYEE",
+              schoolId: editorSchoolId,
+              search: managerSearch,
+            },
+          },
+        },
+      );
+      // 没有员工读取权限时仍允许保留/填写原负责人姓名，不因选项失败挡住校区资料。
+      if (!response.ok) return [];
+      return data ?? [];
+    },
+  });
   const schoolOptions = useQuery({
     queryKey: ["organization-school-options", identityKey, schoolSearch],
     enabled: open && !selected && !schoolId,
@@ -128,6 +162,9 @@ export function OrganizationEditor({
       longitude: selected?.longitude ?? "",
       latitude: selected?.latitude ?? "",
       schoolLicenseNumber: selected?.schoolLicenseNumber ?? "",
+      code: selected?.code ?? "",
+      contactPhone: selected?.contactPhone ?? "",
+      managerEmployeeId: selected?.managerEmployeeId,
     });
     setOpen(true);
   }
@@ -165,6 +202,11 @@ export function OrganizationEditor({
                   longitude: values.longitude,
                   latitude: values.latitude,
                   schoolLicenseNumber: values.schoolLicenseNumber,
+                  code: values.code,
+                  contactPhone: values.contactPhone,
+                  managerEmployeeId: values.managerEmployeeId || undefined,
+                  clearManagerEmployee:
+                    !values.managerEmployeeId && !!selected.managerEmployeeId,
                 }
               : {}),
           },
@@ -322,12 +364,44 @@ export function OrganizationEditor({
               >
                 <Input maxLength={20} />
               </Form.Item>
+              <Form.Item name="code" label="校区编码" rules={[{ max: 50 }]}>
+                <Input maxLength={50} placeholder="同校校区内唯一，可后补" />
+              </Form.Item>
+              <Form.Item
+                name="contactPhone"
+                label="联系电话"
+                rules={[{ max: 50 }]}
+              >
+                <Input maxLength={50} />
+              </Form.Item>
               <Form.Item name="address" label="地址" rules={[{ max: 200 }]}>
                 <Input maxLength={200} />
               </Form.Item>
+              <Form.Item name="managerEmployeeId" label="负责人员工关联">
+                <Select
+                  allowClear
+                  showSearch={{
+                    filterOption: false,
+                    onSearch: setManagerSearch,
+                  }}
+                  placeholder="选择同校在职员工；未匹配可只保留原姓名"
+                  loading={managerOptions.isFetching}
+                  options={(managerOptions.data ?? []).map((item) => ({
+                    value: item.id,
+                    label: item.name,
+                  }))}
+                  onChange={(value) => {
+                    const employee = (managerOptions.data ?? []).find(
+                      (item) => item.id === value,
+                    );
+                    if (employee)
+                      form.setFieldValue("managerName", employee.name);
+                  }}
+                />
+              </Form.Item>
               <Form.Item
                 name="managerName"
-                label="负责人"
+                label="负责人原姓名（未匹配时保留）"
                 rules={[{ max: 100 }]}
               >
                 <Input maxLength={100} />

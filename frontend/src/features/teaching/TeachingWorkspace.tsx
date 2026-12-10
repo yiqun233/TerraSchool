@@ -71,6 +71,7 @@ import type {
   TeachingOverviewReport,
 } from "./teachingTypes";
 import { newRequestId } from "../../shared/ids";
+import { useSchoolDictionaryLabels } from "../shared/schoolDictionaryLabels";
 
 // 原有导入路径保持不变：外部（含测试）仍可从本文件取这些组件。
 export {
@@ -106,6 +107,12 @@ export function TeachingWorkspace({
   const [classId, setClassId] = useState<string>();
   const [transferTargetClassId, setTransferTargetClassId] = useState<string>();
   const [transferApprovalId, setTransferApprovalId] = useState("");
+  const [withdrawalTarget, setWithdrawalTarget] = useState<string>();
+  const [withdrawalApprovalId, setWithdrawalApprovalId] = useState("");
+  const [withdrawalReasonCode, setWithdrawalReasonCode] = useState("");
+  const [withdrawalReasonText, setWithdrawalReasonText] = useState("");
+  const [withdrawalError, setWithdrawalError] = useState("");
+  const [withdrawalBusy, setWithdrawalBusy] = useState(false);
   const [addingMembersOpen, setAddingMembersOpen] = useState(false);
   const [memberEnrollmentId, setMemberEnrollmentId] = useState<string>();
   const [memberClassIds, setMemberClassIds] = useState<string[]>([]);
@@ -146,6 +153,7 @@ export function TeachingWorkspace({
   const [resourceDay, setResourceDay] = useState(() => localDate(0));
   const [attendanceFrom, setAttendanceFrom] = useState(() => localDate(-30));
   const [attendanceTo, setAttendanceTo] = useState(() => localDate(0));
+  const [attendanceReasonCode, setAttendanceReasonCode] = useState("");
   const [overviewOpen, setOverviewOpen] = useState(false);
   const [resourcePage, setResourcePage] = useState(1);
   const [consumptionPage, setConsumptionPage] = useState(1);
@@ -177,6 +185,11 @@ export function TeachingWorkspace({
   const current = schoolId ?? capabilities.data?.schools?.[0]?.id;
   const school = capabilities.data?.schools?.find(
     (item) => item.id === current,
+  );
+  const withdrawalReasons = useSchoolDictionaryLabels(
+    current ?? "",
+    "ENROLLMENT_REASON",
+    [],
   );
   const classes = useQuery({
     queryKey: ["teaching-classes", current],
@@ -388,6 +401,7 @@ export function TeachingWorkspace({
       current,
       attendanceFrom,
       attendanceTo,
+      attendanceReasonCode,
     ],
     enabled: !!current && !!capabilities.data?.canRead,
     queryFn: async ({ signal }): Promise<AttendanceReport> => {
@@ -399,6 +413,7 @@ export function TeachingWorkspace({
               schoolId: current!,
               from: attendanceFrom,
               to: attendanceTo,
+              reasonCode: attendanceReasonCode || undefined,
             },
           },
           signal,
@@ -538,20 +553,30 @@ export function TeachingWorkspace({
     }
   }
 
-  async function withdrawClassMember(enrollmentId: string) {
+  function withdrawClassMember(enrollmentId: string) {
+    setWithdrawalTarget(enrollmentId);
+    setWithdrawalApprovalId("");
+    setWithdrawalReasonCode("");
+    setWithdrawalReasonText("");
+    setWithdrawalError("");
+  }
+
+  async function submitClassWithdrawal() {
     if (!classId) return;
-    const approvalId = window.prompt("请输入已批准的退班审批单号")?.trim();
-    if (!approvalId) return;
-    const reason = window.prompt("请输入退班原因")?.trim();
-    if (!reason) return;
-    const fingerprint = `${classId}|${approvalId}|${reason}`;
+    const enrollmentId = withdrawalTarget;
+    const approvalId = withdrawalApprovalId.trim();
+    const reasonCode = withdrawalReasonCode || undefined;
+    const reason = reasonCode ? "" : withdrawalReasonText.trim();
+    if (!enrollmentId || !approvalId || (!reasonCode && !reason)) return;
+    const fingerprint = `${classId}|${approvalId}|${reasonCode ? `CODE:${reasonCode}` : `TEXT:${reason}`}`;
     const previous = withdrawalRequests.current.get(enrollmentId);
     const requestId =
       previous?.fingerprint === fingerprint
         ? previous.requestId
         : newRequestId();
     withdrawalRequests.current.set(enrollmentId, { fingerprint, requestId });
-    setError("");
+    setWithdrawalBusy(true);
+    setWithdrawalError("");
     try {
       const token = await csrf();
       const { response } = await api.POST(
@@ -559,7 +584,7 @@ export function TeachingWorkspace({
         {
           params: { path: { id: enrollmentId } },
           headers: { [token.headerName!]: token.token! },
-          body: { requestId, classId, approvalId, reason },
+          body: { requestId, classId, approvalId, reason, reasonCode },
         },
       );
       if (response.status === 401) {
@@ -567,18 +592,23 @@ export function TeachingWorkspace({
         return;
       }
       if (!response.ok) {
-        setError(
+        setWithdrawalError(
           "退班失败：请核对班级、在班关系和已批准的退班审批单。原请求可重试。",
         );
         return;
       }
       withdrawalRequests.current.delete(enrollmentId);
+      setWithdrawalTarget(undefined);
       await Promise.all([
         queryClient.invalidateQueries({ queryKey: ["teaching-members"] }),
         queryClient.invalidateQueries({ queryKey: ["teaching-classes"] }),
       ]);
     } catch {
-      setError("退班结果暂时未知，请使用相同参数重试或刷新名册核对。");
+      setWithdrawalError(
+        "退班结果暂时未知，请使用相同参数重试或刷新名册核对。",
+      );
+    } finally {
+      setWithdrawalBusy(false);
     }
   }
 
@@ -827,6 +857,7 @@ export function TeachingWorkspace({
     savedAttendance.isSuccess ? (
       <AttendanceModal
         lesson={attendanceFor}
+        schoolId={schoolId ?? ""}
         members={[
           ...(personalAttendance
             ? (teacherClassWorkbench.data?.members ?? [])
@@ -914,7 +945,7 @@ export function TeachingWorkspace({
                 </Button>
               </>
             ) : null}
-            {school?.maintainable ? (
+            {capabilities.data?.canRead && current && school ? (
               <Button onClick={() => setSettingsOpen(true)}>排课设置</Button>
             ) : null}
             {current ? (
@@ -1030,10 +1061,13 @@ export function TeachingWorkspace({
         />
       ) : null}
       <AttendanceReportPanel
+        schoolId={current ?? ""}
         from={attendanceFrom}
         to={attendanceTo}
         onFromChange={setAttendanceFrom}
         onToChange={setAttendanceTo}
+        reasonCode={attendanceReasonCode}
+        onReasonCodeChange={setAttendanceReasonCode}
         data={attendanceReport.data}
         error={attendanceReport.error}
         fetching={attendanceReport.isFetching}
@@ -1249,7 +1283,11 @@ export function TeachingWorkspace({
                 key: "clash",
                 render: (_: unknown, row: LessonView) => {
                   const notes = storedClashNotes(row.clashFlags);
-                  return notes.length ? <Tag color="red">{notes.join("；")}</Tag> : "—";
+                  return notes.length ? (
+                    <Tag color="red">{notes.join("；")}</Tag>
+                  ) : (
+                    "—"
+                  );
                 },
               },
               { title: "考勤", dataIndex: "attendanceCount" },
@@ -1421,6 +1459,79 @@ export function TeachingWorkspace({
           onUnauthorized={onUnauthorized}
         />
       ) : null}
+      <Modal
+        title="办理退班"
+        open={!!withdrawalTarget}
+        onCancel={() => {
+          if (!withdrawalBusy) setWithdrawalTarget(undefined);
+        }}
+        onOk={() => void submitClassWithdrawal()}
+        okText="确认退班"
+        cancelText="取消"
+        confirmLoading={withdrawalBusy}
+        okButtonProps={{
+          disabled:
+            !withdrawalApprovalId.trim() ||
+            withdrawalReasons.loading ||
+            withdrawalReasons.failed ||
+            (withdrawalReasons.options.length
+              ? !withdrawalReasonCode
+              : withdrawalReasons.allOptions.length > 0 ||
+                !withdrawalReasonText.trim()),
+        }}
+        destroyOnHidden
+      >
+        <Typography.Paragraph type="secondary">
+          仅结束学员与当前班级的关系；请填写已批准的退班审批单号。
+        </Typography.Paragraph>
+        {withdrawalError ? (
+          <Alert
+            type="error"
+            showIcon
+            message={withdrawalError}
+            style={{ marginBottom: 12 }}
+          />
+        ) : null}
+        <Input
+          aria-label="已批准的退班审批单号"
+          placeholder="已批准的退班审批单号"
+          value={withdrawalApprovalId}
+          onChange={(event) => setWithdrawalApprovalId(event.target.value)}
+          style={{ marginBottom: 12 }}
+        />
+        {withdrawalReasons.loading ? (
+          <Alert type="info" showIcon message="正在读取退班原因…" />
+        ) : withdrawalReasons.failed ? (
+          <Alert
+            type="error"
+            showIcon
+            message="无法读取退班原因，请刷新后重试。"
+          />
+        ) : withdrawalReasons.options.length ? (
+          <Select
+            aria-label="退班原因"
+            placeholder="选择退班原因"
+            value={withdrawalReasonCode || undefined}
+            options={withdrawalReasons.options}
+            onChange={setWithdrawalReasonCode}
+            style={{ width: "100%" }}
+          />
+        ) : withdrawalReasons.allOptions.length ? (
+          <Alert
+            type="warning"
+            showIcon
+            message="已配置的退班原因均已停用，请先在字典中启用原因。"
+          />
+        ) : (
+          <Input.TextArea
+            aria-label="退班原因"
+            placeholder="请输入退班原因"
+            value={withdrawalReasonText}
+            onChange={(event) => setWithdrawalReasonText(event.target.value)}
+            maxLength={200}
+          />
+        )}
+      </Modal>
       <Modal
         title={`加入已有报名${selectedClass?.name ? ` · ${selectedClass.name}` : ""}`}
         open={addingMembersOpen}

@@ -7,6 +7,30 @@
   font-size: var(--ts-font-help);
 }
 
+/* 搜索与筛选：窄窗口自动换行，输入框保持可读宽度。 */
+.filters {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-end;
+  gap: 12px;
+}
+
+.filterField {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.searchField {
+  flex: 1 1 280px;
+  min-width: 240px;
+}
+
+.filterLabel {
+  color: var(--ts-ink-3);
+  font-size: var(--ts-font-help);
+}
+
 /* 左树只回答“在哪”，右栏只显示选中节点的内容；窄屏时上下排列。 */
 .layout {
   display: grid;
@@ -38,6 +62,32 @@
   margin: 0;
   font-size: 20px;
   font-weight: 600;
+}
+
+/*
+ * 窄窗时 Tabs 附加操作独占一行，避免被右侧裁切。
+ * rc-tabs 会按桌面宽度保留页签列表位移；当前三项页签在窄窗可完整显示，这里取消该位移。
+ */
+@media (max-width: 768px) {
+  .tabs.tabs :global(.ant-tabs-nav) {
+    flex-wrap: wrap;
+    row-gap: 8px;
+  }
+
+  .tabs.tabs :global(.ant-tabs-extra-content) {
+    display: flex;
+    flex: 1 0 100%;
+    justify-content: flex-start;
+  }
+
+  .tabs.tabs :global(.ant-tabs-nav-list) {
+    transform: none !important;
+  }
+
+  /* 三个页签在窄窗可完整显示，隐藏多余的“更多”折叠按钮。 */
+  .tabs.tabs :global(.ant-tabs-nav-operations) {
+    display: none;
+  }
 }
 
 /* 通勤距离：单校区弹窗与全校矩阵共用的说明文字与矩阵表格。 */

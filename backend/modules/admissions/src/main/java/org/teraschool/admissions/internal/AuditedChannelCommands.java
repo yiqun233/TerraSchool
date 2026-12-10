@@ -84,6 +84,14 @@ class AuditedChannelCommands
   }
 
   @Override
+  public CustomerClaimPolicy updateClaimPolicy(UUID schoolId, UpdateCustomerClaimPolicy command) {
+    return invoke(
+        FailureAudit.Action.CUSTOMER_RECYCLE_POLICY_UPDATE,
+        schoolId,
+        () -> customers.updateClaimPolicy(schoolId, command));
+  }
+
+  @Override
   public CustomerPhone revealPhone(UUID id) {
     return invoke(FailureAudit.Action.CUSTOMER_PHONE_VIEW, id, () -> customers.revealPhone(id));
   }
@@ -104,6 +112,20 @@ class AuditedChannelCommands
   }
 
   @Override
+  public CustomerClaimResult claim(UUID id, CustomerClaim command) {
+    return invoke(
+        FailureAudit.Action.CUSTOMER_POOL_CLAIM, id, () -> customers.claim(id, command));
+  }
+
+  @Override
+  public CustomerClaimResult decideClaim(UUID claimRequestId, CustomerClaimDecision command) {
+    return invoke(
+        FailureAudit.Action.CUSTOMER_POOL_CLAIM,
+        claimRequestId,
+        () -> customers.decideClaim(claimRequestId, command));
+  }
+
+  @Override
   public Customer releaseToPool(UUID id, long expectedVersion) {
     return invoke(
         FailureAudit.Action.CUSTOMER_POOL_RELEASE,
@@ -115,6 +137,14 @@ class AuditedChannelCommands
   public Customer assignOwner(UUID id, CustomerAssign command) {
     return invoke(
         FailureAudit.Action.CUSTOMER_ASSIGN, id, () -> customers.assignOwner(id, command));
+  }
+
+  @Override
+  public CustomerBatchAssignResult assignOwners(CustomerBatchAssign command) {
+    return invoke(
+        FailureAudit.Action.CUSTOMER_ASSIGN,
+        command == null ? null : command.schoolId(),
+        () -> customers.assignOwners(command));
   }
 
   @Override

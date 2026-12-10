@@ -27,6 +27,12 @@ class ApprovalHttp {
     return queries.policies(schoolId);
   }
 
+  @GetMapping("/api/approval/approvers")
+  List<ApprovalApproverOption> approvers(
+      @RequestParam UUID schoolId, @RequestParam(defaultValue = "") String search) {
+    return queries.approvers(schoolId, search);
+  }
+
   @GetMapping("/api/approval/requests")
   List<ApprovalRequestView> requests(
       @RequestParam UUID schoolId, @RequestParam(defaultValue = "") String status) {
@@ -65,4 +71,10 @@ class ApprovalHttp {
   }
 
   record ExpireApproval(long expectedVersion, String reason) {}
+
+  @PostMapping(value = "/api/approval/requests/{id}/reassign-stage", consumes = "application/json")
+  ApprovalRequestView reassignStage(
+      @PathVariable UUID id, @RequestBody ReassignApprovalStage command) {
+    return commands.reassignStage(id, command);
+  }
 }

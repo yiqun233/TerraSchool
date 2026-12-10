@@ -2,7 +2,11 @@ import { expect, it, vi } from "vitest";
 import { render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { ApprovalInbox, PolicyEditor } from "./ApprovalInbox";
+import {
+  ApprovalInbox,
+  ApprovalStageReassignment,
+  PolicyEditor,
+} from "./ApprovalInbox";
 
 const { get, post, csrf } = vi.hoisted(() => ({
   get: vi.fn(),
@@ -65,6 +69,8 @@ it("待审批列表展示金额与动作，通过时携带版本", async () => {
             status: "PENDING",
             requestedBy: "user-b",
             version: 0,
+            currentStage: 1,
+            stageCount: 2,
           },
         ],
       };
@@ -75,6 +81,7 @@ it("待审批列表展示金额与动作，通过时携带版本", async () => {
   const user = userEvent.setup({ pointerEventsCheck: 0 });
   renderWithClient(<ApprovalInbox onUnauthorized={vi.fn()} />);
   expect(await screen.findByText("200.00")).toBeTruthy();
+  expect(await screen.findByText("待第 1/2 级审批")).toBeTruthy();
   expect(screen.getAllByText("退课时").length).toBeGreaterThan(0);
   expect(screen.getByText("100.00")).toBeTruthy();
   await user.click(screen.getByRole("button", { name: /通\s*过/ }));
@@ -89,6 +96,14 @@ it("待审批列表展示金额与动作，通过时携带版本", async () => {
 
 it("调整免批额度时提交版本，冲突提示重新读取", async () => {
   vi.clearAllMocks();
+  get.mockImplementation(async (path: string) => {
+    if (path === "/api/approval/approvers")
+      return {
+        response: { ok: true, status: 200 },
+        data: [{ type: "ROLE", id: "role-1", name: "校长审批组" }],
+      };
+    throw new Error("unexpected path " + path);
+  });
   csrf.mockResolvedValue({ headerName: "X-CSRF-TOKEN", token: "test" });
   post.mockResolvedValue({ response: { ok: false, status: 409 } });
   const user = userEvent.setup({ pointerEventsCheck: 0 });
@@ -102,6 +117,7 @@ it("调整免批额度时提交版本，冲突提示重新读取", async () => {
         freeBelow: "0.00",
         active: true,
         version: 4,
+        stages: [{ roleId: "role-1" }],
       }}
       onCancel={vi.fn()}
       onSaved={vi.fn()}
@@ -117,8 +133,81 @@ it("调整免批额度时提交版本，冲突提示重新读取", async () => {
     action: "CASH_REFUND",
     freeBelow: "300",
     expectedVersion: 4,
+    stages: [{ roleId: "role-1" }],
   });
-  await screen.findByText(/策略已被他人修改/);
+  await screen.findByText(/策略或审批人范围已变化/);
+});
+
+it("转交当前审批节点时搜索有效审批人并提交留痕原因", async () => {
+  vi.clearAllMocks();
+  get.mockImplementation(
+    async (
+      path: string,
+      options: { params?: { query?: { search?: string } } },
+    ) => {
+      if (path === "/api/approval/approvers")
+        return {
+          response: { ok: true, status: 200 },
+          data:
+            options.params?.query?.search === ""
+              ? [{ type: "ROLE", id: "role-1", name: "校长审批组" }]
+              : [
+                  {
+                    type: "ACCOUNT",
+                    id: "account-2",
+                    name: "approval-stage-two",
+                  },
+                ],
+        };
+      throw new Error("unexpected path " + path);
+    },
+  );
+  csrf.mockResolvedValue({ headerName: "X-CSRF-TOKEN", token: "test" });
+  post.mockResolvedValue({ response: { ok: true, status: 200 }, data: {} });
+  const onSaved = vi.fn();
+  const user = userEvent.setup({ pointerEventsCheck: 0 });
+  renderWithClient(
+    <ApprovalStageReassignment
+      schoolId="school-1"
+      request={{
+        id: "request-3",
+        schoolId: "school-1",
+        action: "REFUND_HOURS",
+        enrollmentId: "enrollment-1",
+        amount: "200.00",
+        reason: "部分退课",
+        status: "PENDING",
+        requestedBy: "user-a",
+        version: 6,
+        currentStage: 2,
+        stageCount: 3,
+      }}
+      onCancel={vi.fn()}
+      onSaved={onSaved}
+    />,
+  );
+  const approver = screen.getByRole("combobox", { name: "新的审批人" });
+  await user.type(approver, "approval-stage-two");
+  await user.click(await screen.findByText("账号 · approval-stage-two"));
+  await user.type(
+    screen.getByPlaceholderText("说明转交原因"),
+    "原审批人岗位调整",
+  );
+  await user.click(screen.getByRole("button", { name: "确认转交" }));
+
+  await waitFor(() => expect(post).toHaveBeenCalledTimes(1));
+  expect(post.mock.calls[0][0]).toBe(
+    "/api/approval/requests/{id}/reassign-stage",
+  );
+  expect(post.mock.calls[0][1]).toMatchObject({
+    params: { path: { id: "request-3" } },
+    body: {
+      expectedVersion: 6,
+      target: { accountId: "account-2" },
+      reason: "原审批人岗位调整",
+    },
+  });
+  expect(onSaved).toHaveBeenCalledOnce();
 });
 
 it("申请人可以按版本撤回自己的待审批申请", async () => {

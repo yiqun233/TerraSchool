@@ -67,9 +67,8 @@ const TimetablePage = lazy(async () => {
 });
 
 const StudentProgressPage = lazy(async () => {
-  const { StudentProgressPage } = await import(
-    "../features/teaching/StudentProgressPage"
-  );
+  const { StudentProgressPage } =
+    await import("../features/teaching/StudentProgressPage");
   return { default: withUnauthorized(StudentProgressPage) };
 });
 
@@ -83,9 +82,8 @@ const RevenuePage = lazy(async () => {
 });
 
 const PerformancePage = lazy(async () => {
-  const { PerformancePage } = await import(
-    "../features/enrollment/PerformancePage"
-  );
+  const { PerformancePage } =
+    await import("../features/enrollment/PerformancePage");
   return { default: withUnauthorized(PerformancePage) };
 });
 
@@ -121,6 +119,22 @@ const ChannelsPage = lazy(async () => {
   };
 });
 
+const AdmissionSourcesPage = lazy(async () => {
+  const { AdmissionSourcesWorkspace } =
+    await import("../features/admissions/AdmissionSourcesWorkspace");
+  return {
+    default: function AdmissionSourcesPage() {
+      const { session, onUnauthorized } = useSession();
+      return (
+        <AdmissionSourcesWorkspace
+          accountKey={`${session.tenantId}:${session.accountId}`}
+          onUnauthorized={onUnauthorized}
+        />
+      );
+    },
+  };
+});
+
 const CustomersPage = lazy(async () => {
   const { CustomerWorkspace } =
     await import("../features/admissions/CustomerWorkspace");
@@ -146,6 +160,22 @@ const DictionariesPage = lazy(async () => {
       return (
         <DictionaryWorkspace
           identityKey={`${session.tenantId}:${session.accountId}`}
+        />
+      );
+    },
+  };
+});
+
+const BusinessNumbersPage = lazy(async () => {
+  const { BusinessNumberSettings } =
+    await import("../features/organization/BusinessNumberSettings");
+  return {
+    default: function BusinessNumbersPage() {
+      const { session } = useSession();
+      return (
+        <BusinessNumberSettings
+          identityKey={`${session.tenantId}:${session.accountId}`}
+          tenantAdmin={session.tenantAdmin}
         />
       );
     },
@@ -258,6 +288,7 @@ export const router = createBrowserRouter([
       { path: "teachers", element: <TeachersPage /> },
       { path: "rooms", element: <RoomsPage /> },
       { path: "channels", element: <ChannelsPage /> },
+      { path: "admission-sources", element: <AdmissionSourcesPage /> },
       { path: "customers", element: <CustomersPage /> },
       { path: "students", element: <StudentsPage /> },
       { path: "products", element: <ProductsPage /> },
@@ -272,6 +303,7 @@ export const router = createBrowserRouter([
       { path: "finance", element: <FinancePage /> },
       { path: "migration", element: <MigrationPage /> },
       { path: "dictionaries", element: <DictionariesPage /> },
+      { path: "business-numbers", element: <BusinessNumbersPage /> },
       { path: "permissions", element: <PermissionsPage /> },
       { path: "settings/branding", element: <BrandingPage /> },
       { path: "login", element: <Navigate to="/" replace /> },

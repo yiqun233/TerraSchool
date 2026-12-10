@@ -21,6 +21,8 @@ class RejectedRequestAudit {
     if (!request.getMethod().equals("POST")
         && !(request.getMethod().equals("PUT")
             && request.getServletPath().equals("/api/admissions/customers/recycle-policy"))
+        && !(request.getMethod().equals("DELETE")
+            && request.getServletPath().matches("/api/teaching/resource-blocks/[^/]+"))
         && !(request.getMethod().equals("GET")
             && (request
                     .getServletPath()
@@ -31,12 +33,30 @@ class RejectedRequestAudit {
                 || request.getServletPath().matches("/api/admissions/customers/[^/]+/student-link")
                 || request
                     .getServletPath()
+                    .matches("/api/business-attachments/[^/]+/[^/]+(?:/[^/]+(?:/remove)?)?")
+                || request
+                    .getServletPath()
                     .matches("/api/organization/schools/[^/]+/dictionaries/[^/]+/items")
+                || request
+                    .getServletPath()
+                    .matches("/api/organization/tenant/dictionaries/[^/]+/items")
                 || request.getServletPath().equals("/api/admissions/customers/pool")))) return;
     String path = request.getServletPath();
     UUID resource = null;
     FailureAudit.Action action;
-    if (path.equals("/api/admissions/customers/pool") && request.getMethod().equals("GET"))
+    if (path.matches("/api/business-attachments/[^/]+/[^/]+(?:/[^/]+(?:/remove)?)?")) {
+      action =
+          request.getMethod().equals("GET")
+              ? FailureAudit.Action.BUSINESS_ATTACHMENT_READ
+              : path.endsWith("/remove")
+                  ? FailureAudit.Action.BUSINESS_ATTACHMENT_REMOVE
+                  : FailureAudit.Action.BUSINESS_ATTACHMENT_UPLOAD;
+      try {
+        resource = UUID.fromString(path.split("/")[4]);
+      } catch (IllegalArgumentException invalid) {
+        /* 不记录原路径。 */
+      }
+    } else if (path.equals("/api/admissions/customers/pool") && request.getMethod().equals("GET"))
       action = FailureAudit.Action.CUSTOMER_POOL_READ;
     else if (request.getMethod().equals("GET")
         && path.matches("/api/admissions/customers/[^/]+/merges")) {
@@ -272,7 +292,20 @@ class RejectedRequestAudit {
         /* 不保存原始路径文本。 */
       }
     } else if (path.equals("/api/teaching/lessons")) action = FailureAudit.Action.LESSON_CREATE;
-    else if (path.equals("/api/teaching/school-closures"))
+    else if (path.equals("/api/teaching/resource-blocks/preview"))
+      action = FailureAudit.Action.RESOURCE_BLOCK_CREATE;
+    else if (path.equals("/api/teaching/resource-blocks"))
+      action = FailureAudit.Action.RESOURCE_BLOCK_CREATE;
+    else if (path.matches("/api/teaching/resource-blocks/[^/]+"))
+      action = FailureAudit.Action.RESOURCE_BLOCK_DELETE;
+    else if (path.matches("/api/teaching/room-adjustments/[^/]+/resolve")) {
+      action = FailureAudit.Action.LESSON_ADJUSTMENT_RESOLVE;
+      try {
+        resource = UUID.fromString(path.split("/")[4]);
+      } catch (IllegalArgumentException invalid) {
+        /* 不记录原路径。 */
+      }
+    } else if (path.equals("/api/teaching/school-closures"))
       action = FailureAudit.Action.SCHOOL_CLOSURE_CREATE;
     else if (path.matches("/api/teaching/school-closures/[^/]+/cancel")) {
       action = FailureAudit.Action.SCHOOL_CLOSURE_CANCEL;
@@ -465,6 +498,42 @@ class RejectedRequestAudit {
       }
     } else if (path.equals("/api/employee/me/email-config"))
       action = FailureAudit.Action.EMPLOYEE_EMAIL_UPDATE;
+    else if (path.equals("/api/organization/departments"))
+      action = FailureAudit.Action.ORGANIZATION_DEPARTMENT_CREATE;
+    else if (path.matches("/api/organization/departments/[^/]+/update")) {
+      action = FailureAudit.Action.ORGANIZATION_DEPARTMENT_UPDATE;
+      try {
+        resource =
+            UUID.fromString(
+                path.substring(
+                    "/api/organization/departments/".length(), path.length() - "/update".length()));
+      } catch (IllegalArgumentException invalid) {
+        /* 不保存无效路径文本。 */
+      }
+    } else if (path.matches("/api/organization/departments/[^/]+/parent")) {
+      action = FailureAudit.Action.ORGANIZATION_DEPARTMENT_PARENT;
+      try {
+        resource =
+            UUID.fromString(
+                path.substring(
+                    "/api/organization/departments/".length(), path.length() - "/parent".length()));
+      } catch (IllegalArgumentException invalid) {
+        /* 不保存无效路径文本。 */
+      }
+    } else if (path.matches("/api/organization/departments/[^/]+/status")) {
+      action = FailureAudit.Action.ORGANIZATION_DEPARTMENT_STATUS;
+      try {
+        resource =
+            UUID.fromString(
+                path.substring(
+                    "/api/organization/departments/".length(), path.length() - "/status".length()));
+      } catch (IllegalArgumentException invalid) {
+        /* 不保存无效路径文本。 */
+      }
+    } else if (path.equals("/api/organization/departments/batch-parent"))
+      action = FailureAudit.Action.ORGANIZATION_DEPARTMENT_BATCH_PARENT;
+    else if (path.equals("/api/organization/departments/batch-status"))
+      action = FailureAudit.Action.ORGANIZATION_DEPARTMENT_BATCH_STATUS;
     else if (path.equals("/api/organization/units"))
       action = FailureAudit.Action.ORGANIZATION_CREATE;
     else if (path.matches("/api/organization/units/[^/]+/rename")) {
@@ -546,7 +615,8 @@ class RejectedRequestAudit {
       } catch (IllegalArgumentException invalid) {
         /* 不记录原路径。 */
       }
-    } else if (path.matches("/api/organization/employees/[^/]+/account-link")) {
+    } else if (path.matches(
+        "/api/organization/employees/[^/]+/(account-link|account-onboarding)")) {
       action = FailureAudit.Action.EMPLOYEE_ACCOUNT_BIND;
       try {
         resource = UUID.fromString(path.split("/")[4]);
@@ -560,6 +630,60 @@ class RejectedRequestAudit {
       } catch (IllegalArgumentException invalid) {
         /* 不记录原路径。 */
       }
+    } else if (path.matches("/api/organization/schools/[^/]+/status")) {
+      action = FailureAudit.Action.ORGANIZATION_SCHOOL_STATUS;
+      try {
+        resource = UUID.fromString(path.split("/")[4]);
+      } catch (IllegalArgumentException invalid) {
+        /* 不记录原路径。 */
+      }
+    } else if (path.matches("/api/organization/campuses/[^/]+/status")) {
+      action = FailureAudit.Action.ORGANIZATION_CAMPUS_STATUS;
+      try {
+        resource = UUID.fromString(path.split("/")[4]);
+      } catch (IllegalArgumentException invalid) {
+        /* 不记录原路径。 */
+      }
+    } else if (path.equals("/api/organization/campuses/status/batch")) {
+      action = FailureAudit.Action.ORGANIZATION_CAMPUS_BATCH_STATUS;
+    } else if (path.matches("/api/organization/schools/[^/]+/campus-groups/assign")) {
+      action = FailureAudit.Action.ORGANIZATION_CAMPUS_GROUP_MEMBERS;
+      try {
+        resource = UUID.fromString(path.split("/")[4]);
+      } catch (IllegalArgumentException invalid) {
+        /* 不记录无效路径文本。 */
+      }
+    } else if (path.matches("/api/organization/schools/[^/]+/campus-groups")) {
+      action = FailureAudit.Action.ORGANIZATION_CAMPUS_GROUP_CREATE;
+      try {
+        resource = UUID.fromString(path.split("/")[4]);
+      } catch (IllegalArgumentException invalid) {
+        /* 不记录无效路径文本。 */
+      }
+    } else if (path.matches("/api/organization/campus-groups/[^/]+/update")) {
+      action = FailureAudit.Action.ORGANIZATION_CAMPUS_GROUP_UPDATE;
+      try {
+        resource =
+            UUID.fromString(
+                path.substring(
+                    "/api/organization/campus-groups/".length(),
+                    path.length() - "/update".length()));
+      } catch (IllegalArgumentException invalid) {
+        /* 不记录无效路径文本。 */
+      }
+    } else if (path.matches("/api/organization/campus-groups/[^/]+/status")) {
+      action = FailureAudit.Action.ORGANIZATION_CAMPUS_GROUP_STATUS;
+      try {
+        resource =
+            UUID.fromString(
+                path.substring(
+                    "/api/organization/campus-groups/".length(),
+                    path.length() - "/status".length()));
+      } catch (IllegalArgumentException invalid) {
+        /* 不记录无效路径文本。 */
+      }
+    } else if (path.equals("/api/organization/geography/cities")) {
+      action = FailureAudit.Action.ORGANIZATION_GEO_CITY_UPDATE;
     } else if (path.matches("/api/organization/schools/[^/]+/update")) {
       action = FailureAudit.Action.ORGANIZATION_SCHOOL_UPDATE;
       try {
@@ -569,13 +693,18 @@ class RejectedRequestAudit {
       }
     } else if (path.equals("/api/organization/schools")) {
       action = FailureAudit.Action.ORGANIZATION_SCHOOL_CREATE;
-    } else if (path.matches("/api/organization/schools/[^/]+/dictionaries/[^/]+/items")) {
+    } else if (path.matches("/api/organization/schools/[^/]+/dictionaries/[^/]+/items(/import)?")) {
       String[] parts = path.split("/");
       try {
         resource = UUID.fromString(parts[4]);
       } catch (IllegalArgumentException invalid) {
         /* 不记录原路径。 */
       }
+      action =
+          request.getMethod().equals("GET")
+              ? FailureAudit.Action.ORGANIZATION_DICTIONARY_READ
+              : FailureAudit.Action.ORGANIZATION_DICTIONARY_CREATE;
+    } else if (path.matches("/api/organization/tenant/dictionaries/[^/]+/items(/import)?")) {
       action =
           request.getMethod().equals("GET")
               ? FailureAudit.Action.ORGANIZATION_DICTIONARY_READ
@@ -587,6 +716,14 @@ class RejectedRequestAudit {
       } catch (IllegalArgumentException invalid) {
         /* 不记录原路径。 */
       }
+    } else if (path.equals("/api/organization/resources/ROOM/batch/preview")) {
+      action = FailureAudit.Action.ROOM_BATCH_PREVIEW;
+    } else if (path.equals("/api/organization/resources/ROOM/batch")) {
+      action = FailureAudit.Action.ROOM_BATCH;
+    } else if (path.equals("/api/organization/resources/ROOM/lifecycle/preview")) {
+      action = FailureAudit.Action.ROOM_LIFECYCLE_PREVIEW;
+    } else if (path.equals("/api/organization/resources/ROOM/lifecycle/batch")) {
+      action = FailureAudit.Action.ROOM_LIFECYCLE;
     } else if (path.matches(
         "/api/organization/resources/(EMPLOYEE|TEACHER|ROOM)(/[^/]+/update)?")) {
       String tail = path.substring("/api/organization/resources/".length());

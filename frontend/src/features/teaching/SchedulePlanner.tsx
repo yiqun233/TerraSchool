@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import {
   Alert,
@@ -20,6 +20,52 @@ import type { components } from "../../shared/generated/api";
 
 type SchedulePreview = components["schemas"]["SchedulePreview"];
 type ScheduleSlot = components["schemas"]["ScheduleSlot"];
+type ScheduleRule = components["schemas"]["ScheduleRule"];
+type RoomOption = components["schemas"]["RoomOption"];
+
+const DAY_TEXT = /^\d{4}-\d{2}-\d{2}$/;
+const TIME_TEXT = /^([01]\d|2[0-3]):[0-5]\d$/;
+
+/**
+ * 教室候选只认完整的首日与起止时间；任一字段还不可用时先不请求，避免拿半截输入查错班级。
+ */
+function roomQueryForm(values: {
+  day?: unknown;
+  startsAt?: unknown;
+  endsAt?: unknown;
+}): { day: string; startsAt: string; endsAt: string } | null {
+  const day = typeof values.day === "string" ? values.day.trim() : "";
+  const startsAt =
+    typeof values.startsAt === "string" ? values.startsAt.trim() : "";
+  const endsAt = typeof values.endsAt === "string" ? values.endsAt.trim() : "";
+  if (
+    !DAY_TEXT.test(day) ||
+    !TIME_TEXT.test(startsAt) ||
+    !TIME_TEXT.test(endsAt)
+  )
+    return null;
+  if (endsAt <= startsAt) return null;
+  return { day, startsAt, endsAt };
+}
+
+/**
+ * 候选标签固定展示名称、编码、校区和容量，供同名不同实体区分。
+ * 首日占用/不可用只追加提示，不禁用选项：整段是否可排以逐时段预览和写入复查为准。
+ */
+function roomOptionLabel(option: RoomOption): string {
+  const parts = [
+    option.name ?? "未命名教室",
+    option.code || "无编码",
+    option.campusName || "未归属校区",
+    option.capacity == null ? "容量未维护" : `容量 ${option.capacity}`,
+  ];
+  if (option.reason && option.reason !== "教室容量未维护") {
+    parts.push(
+      option.reason === "教室容量不足" ? option.reason : `首日${option.reason}`,
+    );
+  }
+  return parts.join(" · ");
+}
 
 const WEEKDAYS = [
   { value: 1, label: "周一" },
@@ -68,10 +114,23 @@ export function SchedulePlanner({
   onUnauthorized: () => void;
 }) {
   const [preview, setPreview] = useState<SchedulePreview | null>(null);
+  // 确认只复用这次预览真正使用的规则与班级，避免表单随后变化时把另一间教室/另一条规则提交出去。
+  const [previewed, setPreviewed] = useState<{
+    classId: string;
+    rule: ScheduleRule;
+  } | null>(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const [message, setMessage] = useState("");
   const [form] = Form.useForm();
+  const startDate = Form.useWatch("startDate", form);
+  const startsAtValue = Form.useWatch("startsAt", form);
+  const endsAtValue = Form.useWatch("endsAt", form);
+  const roomQuery = roomQueryForm({
+    day: startDate,
+    startsAt: startsAtValue,
+    endsAt: endsAtValue,
+  });
 
   const teachers = useQuery({
     queryKey: ["schedule-teachers"],
@@ -88,23 +147,52 @@ export function SchedulePlanner({
     },
   });
   const rooms = useQuery({
-    queryKey: ["schedule-rooms"],
-    queryFn: async ({ signal }) => {
+    queryKey: [
+      "schedule-rooms",
+      classId,
+      roomQuery?.day,
+      roomQuery?.startsAt,
+      roomQuery?.endsAt,
+    ],
+    enabled: !!roomQuery,
+    queryFn: async ({ signal }): Promise<RoomOption[]> => {
+      const query = roomQuery;
+      if (!query) return [];
       const { data, response } = await api.GET(
-        "/api/organization/resources/{kind}/options",
+        "/api/teaching/classes/{id}/room-options",
         {
-          params: { path: { kind: "ROOM" }, query: { type: "SCHOOL" } },
+          params: {
+            path: { id: classId },
+            query: {
+              day: query.day,
+              startsAt: query.startsAt,
+              endsAt: query.endsAt,
+            },
+          },
           signal,
         },
       );
-      if (!response.ok || !data) return [];
+      if (response.status === 401) {
+        onUnauthorized();
+        throw new Error("登录已失效，请重新登录");
+      }
+      if (!response.ok || !data) throw new Error("无法读取可选教室");
       return data;
     },
   });
 
-  async function buildRule(): Promise<
-    components["schemas"]["ScheduleRule"] | null
-  > {
+  // 首日或时段变化后旧候选可能已不含当前教室；清掉旧选择，避免把另一个实体留在表单里。
+  useEffect(() => {
+    if (!rooms.isSuccess) return;
+    const selected = form.getFieldValue("roomId") as string | undefined;
+    if (selected && !(rooms.data ?? []).some((item) => item.id === selected)) {
+      form.setFieldValue("roomId", undefined);
+      setPreview(null);
+      setPreviewed(null);
+    }
+  }, [form, rooms.data, rooms.isSuccess]);
+
+  async function buildRule(): Promise<ScheduleRule | null> {
     let values;
     try {
       values = await form.validateFields();
@@ -133,6 +221,8 @@ export function SchedulePlanner({
     setBusy(true);
     setError("");
     setMessage("");
+    setPreview(null);
+    setPreviewed(null);
     try {
       const token = await csrf();
       const { data, response } = await api.POST(
@@ -156,6 +246,7 @@ export function SchedulePlanner({
         return;
       }
       setPreview(data);
+      setPreviewed({ classId, rule });
     } catch {
       setError("无法获取安全令牌或网络中断，请重试。");
     } finally {
@@ -164,8 +255,10 @@ export function SchedulePlanner({
   }
 
   async function runConfirm() {
-    const rule = await buildRule();
-    if (!rule) return;
+    if (!previewed || previewed.classId !== classId) {
+      setError("请先预览当前班级的排课结果。");
+      return;
+    }
     setBusy(true);
     setError("");
     try {
@@ -175,7 +268,7 @@ export function SchedulePlanner({
         {
           params: { path: { id: classId } },
           headers: { [token.headerName!]: token.token! },
-          body: rule,
+          body: previewed.rule,
         },
       );
       if (!response.ok || !data) {
@@ -186,6 +279,7 @@ export function SchedulePlanner({
         `已生成 ${data.created} 个草稿课次，跳过 ${data.skipped} 个时段。`,
       );
       setPreview(null);
+      setPreviewed(null);
       onScheduled();
     } catch {
       setError("无法获取安全令牌或网络中断，请重试。");
@@ -210,6 +304,11 @@ export function SchedulePlanner({
         layout="vertical"
         initialValues={{ autoAssignResources: false }}
         style={{ marginTop: 12 }}
+        onValuesChange={() => {
+          // 任一输入变化都让旧预览失效，确认按钮随 preview 一起禁用。
+          setPreview(null);
+          setPreviewed(null);
+        }}
       >
         <Space wrap>
           <Form.Item
@@ -302,21 +401,53 @@ export function SchedulePlanner({
               disabled={busy}
             />
           </Form.Item>
-          <Form.Item label="教室" name="roomId">
+          <Form.Item
+            label="教室"
+            name="roomId"
+            extra="按首日时段列出真实教室；首日占用或不可用只作提示，逐时段以预览与写入复查为准。"
+          >
             <Select
               allowClear
               showSearch
               optionFilterProp="label"
-              style={{ width: 150 }}
+              style={{ width: 280 }}
               options={(rooms.data ?? []).map((item) => ({
                 value: item.id,
-                label: item.name,
+                label: roomOptionLabel(item),
               }))}
-              placeholder="可不选"
+              placeholder={
+                roomQuery
+                  ? "请选择教室（可不选）"
+                  : "先填写有效的首日与起止时间"
+              }
+              loading={rooms.isFetching}
+              notFoundContent={
+                !roomQuery
+                  ? "先填写有效的首日与起止时间"
+                  : rooms.isFetching
+                    ? "正在加载教室…"
+                    : rooms.isError
+                      ? "读取教室失败"
+                      : "该班级在当前首日时段没有可选教室"
+              }
               disabled={busy}
             />
           </Form.Item>
         </Space>
+        {rooms.isError ? (
+          <Alert
+            type="warning"
+            showIcon
+            title="无法读取可选教室"
+            description="请确认班级、首日与起止时间有效后重试；仅开启“自动选择教师与教室”时，才由系统逐时段选择。"
+            action={
+              <Button size="small" onClick={() => void rooms.refetch()}>
+                重试
+              </Button>
+            }
+            style={{ marginBottom: 12 }}
+          />
+        ) : null}
         <Form.Item
           label="自动选择教师与教室"
           name="autoAssignResources"
@@ -356,6 +487,8 @@ export function SchedulePlanner({
 
 /** 预览卡片：可排数量、跳过数量与逐时段原因（单独导出便于测试）。 */
 export function SchedulePreviewCard({ preview }: { preview: SchedulePreview }) {
+  const capacityUnmaintained =
+    !!preview.roomName && preview.roomCapacity == null;
   return (
     <Card size="small" title="预览" style={{ marginTop: 12 }}>
       <Space wrap>
@@ -372,6 +505,14 @@ export function SchedulePreviewCard({ preview }: { preview: SchedulePreview }) {
         教师：{preview.teacherName ?? "未分配"}；教室：
         {preview.roomName ?? "未分配"}
       </Typography.Text>
+      {capacityUnmaintained ? (
+        <Space wrap style={{ marginTop: 8 }}>
+          <Tag color="orange">教室容量未维护</Tag>
+          <Typography.Text type="secondary">
+            所选教室没有容量记录，预览与写入不会因此阻断；确认前请复核教室是否满足班级人数。
+          </Typography.Text>
+        </Space>
+      ) : null}
       <Table
         rowKey="lessonDate"
         size="small"

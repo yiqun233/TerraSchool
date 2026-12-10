@@ -13,6 +13,7 @@ import org.springframework.stereotype.Service;
 import org.teraschool.finance.api.FinancialReportQueries;
 import org.teraschool.finance.api.FundsReconciliation;
 import org.teraschool.finance.api.ReceiptDailyTotal;
+import org.teraschool.identity.api.CodedValueScope;
 import org.teraschool.identity.api.CurrentActor;
 import org.teraschool.organization.api.SchoolAccess;
 import org.teraschool.platform.api.TenantTransactions;
@@ -44,6 +45,8 @@ class FundsReconciliationService implements FinancialReportQueries {
           schools.lockTenant(permission.tenantId());
           var verified = actors.requireActionInTransaction("FUNDS_READ");
           if (!verified.schools().contains(schoolId)) throw new AccessDeniedException("无该学校资金对账权限");
+          var amountTypes = actors.requireAmountTypeScopeInTransaction(schoolId, false);
+          if (!amountTypes.unrestricted()) throw new AccessDeniedException("全校资金对账需要全部金额类型的查看范围");
           var row =
               sql.fetchOne(
                   "with ledger as ("
@@ -94,19 +97,26 @@ class FundsReconciliationService implements FinancialReportQueries {
           schools.lockTenant(permission.tenantId());
           var verified = actors.requireActionInTransaction("FUNDS_READ");
           if (!verified.schools().contains(schoolId)) throw new AccessDeniedException("无该学校资金报表权限");
-          return sql.fetch(
-                  "select occurred_on,method,status,count(*) as receipt_count,"
-                      + "coalesce(sum(amount),0) as gross_amount from funds.receipt "
-                      + "where school_id=? and occurred_on between ? and ? "
-                      + "group by occurred_on,method,status order by occurred_on,method,status",
-                  schoolId,
-                  start,
-                  end)
+          var amountTypes = actors.requireAmountTypeScopeInTransaction(schoolId, false);
+          var query =
+              "select occurred_on,method,purpose,status,count(*) as receipt_count,"
+                  + "coalesce(sum(amount),0) as gross_amount from funds.receipt "
+                  + "where school_id=? and occurred_on between ? and ?"
+                  + codedValueFilter("purpose", amountTypes)
+                  + " group by occurred_on,method,purpose,status "
+                  + "order by occurred_on,method,purpose,status";
+          var bindings = new java.util.ArrayList<Object>();
+          bindings.add(schoolId);
+          bindings.add(start);
+          bindings.add(end);
+          addCodedValueBindings(bindings, amountTypes);
+          return sql.fetch(query, bindings.toArray())
               .map(
                   row ->
                       new ReceiptDailyTotal(
                           row.get("occurred_on", LocalDate.class).toString(),
                           row.get("method", String.class),
+                          row.get("purpose", String.class),
                           row.get("status", String.class),
                           row.get("receipt_count", Long.class),
                           money(row.get("gross_amount", BigDecimal.class))));
@@ -137,33 +147,49 @@ class FundsReconciliationService implements FinancialReportQueries {
               || !verifiedFunds.schools().contains(schoolId)
               || !verifiedTeaching.readableSchoolIds().contains(schoolId))
             throw new AccessDeniedException("需要报名、资金和教务的学校读取权限");
+          var amountTypes = actors.requireAmountTypeScopeInTransaction(schoolId, false);
+          var receiptFilter = codedValueFilter("r.purpose", amountTypes);
+          var bindings = new java.util.ArrayList<Object>();
+          bindings.add(schoolId);
+          bindings.add(day);
+          bindings.add(schoolId);
+          bindings.add(day);
+          appendCodes(bindings, amountTypes);
+          bindings.add(schoolId);
+          bindings.add(day);
+          appendCodes(bindings, amountTypes);
+          bindings.add(schoolId);
+          bindings.add(day);
+          appendCodes(bindings, amountTypes);
+          bindings.add(schoolId);
+          bindings.add(day);
+          appendCodes(bindings, amountTypes);
+          bindings.add(schoolId);
+          bindings.add(day);
+          bindings.add(schoolId);
+          bindings.add(day);
+          bindings.add(schoolId);
+          bindings.add(day);
           var row =
               sql.fetchOne(
                   "select"
                       + " (select count(*) from enrollment.enrollment e where e.school_id=? and e.created_at::date=?) as enrollment_count,"
-                      + " (select count(*) from funds.receipt r where r.school_id=? and r.occurred_on=? and r.status='CONFIRMED') as confirmed_receipt_count,"
-                      + " (select coalesce(sum(r.amount),0) from funds.receipt r where r.school_id=? and r.occurred_on=? and r.status='CONFIRMED') as confirmed_receipt_amount,"
-                      + " (select count(*) from funds.receipt r where r.school_id=? and r.occurred_on=? and r.status='VOIDED') as voided_receipt_count,"
-                      + " (select coalesce(sum(r.amount),0) from funds.receipt r where r.school_id=? and r.occurred_on=? and r.status='VOIDED') as voided_receipt_amount,"
+                      + " (select count(*) from funds.receipt r where r.school_id=? and r.occurred_on=? and r.status='CONFIRMED'"
+                      + receiptFilter
+                      + ") as confirmed_receipt_count,"
+                      + " (select coalesce(sum(r.amount),0) from funds.receipt r where r.school_id=? and r.occurred_on=? and r.status='CONFIRMED'"
+                      + receiptFilter
+                      + ") as confirmed_receipt_amount,"
+                      + " (select count(*) from funds.receipt r where r.school_id=? and r.occurred_on=? and r.status='VOIDED'"
+                      + receiptFilter
+                      + ") as voided_receipt_count,"
+                      + " (select coalesce(sum(r.amount),0) from funds.receipt r where r.school_id=? and r.occurred_on=? and r.status='VOIDED'"
+                      + receiptFilter
+                      + ") as voided_receipt_amount,"
                       + " (select count(*) from teaching.lesson l join teaching.class c on c.id=l.class_id and c.tenant_id=l.tenant_id where c.school_id=? and l.lesson_date=?) as lesson_count,"
                       + " (select count(*) from teaching.lesson l join teaching.class c on c.id=l.class_id and c.tenant_id=l.tenant_id where c.school_id=? and l.lesson_date=? and l.status='CLOSED') as closed_lesson_count,"
                       + " (select count(*) from teaching.attendance a join teaching.lesson l on l.id=a.lesson_id and l.tenant_id=a.tenant_id join teaching.class c on c.id=l.class_id and c.tenant_id=l.tenant_id where c.school_id=? and l.lesson_date=?) as attendance_record_count",
-                  schoolId,
-                  day,
-                  schoolId,
-                  day,
-                  schoolId,
-                  day,
-                  schoolId,
-                  day,
-                  schoolId,
-                  day,
-                  schoolId,
-                  day,
-                  schoolId,
-                  day,
-                  schoolId,
-                  day);
+                  bindings.toArray());
           return new org.teraschool.finance.api.DailyOverview(
               day.toString(),
               row.get("enrollment_count", Long.class),
@@ -183,6 +209,25 @@ class FundsReconciliationService implements FinancialReportQueries {
     } catch (DateTimeParseException | NullPointerException error) {
       throw new IllegalArgumentException(label + "格式无效，应为 YYYY-MM-DD");
     }
+  }
+
+  private static String codedValueFilter(String column, CodedValueScope scope) {
+    if (scope.unrestricted()) return "";
+    if (scope.itemCodes().isEmpty()) return " and false";
+    return " and "
+        + column
+        + " in ("
+        + String.join(",", java.util.Collections.nCopies(scope.itemCodes().size(), "?"))
+        + ")";
+  }
+
+  private static void addCodedValueBindings(
+      java.util.List<Object> bindings, CodedValueScope scope) {
+    appendCodes(bindings, scope);
+  }
+
+  private static void appendCodes(java.util.List<Object> bindings, CodedValueScope scope) {
+    if (!scope.unrestricted()) bindings.addAll(new java.util.TreeSet<>(scope.itemCodes()));
   }
 
   private String money(BigDecimal value) {

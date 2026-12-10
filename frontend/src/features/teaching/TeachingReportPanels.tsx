@@ -4,6 +4,7 @@ import {
   Card,
   Descriptions,
   Input,
+  Select,
   Space,
   Table,
   Typography,
@@ -14,6 +15,7 @@ import type {
   DailyResourceSchedule,
   TeachingOverviewReport,
 } from "./teachingTypes";
+import { useSchoolDictionaryLabels } from "../shared/schoolDictionaryLabels";
 
 /**
  * 教务报表面板：资源日程日报、综合情况、课次考勤统计。
@@ -186,22 +188,33 @@ export function TeachingOverviewPanel({
 
 /** 课次考勤统计：按课次汇总各考勤状态人数。 */
 export function AttendanceReportPanel({
+  schoolId,
   from,
   to,
   onFromChange,
   onToChange,
+  reasonCode,
+  onReasonCodeChange,
   data,
   error,
   fetching,
 }: {
+  schoolId: string;
   from: string;
   to: string;
   onFromChange: (value: string) => void;
   onToChange: (value: string) => void;
+  reasonCode: string;
+  onReasonCodeChange: (value: string) => void;
   data: AttendanceReport | undefined;
   error: Error | null;
   fetching: boolean;
 }) {
+  const attendanceReasons = useSchoolDictionaryLabels(
+    schoolId,
+    "ATTENDANCE_REASON",
+    [],
+  );
   return (
     <Card title="课次考勤统计" size="small" style={{ marginBottom: 12 }}>
       <Space wrap style={{ marginBottom: 12 }}>
@@ -211,6 +224,17 @@ export function AttendanceReportPanel({
           value={from}
           onChange={(event) => onFromChange(event.target.value)}
           style={{ width: 170 }}
+        />
+        <Select
+          aria-label="考勤原因筛选"
+          allowClear
+          placeholder="全部原因"
+          value={reasonCode || undefined}
+          onChange={(value: string | undefined) =>
+            onReasonCodeChange(value ?? "")
+          }
+          options={attendanceReasons.allOptions}
+          style={{ width: 200 }}
         />
         <Input
           aria-label="考勤统计结束日期"
@@ -250,6 +274,7 @@ export function AttendanceReportPanel({
           { title: "部分缺勤", dataIndex: "partial" },
           { title: "缺勤", dataIndex: "absent" },
           { title: "请假", dataIndex: "leave" },
+          { title: "缺勤/请假原因", dataIndex: "reasonSummary" },
           { title: "已登记", dataIndex: "recorded" },
         ]}
       />

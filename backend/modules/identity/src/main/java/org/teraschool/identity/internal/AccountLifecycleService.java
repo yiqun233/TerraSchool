@@ -1,6 +1,10 @@
 package org.teraschool.identity.internal;
 
 import java.nio.charset.StandardCharsets;
+import java.util.ArrayList;
+import java.util.HashSet;
+import java.util.List;
+import java.util.Objects;
 import java.util.UUID;
 import org.jooq.DSLContext;
 import org.springframework.dao.DuplicateKeyException;
@@ -12,6 +16,7 @@ import org.teraschool.platform.api.RequestTrace;
 
 @Service
 public class AccountLifecycleService {
+  private static final String LOGIN_HISTORY_LOCK = "identity:account-login-history";
   private final AccountAuthorizations authorization;
   private final DSLContext sql;
   private final PasswordEncoder passwords;
@@ -41,10 +46,24 @@ public class AccountLifecycleService {
     return passwords.encode(value);
   }
 
+  private void lockLoginHistory() {
+    sql.fetch("select pg_advisory_xact_lock(hashtextextended(?,0))", LOGIN_HISTORY_LOCK);
+  }
+
   private void audit(
       CurrentPermissions actor, String action, AccountView before, AccountView after) {
+    audit(actor, action, before, after, null, null);
+  }
+
+  private void audit(
+      CurrentPermissions actor,
+      String action,
+      AccountView before,
+      AccountView after,
+      String loginBefore,
+      String loginAfter) {
     sql.execute(
-        "insert into audit.account_lifecycle_event(tenant_id,actor_id,account_id,action,previous_version,next_version,active,trace_id) values (?,?,?,?,?,?,?,?)",
+        "insert into audit.account_lifecycle_event(tenant_id,actor_id,account_id,action,previous_version,next_version,active,trace_id,previous_login,next_login) values (?,?,?,?,?,?,?,?,?,?)",
         actor.tenantId(),
         actor.accountId(),
         after.id(),
@@ -52,7 +71,9 @@ public class AccountLifecycleService {
         before == null ? null : before.version(),
         after.version(),
         after.active(),
-        RequestTrace.id());
+        RequestTrace.id(),
+        loginBefore,
+        loginAfter);
   }
 
   private void check(Long expected, AccountView before) {
@@ -65,6 +86,14 @@ public class AccountLifecycleService {
   }
 
   public AccountView createAccount(CreateAccount input) {
+    return createAccount(input, false);
+  }
+
+  public AccountView createTemporaryAccount(CreateAccount input) {
+    return createAccount(input, true);
+  }
+
+  private AccountView createAccount(CreateAccount input, boolean passwordChangeRequired) {
     return authorization.managed(
         actor -> {
           if (input == null || input.login() == null)
@@ -77,12 +106,14 @@ public class AccountLifecycleService {
           String hash = password(input.password());
           UUID id;
           try {
+            lockLoginHistory();
             id =
                 sql.fetchOne(
-                        "insert into identity.account(tenant_id,login,password_hash,active) values (?,?,?,true) returning id",
+                        "insert into identity.account(tenant_id,login,password_hash,active,password_change_required) values (?,?,?,true,?) returning id",
                         actor.tenantId(),
                         login,
-                        hash)
+                        hash,
+                        passwordChangeRequired)
                     .get(0, UUID.class);
           } catch (DuplicateKeyException duplicate) {
             throw new AuthorizationConflict("ACCOUNT_LOGIN_UNAVAILABLE");
@@ -97,18 +128,124 @@ public class AccountLifecycleService {
     return authorization.managed(
         actor -> {
           if (input == null || input.active() == null) throw new IllegalArgumentException("需要账号状态");
-          var before = load(id, actor);
-          check(input.expectedVersion(), before);
-          if (sql.execute(
-                  "update identity.account set active=?,credential_version=credential_version+1 where id=? and credential_version=?",
+          var result =
+              changeStatuses(
+                  actor,
                   input.active(),
-                  id,
-                  input.expectedVersion())
-              != 1) throw new AuthorizationConflict("ACCOUNT_VERSION_CONFLICT");
-          if (!authorization.hasFullAdministrator())
-            throw new AuthorizationConflict("LAST_AUTHORIZATION_ADMINISTRATOR");
+                  List.of(
+                      new AccountStatusTarget(
+                          id, input.expectedVersion(), input.expectedAuthorizationVersion())));
+          return result.accounts().getFirst();
+        });
+  }
+
+  public AccountStatusBatchResult changeStatuses(ChangeAccountStatuses input) {
+    if (input == null) throw new IllegalArgumentException("需要账号状态和账号列表");
+    return authorization.managed(actor -> changeStatuses(actor, input.active(), input.accounts()));
+  }
+
+  public AccountStatusPreview previewStatuses(PreviewAccountStatuses input) {
+    if (input == null || input.active() == null) throw new IllegalArgumentException("需要账号状态和账号列表");
+    var ids = input.accountIds();
+    if (ids == null || ids.isEmpty() || ids.size() > 20 || ids.stream().anyMatch(Objects::isNull))
+      throw new IllegalArgumentException("账号预览须选择1到20个账号");
+    if (new HashSet<>(ids).size() != ids.size()) throw new IllegalArgumentException("账号列表包含重复账号");
+    return authorization.managed(
+        actor -> {
+          var previews = new ArrayList<AccountStatusPreviewItem>(ids.size());
+          for (UUID id : ids) {
+            var grant = authorization.load(id);
+            authorization.boundary(actor, grant);
+            var row =
+                sql.fetchOne(
+                    "select credential_version from identity.account where id=? and tenant_id=?",
+                    id,
+                    actor.tenantId());
+            if (row == null) throw new AuthorizationConflict("ACCOUNT_NOT_FOUND");
+            var account =
+                new AccountView(
+                    id, grant.login(), grant.active(), row.get("credential_version", Long.class));
+            previews.add(new AccountStatusPreviewItem(account, grant));
+          }
+          return new AccountStatusPreview(input.active(), previews);
+        });
+  }
+
+  private AccountStatusBatchResult changeStatuses(
+      CurrentPermissions actor, Boolean active, List<AccountStatusTarget> targets) {
+    if (active == null || targets == null || targets.isEmpty() || targets.size() > 20)
+      throw new IllegalArgumentException("账号状态操作须选择1到20个账号");
+    var ids = new HashSet<UUID>();
+    var before = new ArrayList<AccountView>(targets.size());
+    for (var target : targets) {
+      if (target == null || target.accountId() == null || !ids.add(target.accountId()))
+        throw new IllegalArgumentException("账号列表为空或包含重复账号");
+      var account = load(target.accountId(), actor);
+      check(target.expectedVersion(), account);
+      var grant = authorization.load(target.accountId());
+      authorization.boundary(actor, grant);
+      if (active
+          && (target.expectedAuthorizationVersion() == null
+              || target.expectedAuthorizationVersion() < 0))
+        throw new IllegalArgumentException("启用账号需要授权预览版本");
+      if (active && grant.version() != target.expectedAuthorizationVersion())
+        throw new AuthorizationConflict("ACCOUNT_AUTHORIZATION_VERSION_CONFLICT");
+      before.add(account);
+    }
+
+    var after = new ArrayList<AccountView>(targets.size());
+    for (int index = 0; index < targets.size(); index++) {
+      var target = targets.get(index);
+      var previous = before.get(index);
+      if (previous.active() == active) {
+        after.add(previous);
+        continue;
+      }
+      if (sql.execute(
+              "update identity.account set active=?,credential_version=credential_version+1 where id=? and credential_version=?",
+              active,
+              target.accountId(),
+              target.expectedVersion())
+          != 1) throw new AuthorizationConflict("ACCOUNT_VERSION_CONFLICT");
+      after.add(load(target.accountId(), actor));
+    }
+    if (!authorization.hasFullAdministrator())
+      throw new AuthorizationConflict("LAST_AUTHORIZATION_ADMINISTRATOR");
+    for (int index = 0; index < targets.size(); index++) {
+      if (before.get(index).active() != active)
+        audit(actor, "ACCOUNT_STATUS", before.get(index), after.get(index));
+    }
+    return new AccountStatusBatchResult(after);
+  }
+
+  public AccountView renameLogin(UUID id, RenameAccountLogin input) {
+    return authorization.managed(
+        actor -> {
+          if (input == null || input.login() == null)
+            throw new IllegalArgumentException("需要登录名和版本");
+          var before = load(id, actor);
+          lockLoginHistory();
+          // 等待全局名称锁期间重读目标，避免依赖锁前的账号快照。
+          before = load(id, actor);
+          check(input.expectedVersion(), before);
+          String login = input.login().strip();
+          if (login.isEmpty()
+              || login.length() > 150
+              || login.codePoints().anyMatch(Character::isISOControl))
+            throw new IllegalArgumentException("登录名须为1到150字符且不含控制字符");
+          if (login.equals(before.login())) return before;
+          try {
+            if (sql.execute(
+                    "update identity.account set login=?,credential_version=credential_version+1 where id=? and credential_version=?",
+                    login,
+                    id,
+                    input.expectedVersion())
+                != 1) throw new AuthorizationConflict("ACCOUNT_VERSION_CONFLICT");
+          } catch (DuplicateKeyException duplicate) {
+            throw new AuthorizationConflict("ACCOUNT_LOGIN_UNAVAILABLE");
+          }
           var after = load(id, actor);
-          audit(actor, "ACCOUNT_STATUS", before, after);
+          audit(actor, "ACCOUNT_LOGIN_RENAME", before, after, before.login(), after.login());
           return after;
         });
   }
@@ -120,8 +257,11 @@ public class AccountLifecycleService {
           var before = load(id, actor);
           check(input.expectedVersion(), before);
           String hash = password(input.password());
+          // 管理员设置的是临时密码：同一版本条件和事务内标记下次登录必须改密。
+          // 只改密码与标记，不触碰 active、人员绑定、角色或学校授权；凭据版本递增撤销旧会话。
           if (sql.execute(
-                  "update identity.account set password_hash=?,credential_version=credential_version+1 where id=? and credential_version=?",
+                  "update identity.account set password_hash=?,password_change_required=true,"
+                      + "credential_version=credential_version+1 where id=? and credential_version=?",
                   hash,
                   id,
                   input.expectedVersion())

@@ -19,16 +19,22 @@ class TeachingHttp {
   private final org.teraschool.teaching.api.SchedulingOperations scheduling;
   private final TeachingQueries queries;
   private final TeachingCommands commands;
+  private final NotificationSettings notificationSettings;
+  private final org.teraschool.teaching.api.RoomAdjustmentOperations adjustments;
   private final AsyncTaskExecutor swapSearchExecutor;
 
   TeachingHttp(
       TeachingQueries queries,
       TeachingCommands commands,
+      NotificationSettings notificationSettings,
       org.teraschool.teaching.api.SchedulingOperations scheduling,
+      org.teraschool.teaching.api.RoomAdjustmentOperations adjustments,
       @Qualifier("swapSearchExecutor") AsyncTaskExecutor swapSearchExecutor) {
     this.queries = queries;
     this.commands = commands;
+    this.notificationSettings = notificationSettings;
     this.scheduling = scheduling;
+    this.adjustments = adjustments;
     this.swapSearchExecutor = swapSearchExecutor;
   }
 
@@ -76,8 +82,11 @@ class TeachingHttp {
 
   @GetMapping("/api/teaching/reports/attendance")
   TeachingQueries.AttendanceReport attendanceReport(
-      @RequestParam UUID schoolId, @RequestParam String from, @RequestParam String to) {
-    return queries.attendanceReport(schoolId, from, to);
+      @RequestParam UUID schoolId,
+      @RequestParam String from,
+      @RequestParam String to,
+      @RequestParam(required = false) String reasonCode) {
+    return queries.attendanceReport(schoolId, from, to, reasonCode);
   }
 
   @GetMapping("/api/teaching/reports/overview")
@@ -210,7 +219,7 @@ class TeachingHttp {
   }
 
   @GetMapping("/api/teaching/lessons/{id}/attendance")
-  List<AttendanceInput> attendance(@PathVariable UUID id) {
+  List<AttendanceView> attendance(@PathVariable UUID id) {
     return queries.attendance(id);
   }
 
@@ -386,6 +395,12 @@ class TeachingHttp {
     return scheduling.confirm(id, rule);
   }
 
+  /** 教室临时不可用登记前的有限影响预览；教师不可用不产生课次占用预览。 */
+  @PostMapping(value = "/api/teaching/resource-blocks/preview", consumes = "application/json")
+  ResourceBlockPreview previewBlock(@RequestBody ResourceBlock command) {
+    return scheduling.previewBlock(command);
+  }
+
   /** 资源不可用时间（教师活动/休假、教室预订）。 */
   @PostMapping(value = "/api/teaching/resource-blocks", consumes = "application/json")
   @ResponseStatus(org.springframework.http.HttpStatus.CREATED)
@@ -397,8 +412,29 @@ class TeachingHttp {
   java.util.List<ResourceBlockView> blocks(
       @RequestParam UUID schoolId,
       @RequestParam(defaultValue = "") String from,
-      @RequestParam(defaultValue = "") String to) {
-    return scheduling.blocks(schoolId, from, to);
+      @RequestParam(defaultValue = "") String to,
+      @RequestParam(defaultValue = "false") boolean includeRevoked) {
+    return scheduling.blocks(schoolId, from, to, includeRevoked);
+  }
+
+  /** 教室相关待调整课次：默认只看未解除，按课次日期和时段稳定排序。 */
+  @GetMapping("/api/teaching/room-adjustments")
+  org.teraschool.teaching.api.RoomAdjustmentOperations.AdjustmentPage adjustments(
+      @RequestParam UUID schoolId,
+      @RequestParam(required = false) String status,
+      @RequestParam(required = false) UUID roomId,
+      @RequestParam(required = false) UUID lessonId,
+      @RequestParam(defaultValue = "0") int page,
+      @RequestParam(defaultValue = "20") int size) {
+    return adjustments.adjustments(schoolId, status, roomId, lessonId, page, size);
+  }
+
+  /** 逐条处理/解除待调整关联；不改写课次本体和历史。 */
+  @PostMapping(value = "/api/teaching/room-adjustments/{id}/resolve", consumes = "application/json")
+  org.teraschool.teaching.api.RoomAdjustmentOperations.AdjustmentView resolveAdjustment(
+      @PathVariable UUID id,
+      @RequestBody org.teraschool.teaching.api.RoomAdjustmentOperations.ResolveAdjustment command) {
+    return adjustments.resolve(id, command);
   }
 
   @DeleteMapping("/api/teaching/resource-blocks/{id}")
@@ -495,7 +531,8 @@ class TeachingHttp {
   /** 站内信列表。 */
   @GetMapping("/api/teaching/notifications")
   List<NotificationView> notifications(
-      @RequestParam UUID schoolId, @RequestParam(defaultValue = "false") boolean unreadOnly) {
+      @RequestParam(required = false) UUID schoolId,
+      @RequestParam(defaultValue = "false") boolean unreadOnly) {
     return queries.notifications(schoolId, unreadOnly);
   }
 
@@ -503,5 +540,45 @@ class TeachingHttp {
   @PostMapping("/api/teaching/notifications/{id}/read")
   void markNotificationRead(@PathVariable UUID id) {
     commands.markNotificationRead(id);
+  }
+
+  @GetMapping("/api/teaching/notifications/settings")
+  NotificationSettings.View notificationSettings(
+      @RequestParam UUID schoolId, @RequestParam String kind) {
+    return notificationSettings.get(schoolId, kind);
+  }
+
+  @GetMapping("/api/teaching/notifications/settings/schools")
+  List<NotificationSettings.SchoolOption> notificationSettingsSchools(@RequestParam String kind) {
+    return notificationSettings.schools(kind);
+  }
+
+  @GetMapping("/api/teaching/notifications/settings/candidates")
+  List<NotificationSettings.Candidate> notificationCandidates(
+      @RequestParam UUID schoolId,
+      @RequestParam String kind,
+      @RequestParam(required = false) String search) {
+    return notificationSettings.candidates(schoolId, kind, search);
+  }
+
+  @PutMapping(
+      value = "/api/teaching/notifications/settings/template",
+      consumes = "application/json")
+  NotificationSettings.View saveNotificationTemplate(
+      @RequestBody NotificationSettings.TemplateCommand command) {
+    return notificationSettings.saveTemplate(command);
+  }
+
+  @PostMapping(
+      value = "/api/teaching/notifications/settings/recipients",
+      consumes = "application/json")
+  NotificationSettings.View addNotificationRecipient(
+      @RequestBody NotificationSettings.RecipientCommand command) {
+    return notificationSettings.addRecipient(command);
+  }
+
+  @DeleteMapping("/api/teaching/notifications/settings/recipients/{id}")
+  NotificationSettings.View removeNotificationRecipient(@PathVariable UUID id) {
+    return notificationSettings.removeRecipient(id);
   }
 }

@@ -13,6 +13,7 @@ import org.jooq.DSLContext;
 import org.jooq.Record;
 import org.springframework.security.access.AccessDeniedException;
 import org.springframework.stereotype.Component;
+import org.teraschool.identity.api.CurrentActor;
 import org.teraschool.identity.api.ResourceScope;
 import org.teraschool.teaching.api.ClassMemberView;
 import org.teraschool.teaching.api.LessonView;
@@ -26,9 +27,11 @@ import org.teraschool.teaching.api.LessonView;
 @Component
 class TeachingLookups {
   private final DSLContext sql;
+  private final CurrentActor actors;
 
-  TeachingLookups(DSLContext sql) {
+  TeachingLookups(DSLContext sql, CurrentActor actors) {
     this.sql = sql;
+    this.actors = actors;
   }
 
   void requireReadable(ResourceScope scope, UUID schoolId) {
@@ -46,6 +49,10 @@ class TeachingLookups {
   }
 
   Record requireClass(ResourceScope scope, UUID id) {
+    return requireClass(scope, id, null, false);
+  }
+
+  Record requireClass(ResourceScope scope, UUID id, String action, boolean maintenance) {
     var row =
         sql.fetchOne(
             "select c.id,c.school_id,c.curriculum_id,c.name,c.status,c.version,c.group_training,c.class_type,c.capacity,c.campus_id,"
@@ -56,7 +63,55 @@ class TeachingLookups {
             id);
     if (row == null || !scope.readableSchoolIds().contains(row.get("school_id", UUID.class)))
       throw new AccessDeniedException("班级不存在或不可访问");
+    var curriculumScope =
+        action == null
+            ? curriculumReadScope(row.get("school_id", UUID.class))
+            : actors.requireCurriculumScopeInTransaction(
+                row.get("school_id", UUID.class), action, maintenance);
+    requireClassCurriculumScope(
+        row.get("school_id", UUID.class),
+        id,
+        row.get("curriculum_id", UUID.class),
+        curriculumScope);
     return row;
+  }
+
+  void requireClassCurriculumScope(
+      UUID schoolId, UUID classId, UUID primaryCurriculumId, String action, boolean maintenance) {
+    requireClassCurriculumScope(
+        schoolId,
+        classId,
+        primaryCurriculumId,
+        actors.requireCurriculumScopeInTransaction(schoolId, action, maintenance));
+  }
+
+  private void requireClassCurriculumScope(
+      UUID schoolId,
+      UUID classId,
+      UUID primaryCurriculumId,
+      org.teraschool.identity.api.EntityIdScope curriculumScope) {
+    if (!curriculumScope.allows(primaryCurriculumId)) throw new AccessDeniedException("班级不存在或不可访问");
+    if (curriculumScope.unrestricted()) return;
+    var outside =
+        sql.fetchOne(
+                "select 1 from teaching.class_curriculum where class_id=? and curriculum_id not in ("
+                    + String.join(
+                        ",", java.util.Collections.nCopies(curriculumScope.ids().size(), "?"))
+                    + ") limit 1",
+                java.util.stream.Stream.concat(
+                        java.util.stream.Stream.of(classId),
+                        curriculumScope.ids().stream().sorted())
+                    .toArray())
+            != null;
+    if (outside) throw new AccessDeniedException("班级不存在或不可访问");
+  }
+
+  private org.teraschool.identity.api.EntityIdScope curriculumReadScope(UUID schoolId) {
+    try {
+      return actors.requireCurriculumScopeInTransaction(schoolId, "TEACHING_READ", false);
+    } catch (AccessDeniedException noSchoolRead) {
+      return actors.requireCurriculumScopeInTransaction(schoolId, "TEACHING_SELF_READ", false);
+    }
   }
 
   LessonView lessonView(Record row) {

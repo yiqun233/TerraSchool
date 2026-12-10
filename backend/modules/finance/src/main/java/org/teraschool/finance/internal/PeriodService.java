@@ -7,6 +7,8 @@ import java.util.*;
 import java.util.regex.Pattern;
 import org.jooq.DSLContext;
 import org.jooq.Record;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 import org.springframework.security.access.AccessDeniedException;
 import org.springframework.stereotype.Service;
 import org.teraschool.finance.api.*;
@@ -23,6 +25,7 @@ import org.teraschool.platform.api.TenantTransactions;
  */
 @Service
 public class PeriodService implements PeriodQueries, PeriodCommands, PeriodGate {
+  private static final Logger log = LoggerFactory.getLogger(PeriodService.class);
   private static final Pattern YEAR = Pattern.compile("\\d{4}");
   private static final Pattern PERIOD = Pattern.compile("\\d{4}-(0[1-9]|1[0-2])");
 
@@ -132,6 +135,65 @@ public class PeriodService implements PeriodQueries, PeriodCommands, PeriodGate 
   @Override
   public PeriodView unlock(UUID schoolId, LockPeriod command) {
     return change(schoolId, command, false);
+  }
+
+  @Override
+  public PeriodBatchResult batchLock(PeriodBatchRequest request) {
+    return batch(request, true);
+  }
+
+  @Override
+  public PeriodBatchResult batchUnlock(PeriodBatchRequest request) {
+    return batch(request, false);
+  }
+
+  private PeriodBatchResult batch(PeriodBatchRequest request, boolean lock) {
+    if (request == null
+        || request.items() == null
+        || request.items().isEmpty()
+        || request.items().size() > 100)
+      throw new IllegalArgumentException("批量操作须包含 1 至 100 个学校月份");
+    var unique = new HashSet<String>();
+    for (var item : request.items()) {
+      if (item == null || item.schoolId() == null) throw new IllegalArgumentException("每项都需要学校和月份");
+      var key = item.schoolId() + ":" + period(item.period());
+      if (!unique.add(key)) throw new IllegalArgumentException("批量操作中学校月份不能重复");
+    }
+    var items = new ArrayList<PeriodBatchItem>();
+    var succeeded = 0;
+    var reason = text(request.reason(), 200, "原因");
+    for (var item : request.items()) {
+      try {
+        var result =
+            change(
+                item.schoolId(),
+                new LockPeriod(item.schoolId(), item.period(), reason, item.expectedVersion()),
+                lock);
+        items.add(new PeriodBatchItem(item.schoolId(), period(item.period()), true, null, result));
+        succeeded++;
+      } catch (AccessDeniedException denied) {
+        items.add(
+            new PeriodBatchItem(item.schoolId(), period(item.period()), false, "FORBIDDEN", null));
+      } catch (PeriodConflict conflict) {
+        items.add(
+            new PeriodBatchItem(
+                item.schoolId(), period(item.period()), false, conflict.getMessage(), null));
+      } catch (IllegalArgumentException invalid) {
+        items.add(
+            new PeriodBatchItem(
+                item.schoolId(), period(item.period()), false, "INVALID_REQUEST", null));
+      } catch (RuntimeException unexpected) {
+        log.warn(
+            "财务期间批量单项失败 schoolId={} period={} exceptionType={}",
+            item.schoolId(),
+            item.period(),
+            unexpected.getClass().getSimpleName());
+        items.add(
+            new PeriodBatchItem(
+                item.schoolId(), period(item.period()), false, "OPERATION_FAILED", null));
+      }
+    }
+    return new PeriodBatchResult(succeeded, items.size() - succeeded, items);
   }
 
   private PeriodView change(UUID ignored, LockPeriod command, boolean lock) {

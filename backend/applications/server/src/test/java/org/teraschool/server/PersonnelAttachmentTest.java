@@ -4,8 +4,10 @@ import static org.assertj.core.api.Assertions.*;
 
 import com.sun.net.httpserver.HttpServer;
 import java.net.InetSocketAddress;
+import java.time.LocalDate;
 import java.util.*;
 import java.util.concurrent.ConcurrentHashMap;
+import org.jooq.DSLContext;
 import org.junit.jupiter.api.*;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
@@ -14,6 +16,7 @@ import org.springframework.test.context.*;
 import org.teraschool.identity.api.AccountLifecycle;
 import org.teraschool.organization.api.*;
 import org.teraschool.organization.api.ResourceManagement.*;
+import org.teraschool.platform.api.ObjectStorage;
 import org.teraschool.platform.api.TenantTransactions;
 
 @SpringBootTest(webEnvironment = SpringBootTest.WebEnvironment.RANDOM_PORT)
@@ -21,6 +24,9 @@ class PersonnelAttachmentTest {
   static final Map<String, byte[]> objects = new ConcurrentHashMap<>();
   static final HttpServer store = startStore();
   @Autowired PersonnelAttachments attachments;
+  @Autowired BusinessAttachmentService businessAttachments;
+  @Autowired ObjectStorage storage;
+  @Autowired DSLContext sql;
   @Autowired PersonnelManagement personnel;
   @Autowired AccountLifecycle accounts;
   @Autowired ResourceManagement resources;
@@ -78,7 +84,18 @@ class PersonnelAttachmentTest {
         resources
             .create(
                 Kind.EMPLOYEE,
-                new CreateResource(UUID.randomUUID(), f.a, "附件员工", null, null, null, null, null, null, null))
+                new CreateResource(
+                    UUID.randomUUID(),
+                    f.a,
+                    "附件员工",
+                    null,
+                    null,
+                    null,
+                    null,
+                    null,
+                    null,
+                    "OFFICIAL",
+                    LocalDate.of(2026, 1, 1)))
             .id();
   }
 
@@ -129,6 +146,93 @@ class PersonnelAttachmentTest {
     assertThat(attachments.listAttachments(employee)).isEmpty();
     assertThatThrownBy(() -> attachments.readAttachment(employee, created.id()))
         .isInstanceOf(AccessDeniedException.class);
+  }
+
+  @Test
+  void commonAttachmentLifecycleUsesBothPersonnelAndEmployeePermissions() throws Exception {
+    f.as(f.root);
+    byte[] pdf = "%PDF-1.7\npersonnel evidence".getBytes(java.nio.charset.StandardCharsets.UTF_8);
+    var uploaded =
+        businessAttachments.upload(
+            BusinessAttachmentService.OwnerKind.PERSONNEL,
+            employee,
+            new BusinessAttachmentService.Upload(UUID.randomUUID(), null, null, "合同.pdf", pdf));
+    assertThat(uploaded.contentType()).isEqualTo("application/pdf");
+    assertThat(businessAttachments.list(BusinessAttachmentService.OwnerKind.PERSONNEL, employee))
+        .containsExactly(uploaded);
+    assertThat(
+            businessAttachments
+                .read(BusinessAttachmentService.OwnerKind.PERSONNEL, employee, uploaded.id())
+                .content())
+        .isEqualTo(pdf);
+
+    f.grant(f.target, "PERSONNEL_READ", f.a, "ALLOW");
+    f.as(f.target);
+    assertThatThrownBy(
+            () -> businessAttachments.list(BusinessAttachmentService.OwnerKind.PERSONNEL, employee))
+        .isInstanceOf(AccessDeniedException.class);
+  }
+
+  @Test
+  void currentPersonnelAttachmentRowsCanBeBackfilledWithoutCopyingObjects() throws Exception {
+    f.as(f.root);
+    UUID oldId = UUID.randomUUID();
+    UUID oldRequest = UUID.randomUUID();
+    String objectKey = "teraschool/personnel/" + f.tenant + "/" + employee + "/legacy-object";
+    byte[] content =
+        "%PDF-1.7\nlegacy attachment bytes".getBytes(java.nio.charset.StandardCharsets.UTF_8);
+    String sha256 =
+        java.util.HexFormat.of()
+            .formatHex(java.security.MessageDigest.getInstance("SHA-256").digest(content));
+    storage.put(objectKey, content, "application/octet-stream");
+    String migrationSql;
+    try (var migration =
+        getClass()
+            .getResourceAsStream("/db/migration/V144__migrate_personnel_attachment_rows.sql")) {
+      if (migration == null) throw new IllegalStateException("找不到 V144 迁移脚本");
+      migrationSql = new String(migration.readAllBytes(), java.nio.charset.StandardCharsets.UTF_8);
+    }
+    tx.execute(
+        f.tenant,
+        () -> {
+          sql.execute(
+              "insert into organization.personnel_attachment"
+                  + "(id,tenant_id,school_id,employee_id,actor_id,request_id,object_key,original_name,content_size,sha256,active,version)"
+                  + " values (?,?,?,?,?,?,?,'历史合同.pdf',?,?,true,0)",
+              oldId,
+              f.tenant,
+              f.a,
+              employee,
+              f.root,
+              oldRequest,
+              objectKey,
+              content.length,
+              sha256);
+          sql.execute(migrationSql);
+          return null;
+        });
+
+    var migrated =
+        businessAttachments.list(BusinessAttachmentService.OwnerKind.PERSONNEL, employee);
+    assertThat(migrated).hasSize(1);
+    assertThat(migrated.getFirst().id()).isEqualTo(oldId);
+    assertThat(migrated.getFirst().name()).isEqualTo("历史合同.pdf");
+    assertThat(migrated.getFirst().status()).isEqualTo("ACTIVE");
+    var migratedContent =
+        businessAttachments.read(BusinessAttachmentService.OwnerKind.PERSONNEL, employee, oldId);
+    assertThat(migratedContent.contentType()).isEqualTo("application/pdf");
+    assertThat(migratedContent.content()).isEqualTo(content);
+    tx.execute(
+        f.tenant,
+        () -> {
+          assertThat(
+                  sql.fetchOne(
+                          "select object_key,version from infra.business_attachment where id=?",
+                          oldId)
+                      .get("object_key", String.class))
+              .isEqualTo(objectKey);
+          return null;
+        });
   }
 
   @Test

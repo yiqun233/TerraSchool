@@ -3,8 +3,13 @@ package org.teraschool.organization.internal;
 import static org.teraschool.organization.internal.generated.tables.Unit.UNIT;
 
 import java.math.BigDecimal;
+import java.nio.charset.StandardCharsets;
+import java.security.MessageDigest;
+import java.security.NoSuchAlgorithmException;
 import java.util.HashSet;
+import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Map;
 import java.util.Objects;
 import java.util.Set;
 import java.util.UUID;
@@ -20,28 +25,32 @@ import org.teraschool.platform.api.TenantTransactions;
 
 /** 完整用例拥有事务和审计边界，HTTP 或第二入口均不能跳过授权。 */
 @Service
-public class OrganizationMaintenance {
+public class OrganizationMaintenance implements OrganizationCommands, CampusLifecycle {
   private static final Pattern COORDINATE = Pattern.compile("[+-]?\\d{1,3}(?:\\.\\d{1,8})?");
 
   /** 通勤分钟上限：一天（1440）。旧系统的“超过一天”存 2000，这里不再保留特例。 */
   private static final int MAX_TRAVEL_MINUTES = 1440;
+
   private final CurrentActor actors;
   private final TenantTransactions tx;
   private final DSLContext sql;
   private final org.teraschool.platform.api.BusinessAudit audit;
   private final SchoolWriteGuard schoolGuard;
+  private final OrganizationStateChecks stateChecks;
 
   public OrganizationMaintenance(
       CurrentActor actors,
       TenantTransactions tx,
       DSLContext sql,
       org.teraschool.platform.api.BusinessAudit audit,
-      SchoolWriteGuard schoolGuard) {
+      SchoolWriteGuard schoolGuard,
+      OrganizationStateChecks stateChecks) {
     this.actors = actors;
     this.tx = tx;
     this.sql = sql;
     this.audit = audit;
     this.schoolGuard = schoolGuard;
+    this.stateChecks = stateChecks;
   }
 
   public OrganizationUnit createChild(CreateOrganizationUnit command) {
@@ -64,7 +73,8 @@ public class OrganizationMaintenance {
           sql.fetch("select pg_advisory_xact_lock(hashtextextended(?,0))", key);
           var previous =
               sql.fetchOne(
-                  "select * from organization.creation_request where tenant_id=? and actor_id=? and request_id=?",
+                  "select * from organization.creation_request where tenant_id=? and actor_id=? and"
+                      + " request_id=?",
                   actor.tenantId(),
                   actor.accountId(),
                   command.requestId());
@@ -92,7 +102,9 @@ public class OrganizationMaintenance {
                   .returning()
                   .fetchOne();
           sql.execute(
-              "insert into organization.creation_request(tenant_id,actor_id,request_id,school_id,unit_id,kind,name) values (?,?,?,?,?,?,?)",
+              "insert into"
+                  + " organization.creation_request(tenant_id,actor_id,request_id,school_id,unit_id,kind,name)"
+                  + " values (?,?,?,?,?,?,?)",
               actor.tenantId(),
               actor.accountId(),
               command.requestId(),
@@ -112,6 +124,8 @@ public class OrganizationMaintenance {
         || command.expectedVersion() == null
         || command.expectedVersion() < 0) throw new IllegalArgumentException("需要有效版本");
     var name = validName(command.name());
+    String code = profileValue(command.code(), null, 50, "校区编码");
+    String phone = profileValue(command.contactPhone(), null, 50, "联系电话");
     return tx.execute(
         actor.tenantId(),
         () -> {
@@ -137,7 +151,11 @@ public class OrganizationMaintenance {
                   || command.managerName() != null
                   || command.longitude() != null
                   || command.latitude() != null
-                  || command.schoolLicenseNumber() != null;
+                  || command.schoolLicenseNumber() != null
+                  || command.code() != null
+                  || command.contactPhone() != null
+                  || command.managerEmployeeId() != null
+                  || Boolean.TRUE.equals(command.clearManagerEmployee());
           if (campusProfileSupplied && !"CAMPUS".equals(current.getKind()))
             throw new OrganizationConflict("CAMPUS_PROFILE_NOT_EDITABLE");
           String shortName = profileValue(command.shortName(), current.getShortName(), 20, "简称");
@@ -149,48 +167,603 @@ public class OrganizationMaintenance {
           String license =
               profileValue(
                   command.schoolLicenseNumber(), current.getSchoolLicenseNumber(), 50, "办学许可证编号");
+          String nextCode = profileValue(command.code(), current.getCode(), 50, "校区编码");
+          String nextPhone =
+              profileValue(command.contactPhone(), current.getContactPhone(), 50, "联系电话");
           var longitude = coordinate(command.longitude(), current.getLongitude(), 180, "经度");
           var latitude = coordinate(command.latitude(), current.getLatitude(), 90, "纬度");
           if ((longitude == null) != (latitude == null))
             throw new IllegalArgumentException("请同时填写或清空经度和纬度");
-          var changed =
-              sql.update(UNIT)
-                  .set(UNIT.NAME, name)
-                  .set(UNIT.SHORT_NAME, shortName)
-                  .set(UNIT.ADDRESS, address)
-                  .set(UNIT.POSTAL_CODE, postalCode)
-                  .set(UNIT.BUS_ROUTES, busRoutes)
-                  .set(UNIT.MANAGER_NAME, managerName)
-                  .set(UNIT.LONGITUDE, longitude)
-                  .set(UNIT.LATITUDE, latitude)
-                  .set(UNIT.SCHOOL_LICENSE_NUMBER, license)
-                  .set(UNIT.VERSION, UNIT.VERSION.plus(1L))
-                  .where(UNIT.ID.eq(id).and(UNIT.VERSION.eq(command.expectedVersion())))
-                  .returning()
-                  .fetchOne();
-          if (changed == null) throw new OrganizationConflict("VERSION_CONFLICT");
-          if (campusProfileSupplied) {
-            audit.append(
-                actor.tenantId(),
-                actor.accountId(),
-                "ORGANIZATION_CAMPUS_PROFILE_UPDATED",
-                id,
-                current.getSchoolId(),
-                current.getName(),
-                name,
-                campusProfileJson(current),
-                campusProfileJson(changed));
-          } else {
-            audit(
-                actor,
-                "ORGANIZATION_UNIT_RENAMED",
-                id,
-                current.getSchoolId(),
-                current.getName(),
-                name);
+          UUID managerEmployee = current.getManagerEmployeeId();
+          if (Boolean.TRUE.equals(command.clearManagerEmployee())) managerEmployee = null;
+          if (command.managerEmployeeId() != null) {
+            var employee =
+                managerEmployee(
+                    command.managerEmployeeId(), current.getSchoolId(), actor.tenantId());
+            if (Boolean.FALSE.equals(employee.get("active", Boolean.class))
+                && !command.managerEmployeeId().equals(current.getManagerEmployeeId()))
+              throw new OrganizationConflict("CAMPUS_MANAGER_INACTIVE");
+            managerEmployee = command.managerEmployeeId();
+            // 关联员工时用员工当前姓名做快照；员工以后停用或改名，原姓名仍保留在这条快照里。
+            managerName = employee.get("name", String.class);
           }
-          return view(changed);
+          try {
+            var changed =
+                sql.update(UNIT)
+                    .set(UNIT.NAME, name)
+                    .set(UNIT.SHORT_NAME, shortName)
+                    .set(UNIT.ADDRESS, address)
+                    .set(UNIT.POSTAL_CODE, postalCode)
+                    .set(UNIT.BUS_ROUTES, busRoutes)
+                    .set(UNIT.MANAGER_NAME, managerName)
+                    .set(UNIT.LONGITUDE, longitude)
+                    .set(UNIT.LATITUDE, latitude)
+                    .set(UNIT.SCHOOL_LICENSE_NUMBER, license)
+                    .set(UNIT.CODE, nextCode)
+                    .set(UNIT.CONTACT_PHONE, nextPhone)
+                    .set(UNIT.MANAGER_EMPLOYEE_ID, managerEmployee)
+                    .set(UNIT.VERSION, UNIT.VERSION.plus(1L))
+                    .where(UNIT.ID.eq(id).and(UNIT.VERSION.eq(command.expectedVersion())))
+                    .returning()
+                    .fetchOne();
+            if (changed == null) throw new OrganizationConflict("VERSION_CONFLICT");
+            if (campusProfileSupplied) {
+              audit.append(
+                  actor.tenantId(),
+                  actor.accountId(),
+                  "ORGANIZATION_CAMPUS_PROFILE_UPDATED",
+                  id,
+                  current.getSchoolId(),
+                  current.getName(),
+                  name,
+                  campusProfileJson(current),
+                  campusProfileJson(changed));
+            } else {
+              audit(
+                  actor,
+                  "ORGANIZATION_UNIT_RENAMED",
+                  id,
+                  current.getSchoolId(),
+                  current.getName(),
+                  name);
+            }
+            return viewWithManager(changed);
+          } catch (org.springframework.dao.DuplicateKeyException duplicate) {
+            if (Objects.toString(duplicate.getMessage(), "").contains("unit_campus_code"))
+              throw new OrganizationConflict("CAMPUS_CODE_EXISTS");
+            throw duplicate;
+          }
         });
+  }
+
+  @Override
+  public CampusBlockers campusBlockers(UUID id) {
+    var actor = actors.requireOrganizationMaintainer();
+    if (id == null) throw new IllegalArgumentException("需要校区身份");
+    return tx.execute(
+        actor.tenantId(),
+        () -> {
+          var current = actors.requireOrganizationMaintainerInTransaction();
+          var campus = campusRow(id, current);
+          return new CampusBlockers(stateChecks.blockers(campus.get("school_id", UUID.class), id));
+        });
+  }
+
+  @Override
+  public OrganizationUnit updateCampusStatus(UUID id, UpdateCampusStatus input) {
+    var actor = actors.requireOrganizationMaintainer();
+    if (id == null
+        || input == null
+        || input.expectedVersion() == null
+        || input.expectedVersion() < 0
+        || input.active() == null) throw new IllegalArgumentException("需要校区版本和状态");
+    return tx.execute(
+        actor.tenantId(), () -> updateCampusStatusInTransaction(actor.tenantId(), id, input));
+  }
+
+  /** 已开启租户事务并取得机构锁的单校区切换；批量逐项复用它，成功结果和状态在同一事务提交。 */
+  private OrganizationUnit updateCampusStatusInTransaction(
+      UUID tenantId, UUID id, UpdateCampusStatus input) {
+    schoolGuard.lock(tenantId);
+    var current = actors.requireOrganizationMaintainerInTransaction();
+    return updateCampusStatusLocked(current, id, input);
+  }
+
+  /** 调用方已取得机构写锁并在同一事务内复权；本方法只做目标校区复查和状态写入。 */
+  private OrganizationUnit updateCampusStatusLocked(
+      Actor current, UUID id, UpdateCampusStatus input) {
+    var row = campusRowForUpdate(id, current);
+    var schoolId = row.get("school_id", UUID.class);
+    requireSchool(current, schoolId);
+    schoolGuard.requireActive(schoolId);
+    long version = row.get("version", Long.class);
+    if (version != input.expectedVersion()) throw new OrganizationConflict("VERSION_CONFLICT");
+    boolean active = Boolean.TRUE.equals(row.getActive());
+    if (active == input.active()) return viewWithManager(row);
+    if (!input.active()) {
+      var blockers = stateChecks.blockers(schoolId, id);
+      if (!blockers.isEmpty()) throw new OrganizationBlocked("CAMPUS_HAS_BLOCKERS", blockers);
+    }
+    sql.execute(
+        "update organization.unit set active=?,version=version+1 where id=? and version=? and"
+            + " kind='CAMPUS'",
+        input.active(),
+        id,
+        version);
+    var changed = campusRowForUpdate(id, current);
+    audit.append(
+        current.tenantId(),
+        current.accountId(),
+        input.active() ? "CAMPUS_ACTIVATED" : "CAMPUS_DEACTIVATED",
+        id,
+        schoolId,
+        row.get("name", String.class),
+        changed.get("name", String.class),
+        statusJson(row),
+        statusJson(changed));
+    sql.execute(
+        "insert into"
+            + " audit.resource_event(tenant_id,actor_id,school_id,resource_id,kind,action,before_json,after_json,trace_id)"
+            + " values (?,?,?,?,'CAMPUS',?,?::jsonb,?::jsonb,?)",
+        current.tenantId(),
+        current.accountId(),
+        schoolId,
+        id,
+        input.active() ? "ACTIVATE" : "DEACTIVATE",
+        statusJson(row),
+        statusJson(changed),
+        org.teraschool.platform.api.RequestTrace.id());
+    return viewWithManager(changed);
+  }
+
+  @Override
+  public BatchResult batchStatus(BatchRequest input) {
+    var actor = actors.requireOrganizationMaintainer();
+    if (input == null
+        || input.requestId() == null
+        || input.targetActive() == null
+        || input.expectedCount() == null
+        || input.expectedCount() < 0) throw new IllegalArgumentException("需要请求身份、目标状态和确认数量");
+    String mode = Objects.toString(input.mode(), "").strip().toUpperCase(java.util.Locale.ROOT);
+    validateBatchScope(input, mode);
+    var groupFilter = batchGroupFilter(input, mode);
+    String fingerprint = batchFingerprint(input, mode, groupFilter);
+    var state =
+        tx.execute(
+            actor.tenantId(),
+            () -> {
+              var verified = actors.requireOrganizationMaintainerInTransaction();
+              // 同一租户+账号+请求号串行；跨进程重试也只解析一次范围。
+              var key =
+                  "campus-batch:"
+                      + verified.tenantId()
+                      + ":"
+                      + verified.accountId()
+                      + ":"
+                      + input.requestId();
+              sql.fetch("select pg_advisory_xact_lock(hashtextextended(?,0))", key);
+              var previous =
+                  sql.fetchOne(
+                      "select fingerprint,scope_ids,scope_label from"
+                          + " organization.campus_batch_request where tenant_id=? and actor_id=?"
+                          + " and request_id=?",
+                      verified.tenantId(),
+                      verified.accountId(),
+                      input.requestId());
+              if (previous != null) {
+                if (!fingerprint.equals(previous.get("fingerprint", String.class)))
+                  throw new OrganizationConflict("IDEMPOTENCY_MISMATCH");
+                var ids = uuidList(previous, "scope_ids");
+                // 读取历史结果同样复权：当前仍须可维护原范围内的全部学校。
+                requireBatchScope(verified, ids);
+                return new BatchState(
+                    ids,
+                    previous.get("scope_label", String.class),
+                    completedItems(verified.tenantId(), verified.accountId(), input.requestId()));
+              }
+              var scope = resolveBatchScope(verified, input, mode, groupFilter);
+              if (scope.ids().size() != input.expectedCount())
+                throw new OrganizationConflict("SCOPE_CHANGED");
+              sql.execute(
+                  "insert into organization.campus_batch_request"
+                      + "(tenant_id,actor_id,request_id,fingerprint,mode,target_active,scope_ids,scope_label)"
+                      + " values (?,?,?,?,?,?,?::uuid[],?)",
+                  verified.tenantId(),
+                  verified.accountId(),
+                  input.requestId(),
+                  fingerprint,
+                  mode,
+                  input.targetActive(),
+                  uuidArray(scope.ids()),
+                  scope.label());
+              return new BatchState(scope.ids(), scope.label(), Map.of());
+            });
+    var items = new java.util.ArrayList<CampusItem>();
+    for (var id : state.ids()) {
+      var completed = state.completed().get(id);
+      if (completed != null) {
+        items.add(completed);
+        continue;
+      }
+      try {
+        var version =
+            tx.execute(
+                actor.tenantId(),
+                () -> {
+                  var row =
+                      sql.fetchOne(
+                          "select version from organization.unit where id=? and kind='CAMPUS'", id);
+                  if (row == null) throw new AccessDeniedException("校区不可访问");
+                  return row.get("version", Long.class);
+                });
+        // 成功状态、逐项结果和成功记录同事务提交；中途失败时该项整体回滚，后续重试只续办未成功项。
+        // 机构锁内必须重新读成功记录：另一执行可能在本请求读取初始快照后才提交该项，不能因内存快照陈旧
+        // 而在别人恢复校区后再次停用，破坏“已成功结果不再写”的幂等不变量。
+        var result =
+            tx.execute(
+                actor.tenantId(),
+                () -> {
+                  schoolGuard.lock(actor.tenantId());
+                  var current = actors.requireOrganizationMaintainerInTransaction();
+                  var stored = storedItemInTransaction(current, input.requestId(), id);
+                  if (stored != null) return stored;
+                  var updated =
+                      updateCampusStatusLocked(
+                          current, id, new UpdateCampusStatus(version, input.targetActive()));
+                  sql.execute(
+                      "insert into organization.campus_batch_item"
+                          + "(tenant_id,actor_id,request_id,campus_id,version,active)"
+                          + " values (?,?,?,?,?,?) on conflict do nothing",
+                      current.tenantId(),
+                      current.accountId(),
+                      input.requestId(),
+                      id,
+                      updated.version(),
+                      updated.active());
+                  return new CampusItem(
+                      id, true, null, updated.version(), updated.active(), List.of());
+                });
+        items.add(result);
+      } catch (OrganizationBlocked blocked) {
+        items.add(
+            new CampusItem(
+                id, false, blocked.code(), null, !input.targetActive(), blocked.blockers()));
+      } catch (OrganizationConflict conflict) {
+        // 并发重放时另一请求可能已提交该项；返回已记录的成功结果，不把重复当成业务失败。
+        // 读历史结果同样要重新取得机构锁并复权，撤权后不能凭旧请求号读取。
+        CampusItem stored;
+        try {
+          stored = storedItemAfterReauthorization(actor, input.requestId(), id);
+        } catch (AccessDeniedException denied) {
+          items.add(
+              new CampusItem(id, false, "ACCESS_DENIED", null, !input.targetActive(), List.of()));
+          continue;
+        }
+        if (stored != null) items.add(stored);
+        else
+          items.add(
+              new CampusItem(id, false, conflict.code(), null, !input.targetActive(), List.of()));
+      } catch (AccessDeniedException denied) {
+        items.add(
+            new CampusItem(id, false, "ACCESS_DENIED", null, !input.targetActive(), List.of()));
+      } catch (IllegalArgumentException invalid) {
+        items.add(
+            new CampusItem(id, false, "INVALID_INPUT", null, !input.targetActive(), List.of()));
+      }
+    }
+    int succeeded = (int) items.stream().filter(CampusItem::ok).count();
+    return new BatchResult(
+        state.ids().size(), succeeded, items.size() - succeeded, state.label(), items);
+  }
+
+  private void validateBatchScope(BatchRequest input, String mode) {
+    // SELECTED 的 campusIds 是操作范围；FILTERED 也允许携带确认框里显示的行，作为服务端复核成员集合的
+    // 预期值。无论哪种模式都先拒绝空元素，避免后续排序/数组绑定把直接请求变成 500。
+    if (input.campusIds() != null) {
+      if (input.campusIds().size() > 500) throw new IllegalArgumentException("校区范围超过 500 个");
+      if (input.campusIds().stream().anyMatch(Objects::isNull))
+        throw new IllegalArgumentException("校区不能为空");
+      if (new HashSet<>(input.campusIds()).size() != input.campusIds().size())
+        throw new IllegalArgumentException("校区重复");
+    }
+    if ("SELECTED".equals(mode)) {
+      if (input.campusIds() == null || input.campusIds().isEmpty())
+        throw new IllegalArgumentException("请选择 1–500 个校区");
+      return;
+    }
+    if (!"FILTERED".equals(mode)) throw new IllegalArgumentException("批量范围只能为所选或当前筛选");
+    // 仅比较数量无法发现“同数量换成员”；当前筛选批量必须带上确认框显示的成员，服务端据此复核集合。
+    if (input.campusIds() == null) throw new IllegalArgumentException("当前筛选批量需要确认范围成员");
+    if (input.search() != null && input.search().strip().length() > 100)
+      throw new IllegalArgumentException("检索条件过长");
+  }
+
+  /**
+   * 解析 FILTERED 的可选分组条件。
+   *
+   * <p>只在当前筛选模式下允许分组条件；未指定分组时返回 null，后续指纹保持 V125 的旧摘要，已持久化的旧请求重放 不会因新增字段被误判为换参。campusGroupId 与
+   * ungrouped 同时出现视为无效，不能猜一个范围。
+   */
+  private static GroupFilter batchGroupFilter(BatchRequest input, String mode) {
+    boolean hasGroup = input.campusGroupId() != null;
+    boolean ungrouped = Boolean.TRUE.equals(input.ungrouped());
+    if (!"FILTERED".equals(mode)) {
+      if (hasGroup || ungrouped) throw new IllegalArgumentException("按所选批量不能同时指定分组筛选");
+      return null;
+    }
+    if (hasGroup && ungrouped) throw new IllegalArgumentException("分组与未分组筛选不能同时指定");
+    if (hasGroup) return new GroupFilter(input.campusGroupId(), false);
+    if (ungrouped) return new GroupFilter(null, true);
+    return null;
+  }
+
+  private BatchScope resolveBatchScope(
+      Actor verified, BatchRequest input, String mode, GroupFilter groupFilter) {
+    if ("SELECTED".equals(mode)) {
+      var unique = new HashSet<>(input.campusIds());
+      var marks = String.join(",", java.util.Collections.nCopies(unique.size(), "?"));
+      var args = new java.util.ArrayList<Object>(unique);
+      args.addAll(verified.schools());
+      var ids =
+          sql.fetch(
+                  "select id from organization.unit where kind='CAMPUS' and id in ("
+                      + marks
+                      + ") and school_id in ("
+                      + String.join(
+                          ",", java.util.Collections.nCopies(verified.schools().size(), "?"))
+                      + ") order by name,id",
+                  args.toArray())
+              .map(row -> row.get("id", UUID.class));
+      if (ids.size() != unique.size()) throw new AccessDeniedException("校区不可访问");
+      return new BatchScope(ids, "所选 " + ids.size() + " 个校区");
+    }
+    if (input.schoolId() == null || !verified.schools().contains(input.schoolId()))
+      throw new AccessDeniedException("学校不可访问");
+    if (groupFilter != null && groupFilter.id() != null) {
+      // 分组必须属于本次筛选的学校；不能拿他校分组探测或借筛选跨校操作。
+      var group =
+          sql.fetchOne(
+              "select id from organization.campus_group where id=? and school_id=?",
+              groupFilter.id(),
+              input.schoolId());
+      if (group == null) throw new AccessDeniedException("分组不可访问");
+    }
+    String search = input.search() == null ? "" : input.search().strip();
+    var args = new java.util.ArrayList<Object>();
+    args.add(input.schoolId());
+    StringBuilder where = new StringBuilder(" where kind='CAMPUS' and school_id=?");
+    if (groupFilter != null) {
+      if (groupFilter.id() != null) {
+        where.append(" and group_id=?");
+        args.add(groupFilter.id());
+      } else {
+        where.append(" and group_id is null");
+      }
+    }
+    if (!search.isEmpty()) {
+      // 与页面同一口径：名称或编码的字面子串，均不区分大小写；转义 % _ ! 防止用户输入变成通配符。
+      where.append(" and (name ilike ? escape '!' or code ilike ? escape '!')");
+      String pattern = likeContains(search);
+      args.add(pattern);
+      args.add(pattern);
+    }
+    if (input.currentActive() != null) {
+      where.append(" and active=?");
+      args.add(input.currentActive());
+    }
+    args.add(501);
+    var ids =
+        sql.fetch(
+                "select id from organization.unit" + where + " order by name,id limit ?",
+                args.toArray())
+            .map(row -> row.get("id", UUID.class));
+    if (ids.size() > 500) throw new OrganizationConflict("BATCH_TOO_LARGE");
+    // 数量只能发现“范围大小变了”；同数量换成员时仍必须拒绝，不能用数量相等掩盖操作错校区。
+    var expected = new HashSet<>(input.campusIds());
+    if (expected.size() != ids.size() || !expected.containsAll(ids))
+      throw new OrganizationConflict("SCOPE_CHANGED");
+    return new BatchScope(ids, "当前筛选 " + ids.size() + " 个校区");
+  }
+
+  private static String likeContains(String search) {
+    return "%" + search.replace("!", "!!").replace("%", "!%").replace("_", "!_") + "%";
+  }
+
+  private void requireBatchScope(Actor verified, List<UUID> ids) {
+    if (ids.isEmpty()) return;
+    String marks = String.join(",", java.util.Collections.nCopies(ids.size(), "?"));
+    var rows =
+        sql.fetch(
+            "select id,school_id from organization.unit where kind='CAMPUS' and id in ("
+                + marks
+                + ")",
+            ids.toArray());
+    if (rows.size() != ids.size()) throw new AccessDeniedException("校区不可访问");
+    for (var row : rows)
+      if (!verified.schools().contains(row.get("school_id", UUID.class)))
+        throw new AccessDeniedException("校区不可访问");
+  }
+
+  private Map<UUID, CampusItem> completedItems(UUID tenantId, UUID actorId, UUID requestId) {
+    var result = new LinkedHashMap<UUID, CampusItem>();
+    sql.fetch(
+            "select campus_id,version,active from organization.campus_batch_item"
+                + " where tenant_id=? and actor_id=? and request_id=?",
+            tenantId,
+            actorId,
+            requestId)
+        .forEach(
+            row -> {
+              UUID campusId = row.get("campus_id", UUID.class);
+              result.put(
+                  campusId,
+                  new CampusItem(
+                      campusId,
+                      true,
+                      null,
+                      row.get("version", Long.class),
+                      row.get("active", Boolean.class),
+                      List.of()));
+            });
+    return result;
+  }
+
+  /**
+   * 在已持有机构锁的事务中读取同一请求的历史成功项。
+   *
+   * <p>只有当前账号仍可维护该校区所属学校时才返回；历史结果不能绕过撤权。调用方负责先取得机构写锁并复权。
+   */
+  private CampusItem storedItemInTransaction(Actor current, UUID requestId, UUID campusId) {
+    var row =
+        sql.fetchOne(
+            "select version,active from organization.campus_batch_item"
+                + " where tenant_id=? and actor_id=? and request_id=? and campus_id=?",
+            current.tenantId(),
+            current.accountId(),
+            requestId,
+            campusId);
+    if (row == null) return null;
+    // 复核当前校区归属学校；校区不可见时按拒绝处理，不返回历史记录。
+    campusRow(campusId, current);
+    return new CampusItem(
+        campusId,
+        true,
+        null,
+        row.get("version", Long.class),
+        row.get("active", Boolean.class),
+        List.of());
+  }
+
+  /** 冲突回退路径：重新开事务、取得机构锁并复权后，再判断另一执行是否已记录成功。 */
+  private CampusItem storedItemAfterReauthorization(Actor actor, UUID requestId, UUID campusId) {
+    return tx.execute(
+        actor.tenantId(),
+        () -> {
+          schoolGuard.lock(actor.tenantId());
+          var current = actors.requireOrganizationMaintainerInTransaction();
+          return storedItemInTransaction(current, requestId, campusId);
+        });
+  }
+
+  /**
+   * 批量请求参数指纹。
+   *
+   * <p>V125 已持久化的无分组请求必须保持原摘要，因此分组条件只在有效指定时追加规范化后缀，不改变旧字段顺序和格式。
+   */
+  private static String batchFingerprint(BatchRequest input, String mode, GroupFilter groupFilter) {
+    var ids =
+        input.campusIds() == null ? List.<UUID>of() : input.campusIds().stream().sorted().toList();
+    String canonical =
+        "mode="
+            + mode
+            + "\ncampusIds="
+            + ids
+            + "\nschoolId="
+            + input.schoolId()
+            + "\nsearch="
+            + (input.search() == null ? "" : input.search().strip())
+            + "\ncurrentActive="
+            + input.currentActive()
+            + "\ntargetActive="
+            + input.targetActive()
+            + "\nexpectedCount="
+            + input.expectedCount()
+            + (groupFilter == null
+                ? ""
+                : "\ncampusGroupId="
+                    + (groupFilter.id() == null ? "" : groupFilter.id())
+                    + "\nungrouped="
+                    + groupFilter.ungrouped());
+    try {
+      var digest = MessageDigest.getInstance("SHA-256");
+      return java.util.HexFormat.of()
+          .formatHex(digest.digest(canonical.getBytes(StandardCharsets.UTF_8)));
+    } catch (NoSuchAlgorithmException impossible) {
+      throw new IllegalStateException("JVM 缺少 SHA-256", impossible);
+    }
+  }
+
+  private static String uuidArray(List<UUID> ids) {
+    return ids.stream()
+        .map(UUID::toString)
+        .collect(java.util.stream.Collectors.joining(",", "{", "}"));
+  }
+
+  private static List<UUID> uuidList(org.jooq.Record row, String column) {
+    Object value = row.get(column);
+    if (value instanceof UUID[] array) return List.of(array);
+    if (value instanceof java.sql.Array array) {
+      try {
+        Object raw = array.getArray();
+        if (raw instanceof UUID[] ids) return List.of(ids);
+      } catch (java.sql.SQLException error) {
+        throw new IllegalStateException("无法读取批量请求范围", error);
+      }
+    }
+    // 兼容驱动以 PostgreSQL 数组字面量返回的情况；UUID 内不含逗号或花括号。
+    String text = Objects.toString(value, "").strip();
+    if (text.startsWith("{") && text.endsWith("}")) {
+      text = text.substring(1, text.length() - 1);
+      if (text.isBlank()) return List.of();
+      return java.util.Arrays.stream(text.split(",")).map(UUID::fromString).toList();
+    }
+    throw new IllegalStateException("批量请求范围格式无效");
+  }
+
+  private record BatchState(List<UUID> ids, String label, Map<UUID, CampusItem> completed) {}
+
+  private record BatchScope(List<UUID> ids, String label) {}
+
+  /** 已规范化的分组筛选：id 为空且 ungrouped=true 表示未分组。 */
+  private record GroupFilter(UUID id, boolean ungrouped) {}
+
+  private UnitRecord campusRow(UUID id, Actor actor) {
+    var row = sql.selectFrom(UNIT).where(UNIT.ID.eq(id).and(UNIT.KIND.eq("CAMPUS"))).fetchOne();
+    if (row == null || !actor.schools().contains(row.getSchoolId()))
+      throw new AccessDeniedException("校区不可访问");
+    return row;
+  }
+
+  private UnitRecord campusRowForUpdate(UUID id, Actor actor) {
+    var row =
+        sql.selectFrom(UNIT)
+            .where(UNIT.ID.eq(id).and(UNIT.KIND.eq("CAMPUS")))
+            .forUpdate()
+            .fetchOne();
+    if (row == null || !actor.schools().contains(row.getSchoolId()))
+      throw new AccessDeniedException("校区不可访问");
+    return row;
+  }
+
+  private org.jooq.Record managerEmployee(UUID id, UUID schoolId, UUID tenantId) {
+    // 员工归属不变；目标校只有在存在明确共享关系时才能选择该员工。
+    var row =
+        sql.fetchOne(
+            "select e.id,e.name,e.active,e.school_id from organization.employee e"
+                + " where e.id=? and e.tenant_id=? for key share",
+            id,
+            tenantId);
+    if (row == null || !schoolId.equals(row.get("school_id", UUID.class))) {
+      if (row == null
+          || !sql.fetchExists(
+              sql.selectOne()
+                  .from("organization.employee_school_share")
+                  .where(
+                      "tenant_id=? and employee_id=? and target_school_id=?",
+                      tenantId,
+                      id,
+                      schoolId))) throw new OrganizationConflict("CAMPUS_MANAGER_NOT_IN_SCHOOL");
+    }
+    return row;
+  }
+
+  private static String statusJson(org.jooq.Record row) {
+    return tools.jackson.databind.json.JsonMapper.builder()
+        .build()
+        .writeValueAsString(
+            java.util.Map.of(
+                "active", row.get("active", Boolean.class),
+                "version", row.get("version", Long.class)));
   }
 
   private String validName(String name) {
@@ -224,23 +797,19 @@ public class OrganizationMaintenance {
   }
 
   private static String campusProfileJson(UnitRecord row) {
-    return "{\"shortName\":"
-        + json(row.getShortName())
-        + ",\"address\":"
-        + json(row.getAddress())
-        + ",\"postalCode\":"
-        + json(row.getPostalCode())
-        + ",\"busRoutes\":"
-        + json(row.getBusRoutes())
-        + ",\"managerName\":"
-        + json(row.getManagerName())
-        + ",\"longitude\":"
-        + json(decimalText(row.getLongitude()))
-        + ",\"latitude\":"
-        + json(decimalText(row.getLatitude()))
-        + ",\"schoolLicenseNumber\":"
-        + json(row.getSchoolLicenseNumber())
-        + "}";
+    var map = new LinkedHashMap<String, Object>();
+    map.put("shortName", row.getShortName());
+    map.put("address", row.getAddress());
+    map.put("postalCode", row.getPostalCode());
+    map.put("busRoutes", row.getBusRoutes());
+    map.put("managerName", row.getManagerName());
+    map.put("managerEmployeeId", row.getManagerEmployeeId());
+    map.put("longitude", decimalText(row.getLongitude()));
+    map.put("latitude", decimalText(row.getLatitude()));
+    map.put("schoolLicenseNumber", row.getSchoolLicenseNumber());
+    map.put("code", row.getCode());
+    map.put("contactPhone", row.getContactPhone());
+    return tools.jackson.databind.json.JsonMapper.builder().build().writeValueAsString(map);
   }
 
   private static String json(String value) {
@@ -338,8 +907,7 @@ public class OrganizationMaintenance {
     if (command == null
         || command.requestId() == null
         || command.fromCampusId() == null
-        || command.toCampusId() == null)
-      throw new IllegalArgumentException("需要请求身份与一对校区");
+        || command.toCampusId() == null) throw new IllegalArgumentException("需要请求身份与一对校区");
     if (command.fromCampusId().equals(command.toCampusId()))
       throw new IllegalArgumentException("同一校区无需配置通勤时间");
     var minutes = command.minutes() == null ? 0 : command.minutes();
@@ -348,18 +916,17 @@ public class OrganizationMaintenance {
     return tx.execute(
         actor.tenantId(),
         () -> {
+          schoolGuard.lock(actor.tenantId());
           var current = actors.requireOrganizationMaintainerInTransaction();
           var fromSchool = requireCampusOf(current, command.fromCampusId());
           var toSchool = requireCampusOf(current, command.toCampusId());
-          if (!fromSchool.equals(toSchool))
-            throw new IllegalArgumentException("两所校区不属于同一学校");
           schoolGuard.requireActive(fromSchool);
-          var a = command.fromCampusId().compareTo(command.toCampusId()) < 0
-              ? command.fromCampusId()
-              : command.toCampusId();
-          var b = a.equals(command.fromCampusId())
-              ? command.toCampusId()
-              : command.fromCampusId();
+          schoolGuard.requireActive(toSchool);
+          var a =
+              command.fromCampusId().compareTo(command.toCampusId()) < 0
+                  ? command.fromCampusId()
+                  : command.toCampusId();
+          var b = a.equals(command.fromCampusId()) ? command.toCampusId() : command.fromCampusId();
           sql.execute(
               "delete from organization.campus_distance where from_campus_id=? and to_campus_id=?",
               a,
@@ -380,9 +947,7 @@ public class OrganizationMaintenance {
               null,
               "to=" + command.toCampusId() + " minutes=" + minutes);
           var name =
-              sql.fetchOne(
-                      "select name from organization.unit where id=?",
-                      command.toCampusId())
+              sql.fetchOne("select name from organization.unit where id=?", command.toCampusId())
                   .get("name", String.class);
           return new CampusDistance(command.toCampusId(), name, minutes);
         });
@@ -395,8 +960,7 @@ public class OrganizationMaintenance {
             "select school_id from organization.unit where id=? and kind='CAMPUS'", campusId);
     if (row == null) throw new IllegalArgumentException("校区不存在");
     var schoolId = row.get("school_id", UUID.class);
-    if (!current.schools().contains(schoolId))
-      throw new AccessDeniedException("不在可写范围");
+    if (!current.schools().contains(schoolId)) throw new AccessDeniedException("不在可写范围");
     return schoolId;
   }
 
@@ -435,7 +999,45 @@ public class OrganizationMaintenance {
         row.getManagerName(),
         decimalText(row.getLongitude()),
         decimalText(row.getLatitude()),
-        row.getSchoolLicenseNumber());
+        row.getSchoolLicenseNumber(),
+        row.getCode(),
+        row.getContactPhone(),
+        row.getManagerEmployeeId(),
+        null,
+        row.getParentId());
+  }
+
+  /** 单个校区返回时补当前关联员工姓名；员工停用后仍返回姓名，快照 manager_name 不丢。 */
+  private OrganizationUnit viewWithManager(UnitRecord row) {
+    String managerName = null;
+    if (row.getManagerEmployeeId() != null) {
+      var employee =
+          sql.fetchOne(
+              "select name from organization.employee where id=? and school_id=?",
+              row.getManagerEmployeeId(),
+              row.getSchoolId());
+      managerName = employee == null ? null : employee.get("name", String.class);
+    }
+    return new OrganizationUnit(
+        row.getId(),
+        row.getSchoolId(),
+        row.getKind(),
+        row.getName(),
+        row.getVersion(),
+        row.getActive(),
+        row.getShortName(),
+        row.getAddress(),
+        row.getPostalCode(),
+        row.getBusRoutes(),
+        row.getManagerName(),
+        decimalText(row.getLongitude()),
+        decimalText(row.getLatitude()),
+        row.getSchoolLicenseNumber(),
+        row.getCode(),
+        row.getContactPhone(),
+        row.getManagerEmployeeId(),
+        managerName,
+        row.getParentId());
   }
 
   private static String decimalText(BigDecimal value) {

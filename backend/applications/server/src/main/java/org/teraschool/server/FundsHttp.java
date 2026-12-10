@@ -109,6 +109,11 @@ class FundsHttp {
     return queries.cashRefunds(enrollmentId);
   }
 
+  @GetMapping("/api/funds/enrollments/{id}/service-fee-refunds")
+  List<ServiceFeeRefundView> serviceFeeRefunds(@PathVariable UUID id) {
+    return queries.serviceFeeRefunds(id);
+  }
+
   /** 准备现金退款并冻结资金；尚未实际支付。 */
   @PostMapping(value = "/api/funds/refunds", consumes = "application/json")
   @ResponseStatus(org.springframework.http.HttpStatus.CREATED)

@@ -10,6 +10,7 @@ import java.util.UUID;
  */
 public record EnrollmentView(
     UUID id,
+    String enrollmentNo,
     UUID schoolId,
     UUID studentId,
     String studentName,

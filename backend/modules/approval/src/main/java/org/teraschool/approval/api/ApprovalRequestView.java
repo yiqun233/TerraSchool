@@ -18,4 +18,7 @@ public record ApprovalRequestView(
     String usedAt,
     long version,
     String createdAt,
-    LocalDate requestedUntil) {}
+    LocalDate requestedUntil,
+    int currentStage,
+    int stageCount,
+    Long policyVersion) {}

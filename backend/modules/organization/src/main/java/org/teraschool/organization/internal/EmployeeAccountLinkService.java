@@ -20,6 +20,7 @@ public class EmployeeAccountLinkService {
   private final DSLContext sql;
   private final SchoolWriteGuard guard;
   private final TenantTransactions tx;
+  private final EmployeeDepartmentAccess employeeDepartmentAccess;
   private final JsonMapper json = JsonMapper.builder().build();
 
   public EmployeeAccountLinkService(
@@ -27,12 +28,14 @@ public class EmployeeAccountLinkService {
       CurrentActor actors,
       DSLContext sql,
       SchoolWriteGuard guard,
-      TenantTransactions tx) {
+      TenantTransactions tx,
+      EmployeeDepartmentAccess employeeDepartmentAccess) {
     this.linking = linking;
     this.actors = actors;
     this.sql = sql;
     this.guard = guard;
     this.tx = tx;
+    this.employeeDepartmentAccess = employeeDepartmentAccess;
   }
 
   public java.util.List<
@@ -47,9 +50,15 @@ public class EmployeeAccountLinkService {
           var verified = actors.requireActionInTransaction("CUSTOMER_ASSIGN");
           if (!verified.schools().contains(schoolId)) throw new AccessDeniedException("无该校客户转派权限");
           return sql.fetch(
-                  "select e.account_id,e.name from organization.employee e join identity.account a on a.id=e.account_id and a.tenant_id=e.tenant_id join organization.unit s on s.id=e.school_id and s.tenant_id=e.tenant_id and s.active where e.tenant_id=? and e.school_id=? and e.active and e.account_id is not null and a.active order by e.name,e.id limit 200",
-                  actor.tenantId(),
-                  schoolId)
+                  "select e.account_id,e.name from organization.employee e"
+                      + " join identity.account a on a.id=e.account_id and a.tenant_id=e.tenant_id"
+                      + " join organization.unit s on s.id=? and s.tenant_id=e.tenant_id and s.active"
+                      + " where e.tenant_id=? and (e.school_id=s.id or exists"
+                      + " (select 1 from organization.employee_school_share sh where sh.tenant_id=e.tenant_id"
+                      + " and sh.employee_id=e.id and sh.target_school_id=s.id))"
+                      + " and e.active and e.account_id is not null and a.active order by e.name,e.id limit 200",
+                  schoolId,
+                  actor.tenantId())
               .map(
                   row ->
                       new org.teraschool.organization.api.OrganizationQueries
@@ -62,18 +71,7 @@ public class EmployeeAccountLinkService {
     if (schoolId == null || accountId == null) return false;
     var actor = actors.requireActionInTransaction("CUSTOMER_ASSIGN");
     return actor.schools().contains(schoolId)
-        && sql.fetchExists(
-            sql.selectOne()
-                .from("organization.employee e")
-                .join("identity.account a")
-                .on("a.id=e.account_id and a.tenant_id=e.tenant_id")
-                .join("organization.unit s")
-                .on("s.id=e.school_id and s.tenant_id=e.tenant_id and s.active")
-                .where(
-                    "e.tenant_id=? and e.school_id=? and e.account_id=? and e.active and a.active",
-                    actor.tenantId(),
-                    schoolId,
-                    accountId));
+        && isActiveEmployeeAccount(actor.tenantId(), schoolId, accountId);
   }
 
   public java.util.List<
@@ -88,9 +86,15 @@ public class EmployeeAccountLinkService {
           var verified = actors.requireActionInTransaction("STUDENT_ASSIGN");
           if (!verified.schools().contains(schoolId)) throw new AccessDeniedException("无该校学员分派权限");
           return sql.fetch(
-                  "select e.account_id,e.name from organization.employee e join identity.account a on a.id=e.account_id and a.tenant_id=e.tenant_id join organization.unit s on s.id=e.school_id and s.tenant_id=e.tenant_id and s.active where e.tenant_id=? and e.school_id=? and e.active and e.account_id is not null and a.active order by e.name,e.id limit 200",
-                  actor.tenantId(),
-                  schoolId)
+                  "select e.account_id,e.name from organization.employee e"
+                      + " join identity.account a on a.id=e.account_id and a.tenant_id=e.tenant_id"
+                      + " join organization.unit s on s.id=? and s.tenant_id=e.tenant_id and s.active"
+                      + " where e.tenant_id=? and (e.school_id=s.id or exists"
+                      + " (select 1 from organization.employee_school_share sh where sh.tenant_id=e.tenant_id"
+                      + " and sh.employee_id=e.id and sh.target_school_id=s.id))"
+                      + " and e.active and e.account_id is not null and a.active order by e.name,e.id limit 200",
+                  schoolId,
+                  actor.tenantId())
               .map(
                   row ->
                       new org.teraschool.organization.api.OrganizationQueries
@@ -114,18 +118,27 @@ public class EmployeeAccountLinkService {
   }
 
   private boolean isActiveEmployeeAccount(UUID tenantId, UUID schoolId, UUID accountId) {
+    var employee =
+        sql.fetchOne(
+            "select e.id,e.school_id from organization.employee e"
+                + " join identity.account a on a.id=e.account_id and a.tenant_id=e.tenant_id"
+                + " join organization.unit s on s.id=? and s.tenant_id=e.tenant_id and s.active"
+                + " where e.tenant_id=? and e.account_id=? and e.active and a.active"
+                + " for key share of e",
+            schoolId,
+            tenantId,
+            accountId);
+    if (employee == null) return false;
+    if (schoolId.equals(employee.get("school_id", UUID.class))) return true;
+    // 先锁员工再检查共享。撤销共享也会锁同一员工，分开的第二条语句可在等待后读取新快照。
     return sql.fetchExists(
         sql.selectOne()
-            .from("organization.employee e")
-            .join("identity.account a")
-            .on("a.id=e.account_id and a.tenant_id=e.tenant_id")
-            .join("organization.unit s")
-            .on("s.id=e.school_id and s.tenant_id=e.tenant_id and s.active")
+            .from("organization.employee_school_share")
             .where(
-                "e.tenant_id=? and e.school_id=? and e.account_id=? and e.active and a.active",
+                "tenant_id=? and employee_id=? and target_school_id=?",
                 tenantId,
-                schoolId,
-                accountId));
+                employee.get("id", UUID.class),
+                schoolId));
   }
 
   public AccountLink get(UUID id) {
@@ -143,6 +156,7 @@ public class EmployeeAccountLinkService {
                   .schools()
                   .contains(employee.get("school_id", UUID.class)))
             throw new AccessDeniedException("员工不可管理");
+          employeeDepartmentAccess.requireInTransaction(id, true);
           UUID account = employee.get("account_id", UUID.class);
           return linking.withAccount(
               account,
@@ -176,6 +190,7 @@ public class EmployeeAccountLinkService {
                     .schools()
                     .contains(employee.get("school_id", UUID.class)))
               throw new AccessDeniedException("员工不可管理");
+            employeeDepartmentAccess.requireInTransaction(id, true);
             UUID school = employee.get("school_id", UUID.class);
             guard.requireActive(school);
             UUID old = employee.get("account_id", UUID.class);

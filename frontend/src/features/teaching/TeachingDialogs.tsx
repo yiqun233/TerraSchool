@@ -19,6 +19,7 @@ import {
 import { api, csrf } from "../../shared/http";
 import { businessError } from "../shared/commercial";
 import type { components } from "../../shared/generated/api";
+import { useSchoolDictionaryLabels } from "../shared/schoolDictionaryLabels";
 import type { LessonView, ClassMemberView, Curriculum } from "./teachingTypes";
 import { newRequestId } from "../../shared/ids";
 import { LessonExceptionEffects } from "./LessonExceptionDialogs";
@@ -181,7 +182,9 @@ export function RescheduleLessonModal({
         },
       );
       if (response.status === 409) {
-        if ((problem as { code?: string } | undefined)?.code === "SCHOOL_CLOSED") {
+        if (
+          (problem as { code?: string } | undefined)?.code === "SCHOOL_CLOSED"
+        ) {
           onError(businessError(problem, "请选择其他上课日期。"));
           return;
         }
@@ -415,7 +418,9 @@ export function MakeupLessonModal({
         },
       );
       if (response.status === 409) {
-        if ((problem as { code?: string } | undefined)?.code === "SCHOOL_CLOSED") {
+        if (
+          (problem as { code?: string } | undefined)?.code === "SCHOOL_CLOSED"
+        ) {
           onError(businessError(problem, "请选择其他补课日期。"));
           return;
         }
@@ -493,6 +498,7 @@ export function MakeupLessonModal({
 /** 考勤确认：必须覆盖全部在班报名，提交后课次进入已确认。 */
 export function AttendanceModal({
   lesson,
+  schoolId = "",
   members,
   records = [],
   draftOnly = false,
@@ -501,13 +507,19 @@ export function AttendanceModal({
   onError,
 }: {
   lesson: LessonView;
+  schoolId?: string;
   members: ClassMemberView[];
-  records?: components["schemas"]["AttendanceInput"][];
+  records?: components["schemas"]["AttendanceView"][];
   draftOnly?: boolean;
   onCancel: () => void;
   onDone: () => void;
   onError: (message: string) => void;
 }) {
+  const attendanceReasons = useSchoolDictionaryLabels(
+    schoolId,
+    "ATTENDANCE_REASON",
+    [],
+  );
   const [busy, setBusy] = useState(false);
   const [exceptionPreview, setExceptionPreview] =
     useState<components["schemas"]["LessonAttendancePreview"]>();
@@ -539,6 +551,15 @@ export function AttendanceModal({
       records.flatMap((row) =>
         row.enrollmentId && row.attendedMinutes != null
           ? [[row.enrollmentId, row.attendedMinutes]]
+          : [],
+      ),
+    ),
+  );
+  const [reasonCodes, setReasonCodes] = useState<Record<string, string>>(() =>
+    Object.fromEntries(
+      records.flatMap((row) =>
+        row.enrollmentId && row.reasonCode
+          ? [[row.enrollmentId, row.reasonCode]]
           : [],
       ),
     ),
@@ -575,6 +596,10 @@ export function AttendanceModal({
           {
             enrollmentId: item.enrollmentId,
             status: status ?? "PRESENT",
+            ...((status === "ABSENT" || status === "LEAVE") &&
+            reasonCodes[item.enrollmentId!]
+              ? { reasonCode: reasonCodes[item.enrollmentId!] }
+              : {}),
             ...(status === "PARTIAL"
               ? { attendedMinutes: attendedMinutes[item.enrollmentId!] }
               : {}),
@@ -681,6 +706,16 @@ export function AttendanceModal({
                         ...current,
                         [id]: event.target.value,
                       }));
+                      if (
+                        event.target.value !== "ABSENT" &&
+                        event.target.value !== "LEAVE"
+                      ) {
+                        setReasonCodes((current) => {
+                          const next = { ...current };
+                          delete next[id];
+                          return next;
+                        });
+                      }
                     }}
                     options={[
                       { value: "PRESENT", label: "出勤" },
@@ -708,6 +743,26 @@ export function AttendanceModal({
                       />
                       <Typography.Text>分钟</Typography.Text>
                     </Space>
+                  ) : null}
+                  {(statuses[id] === "ABSENT" || statuses[id] === "LEAVE") &&
+                  attendanceReasons.options.length ? (
+                    <Select
+                      aria-label={`原因-${member.studentName}`}
+                      allowClear
+                      placeholder="选择原因（可选）"
+                      options={attendanceReasons.options}
+                      value={reasonCodes[id]}
+                      disabled={busy}
+                      onChange={(value: string | undefined) => {
+                        setExceptionPreview(undefined);
+                        setReasonCodes((current) => {
+                          const next = { ...current };
+                          if (value) next[id] = value;
+                          else delete next[id];
+                          return next;
+                        });
+                      }}
+                    />
                   ) : null}
                 </Space>
               );
@@ -889,7 +944,10 @@ function ClassPlanFields({ busy }: { busy: boolean }) {
   );
 }
 
-function planDateError(values: { beginsOn?: string; endsOn?: string }, classType?: string) {
+function planDateError(
+  values: { beginsOn?: string; endsOn?: string },
+  classType?: string,
+) {
   const { beginsOn, endsOn } = values;
   if (classType !== "ONE_ON_ONE" && Boolean(beginsOn) !== Boolean(endsOn))
     return "请一并填写多人班的计划开始和结束日期。";
@@ -912,7 +970,11 @@ export function ClassPlanEditor({
   const [form] = Form.useForm<{ beginsOn?: string; endsOn?: string }>();
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
-  const request = useRef<{ beginsOn: string | null; endsOn: string | null; id: string } | null>(null);
+  const request = useRef<{
+    beginsOn: string | null;
+    endsOn: string | null;
+    id: string;
+  } | null>(null);
 
   async function save() {
     const values = form.getFieldsValue();
@@ -923,29 +985,41 @@ export function ClassPlanEditor({
     }
     const beginsOn = values.beginsOn || null;
     const endsOn = values.endsOn || null;
-    if (!request.current || request.current.beginsOn !== beginsOn || request.current.endsOn !== endsOn) {
+    if (
+      !request.current ||
+      request.current.beginsOn !== beginsOn ||
+      request.current.endsOn !== endsOn
+    ) {
       request.current = { beginsOn, endsOn, id: newRequestId() };
     }
     setBusy(true);
     setError("");
     try {
       const token = await csrf();
-      const { response, error: problem } = await api.POST("/api/teaching/classes/{id}/plan-dates", {
-        params: { path: { id: classView.id! } },
-        headers: { [token.headerName!]: token.token! },
-        body: {
-          requestId: request.current.id,
-          expectedVersion: classView.version,
-          beginsOn: beginsOn ?? undefined,
-          endsOn: endsOn ?? undefined,
+      const { response, error: problem } = await api.POST(
+        "/api/teaching/classes/{id}/plan-dates",
+        {
+          params: { path: { id: classView.id! } },
+          headers: { [token.headerName!]: token.token! },
+          body: {
+            requestId: request.current.id,
+            expectedVersion: classView.version,
+            beginsOn: beginsOn ?? undefined,
+            endsOn: endsOn ?? undefined,
+          },
         },
-      });
+      );
       if (response.status === 401) {
         onUnauthorized();
         return;
       }
       if (!response.ok) {
-        setError(businessError(problem, "保存班级计划日期失败，请核对班级状态和权限。"));
+        setError(
+          businessError(
+            problem,
+            "保存班级计划日期失败，请核对班级状态和权限。",
+          ),
+        );
         return;
       }
       onUpdated();
@@ -966,10 +1040,14 @@ export function ClassPlanEditor({
       onCancel={onCancel}
     >
       {error ? <Alert title={error} type="error" /> : null}
-      <Form form={form} layout="vertical" initialValues={{
-        beginsOn: classView.beginsOn ?? "",
-        endsOn: classView.endsOn ?? "",
-      }}>
+      <Form
+        form={form}
+        layout="vertical"
+        initialValues={{
+          beginsOn: classView.beginsOn ?? "",
+          endsOn: classView.endsOn ?? "",
+        }}
+      >
         <ClassPlanFields busy={busy} />
       </Form>
     </Modal>

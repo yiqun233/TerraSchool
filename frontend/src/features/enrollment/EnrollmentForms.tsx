@@ -30,6 +30,12 @@ import type {
 } from "./enrollmentShared";
 import { STATUS_LABEL } from "./enrollmentShared";
 import { newRequestId } from "../../shared/ids";
+import { BusinessAttachmentButton } from "../shared/BusinessAttachmentPanel";
+import {
+  AMOUNT_TYPES,
+  PAYMENT_METHODS,
+  useSchoolDictionaryLabels,
+} from "../shared/schoolDictionaryLabels";
 
 /**
  * 报名/收款的表单与弹窗：收款、分配、释放、作废、优惠、批量报名、详情。
@@ -49,6 +55,12 @@ export function PrepaymentCreator({
   onCreated: (studentId: string, receiptId?: string) => void;
   onUnauthorized: () => void;
 }) {
+  const paymentMethods = useSchoolDictionaryLabels(
+    schoolId,
+    "PAYMENT_METHOD",
+    PAYMENT_METHODS,
+    false,
+  );
   const [keyword, setKeyword] = useState("");
   const [studentId, setStudentId] = useState<string>();
   const [busy, setBusy] = useState(false);
@@ -194,13 +206,7 @@ export function PrepaymentCreator({
           <InputNumber min={0.01} precision={2} style={{ width: "100%" }} />
         </Form.Item>
         <Form.Item label="收款方式" name="method">
-          <Select
-            options={[
-              { value: "CASH", label: "现金" },
-              { value: "BANK", label: "银行转账" },
-              { value: "OTHER", label: "其他" },
-            ]}
-          />
+          <Select options={paymentMethods.options} />
         </Form.Item>
         <Form.Item
           label="收款日期"
@@ -993,6 +999,18 @@ export function EnrollmentDetail({
       return data;
     },
   });
+  const paymentMethods = useSchoolDictionaryLabels(
+    detail.data?.schoolId ?? "",
+    "PAYMENT_METHOD",
+    PAYMENT_METHODS,
+    false,
+  );
+  const amountTypes = useSchoolDictionaryLabels(
+    detail.data?.schoolId ?? "",
+    "AMOUNT_TYPE",
+    AMOUNT_TYPES,
+    false,
+  );
   const outstanding = useQuery({
     queryKey: ["outstanding", id],
     queryFn: async ({ signal }) => {
@@ -1054,6 +1072,9 @@ export function EnrollmentDetail({
       {detail.data ? (
         <>
           <Descriptions column={2} size="small" bordered>
+            <Descriptions.Item label="报名号">
+              {detail.data.enrollmentNo ?? "历史记录未分配"}
+            </Descriptions.Item>
             <Descriptions.Item label="学员">
               {detail.data.studentName}
             </Descriptions.Item>
@@ -1118,16 +1139,17 @@ export function EnrollmentDetail({
               columns={[
                 { title: "收款", dataIndex: "amount" },
                 { title: "可用", dataIndex: "availableAmount" },
-                { title: "方式", dataIndex: "method" },
+                {
+                  title: "方式",
+                  dataIndex: "method",
+                  render: (method: string, receipt) =>
+                    receipt.methodLabel ?? paymentMethods.label(method),
+                },
                 {
                   title: "用途",
                   dataIndex: "purpose",
-                  render: (value?: string) =>
-                    value === "DEPOSIT"
-                      ? "定金"
-                      : value === "TUITION"
-                        ? "学费"
-                        : "预收或历史收款",
+                  render: (value: string, receipt) =>
+                    receipt.purposeLabel ?? amountTypes.label(value),
                 },
                 { title: "日期", dataIndex: "occurredOn" },
                 {
@@ -1146,12 +1168,19 @@ export function EnrollmentDetail({
                   render: (_: unknown, receipt: Receipt) => (
                     <Space>
                       {receipt.id ? (
-                        <Button
-                          size="small"
-                          onClick={() => setDocumentId(receipt.id)}
-                        >
-                          正式收据
-                        </Button>
+                        <>
+                          <Button
+                            size="small"
+                            onClick={() => setDocumentId(receipt.id)}
+                          >
+                            正式收据
+                          </Button>
+                          <BusinessAttachmentButton
+                            kind="RECEIPT"
+                            ownerId={receipt.id}
+                            onUnauthorized={onUnauthorized}
+                          />
+                        </>
                       ) : null}
                       <VoidReceiptButton
                         receipt={receipt}
@@ -1308,6 +1337,18 @@ export function ReceiptCreator({
   onCancel: () => void;
   onCreated: (receiptId?: string) => void;
 }) {
+  const paymentMethods = useSchoolDictionaryLabels(
+    schoolId,
+    "PAYMENT_METHOD",
+    PAYMENT_METHODS,
+    false,
+  );
+  const amountTypes = useSchoolDictionaryLabels(
+    schoolId,
+    "AMOUNT_TYPE",
+    AMOUNT_TYPES,
+    false,
+  );
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const [form] = Form.useForm();
@@ -1385,10 +1426,9 @@ export function ReceiptCreator({
           >
             <Select
               disabled={busy}
-              options={[
-                { value: "DEPOSIT", label: "定金" },
-                { value: "TUITION", label: "学费" },
-              ]}
+              options={amountTypes.options.filter(
+                (option) => option.value !== "UNSPECIFIED",
+              )}
             />
           </Form.Item>
         ) : null}
@@ -1405,14 +1445,7 @@ export function ReceiptCreator({
           />
         </Form.Item>
         <Form.Item label="收款方式" name="method">
-          <Select
-            options={[
-              { value: "CASH", label: "现金" },
-              { value: "BANK", label: "银行转账" },
-              { value: "OTHER", label: "其他" },
-            ]}
-            disabled={busy}
-          />
+          <Select options={paymentMethods.options} disabled={busy} />
         </Form.Item>
         <Form.Item
           label="收款日期"

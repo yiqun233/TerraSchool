@@ -30,6 +30,83 @@ const capabilities = {
   maintainableSchools: [{ id: "school-1", name: "测试学校" }],
 };
 
+const profilePolicy = {
+  schoolId: "school-1",
+  version: 0,
+  tenantVersion: 0,
+  schoolOverride: false,
+  canManageTenantDefaults: false,
+  fields: [
+    "nameEnglish",
+    "birthday",
+    "certCode",
+    "phone",
+    "email",
+    "guardianName",
+    "guardianPhone",
+  ].map((key) => ({ key, label: key, visible: true, required: false })),
+};
+const defaultListPreference = {
+  columns: [
+    "student",
+    "sex",
+    "phone",
+    "school",
+    "owner",
+    "contacts",
+    "status",
+  ].map((key, order) => ({
+    key,
+    visible: true,
+    order,
+    width: 140,
+  })),
+  sort: { field: "studentNo", direction: "ASC" },
+  filters: { status: "", schoolId: "" },
+};
+const listPreferenceView = {
+  viewKey: "archive.students",
+  defaults: defaultListPreference,
+  effective: defaultListPreference,
+  personal: null,
+  personalOverride: false,
+  personalVersion: 0,
+  selectedRoleId: null,
+  roleDefault: null,
+  roleVersion: 0,
+  columns: [],
+  assignedRoles: [],
+  manageableRoles: [],
+  canManageRoleDefaults: false,
+};
+const exportPreference = {
+  columns: ["studentNo", "name", "sex"].map((key, order) => ({
+    key,
+    visible: true,
+    order,
+    width: 160,
+  })),
+  sort: { field: "studentNo", direction: "ASC" },
+  filters: {},
+};
+const exportColumnSettings = {
+  exportType: "STUDENT",
+  columns: [
+    { key: "studentNo", label: "学员号", kind: "TEXT", sensitiveField: null },
+    { key: "name", label: "姓名", kind: "TEXT", sensitiveField: null },
+    { key: "sex", label: "性别", kind: "TEXT", sensitiveField: null },
+  ],
+  availableColumns: ["studentNo", "name", "sex"],
+  preferences: {
+    ...listPreferenceView,
+    viewKey: "export.STUDENT",
+    defaults: exportPreference,
+    effective: exportPreference,
+  },
+  defaultFrom: null,
+  defaultTo: null,
+};
+
 function client() {
   return new QueryClient({ defaultOptions: { queries: { retry: false } } });
 }
@@ -40,7 +117,7 @@ function renderPage(ui: React.ReactElement) {
   );
 }
 
-it("列表按服务端脱敏值展示，详情提示当前为脱敏值", async () => {
+it("无敏感字段权限时隐藏电话列，详情提示当前为脱敏值", async () => {
   get.mockImplementation(async (path: string) => {
     if (path === "/api/archive/capabilities")
       return { response: { ok: true, status: 200 }, data: capabilities };
@@ -107,15 +184,57 @@ it("列表按服务端脱敏值展示，详情提示当前为脱敏值", async (
           sensitiveFieldsMasked: true,
         },
       };
+    if (path === "/api/archive/student-profile-form")
+      return { response: { ok: true, status: 200 }, data: profilePolicy };
     throw new Error("unexpected path " + path);
   });
+  const fetchMock = vi.fn(
+    async (input: RequestInfo | URL, init?: RequestInit) => {
+      if (
+        String(input) ===
+          "/api/list-view-preferences/archive.students/personal" &&
+        init?.method === "PUT"
+      ) {
+        const body = JSON.parse(String(init.body)) as {
+          preference: typeof defaultListPreference;
+        };
+        return Response.json(
+          {
+            ...listPreferenceView,
+            personal: body.preference,
+            effective: body.preference,
+            personalOverride: true,
+            personalVersion: 1,
+          },
+          { status: 200 },
+        );
+      }
+      if (String(input) === "/api/list-view-preferences/archive.students") {
+        return Response.json(listPreferenceView, { status: 200 });
+      }
+      throw new Error("unexpected fetch " + String(input));
+    },
+  );
+  vi.stubGlobal("fetch", fetchMock);
   const user = userEvent.setup({ pointerEventsCheck: 0 });
   renderPage(<StudentDirectory onUnauthorized={vi.fn()} />);
   expect(await screen.findByText("S000001")).toBeTruthy();
-  expect(screen.getByText("138****5678")).toBeTruthy();
+  expect(screen.queryByText("138****5678")).toBeNull();
   expect(screen.getByText("已分派")).toBeTruthy();
+  csrf.mockResolvedValue({ headerName: "X-CSRF", token: "csrf-token" });
+  await user.click(screen.getByRole("button", { name: "列表设置" }));
+  expect(await screen.findByText("列显示与顺序")).toBeTruthy();
+  await user.click(screen.getByRole("button", { name: "保存个人偏好" }));
+  await waitFor(() =>
+    expect(fetchMock).toHaveBeenCalledWith(
+      "/api/list-view-preferences/archive.students/personal",
+      expect.objectContaining({ method: "PUT" }),
+    ),
+  );
+  expect(await screen.findByText("个人列表偏好已保存。")).toBeTruthy();
   await user.click(screen.getByText("学员甲"));
   expect(await screen.findByText("当前显示脱敏值")).toBeTruthy();
+  expect(screen.getByText("138****5678")).toBeTruthy();
   expect(screen.getByText("家长甲")).toBeTruthy();
   vi.spyOn(window, "prompt").mockReturnValue("招生负责人分派");
   csrf.mockResolvedValue({ headerName: "X-CSRF", token: "csrf-token" });
@@ -138,7 +257,7 @@ it("列表按服务端脱敏值展示，详情提示当前为脱敏值", async (
   );
 });
 
-it("通过持久导出任务展示进度并在完成后下载", { timeout: 20000 }, async () => {
+it("预览导出范围、创建持久任务并下载", { timeout: 20000 }, async () => {
   get.mockImplementation(async (path: string) => {
     if (path === "/api/archive/capabilities")
       return {
@@ -183,6 +302,15 @@ it("通过持久导出任务展示进度并在完成后下载", { timeout: 20000
   const fetchMock = vi.fn(
     async (input: RequestInfo | URL, init?: RequestInit) => {
       const url = String(input);
+      if (url === "/api/list-view-preferences/archive.students")
+        return Response.json(listPreferenceView, { status: 200 });
+      if (url.startsWith("/api/exports/columns?"))
+        return Response.json(exportColumnSettings, { status: 200 });
+      if (url === "/api/exports/preview")
+        return Response.json(
+          { rowCount: 4, columnCount: 3, maxRows: 5000, overLimit: false },
+          { status: 200 },
+        );
       if (url.startsWith("/api/exports?"))
         return Response.json([], { status: 200 });
       if (url === "/api/exports" && init?.method === "POST") {
@@ -207,14 +335,11 @@ it("通过持久导出任务展示进度并在完成后下载", { timeout: 20000
 
   // 按钮 aria-label 带导出学校名（导出（测试学校）），用前缀匹配可见文案「导出」。
   await user.click(await screen.findByRole("button", { name: /^导出/ }));
-  await user.click(await screen.findByText("导出 CSV"));
-  expect(
-    await screen.findByText(
-      "CSV 导出任务：完成，共 4 条",
-      {},
-      { timeout: 5000 },
-    ),
-  ).toBeTruthy();
+  await user.click(
+    await screen.findByRole("button", { name: "预览范围和列数" }),
+  );
+  await user.click(await screen.findByRole("button", { name: "生成 CSV" }));
+  expect(await screen.findByText("CSV · 已完成 · 4 行")).toBeTruthy();
   await user.click(screen.getByRole("button", { name: /下\s*载/ }));
   expect(fetchMock).toHaveBeenCalledWith(
     "/api/exports/export-task-1/download",
@@ -224,13 +349,10 @@ it("通过持久导出任务展示进度并在完成后下载", { timeout: 20000
     "/api/exports",
     expect.objectContaining({ method: "POST" }),
   );
-  await user.click(screen.getByRole("button", { name: /^导出/ }));
-  await user.click(await screen.findByText("导出 PDF"));
-  expect(await screen.findByText("PDF 导出任务：完成，共 4 条")).toBeTruthy();
   const createBodies = fetchMock.mock.calls
-    .filter(([, init]) => init?.method === "POST")
+    .filter(([url, init]) => url === "/api/exports" && init?.method === "POST")
     .map(([, init]) => JSON.parse(String(init?.body)) as { format: string });
-  expect(createBodies.map(({ format }) => format)).toEqual(["CSV", "PDF"]);
+  expect(createBodies.map(({ format }) => format)).toEqual(["CSV"]);
 });
 
 it("重新打开学员目录时恢复最近的持久导出任务", async () => {
@@ -270,18 +392,32 @@ it("重新打开学员目录时恢复最近的持久导出任务", async () => {
   };
   vi.stubGlobal(
     "fetch",
-    vi.fn(async () => Response.json([recentTask], { status: 200 })),
+    vi.fn(async (input: RequestInfo | URL) => {
+      const url = String(input);
+      if (url === "/api/list-view-preferences/archive.students")
+        return Response.json(listPreferenceView, { status: 200 });
+      if (url.startsWith("/api/exports/columns?"))
+        return Response.json(exportColumnSettings, { status: 200 });
+      if (url.startsWith("/api/exports?"))
+        return Response.json([recentTask], { status: 200 });
+      throw new Error("unexpected fetch " + url);
+    }),
   );
   renderPage(<StudentDirectory onUnauthorized={vi.fn()} />);
 
-  expect(await screen.findByText("XLSX 导出任务：完成，共 8 条")).toBeTruthy();
+  const user = userEvent.setup({ pointerEventsCheck: 0 });
+  await user.click(await screen.findByRole("button", { name: /^导出/ }));
+  expect(await screen.findByText("XLSX · 已完成 · 8 行")).toBeTruthy();
 });
 
 it("新建成功后展示重复提示且不再自动合并", { timeout: 15000 }, async () => {
-  get.mockResolvedValue({
+  get.mockImplementation(async (path: string) => ({
     response: { ok: true, status: 200 },
-    data: capabilities,
-  });
+    data:
+      path === "/api/archive/student-profile-form"
+        ? profilePolicy
+        : capabilities,
+  }));
   csrf.mockResolvedValue({ headerName: "X-CSRF-TOKEN", token: "test" });
   post.mockResolvedValue({
     response: { ok: true, status: 201 },
@@ -323,10 +459,13 @@ it(
   "结果不确定时提示保留内容重试，不清空已填信息",
   { timeout: 15000 },
   async () => {
-    get.mockResolvedValue({
+    get.mockImplementation(async (path: string) => ({
       response: { ok: true, status: 200 },
-      data: capabilities,
-    });
+      data:
+        path === "/api/archive/student-profile-form"
+          ? profilePolicy
+          : capabilities,
+    }));
     csrf.mockResolvedValue({ headerName: "X-CSRF-TOKEN", token: "test" });
     post.mockResolvedValue({ response: { ok: false, status: 503 } });
     const user = userEvent.setup({ pointerEventsCheck: 0 });

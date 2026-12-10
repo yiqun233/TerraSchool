@@ -28,6 +28,12 @@ class ChannelHttp {
     return queries.list(schoolId, page, size);
   }
 
+  @GetMapping("/role-scope-options")
+  java.util.List<ChannelQueries.ChannelScopeOption> roleScopeOptions(
+      @RequestParam java.util.List<UUID> schoolIds) {
+    return queries.roleScopeOptions(schoolIds);
+  }
+
   @PostMapping(consumes = "application/json")
   Channel create(@RequestBody ChannelCommands.ChannelCreate command) {
     return commands.create(command);

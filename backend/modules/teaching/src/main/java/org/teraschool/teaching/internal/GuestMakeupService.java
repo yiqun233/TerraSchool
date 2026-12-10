@@ -169,7 +169,8 @@ class GuestMakeupService implements GuestMakeup {
                     + target.get("lesson_date", LocalDate.class)
                     + " "
                     + lookups.time(target.get("starts_at", LocalTime.class)),
-                command.targetLessonId());
+                command.targetLessonId(),
+                command.requestId().toString());
             return new GuestMakeupReservation(
                 sourceLessonId, command.targetLessonId(), command.enrollmentId());
           });

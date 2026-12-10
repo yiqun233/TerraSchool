@@ -32,6 +32,8 @@ class ApprovalWorkflowTest {
       OPS = UUID.randomUUID(),
       APPLICANT = UUID.randomUUID(),
       APPROVER = UUID.randomUUID(),
+      STAGE_TWO_APPROVER = UUID.randomUUID(),
+      APPROVER_ROLE = UUID.randomUUID(),
       MANAGER = UUID.randomUUID();
   static final String PASSWORD = UUID.randomUUID().toString();
 
@@ -92,6 +94,8 @@ class ApprovalWorkflowTest {
                 "approval-applicant",
                 APPROVER,
                 "approval-approver",
+                STAGE_TWO_APPROVER,
+                "approval-stage-two",
                 MANAGER,
                 "approval-manager")
             .entrySet())
@@ -138,6 +142,30 @@ class ApprovalWorkflowTest {
           APPROVER,
           SCHOOL,
           action);
+    for (var action : new String[] {"APPROVAL_READ", "APPROVAL_DECIDE"})
+      update(
+          "insert into identity.account_permission(tenant_id,account_id,school_id,action,effect)"
+              + " values (?,?,?,?,'ALLOW')",
+          TENANT,
+          STAGE_TWO_APPROVER,
+          SCHOOL,
+          action);
+    update(
+        "insert into identity.permission_role(id,tenant_id,code,name) values (?,?,?,?)",
+        APPROVER_ROLE,
+        TENANT,
+        "approval-stage-one",
+        "一级审批人");
+    update(
+        "insert into identity.role_action(tenant_id,role_id,action,effect) values (?,?,'APPROVAL_DECIDE','ALLOW')",
+        TENANT,
+        APPROVER_ROLE);
+    update(
+        "insert into identity.account_role(tenant_id,account_id,role_id,school_id) values (?,?,?,?)",
+        TENANT,
+        APPROVER,
+        APPROVER_ROLE,
+        SCHOOL);
     for (var action : new String[] {"APPROVAL_READ", "APPROVAL_MANAGE"})
       update(
           "insert into identity.account_permission(tenant_id,account_id,school_id,action,effect)"
@@ -202,6 +230,15 @@ class ApprovalWorkflowTest {
   }
 
   void policy(String action, String freeBelow) {
+    try {
+      update(
+          "delete from approval.policy_stage where policy_id in"
+              + " (select id from approval.policy where school_id=? and action=?)",
+          SCHOOL,
+          action);
+    } catch (Exception exception) {
+      throw new IllegalStateException("无法重置审批节点测试数据", exception);
+    }
     asActor(
         MANAGER,
         () ->
@@ -253,12 +290,20 @@ class ApprovalWorkflowTest {
   }
 
   @Test
-  void withoutPolicyRefundIsRejected() throws Exception {
-    update("delete from approval.policy where school_id=? and action='REFUND_HOURS'", SCHOOL);
+  void policyReferencedByRequestCannotBeDeleted() throws Exception {
+    policy("REFUND_HOURS", "0");
     var enrollment = paidEnrollment(freshStudent());
-    assertThatThrownBy(() -> refund(enrollment, "2.00", null))
-        .isInstanceOf(ApprovalConflict.class)
-        .hasMessage("APPROVAL_POLICY_NOT_CONFIGURED");
+    var request = request(enrollment, "REFUND_HOURS", "200.00");
+    assertThatThrownBy(
+            () ->
+                update(
+                    "delete from approval.policy where school_id=? and action='REFUND_HOURS'",
+                    SCHOOL))
+        .isInstanceOf(org.postgresql.util.PSQLException.class)
+        .hasMessageContaining("approval_request_policy_fk");
+    assertThat(asActor(MANAGER, () -> approvalQueries.policies(SCHOOL)))
+        .anySatisfy(policy -> assertThat(policy.action()).isEqualTo("REFUND_HOURS"));
+    assertThat(request.policyVersion()).isNotNull();
   }
 
   @Test
@@ -357,6 +402,16 @@ class ApprovalWorkflowTest {
                             "select count(*) as n from approval.request where enrollment_id=? and action='ENROLLMENT_DEFER'",
                             enrollment.id())
                         .get("n", Long.class)))
+        .isEqualTo(1L);
+    assertThat(
+            tx.execute(
+                TENANT,
+                () ->
+                    sql.fetchOne(
+                            "select count(*) from teaching.notification where tenant_id=? and event_key=?",
+                            TENANT,
+                            "approval:" + first.id() + ":stage:1:v1")
+                        .get(0, Long.class)))
         .isEqualTo(1L);
   }
 
@@ -584,6 +639,190 @@ class ApprovalWorkflowTest {
                             request.id(), new DecideApproval(request.version(), "APPROVED", "无权"))))
         .isInstanceOf(org.springframework.security.access.AccessDeniedException.class);
     assertThat(approve(request).status()).isEqualTo("APPROVED");
+  }
+
+  @Test
+  void sequentialStagesRequireEachConfiguredApproverAndFreezePolicyVersion() {
+    var enrollment = paidEnrollment(freshStudent());
+    policy("REFUND_HOURS", "0");
+    var current =
+        asActor(MANAGER, () -> approvalQueries.policies(SCHOOL)).stream()
+            .filter(item -> item.action().equals("REFUND_HOURS"))
+            .findFirst()
+            .orElseThrow();
+    var configured =
+        asActor(
+            MANAGER,
+            () ->
+                approvalCommands.upsertPolicy(
+                    new UpsertPolicy(
+                        SCHOOL,
+                        "REFUND_HOURS",
+                        "0",
+                        true,
+                        current.version(),
+                        List.of(
+                            new ApprovalPolicyStage(APPROVER_ROLE, null),
+                            new ApprovalPolicyStage(null, STAGE_TWO_APPROVER)))));
+    var request = request(enrollment, "REFUND_HOURS", "200.00");
+    assertThat(request.policyVersion()).isEqualTo(configured.version());
+    assertThat(request.stageCount()).isEqualTo(2);
+    assertThat(request.currentStage()).isEqualTo(1);
+    assertThat(
+            tx.execute(
+                TENANT,
+                () ->
+                    sql.fetch(
+                            "select recipient_account_id from teaching.notification"
+                                + " where tenant_id=? and ref_type='APPROVAL' and ref_id=?"
+                                + " and kind='APPROVAL_REQUESTED' and todo_status='OPEN'",
+                            TENANT,
+                            request.id())
+                        .map(row -> row.get("recipient_account_id", UUID.class))))
+        .containsExactlyInAnyOrder(APPROVER);
+    assertThat(
+            tx.execute(
+                TENANT,
+                () ->
+                    sql.fetchOne(
+                            "select count(*) from teaching.notification where tenant_id=? and ref_id=?"
+                                + " and recipient_account_id=? and todo_key is null",
+                            TENANT,
+                            request.id(),
+                            APPLICANT)
+                        .get(0, Long.class)))
+        .isEqualTo(1L);
+
+    assertThatThrownBy(
+            () ->
+                asActor(
+                    STAGE_TWO_APPROVER,
+                    () ->
+                        approvalCommands.decide(
+                            request.id(), new DecideApproval(request.version(), "APPROVED", "越级"))))
+        .isInstanceOf(org.springframework.security.access.AccessDeniedException.class);
+    var first = approve(request);
+    assertThat(first.status()).isEqualTo("PENDING");
+    assertThat(first.currentStage()).isEqualTo(2);
+    assertThat(first.version()).isEqualTo(request.version() + 1);
+    assertThat(
+            tx.execute(
+                TENANT,
+                () ->
+                    sql.fetch(
+                            "select recipient_account_id,todo_status from teaching.notification"
+                                + " where tenant_id=? and ref_type='APPROVAL' and ref_id=?"
+                                + " and kind='APPROVAL_REQUESTED' and todo_status is not null",
+                            TENANT,
+                            request.id())
+                        .map(
+                            row ->
+                                row.get("recipient_account_id", UUID.class)
+                                    + ":"
+                                    + row.get("todo_status", String.class))))
+        .containsExactlyInAnyOrder(APPROVER + ":CLOSED", STAGE_TWO_APPROVER + ":OPEN");
+
+    assertThatThrownBy(
+            () ->
+                asActor(
+                    APPROVER,
+                    () ->
+                        approvalCommands.decide(
+                            first.id(), new DecideApproval(first.version(), "APPROVED", "非指定账号"))))
+        .isInstanceOf(org.springframework.security.access.AccessDeniedException.class);
+    var finalDecision =
+        asActor(
+            STAGE_TWO_APPROVER,
+            () ->
+                approvalCommands.decide(
+                    first.id(), new DecideApproval(first.version(), "APPROVED", "同意")));
+    assertThat(finalDecision.status()).isEqualTo("APPROVED");
+    assertThat(finalDecision.currentStage()).isEqualTo(2);
+    assertThat(finalDecision.policyVersion()).isEqualTo(configured.version());
+    assertThat(
+            tx.execute(
+                TENANT,
+                () ->
+                    sql.fetchOne(
+                            "select count(*) from teaching.notification where tenant_id=? and ref_id=?"
+                                + " and todo_status='OPEN'",
+                            TENANT,
+                            request.id())
+                        .get(0, Long.class)))
+        .isZero();
+  }
+
+  @Test
+  void managerCanReassignPendingStageWithReasonAndNewApproverMustDecide() {
+    var enrollment = paidEnrollment(freshStudent());
+    policy("REFUND_HOURS", "0");
+    var current =
+        asActor(MANAGER, () -> approvalQueries.policies(SCHOOL)).stream()
+            .filter(item -> item.action().equals("REFUND_HOURS"))
+            .findFirst()
+            .orElseThrow();
+    asActor(
+        MANAGER,
+        () ->
+            approvalCommands.upsertPolicy(
+                new UpsertPolicy(
+                    SCHOOL,
+                    "REFUND_HOURS",
+                    "0",
+                    true,
+                    current.version(),
+                    List.of(new ApprovalPolicyStage(null, APPROVER)))));
+    var request = request(enrollment, "REFUND_HOURS", "200.00");
+
+    var candidates =
+        asActor(MANAGER, () -> approvalQueries.approvers(SCHOOL, "approval-stage-two"));
+    assertThat(candidates).extracting(ApprovalApproverOption::id).contains(STAGE_TWO_APPROVER);
+    assertThatThrownBy(() -> asActor(APPROVER, () -> approvalQueries.approvers(SCHOOL, "")))
+        .isInstanceOf(org.springframework.security.access.AccessDeniedException.class);
+
+    var reassigned =
+        asActor(
+            MANAGER,
+            () ->
+                approvalCommands.reassignStage(
+                    request.id(),
+                    new ReassignApprovalStage(
+                        request.version(),
+                        new ApprovalPolicyStage(null, STAGE_TWO_APPROVER),
+                        "原审批人岗位调整")));
+    assertThat(reassigned.version()).isEqualTo(request.version() + 1);
+    assertThatThrownBy(
+            () ->
+                asActor(
+                    APPROVER,
+                    () ->
+                        approvalCommands.decide(
+                            reassigned.id(),
+                            new DecideApproval(reassigned.version(), "APPROVED", "原审批人"))))
+        .isInstanceOf(org.springframework.security.access.AccessDeniedException.class);
+    var approved =
+        asActor(
+            STAGE_TWO_APPROVER,
+            () ->
+                approvalCommands.decide(
+                    reassigned.id(), new DecideApproval(reassigned.version(), "APPROVED", "接收审批")));
+    assertThat(approved.status()).isEqualTo("APPROVED");
+
+    var handoff =
+        asActor(
+            MANAGER,
+            () ->
+                tx.execute(
+                    TENANT,
+                    () ->
+                        sql.fetchOne(
+                            "select previous_account_id,next_account_id,actor_id,reason"
+                                + " from approval.request_stage_handoff where request_id=?",
+                            request.id())));
+    assertThat(handoff.get("previous_account_id", UUID.class)).isEqualTo(APPROVER);
+    assertThat(handoff.get("next_account_id", UUID.class)).isEqualTo(STAGE_TWO_APPROVER);
+    assertThat(handoff.get("actor_id", UUID.class)).isEqualTo(MANAGER);
+    assertThat(handoff.get("reason", String.class)).isEqualTo("原审批人岗位调整");
   }
 
   @Test

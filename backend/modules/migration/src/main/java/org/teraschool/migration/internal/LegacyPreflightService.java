@@ -67,8 +67,9 @@ class LegacyPreflightService {
         actor.tenantId(),
         () -> {
           var verified = actors.requireActionInTransaction("MIGRATION_MANAGE");
-          if (!verified.schools().contains(schoolId) || !schools.require(schoolId).active())
-            throw new AccessDeniedException("无该学校的迁移权限或学校已停用");
+          if (!verified.schools().contains(schoolId)) throw new AccessDeniedException("无该学校的迁移权限");
+          // 停用学校的历史资料仍需预检；是否允许日常业务写入由各自模块状态检查决定。
+          schools.require(schoolId);
           if (!actors
               .requireResourceScopeInTransaction("STUDENT")
               .readableSchoolIds()

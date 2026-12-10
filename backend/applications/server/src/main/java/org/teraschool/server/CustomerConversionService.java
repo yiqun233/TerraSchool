@@ -57,7 +57,7 @@ class CustomerConversionService {
     return tx.execute(
         scope.tenantId(),
         () -> {
-          var customer = ownCustomer(scope, customerId);
+          var customer = ownCustomer(scope, customerId, false);
           var row =
               sql.fetchOne(
                   "select customer_id,student_id,school_id,owner_id from admissions.customer_student_link where customer_id=?",
@@ -89,7 +89,7 @@ class CustomerConversionService {
                     + verifiedCustomer.accountId()
                     + ":"
                     + command.requestId());
-            var customer = ownCustomer(verifiedCustomer, customerId);
+            var customer = ownCustomer(verifiedCustomer, customerId, true);
             var schoolId = customer.get("school_id", UUID.class);
             var ownerId = customer.get("owner_id", UUID.class);
             if (!phoneReader.schools().contains(schoolId))
@@ -205,16 +205,22 @@ class CustomerConversionService {
     }
   }
 
-  private org.jooq.Record ownCustomer(ResourceScope scope, UUID id) {
+  private org.jooq.Record ownCustomer(ResourceScope scope, UUID id, boolean maintenance) {
     var row =
         sql.fetchOne(
-            "select id,school_id,name,phone,owner_id,in_pool,merged_into_id,version"
+            "select id,school_id,name,phone,owner_id,in_pool,merged_into_id,version,channel_id"
+                + ",source_category_id"
                 + " from admissions.customer where id=?",
             id);
     if (row == null || !scope.readableSchoolIds().contains(row.get("school_id", UUID.class)))
       throw new AccessDeniedException("客户不存在或不可访问");
-    if (!scope.accountId().equals(row.get("owner_id", UUID.class)))
-      throw new AccessDeniedException("仅客户当前负责人可查看转学员关联");
+    var schoolId = row.get("school_id", UUID.class);
+    if (!customers.canAccessWithinCurrentScope(
+        schoolId,
+        row.get("owner_id", UUID.class),
+        row.get("source_category_id", UUID.class),
+        row.get("channel_id", UUID.class),
+        maintenance)) throw new AccessDeniedException("客户不存在或不可访问");
     return row;
   }
 

@@ -19,4 +19,6 @@ public interface FundsQueries {
   String outstanding(UUID enrollmentId);
 
   List<CashRefundView> cashRefunds(UUID enrollmentId);
+
+  List<ServiceFeeRefundView> serviceFeeRefunds(UUID enrollmentId);
 }

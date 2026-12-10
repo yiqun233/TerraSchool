@@ -1,22 +1,25 @@
 import { useEffect, useRef, useState } from "react";
-import { useQuery } from "@tanstack/react-query";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
 import {
   Alert,
   Button,
+  Checkbox,
   Descriptions,
   Drawer,
-  Dropdown,
   Form,
   Input,
+  InputNumber,
   Modal,
   Select,
   Space,
+  Switch,
   Table,
   Tabs,
   Tag,
   Typography,
 } from "antd";
-import { api, csrf, saveBlob, SessionExpired } from "../../shared/http";
+import type { ColumnsType } from "antd/es/table";
+import { api, csrf, SessionExpired } from "../../shared/http";
 import type { components } from "../../shared/generated/api";
 import {
   LoadingBlock,
@@ -29,33 +32,67 @@ import {
   TableFooter,
 } from "../../shared/ui/Page";
 import { newRequestId } from "../../shared/ids";
+import { PersistentCsvExportButton } from "../shared/PersistentCsvExportButton";
 
 type StudentProfile = components["schemas"]["StudentProfile"];
+type StudentFormField = {
+  key: string;
+  label: string;
+  visible: boolean;
+  required: boolean;
+};
+type StudentFormPolicyView = {
+  schoolId: string | null;
+  version: number;
+  tenantVersion: number;
+  schoolOverride: boolean;
+  canManageTenantDefaults: boolean;
+  fields: StudentFormField[];
+};
 type StudentSummary = components["schemas"]["StudentSummary"];
+type ListPreferenceColumn = {
+  key: string;
+  visible: boolean;
+  order: number;
+  width: number;
+};
+type ListPreference = {
+  columns: ListPreferenceColumn[];
+  sort: { field: string; direction: string };
+  filters: Record<string, string>;
+};
+type ListPreferenceRole = {
+  id: string;
+  name: string;
+  version: number;
+  preferenceVersion: number;
+  preference: ListPreference | null;
+};
+type ListPreferenceView = {
+  viewKey: string;
+  defaults: ListPreference;
+  effective: ListPreference;
+  personal: ListPreference | null;
+  personalOverride: boolean;
+  personalVersion: number;
+  selectedRoleId: string | null;
+  roleDefault: ListPreference | null;
+  roleVersion: number;
+  columns: {
+    key: string;
+    label: string;
+    defaultVisible: boolean;
+    defaultWidth: number;
+  }[];
+  assignedRoles: ListPreferenceRole[];
+  manageableRoles: ListPreferenceRole[];
+  canManageRoleDefaults: boolean;
+};
 type StudentMergeHistory = components["schemas"]["StudentMergeHistory"];
 type CreateStudent = components["schemas"]["CreateStudent"];
 type DuplicateHint = components["schemas"]["DuplicateHint"];
 type EmployeeAssignmentOption =
   components["schemas"]["EmployeeAssignmentOption"];
-type StudentExportTask = {
-  id: string;
-  schoolId: string;
-  format: "CSV" | "XLSX" | "PDF";
-  status:
-    | "PENDING"
-    | "RUNNING"
-    | "COMPLETED"
-    | "FAILED"
-    | "CANCELLED"
-    | "EXPIRED";
-  attemptCount: number;
-  rowCount: number | null;
-  errorCode: string | null;
-  createdAt: string;
-  startedAt: string | null;
-  finishedAt: string | null;
-};
-
 const SEX_LABEL: Record<string, string> = {
   MALE: "男",
   FEMALE: "女",
@@ -67,6 +104,140 @@ const RELATION_LABEL: Record<string, string> = {
   GUARDIAN: "监护人",
   OTHER: "其他",
 };
+const STUDENT_COLUMN_LABELS: Record<string, string> = {
+  student: "学员",
+  sex: "性别",
+  phone: "电话",
+  school: "归属学校",
+  owner: "负责人",
+  contacts: "联系人",
+  status: "状态",
+};
+
+function studentColumns(
+  preference: ListPreference | undefined,
+  canReadSensitive: boolean,
+  onOpen: (id: string | null) => void,
+): ColumnsType<StudentSummary> {
+  const columns: Record<string, ColumnsType<StudentSummary>[number]> = {
+    student: {
+      title: "学员",
+      dataIndex: "name",
+      render: (name: string, row) => (
+        <div>
+          <div>{name}</div>
+          <div
+            style={{
+              color: "var(--ts-ink-4)",
+              fontSize: 11.5,
+              fontVariantNumeric: "tabular-nums",
+            }}
+          >
+            {row.studentNo}
+          </div>
+        </div>
+      ),
+    },
+    sex: {
+      title: "性别",
+      dataIndex: "sex",
+      render: (sex: string) => SEX_LABEL[sex] ?? sex,
+    },
+    phone: { title: "电话", dataIndex: "phone" },
+    school: { title: "归属学校", dataIndex: "schoolName" },
+    owner: {
+      title: "负责人",
+      dataIndex: "ownerAccountId",
+      render: (owner: string | null) => (owner ? "已分派" : "未分派"),
+    },
+    contacts: { title: "联系人", dataIndex: "contactCount" },
+    status: {
+      title: "状态",
+      dataIndex: "status",
+      render: (value: string) =>
+        value === "ACTIVE" ? (
+          <StatusTag tone="ok">在读</StatusTag>
+        ) : (
+          <StatusTag tone="neutral">停用</StatusTag>
+        ),
+    },
+  };
+  const configured = [...(preference?.columns ?? [])]
+    .filter(
+      (column) =>
+        column.visible &&
+        Boolean(columns[column.key]) &&
+        (column.key !== "phone" || canReadSensitive),
+    )
+    .sort((left, right) => left.order - right.order)
+    .map((column) => ({
+      ...columns[column.key],
+      key: column.key,
+      width: column.width,
+    }));
+  return [
+    ...configured,
+    {
+      title: "操作",
+      key: "actions",
+      width: 80,
+      fixed: "right",
+      render: (_: unknown, row: StudentSummary) => (
+        <Button
+          type="link"
+          size="small"
+          onClick={(event) => {
+            event.stopPropagation();
+            onOpen(row.id ?? null);
+          }}
+        >
+          详情
+        </Button>
+      ),
+    },
+  ];
+}
+
+function requiredProfileGaps(
+  profile: StudentProfile,
+  policy: StudentFormPolicyView,
+) {
+  const primary =
+    profile.contacts?.find((contact) => contact.primary) ??
+    profile.contacts?.[0];
+  const masked = new Set(profile.maskedFields ?? []);
+  const values: Record<string, string | null | undefined> = {
+    nameEnglish: profile.nameEnglish,
+    birthday: profile.birthday,
+    certCode: profile.certCode,
+    phone: profile.phone,
+    email: profile.email,
+    guardianName: primary?.name,
+    guardianPhone: primary?.phone,
+  };
+  const maskKeys: Record<string, string> = {
+    birthday: "STUDENT_BIRTHDAY",
+    certCode: "STUDENT_CERT",
+    phone: "STUDENT_PHONE",
+    email: "STUDENT_EMAIL",
+    guardianPhone: "CONTACT_PHONE",
+  };
+  return {
+    missing: policy.fields.filter(
+      (field) => field.required && !values[field.key]?.trim(),
+    ),
+    masked: policy.fields.filter(
+      (field) =>
+        field.required &&
+        Boolean(values[field.key]?.trim()) &&
+        masked.has(maskKeys[field.key] ?? ""),
+    ),
+  };
+}
+
+function requiredGapsField(key: string, fields: StudentFormField[]) {
+  return fields.some((field) => field.key === key && field.required);
+}
 
 /**
  * 学员与家长档案工作区。
@@ -79,18 +250,30 @@ export function StudentDirectory({
 }: {
   onUnauthorized: () => void;
 }) {
+  const queryClient = useQueryClient();
   const [page, setPage] = useState(0);
-  const [exporting, setExporting] = useState(false);
-  const exportRequestStarted = useRef(false);
-  const [exportTask, setExportTask] = useState<StudentExportTask | null>(null);
+  const [sortField, setSortField] = useState("studentNo");
+  const [sortDirection, setSortDirection] = useState("ASC");
+  const [listPreferenceOpen, setListPreferenceOpen] = useState(false);
+  const [listPreferenceDraft, setListPreferenceDraft] =
+    useState<ListPreference>();
+  const [selectedRoleId, setSelectedRoleId] = useState<string>();
+  const [roleDefaultTargetId, setRoleDefaultTargetId] = useState<string>();
+  const [preferenceReady, setPreferenceReady] = useState(false);
+  const preferenceInitialized = useRef(false);
+  const [selectedStudentIds, setSelectedStudentIds] = useState<string[]>([]);
   // 导出按学校范围进行：取当前账号第一所可读学校。
   const [search, setSearch] = useState("");
   const [keyword, setKeyword] = useState("");
   const [status, setStatus] = useState("");
   const [schoolId, setSchoolId] = useState<string>();
+  useEffect(() => setSelectedStudentIds([]), [schoolId]);
   const [detailId, setDetailId] = useState<string | null>(null);
   const [creating, setCreating] = useState(false);
+  const [formPolicyOpen, setFormPolicyOpen] = useState(false);
   const [error, setError] = useState("");
+  const [preferenceBusy, setPreferenceBusy] = useState(false);
+  const [listPreferenceMessage, setListPreferenceMessage] = useState("");
   const [hint, setHint] = useState<DuplicateHint[]>([]);
 
   const capabilities = useQuery({
@@ -107,6 +290,22 @@ export function StudentDirectory({
       return data;
     },
   });
+  const listPreferences = useQuery({
+    queryKey: ["list-view-preferences", "archive.students"],
+    enabled: !!capabilities.data?.canRead,
+    queryFn: async ({ signal }) => {
+      const response = await fetch(
+        "/api/list-view-preferences/archive.students",
+        { credentials: "same-origin", signal },
+      );
+      if (response.status === 401) {
+        onUnauthorized();
+        throw new Error("登录已失效，请重新登录");
+      }
+      if (!response.ok) throw new Error("无法读取学员列表显示偏好");
+      return (await response.json()) as ListPreferenceView;
+    },
+  });
   // 导出按学校范围进行：优先跟随列表的“归属学校”筛选；未选或该校不可导出时退回第一所可导出学校。
   // 之前固定取第一所，筛到 B 校后点导出会静默导出 A 校数据。
   const exportableSchools = capabilities.data?.exportableSchools ?? [];
@@ -114,12 +313,17 @@ export function StudentDirectory({
     schoolId && exportableSchools.some((item) => item.id === schoolId)
       ? schoolId
       : exportableSchools[0]?.id;
-  const exportSchoolName = exportableSchools.find(
-    (item) => item.id === exportSchool,
-  )?.name;
   const students = useQuery({
-    queryKey: ["archive-students", page, keyword, status, schoolId],
-    enabled: !!capabilities.data?.canRead,
+    queryKey: [
+      "archive-students",
+      page,
+      keyword,
+      status,
+      schoolId,
+      sortField,
+      sortDirection,
+    ],
+    enabled: !!capabilities.data?.canRead && preferenceReady,
     queryFn: async ({ signal }) => {
       const { data, response } = await api.GET("/api/archive/students", {
         params: {
@@ -129,6 +333,8 @@ export function StudentDirectory({
             search: keyword,
             status,
             schoolId,
+            sort: sortField,
+            direction: sortDirection,
           },
         },
         signal,
@@ -162,54 +368,121 @@ export function StudentDirectory({
   const readableSchools = capabilities.data?.readableSchools ?? [];
 
   useEffect(() => {
-    if (!exportSchool || !capabilities.data?.canExport) {
-      setExportTask(null);
+    if (!capabilities.data && !capabilities.isError) return;
+    const view = listPreferences.data;
+    if (preferenceInitialized.current) return;
+    if (!view) {
+      if (listPreferences.isError) {
+        preferenceInitialized.current = true;
+        setPreferenceReady(true);
+        setError("列表偏好读取失败，当前先使用默认列表设置。");
+      }
       return;
     }
-    const controller = new AbortController();
-    void fetch(
-      `/api/exports?exportType=STUDENT&schoolId=${encodeURIComponent(exportSchool)}`,
-      { credentials: "same-origin", signal: controller.signal },
-    )
-      .then(async (response) => {
-        if (!response.ok) throw new Error("无法恢复最近的学员导出任务");
-        const tasks = (await response.json()) as StudentExportTask[];
-        if (!exportRequestStarted.current) setExportTask(tasks[0] ?? null);
-      })
-      .catch((cause: unknown) => {
-        if (cause instanceof Error && cause.name !== "AbortError") {
-          setError(cause.message);
-        }
-      });
-    return () => controller.abort();
-  }, [exportSchool, capabilities.data?.canExport]);
+    preferenceInitialized.current = true;
+    const filters = view.effective.filters ?? {};
+    const preferredSchool = filters.schoolId;
+    setStatus(filters.status ?? "");
+    setSchoolId(
+      preferredSchool &&
+        (capabilities.data?.readableSchools ?? []).some(
+          (school) => school.id === preferredSchool,
+        )
+        ? preferredSchool
+        : undefined,
+    );
+    setSortField(view.effective.sort.field);
+    setSortDirection(view.effective.sort.direction);
+    setSelectedRoleId(view.selectedRoleId ?? undefined);
+    setRoleDefaultTargetId(
+      view.manageableRoles[0]?.id ?? view.assignedRoles[0]?.id,
+    );
+    setPreferenceReady(true);
+  }, [
+    listPreferences.data,
+    listPreferences.isError,
+    capabilities.data,
+    capabilities.isError,
+  ]);
 
-  useEffect(() => {
-    if (!exportTask || !["PENDING", "RUNNING"].includes(exportTask.status))
-      return;
-    let cancelled = false;
-    const timer = window.setTimeout(async () => {
-      try {
-        const response = await fetch(
-          `/api/archive/student-exports/${encodeURIComponent(exportTask.id)}`,
-          { credentials: "same-origin" },
-        );
-        if (response.status === 401) {
-          onUnauthorized();
-          return;
-        }
-        if (!response.ok) throw new Error("无法读取导出任务状态");
-        const next = (await response.json()) as StudentExportTask;
-        if (!cancelled) setExportTask(next);
-      } catch {
-        if (!cancelled) setError("读取导出进度失败，可点击刷新重试。");
+  const beginListPreferenceEdit = () => {
+    const view = listPreferences.data;
+    if (!view) return;
+    setListPreferenceDraft({
+      ...view.effective,
+      columns: view.effective.columns.map((column) => ({ ...column })),
+      sort: { ...view.effective.sort },
+      filters: {
+        ...view.effective.filters,
+        status,
+        schoolId: schoolId ?? "",
+      },
+    });
+    setSelectedRoleId(view.selectedRoleId ?? undefined);
+    setRoleDefaultTargetId(
+      view.selectedRoleId ??
+        view.manageableRoles[0]?.id ??
+        view.assignedRoles[0]?.id,
+    );
+    setListPreferenceOpen(true);
+  };
+
+  const applyListPreferenceView = (view: ListPreferenceView) => {
+    queryClient.setQueryData(
+      ["list-view-preferences", "archive.students"],
+      view,
+    );
+    setSelectedRoleId(view.selectedRoleId ?? undefined);
+    setSortField(view.effective.sort.field);
+    setSortDirection(view.effective.sort.direction);
+    setStatus(view.effective.filters.status ?? "");
+    const preferredSchool = view.effective.filters.schoolId;
+    setSchoolId(
+      preferredSchool &&
+        readableSchools.some((school) => school.id === preferredSchool)
+        ? preferredSchool
+        : undefined,
+    );
+    setPage(0);
+  };
+
+  const submitListPreference = async (
+    path: string,
+    method: "PUT" | "POST",
+    body: object,
+    successMessage: string,
+  ) => {
+    if (preferenceBusy) return;
+    setPreferenceBusy(true);
+    setError("");
+    try {
+      const token = await csrf();
+      const response = await fetch(path, {
+        method,
+        credentials: "same-origin",
+        headers: {
+          "Content-Type": "application/json",
+          [token.headerName!]: token.token!,
+        },
+        body: JSON.stringify(body),
+      });
+      if (response.status === 401) {
+        onUnauthorized();
+        throw new Error("登录已失效，请重新登录");
       }
-    }, 1000);
-    return () => {
-      cancelled = true;
-      window.clearTimeout(timer);
-    };
-  }, [exportTask, onUnauthorized]);
+      if (response.status === 409)
+        throw new Error("偏好已被其他页面更新，请关闭设置后重新打开。");
+      if (!response.ok) throw new Error("保存列表偏好失败");
+      const view = (await response.json()) as ListPreferenceView;
+      applyListPreferenceView(view);
+      setError("");
+      setListPreferenceMessage(successMessage);
+    } catch (cause) {
+      setError(cause instanceof Error ? cause.message : "保存列表偏好失败");
+    } finally {
+      setPreferenceBusy(false);
+    }
+  };
 
   if (capabilities.error)
     return <Alert title={capabilities.error.message} type="error" />;
@@ -217,95 +490,111 @@ export function StudentDirectory({
   if (!capabilities.data?.canRead)
     return <Alert title="账号当前无学员档案读取权限" type="error" />;
 
-  /** 导出以持久任务执行；下载时服务端复核学校与敏感字段权限。 */
-  async function exportStudents(format: "CSV" | "XLSX" | "PDF") {
-    if (!exportSchool) return;
-    exportRequestStarted.current = true;
-    setExporting(true);
-    try {
-      const token = await csrf();
-      const response = await fetch("/api/exports", {
-        method: "POST",
-        credentials: "same-origin",
-        headers: {
-          "Content-Type": "application/json",
-          [token.headerName!]: token.token!,
-        },
-        body: JSON.stringify({
-          exportType: "STUDENT",
-          schoolId: exportSchool,
-          requestId: newRequestId(),
-          format,
-        }),
-      });
-      if (response.status === 401) {
-        onUnauthorized();
-        throw new Error("登录已失效，请重新登录");
-      }
-      if (!response.ok) {
-        const detail = await response.json().catch(() => null);
-        setError(
-          detail?.code === "EXPORT_LIMIT_EXCEEDED"
-            ? "学员超过 5000 条，暂不支持完整导出。"
-            : "导出失败，请核对学员读取权限。",
-        );
-        return;
-      }
-      setExportTask((await response.json()) as StudentExportTask);
-    } catch {
-      setError("无法创建导出任务，请稍后重试。");
-    } finally {
-      setExporting(false);
-      // 复位后，切换学校时仍能恢复“最近的导出任务”；一直置 true 会让画面停在旧任务。
-      exportRequestStarted.current = false;
-    }
-  }
+  const updateListPreferenceColumn = (
+    key: string,
+    change: Partial<ListPreferenceColumn>,
+  ) => {
+    setListPreferenceDraft((current) =>
+      current
+        ? {
+            ...current,
+            columns: current.columns.map((column) =>
+              column.key === key ? { ...column, ...change } : column,
+            ),
+          }
+        : current,
+    );
+  };
 
-  async function updateExportTask(action: "cancel" | "retry") {
-    if (!exportTask) return;
-    try {
-      const token = await csrf();
-      const response = await fetch(
-        `/api/exports/${encodeURIComponent(exportTask.id)}/${action}`,
-        {
-          method: "POST",
-          credentials: "same-origin",
-          headers: { [token.headerName!]: token.token! },
-        },
+  const moveListPreferenceColumn = (key: string, step: -1 | 1) => {
+    setListPreferenceDraft((current) => {
+      if (!current) return current;
+      const columns = [...current.columns].sort(
+        (left, right) => left.order - right.order,
       );
-      if (response.status === 401) {
-        onUnauthorized();
-        return;
-      }
-      if (!response.ok) throw new Error("任务操作失败");
-      setExportTask((await response.json()) as StudentExportTask);
-    } catch {
-      setError(action === "cancel" ? "取消导出失败。" : "重试导出失败。");
-    }
-  }
+      const index = columns.findIndex((column) => column.key === key);
+      const target = index + step;
+      if (index < 0 || target < 0 || target >= columns.length) return current;
+      [columns[index], columns[target]] = [columns[target], columns[index]];
+      return {
+        ...current,
+        columns: columns.map((column, order) => ({ ...column, order })),
+      };
+    });
+  };
 
-  async function refreshExportTask() {
-    if (!exportTask) return;
-    try {
-      const response = await fetch(
-        `/api/exports/${encodeURIComponent(exportTask.id)}`,
-        { credentials: "same-origin" },
-      );
-      if (response.status === 401) {
-        onUnauthorized();
-        return;
-      }
-      if (!response.ok) throw new Error("任务状态不可用");
-      setExportTask((await response.json()) as StudentExportTask);
-      setError("");
-    } catch {
-      setError("读取导出进度失败，请稍后重试。");
-    }
-  }
+  const savePersonalListPreference = () => {
+    const view = listPreferences.data;
+    if (!view || !listPreferenceDraft) return;
+    void submitListPreference(
+      "/api/list-view-preferences/archive.students/personal",
+      "PUT",
+      {
+        expectedVersion: view.personalVersion,
+        selectedRoleId: selectedRoleId ?? null,
+        preference: {
+          ...listPreferenceDraft,
+          filters: {
+            ...listPreferenceDraft.filters,
+            status,
+            schoolId: schoolId ?? "",
+          },
+        },
+      },
+      "个人列表偏好已保存。",
+    );
+  };
+
+  const resetPersonalListPreference = () => {
+    const view = listPreferences.data;
+    if (!view) return;
+    void submitListPreference(
+      "/api/list-view-preferences/archive.students/personal/reset",
+      "POST",
+      {
+        expectedVersion: view.personalVersion,
+        selectedRoleId: selectedRoleId ?? null,
+      },
+      "已恢复所选岗位默认偏好。",
+    );
+  };
+
+  const saveRoleListPreference = () => {
+    const view = listPreferences.data;
+    const role = [
+      ...(view?.manageableRoles ?? []),
+      ...(view?.assignedRoles ?? []),
+    ].find((item) => item.id === roleDefaultTargetId);
+    if (!view || !role || !listPreferenceDraft) return;
+    void submitListPreference(
+      `/api/list-view-preferences/archive.students/roles/${encodeURIComponent(role.id)}`,
+      "PUT",
+      {
+        expectedVersion: role.preferenceVersion,
+        preference: {
+          ...listPreferenceDraft,
+          filters: {
+            ...listPreferenceDraft.filters,
+            status,
+            schoolId: schoolId ?? "",
+          },
+        },
+      },
+      `“${role.name}”岗位默认偏好已保存。`,
+    );
+  };
 
   const filtered = !!keyword || !!status || !!schoolId;
   const summary = counts.data;
   const totalForPage = students.data?.total ?? 0;
+  const preferenceColumns = [...(listPreferenceDraft?.columns ?? [])]
+    .filter(
+      (column) => column.key !== "phone" || capabilities.data.canReadSensitive,
+    )
+    .sort((left, right) => left.order - right.order);
+  const preferenceRole = listPreferences.data?.manageableRoles.find(
+    (role) => role.id === roleDefaultTargetId,
+  );
 
   return (
     <Page>
@@ -318,6 +607,19 @@ export function StudentDirectory({
         }
         actions={
           <>
+            {capabilities.data.canManageFormPolicy ? (
+              <Button onClick={() => setFormPolicyOpen(true)}>
+                建档字段规则
+              </Button>
+            ) : null}
+            {capabilities.data.canRead ? (
+              <Button
+                disabled={!listPreferences.data}
+                onClick={beginListPreferenceEdit}
+              >
+                列表设置
+              </Button>
+            ) : null}
             {capabilities.data.canMaintain ? (
               <Button
                 type="primary"
@@ -330,37 +632,14 @@ export function StudentDirectory({
                 新增学员
               </Button>
             ) : null}
-            <Dropdown
-              trigger={["click"]}
-              disabled={
-                !capabilities.data.canExport || !exportSchool || exporting
-              }
-              menu={{
-                items: [
-                  { key: "CSV", label: "导出 CSV" },
-                  { key: "XLSX", label: "导出 XLSX" },
-                  { key: "PDF", label: "导出 PDF" },
-                ],
-                onClick: ({ key }) => {
-                  if (key === "CSV" || key === "XLSX" || key === "PDF")
-                    void exportStudents(key);
-                },
-              }}
-            >
-              <Button
-                loading={exporting}
-                aria-label={
-                  exportSchoolName ? `导出（${exportSchoolName}）` : "导出"
-                }
-                title={
-                  exportSchoolName
-                    ? `导出学校：${exportSchoolName}`
-                    : "导出学校：未确定"
-                }
-              >
-                导出
-              </Button>
-            </Dropdown>
+            <PersistentCsvExportButton
+              exportType="STUDENT"
+              schoolId={exportSchool}
+              search={keyword}
+              status={status}
+              selectedStudentIds={selectedStudentIds}
+              disabled={!capabilities.data.canExport}
+            />
             <Button
               onClick={() => {
                 void students.refetch();
@@ -400,6 +679,15 @@ export function StudentDirectory({
       />
 
       {error ? <Alert title={error} type="error" showIcon /> : null}
+      {listPreferenceMessage ? (
+        <Alert
+          type="success"
+          showIcon
+          title={listPreferenceMessage}
+          closable
+          onClose={() => setListPreferenceMessage("")}
+        />
+      ) : null}
       {hint.length ? (
         <Alert
           type="warning"
@@ -420,82 +708,6 @@ export function StudentDirectory({
           }
         />
       ) : null}
-      {exportTask ? (
-        <Panel>
-          <div
-            style={{ padding: 12, display: "flex", gap: 8, flexWrap: "wrap" }}
-          >
-            <Typography.Text role="status">
-              {exportTask.format} 导出任务：
-              {exportTask.status === "PENDING"
-                ? "等待执行"
-                : exportTask.status === "RUNNING"
-                  ? `处理中（第 ${exportTask.attemptCount} 次）`
-                  : exportTask.status === "COMPLETED"
-                    ? `完成，共 ${exportTask.rowCount ?? 0} 条`
-                    : exportTask.status === "FAILED"
-                      ? `失败（${exportTask.errorCode === "EXPORT_LIMIT_EXCEEDED" ? "超过 5000 条限制" : (exportTask.errorCode ?? "未知原因")}）`
-                      : exportTask.status === "CANCELLED"
-                        ? "已取消"
-                        : "文件已过期，请重新导出"}
-            </Typography.Text>
-            {exportTask.status === "PENDING" ||
-            exportTask.status === "RUNNING" ? (
-              <Button size="small" onClick={() => void refreshExportTask()}>
-                刷新进度
-              </Button>
-            ) : null}
-            {exportTask.status === "PENDING" ? (
-              <Button
-                size="small"
-                onClick={() => void updateExportTask("cancel")}
-              >
-                取消
-              </Button>
-            ) : null}
-            {exportTask.status === "FAILED" ? (
-              <Button
-                size="small"
-                onClick={() => void updateExportTask("retry")}
-              >
-                重试
-              </Button>
-            ) : null}
-            {exportTask.status === "COMPLETED" ? (
-              <Button
-                size="small"
-                onClick={() =>
-                  void (async () => {
-                    try {
-                      const response = await fetch(
-                        `/api/exports/${encodeURIComponent(exportTask.id)}/download`,
-                        { credentials: "same-origin" },
-                      );
-                      if (response.status === 401) {
-                        onUnauthorized();
-                        return;
-                      }
-                      if (!response.ok) {
-                        setError("下载失败，可能是权限已变更或文件已过期。");
-                        return;
-                      }
-                      saveBlob(
-                        await response.blob(),
-                        `students-${exportTask.schoolId}.${exportTask.format.toLowerCase()}`,
-                      );
-                    } catch {
-                      setError("下载失败，请检查网络后重试。");
-                    }
-                  })()
-                }
-              >
-                下载
-              </Button>
-            ) : null}
-          </div>
-        </Panel>
-      ) : null}
-
       <Panel
         ariaLabel="学员列表"
         head={
@@ -623,6 +835,14 @@ export function StudentDirectory({
             rowKey="id"
             scroll={{ x: 820 }}
             dataSource={students.data?.items ?? []}
+            rowSelection={{
+              preserveSelectedRowKeys: true,
+              selectedRowKeys: selectedStudentIds,
+              onChange: (keys) =>
+                setSelectedStudentIds(
+                  keys.filter((key): key is string => typeof key === "string"),
+                ),
+            }}
             onRow={(row) => ({
               onClick: () => setDetailId(row.id ?? null),
               tabIndex: 0,
@@ -637,72 +857,191 @@ export function StudentDirectory({
                 }
               },
             })}
-            columns={[
-              {
-                title: "学员",
-                dataIndex: "name",
-                render: (name: string, row) => (
-                  <div>
-                    <div>{name}</div>
-                    <div
-                      style={{
-                        color: "var(--ts-ink-4)",
-                        fontSize: 11.5,
-                        fontVariantNumeric: "tabular-nums",
-                      }}
-                    >
-                      {row.studentNo}
-                    </div>
-                  </div>
-                ),
-              },
-              {
-                title: "性别",
-                dataIndex: "sex",
-                width: 70,
-                render: (sex: string) => SEX_LABEL[sex] ?? sex,
-              },
-              { title: "电话", dataIndex: "phone" },
-              { title: "归属学校", dataIndex: "schoolName" },
-              {
-                title: "负责人",
-                dataIndex: "ownerAccountId",
-                render: (owner: string | null) => (owner ? "已分派" : "未分派"),
-              },
-              { title: "联系人", dataIndex: "contactCount", width: 80 },
-              {
-                title: "状态",
-                dataIndex: "status",
-                width: 100,
-                render: (value: string) =>
-                  value === "ACTIVE" ? (
-                    <StatusTag tone="ok">在读</StatusTag>
-                  ) : (
-                    <StatusTag tone="neutral">停用</StatusTag>
-                  ),
-              },
-              {
-                title: "操作",
-                key: "actions",
-                width: 80,
-                render: (_: unknown, row) => (
-                  <Button
-                    type="link"
-                    size="small"
-                    onClick={(event) => {
-                      event.stopPropagation();
-                      setDetailId(row.id ?? null);
-                    }}
-                  >
-                    详情
-                  </Button>
-                ),
-              },
-            ]}
+            columns={studentColumns(
+              listPreferences.data?.effective,
+              !!capabilities.data.canReadSensitive,
+              setDetailId,
+            )}
             pagination={false}
           />
         )}
       </Panel>
+      <Modal
+        open={listPreferenceOpen}
+        title="学员列表显示设置"
+        width={680}
+        onCancel={() => setListPreferenceOpen(false)}
+        footer={
+          <Space wrap>
+            <Button
+              disabled={
+                !listPreferences.data?.personalOverride || preferenceBusy
+              }
+              onClick={resetPersonalListPreference}
+            >
+              恢复岗位默认
+            </Button>
+            {listPreferences.data?.canManageRoleDefaults ? (
+              <Button
+                disabled={!roleDefaultTargetId || preferenceBusy}
+                onClick={saveRoleListPreference}
+              >
+                保存为岗位默认
+              </Button>
+            ) : null}
+            <Button
+              type="primary"
+              loading={preferenceBusy}
+              onClick={savePersonalListPreference}
+            >
+              保存个人偏好
+            </Button>
+          </Space>
+        }
+      >
+        {listPreferenceDraft ? (
+          <Space orientation="vertical" size="middle" style={{ width: "100%" }}>
+            <Alert
+              type="info"
+              showIcon
+              title={
+                listPreferences.data?.personalOverride
+                  ? "当前个人偏好优先生效；恢复岗位默认后，个人偏好会保留在服务器上但暂不应用。"
+                  : "当前使用所选岗位默认；保存个人偏好后，个人设置优先生效。"
+              }
+              description="保存时会记住当前状态和学校筛选，不保存临时搜索词。刷新或重新登录后仍会应用。"
+            />
+            <div>
+              <Typography.Text strong>岗位默认来源</Typography.Text>
+              <Select
+                aria-label="列表默认岗位"
+                allowClear
+                placeholder="选择岗位默认；未选择时使用系统默认"
+                style={{ width: "100%", marginTop: 6 }}
+                value={selectedRoleId}
+                options={(listPreferences.data?.assignedRoles ?? []).map(
+                  (role) => ({ value: role.id, label: role.name }),
+                )}
+                onChange={(value) => setSelectedRoleId(value)}
+              />
+            </div>
+            <div>
+              <Typography.Text strong>列显示与顺序</Typography.Text>
+              <Space
+                orientation="vertical"
+                style={{ width: "100%", marginTop: 8 }}
+              >
+                {preferenceColumns.map((column, index) => (
+                  <Space key={column.key} wrap>
+                    <Checkbox
+                      checked={column.visible}
+                      onChange={(event) =>
+                        updateListPreferenceColumn(column.key, {
+                          visible: event.target.checked,
+                        })
+                      }
+                    >
+                      {STUDENT_COLUMN_LABELS[column.key] ?? column.key}
+                    </Checkbox>
+                    <Button
+                      size="small"
+                      disabled={index === 0}
+                      aria-label={`上移${STUDENT_COLUMN_LABELS[column.key]}`}
+                      onClick={() => moveListPreferenceColumn(column.key, -1)}
+                    >
+                      上移
+                    </Button>
+                    <Button
+                      size="small"
+                      disabled={index === preferenceColumns.length - 1}
+                      aria-label={`下移${STUDENT_COLUMN_LABELS[column.key]}`}
+                      onClick={() => moveListPreferenceColumn(column.key, 1)}
+                    >
+                      下移
+                    </Button>
+                    <Typography.Text type="secondary">宽度</Typography.Text>
+                    <InputNumber
+                      aria-label={`${STUDENT_COLUMN_LABELS[column.key]}列宽`}
+                      min={60}
+                      max={1200}
+                      value={column.width}
+                      onChange={(value) =>
+                        value !== null &&
+                        updateListPreferenceColumn(column.key, { width: value })
+                      }
+                    />
+                  </Space>
+                ))}
+                {!capabilities.data.canReadSensitive ? (
+                  <Typography.Text type="secondary">
+                    电话列因当前字段权限隐藏，原有偏好会保留。
+                  </Typography.Text>
+                ) : null}
+                <Typography.Text type="secondary">
+                  操作列固定显示，不能隐藏或调整位置。
+                </Typography.Text>
+              </Space>
+            </div>
+            <Space wrap>
+              <Select
+                aria-label="学员默认排序字段"
+                value={listPreferenceDraft.sort.field}
+                options={[
+                  { value: "studentNo", label: "学员号" },
+                  { value: "name", label: "姓名" },
+                  { value: "status", label: "状态" },
+                ]}
+                onChange={(field) =>
+                  setListPreferenceDraft((current) =>
+                    current
+                      ? { ...current, sort: { ...current.sort, field } }
+                      : current,
+                  )
+                }
+              />
+              <Select
+                aria-label="学员默认排序方向"
+                value={listPreferenceDraft.sort.direction}
+                options={[
+                  { value: "ASC", label: "升序" },
+                  { value: "DESC", label: "降序" },
+                ]}
+                onChange={(direction) =>
+                  setListPreferenceDraft((current) =>
+                    current
+                      ? { ...current, sort: { ...current.sort, direction } }
+                      : current,
+                  )
+                }
+              />
+              <Typography.Text type="secondary">
+                当前状态和学校筛选会随偏好一起保存。
+              </Typography.Text>
+            </Space>
+            {listPreferences.data?.canManageRoleDefaults ? (
+              <div>
+                <Typography.Text strong>岗位默认维护范围</Typography.Text>
+                <Select
+                  aria-label="要维护的岗位默认"
+                  placeholder="选择可管理岗位"
+                  style={{ width: "100%", marginTop: 6 }}
+                  value={roleDefaultTargetId}
+                  options={listPreferences.data.manageableRoles.map((role) => ({
+                    value: role.id,
+                    label: role.name,
+                  }))}
+                  onChange={(value) => setRoleDefaultTargetId(value)}
+                />
+                {preferenceRole?.preference ? (
+                  <Typography.Text type="secondary">
+                    该岗位已有默认设置，保存会按当前版本更新。
+                  </Typography.Text>
+                ) : null}
+              </div>
+            ) : null}
+          </Space>
+        ) : null}
+      </Modal>
       {creating ? (
         <StudentCreator
           schools={capabilities.data.maintainableSchools ?? []}
@@ -720,6 +1059,16 @@ export function StudentDirectory({
             void counts.refetch();
             if (profile?.id) setDetailId(profile.id);
           }}
+        />
+      ) : null}
+      {formPolicyOpen ? (
+        <StudentProfileFormPolicyManager
+          maintainableSchools={capabilities.data.maintainableSchools ?? []}
+          canManageTenantDefaults={
+            capabilities.data.canManageTenantFormPolicy ?? false
+          }
+          onClose={() => setFormPolicyOpen(false)}
+          onUnauthorized={onUnauthorized}
         />
       ) : null}
       {detailId ? (
@@ -743,6 +1092,252 @@ export function StudentDirectory({
 /**
  * 新建学员；结果不确定时保留同一个 requestId 重试，换参数会被服务端拒绝。
  */
+function StudentProfileFormPolicyManager({
+  maintainableSchools,
+  canManageTenantDefaults,
+  onClose,
+  onUnauthorized,
+}: {
+  maintainableSchools: components["schemas"]["StudentSchoolOption"][];
+  canManageTenantDefaults: boolean;
+  onClose: () => void;
+  onUnauthorized: () => void;
+}) {
+  const client = useQueryClient();
+  const [scope, setScope] = useState<"TENANT" | "SCHOOL">(
+    canManageTenantDefaults ? "TENANT" : "SCHOOL",
+  );
+  const [schoolId, setSchoolId] = useState(maintainableSchools[0]?.id);
+  const [fields, setFields] = useState<StudentFormField[]>([]);
+  const [error, setError] = useState("");
+  const [saved, setSaved] = useState(false);
+  const [busy, setBusy] = useState(false);
+  const query = useQuery({
+    queryKey: ["student-profile-form-policy-editor", scope, schoolId],
+    enabled: scope === "TENANT" || Boolean(schoolId),
+    retry: false,
+    queryFn: async ({ signal }) => {
+      const result =
+        scope === "TENANT"
+          ? await api.GET("/api/archive/student-profile-form/tenant-defaults", {
+              signal,
+            })
+          : await api.GET("/api/archive/student-profile-form", {
+              params: { query: { schoolId: schoolId! } },
+              signal,
+            });
+      if (!result.response.ok || !result.data)
+        throw new Error("无法读取学员建档字段规则");
+      return result.data as StudentFormPolicyView;
+    },
+  });
+
+  useEffect(() => setFields(query.data?.fields ?? []), [query.data]);
+
+  async function save() {
+    if (!query.data || (scope === "SCHOOL" && !schoolId) || busy) return;
+    setBusy(true);
+    setError("");
+    setSaved(false);
+    try {
+      const token = await csrf();
+      const result =
+        scope === "TENANT"
+          ? await api.PUT("/api/archive/student-profile-form/tenant-defaults", {
+              body: { expectedVersion: query.data.version, fields },
+              headers: { [token.headerName!]: token.token! },
+            })
+          : await api.PUT(
+              "/api/archive/student-profile-form/schools/{schoolId}",
+              {
+                params: { path: { schoolId: schoolId! } },
+                body: { expectedVersion: query.data.version, fields },
+                headers: { [token.headerName!]: token.token! },
+              },
+            );
+      if (result.response.status === 401) {
+        onUnauthorized();
+        return;
+      }
+      if (!result.response.ok || !result.data)
+        throw new Error(
+          result.response.status === 409
+            ? "规则已被其他管理员修改，请刷新后核对。"
+            : "保存失败，请核对学校维护权限。",
+        );
+      setSaved(true);
+      await client.invalidateQueries({
+        queryKey: ["student-profile-form-policy-editor", scope, schoolId],
+      });
+      await client.invalidateQueries({
+        queryKey: ["student-profile-form-policy", schoolId],
+      });
+    } catch (cause) {
+      setError(cause instanceof Error ? cause.message : "保存失败，请重试。");
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function inherit() {
+    if (!query.data || !schoolId || !query.data.schoolOverride || busy) return;
+    setBusy(true);
+    setError("");
+    setSaved(false);
+    try {
+      const token = await csrf();
+      const result = await api.POST(
+        "/api/archive/student-profile-form/schools/{schoolId}/inherit",
+        {
+          params: { path: { schoolId } },
+          body: { expectedVersion: query.data.version },
+          headers: { [token.headerName!]: token.token! },
+        },
+      );
+      if (result.response.status === 401) {
+        onUnauthorized();
+        return;
+      }
+      if (!result.response.ok || !result.data)
+        throw new Error("恢复租户默认失败，请刷新规则后重试。");
+      setSaved(true);
+      await client.invalidateQueries({
+        queryKey: ["student-profile-form-policy-editor", scope, schoolId],
+      });
+      await client.invalidateQueries({
+        queryKey: ["student-profile-form-policy", schoolId],
+      });
+    } catch (cause) {
+      setError(cause instanceof Error ? cause.message : "恢复默认失败。");
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  return (
+    <Modal
+      open
+      title="学员建档字段规则"
+      onCancel={onClose}
+      footer={null}
+      width={620}
+      destroyOnHidden
+    >
+      <Space orientation="vertical" size="middle" style={{ width: "100%" }}>
+        <Space wrap>
+          <Select
+            aria-label="规则范围"
+            value={scope}
+            onChange={(value: "TENANT" | "SCHOOL") => {
+              setScope(value);
+              setError("");
+              setSaved(false);
+            }}
+            options={[
+              ...(canManageTenantDefaults
+                ? [{ value: "TENANT", label: "租户默认" }]
+                : []),
+              { value: "SCHOOL", label: "学校覆盖" },
+            ]}
+          />
+          {scope === "SCHOOL" ? (
+            <Select
+              aria-label="配置学校"
+              value={schoolId}
+              onChange={(value: string) => {
+                setSchoolId(value);
+                setSaved(false);
+              }}
+              style={{ minWidth: 220 }}
+              options={maintainableSchools.map((school) => ({
+                value: school.id,
+                label: school.name,
+              }))}
+            />
+          ) : null}
+        </Space>
+        {error ? <Alert type="error" showIcon title={error} /> : null}
+        {saved ? <Alert type="success" showIcon title="规则已保存" /> : null}
+        {query.error ? (
+          <Alert type="error" showIcon title={query.error.message} />
+        ) : null}
+        {scope === "SCHOOL" && query.data && !query.data.schoolOverride ? (
+          <Alert
+            type="info"
+            showIcon
+            title="当前沿用租户默认规则。保存后将创建学校覆盖。"
+          />
+        ) : null}
+        {fields.map((field) => (
+          <Space
+            key={field.key}
+            style={{
+              width: "100%",
+              justifyContent: "space-between",
+              borderBottom: "1px solid #f0f0f0",
+              padding: "8px 0",
+            }}
+          >
+            <Typography.Text>{field.label}</Typography.Text>
+            <Space>
+              <Typography.Text type="secondary">显示</Typography.Text>
+              <Switch
+                aria-label={`${field.label}显示`}
+                checked={field.visible}
+                disabled={busy}
+                onChange={(visible) =>
+                  setFields((current) =>
+                    current.map((item) =>
+                      item.key === field.key
+                        ? {
+                            ...item,
+                            visible,
+                            required: visible && item.required,
+                          }
+                        : item,
+                    ),
+                  )
+                }
+              />
+              <Typography.Text type="secondary">必填</Typography.Text>
+              <Switch
+                aria-label={`${field.label}必填`}
+                checked={field.required}
+                disabled={busy || !field.visible}
+                onChange={(required) =>
+                  setFields((current) =>
+                    current.map((item) =>
+                      item.key === field.key ? { ...item, required } : item,
+                    ),
+                  )
+                }
+              />
+            </Space>
+          </Space>
+        ))}
+        <Typography.Text type="secondary">
+          姓名始终必填。新规则不改写历史档案；打开缺项档案时会提示补录。
+        </Typography.Text>
+        <Space>
+          <Button
+            type="primary"
+            loading={busy}
+            disabled={!query.data || query.isFetching || fields.length === 0}
+            onClick={() => void save()}
+          >
+            保存规则
+          </Button>
+          {scope === "SCHOOL" && query.data?.schoolOverride ? (
+            <Button loading={busy} onClick={() => void inherit()}>
+              恢复租户默认
+            </Button>
+          ) : null}
+        </Space>
+      </Space>
+    </Modal>
+  );
+}
+
 export function StudentCreator({
   schools,
   onCancel,
@@ -761,8 +1356,29 @@ export function StudentCreator({
   const [error, setError] = useState("");
   const [form] = Form.useForm();
   const pending = useRef<CreateStudent | null>(null);
+  const selectedSchool = Form.useWatch("schoolId", form) as string | undefined;
+  const formPolicy = useQuery({
+    queryKey: ["student-profile-form-policy", selectedSchool],
+    enabled: Boolean(selectedSchool),
+    retry: false,
+    queryFn: async ({ signal }) => {
+      const { data, response } = await api.GET(
+        "/api/archive/student-profile-form",
+        { params: { query: { schoolId: selectedSchool! } }, signal },
+      );
+      if (!response.ok || !data)
+        throw new Error("无法读取本校学员建档字段规则");
+      return data as StudentFormPolicyView;
+    },
+  });
+  const field = (key: string) =>
+    formPolicy.data?.fields.find((item) => item.key === key);
 
   async function save() {
+    if (selectedSchool && (!formPolicy.data || formPolicy.isFetching)) {
+      setError("正在读取学校建档规则，请稍后再创建。");
+      return;
+    }
     // 校验失败时 antd 以 reject 返回错误详情；接住它，避免变成未处理的 Promise 拒绝。
     const values = await form.validateFields().catch(() => null);
     if (!values) return;
@@ -839,6 +1455,14 @@ export function StudentCreator({
       footer={null}
     >
       {error ? <Alert title={error} type="error" showIcon /> : null}
+      {formPolicy.error ? (
+        <Alert
+          title={formPolicy.error.message}
+          type="error"
+          showIcon
+          style={{ marginBottom: 12 }}
+        />
+      ) : null}
       <Form
         form={form}
         layout="vertical"
@@ -866,9 +1490,25 @@ export function StudentCreator({
         >
           <Input maxLength={50} disabled={busy} />
         </Form.Item>
-        <Form.Item label="英文名" name="nameEnglish">
-          <Input maxLength={50} disabled={busy} />
-        </Form.Item>
+        {field("nameEnglish")?.visible !== false ? (
+          <Form.Item
+            label="英文名"
+            name="nameEnglish"
+            rules={
+              field("nameEnglish")?.required
+                ? [
+                    {
+                      required: true,
+                      whitespace: true,
+                      message: "请输入英文名",
+                    },
+                  ]
+                : []
+            }
+          >
+            <Input maxLength={50} disabled={busy} />
+          </Form.Item>
+        ) : null}
         <Form.Item label="性别" name="sex">
           <Select
             options={[
@@ -879,49 +1519,147 @@ export function StudentCreator({
             disabled={busy}
           />
         </Form.Item>
-        <Form.Item label="出生日期" name="birthday">
-          <Input placeholder="YYYY-MM-DD" maxLength={10} disabled={busy} />
-        </Form.Item>
-        <Form.Item label="证件类型" name="certType">
-          <Select
-            options={[
-              { value: "ID_CARD", label: "身份证" },
-              { value: "PASSPORT", label: "护照" },
-              { value: "OTHER", label: "其他" },
-            ]}
-            disabled={busy}
-          />
-        </Form.Item>
-        <Form.Item label="证件号" name="certCode">
-          <Input maxLength={40} disabled={busy} />
-        </Form.Item>
-        <Form.Item label="学员电话" name="phone">
-          <Input maxLength={30} disabled={busy} />
-        </Form.Item>
-        <Form.Item label="邮箱" name="email">
-          <Input maxLength={100} disabled={busy} />
-        </Form.Item>
-        <Typography.Text type="secondary">家长/联系人（可选）</Typography.Text>
-        <Form.Item label="联系人姓名" name="guardianName">
-          <Input maxLength={50} disabled={busy} />
-        </Form.Item>
-        <Form.Item label="与学员关系" name="guardianRelation">
-          <Select
-            options={Object.entries(RELATION_LABEL).map(([value, label]) => ({
-              value,
-              label,
-            }))}
-            disabled={busy}
-          />
-        </Form.Item>
-        <Form.Item label="联系人电话" name="guardianPhone">
-          <Input maxLength={30} disabled={busy} />
-        </Form.Item>
+        {field("birthday")?.visible !== false ? (
+          <Form.Item
+            label="出生日期"
+            name="birthday"
+            rules={
+              field("birthday")?.required
+                ? [{ required: true, message: "请输入出生日期" }]
+                : []
+            }
+          >
+            <Input placeholder="YYYY-MM-DD" maxLength={10} disabled={busy} />
+          </Form.Item>
+        ) : null}
+        {field("certCode")?.visible !== false ? (
+          <>
+            <Form.Item label="证件类型" name="certType">
+              <Select
+                options={[
+                  { value: "ID_CARD", label: "身份证" },
+                  { value: "PASSPORT", label: "护照" },
+                  { value: "OTHER", label: "其他" },
+                ]}
+                disabled={busy}
+              />
+            </Form.Item>
+            <Form.Item
+              label="证件号"
+              name="certCode"
+              rules={
+                field("certCode")?.required
+                  ? [
+                      {
+                        required: true,
+                        whitespace: true,
+                        message: "请输入证件号",
+                      },
+                    ]
+                  : []
+              }
+            >
+              <Input maxLength={40} disabled={busy} />
+            </Form.Item>
+          </>
+        ) : null}
+        {field("phone")?.visible !== false ? (
+          <Form.Item
+            label="学员电话"
+            name="phone"
+            rules={
+              field("phone")?.required
+                ? [
+                    {
+                      required: true,
+                      whitespace: true,
+                      message: "请输入学员电话",
+                    },
+                  ]
+                : []
+            }
+          >
+            <Input maxLength={30} disabled={busy} />
+          </Form.Item>
+        ) : null}
+        {field("email")?.visible !== false ? (
+          <Form.Item
+            label="邮箱"
+            name="email"
+            rules={
+              field("email")?.required
+                ? [{ required: true, whitespace: true, message: "请输入邮箱" }]
+                : []
+            }
+          >
+            <Input maxLength={100} disabled={busy} />
+          </Form.Item>
+        ) : null}
+        {field("guardianName")?.visible !== false ||
+        field("guardianPhone")?.visible !== false ? (
+          <>
+            <Typography.Text type="secondary">家长/联系人</Typography.Text>
+            {field("guardianName")?.visible !== false ? (
+              <Form.Item
+                label="联系人姓名"
+                name="guardianName"
+                rules={
+                  field("guardianName")?.required
+                    ? [
+                        {
+                          required: true,
+                          whitespace: true,
+                          message: "请输入联系人姓名",
+                        },
+                      ]
+                    : []
+                }
+              >
+                <Input maxLength={50} disabled={busy} />
+              </Form.Item>
+            ) : null}
+            <Form.Item label="与学员关系" name="guardianRelation">
+              <Select
+                options={Object.entries(RELATION_LABEL).map(
+                  ([value, label]) => ({
+                    value,
+                    label,
+                  }),
+                )}
+                disabled={busy}
+              />
+            </Form.Item>
+            {field("guardianPhone")?.visible !== false ? (
+              <Form.Item
+                label="联系人电话"
+                name="guardianPhone"
+                rules={
+                  field("guardianPhone")?.required
+                    ? [
+                        {
+                          required: true,
+                          whitespace: true,
+                          message: "请输入联系人电话",
+                        },
+                      ]
+                    : []
+                }
+              >
+                <Input maxLength={30} disabled={busy} />
+              </Form.Item>
+            ) : null}
+          </>
+        ) : null}
         <Button
           type="primary"
           onClick={() => void save()}
           loading={busy}
-          disabled={busy}
+          disabled={
+            busy ||
+            Boolean(
+              selectedSchool && (!formPolicy.data || formPolicy.isFetching),
+            )
+          }
         >
           创建档案
         </Button>
@@ -952,6 +1690,8 @@ export function StudentDetail({
   const [error, setError] = useState("");
   const [selectedOwner, setSelectedOwner] = useState<string>();
   const [mergeOpen, setMergeOpen] = useState(false);
+  const [editOpen, setEditOpen] = useState(false);
+  const [editForm] = Form.useForm();
   const pendingReverse = useRef(
     new Map<string, { fingerprint: string; requestId: string }>(),
   );
@@ -976,6 +1716,10 @@ export function StudentDetail({
       return data;
     },
   });
+  const maskedFields = detail.data?.maskedFields ?? [];
+  const primaryContact =
+    detail.data?.contacts?.find((contact) => contact.primary) ??
+    detail.data?.contacts?.[0];
   const assignees = useQuery({
     queryKey: ["archive-student-assignees", detail.data?.schoolId],
     enabled: canAssign && !!detail.data?.schoolId,
@@ -1011,6 +1755,157 @@ export function StudentDetail({
       return data;
     },
   });
+  const formPolicy = useQuery({
+    queryKey: ["student-profile-form-policy", detail.data?.schoolId],
+    enabled: Boolean(detail.data?.schoolId),
+    retry: false,
+    queryFn: async ({ signal }) => {
+      const { data, response } = await api.GET(
+        "/api/archive/student-profile-form",
+        { params: { query: { schoolId: detail.data!.schoolId! } }, signal },
+      );
+      if (!response.ok || !data) throw new Error("无法读取学员建档字段规则");
+      return data as StudentFormPolicyView;
+    },
+  });
+  const requiredGaps =
+    detail.data && formPolicy.data
+      ? requiredProfileGaps(detail.data, formPolicy.data)
+      : { missing: [], masked: [] };
+
+  function openEdit() {
+    if (!detail.data || !formPolicy.data || formPolicy.isFetching) return;
+    const primary =
+      detail.data.contacts?.find((contact) => contact.primary) ??
+      detail.data.contacts?.[0];
+    editForm.setFieldsValue({
+      name: detail.data.name,
+      nameEnglish: detail.data.nameEnglish ?? "",
+      sex: detail.data.sex ?? "UNKNOWN",
+      birthday: detail.data.birthday ?? "",
+      certType: detail.data.certType ?? "ID_CARD",
+      certCode: detail.data.certCode ?? "",
+      phone: detail.data.phone ?? "",
+      email: detail.data.email ?? "",
+      guardianName: primary?.name ?? "",
+      guardianRelation: primary?.relation ?? "OTHER",
+      guardianPhone: primary?.phone ?? "",
+    });
+    setError("");
+    setEditOpen(true);
+  }
+
+  async function saveProfile() {
+    if (!detail.data || !formPolicy.data || busy) return;
+    const values = await editForm.validateFields().catch(() => null);
+    if (!values) return;
+    setBusy(true);
+    setError("");
+    try {
+      const token = await csrf();
+      const visible = (key: string) =>
+        formPolicy.data!.fields.find((field) => field.key === key)?.visible !==
+        false;
+      const currentContacts = detail.data.contacts ?? [];
+      const primaryIndex = Math.max(
+        0,
+        currentContacts.findIndex((contact) => contact.primary),
+      );
+      const contacts = currentContacts.map((contact, index) =>
+        index === primaryIndex
+          ? {
+              name: visible("guardianName")
+                ? values.guardianName
+                : contact.name,
+              relation: values.guardianRelation || contact.relation,
+              phone: visible("guardianPhone")
+                ? values.guardianPhone
+                : contact.phone,
+              phoneAlt: contact.phoneAlt,
+              email: contact.email,
+              wechat: contact.wechat,
+              primary: contact.primary,
+            }
+          : {
+              name: contact.name,
+              relation: contact.relation,
+              phone: contact.phone,
+              phoneAlt: contact.phoneAlt,
+              email: contact.email,
+              wechat: contact.wechat,
+              primary: contact.primary,
+            },
+      );
+      if (
+        currentContacts.length === 0 &&
+        (values.guardianName?.trim() || values.guardianPhone?.trim())
+      ) {
+        contacts.push({
+          name: values.guardianName,
+          relation: values.guardianRelation || "OTHER",
+          phone: values.guardianPhone,
+          phoneAlt: undefined,
+          email: undefined,
+          wechat: undefined,
+          primary: true,
+        });
+      }
+      const body: components["schemas"]["UpdateStudent"] = {
+        expectedVersion: detail.data.version,
+        campusId: detail.data.campusId ?? undefined,
+        name: values.name,
+        nameEnglish: visible("nameEnglish")
+          ? values.nameEnglish || undefined
+          : detail.data.nameEnglish || undefined,
+        sex: values.sex,
+        birthday: visible("birthday")
+          ? values.birthday || undefined
+          : detail.data.birthday || undefined,
+        certType: visible("certCode")
+          ? values.certType || undefined
+          : detail.data.certType || undefined,
+        certCode: visible("certCode")
+          ? values.certCode || undefined
+          : detail.data.certCode || undefined,
+        phone: visible("phone")
+          ? values.phone || undefined
+          : detail.data.phone || undefined,
+        email: visible("email")
+          ? values.email || undefined
+          : detail.data.email || undefined,
+        status: detail.data.status,
+        contacts,
+        confirmDuplicate: false,
+      };
+      const { response } = await api.POST("/api/archive/students/{id}/update", {
+        params: { path: { id } },
+        headers: { [token.headerName!]: token.token! },
+        body,
+      });
+      if (response.status === 401) {
+        onUnauthorized();
+        return;
+      }
+      if (response.status === 409) {
+        setError("档案已被他人修改，请刷新后重新核对。");
+        await detail.refetch();
+        return;
+      }
+      if (!response.ok) {
+        setError("保存失败：请核对必填资料和字段权限。");
+        return;
+      }
+      setEditOpen(false);
+      await detail.refetch();
+      onSaved();
+    } catch (cause) {
+      setError(
+        cause instanceof Error ? cause.message : "保存档案失败，请重试。",
+      );
+    } finally {
+      setBusy(false);
+    }
+  }
 
   async function setStatus(status: string) {
     if (!detail.data) return;
@@ -1159,6 +2054,31 @@ export function StudentDetail({
       {error ? <Alert title={error} type="error" /> : null}
       {detail.data ? (
         <>
+          {requiredGaps.missing.length > 0 || requiredGaps.masked.length > 0 ? (
+            <Alert
+              type="warning"
+              showIcon
+              style={{ marginBottom: 16 }}
+              title={
+                requiredGaps.missing.length > 0
+                  ? `历史档案需补录：${requiredGaps.missing.map((field) => field.label).join("、")}`
+                  : "请核对当前规则的必填资料"
+              }
+              description={
+                requiredGaps.masked.length > 0
+                  ? "部分必填字段因字段权限无法检查；如保存时提示缺项，请由具有相应字段权限的账号补录。"
+                  : "打开编辑后补齐资料并保存。"
+              }
+            />
+          ) : null}
+          {formPolicy.error ? (
+            <Alert
+              type="error"
+              showIcon
+              style={{ marginBottom: 16 }}
+              title="无法读取建档字段规则，暂时不能检查历史档案缺项。"
+            />
+          ) : null}
           {detail.data.sensitiveFieldsMasked ? (
             <Alert
               type="info"
@@ -1254,6 +2174,13 @@ export function StudentDetail({
           ) : null}
           {canMaintain && !detail.data.mergedIntoStudentId ? (
             <Space style={{ marginTop: 16 }}>
+              <Button
+                type="primary"
+                disabled={!formPolicy.data || formPolicy.isFetching}
+                onClick={openEdit}
+              >
+                编辑档案
+              </Button>
               <Button disabled={busy} onClick={() => setMergeOpen(true)}>
                 合并重复档案
               </Button>
@@ -1356,6 +2283,227 @@ export function StudentDetail({
           }}
           onUnauthorized={onUnauthorized}
         />
+      ) : null}
+      {editOpen && detail.data && formPolicy.data ? (
+        <Modal
+          open
+          title="编辑学员档案"
+          onCancel={() => setEditOpen(false)}
+          footer={null}
+          destroyOnHidden
+          width={640}
+        >
+          <Form form={editForm} layout="vertical">
+            <Form.Item
+              label="学员姓名"
+              name="name"
+              rules={[{ required: true, whitespace: true }]}
+            >
+              <Input maxLength={50} disabled={busy} />
+            </Form.Item>
+            {formPolicy.data.fields.find((field) => field.key === "nameEnglish")
+              ?.visible !== false ? (
+              <Form.Item
+                label="英文名"
+                name="nameEnglish"
+                rules={
+                  requiredGapsField("nameEnglish", formPolicy.data.fields)
+                    ? [{ required: true, whitespace: true }]
+                    : []
+                }
+              >
+                <Input maxLength={50} disabled={busy} />
+              </Form.Item>
+            ) : null}
+            <Form.Item label="性别" name="sex">
+              <Select
+                options={[
+                  { value: "MALE", label: "男" },
+                  { value: "FEMALE", label: "女" },
+                  { value: "UNKNOWN", label: "未填写" },
+                ]}
+                disabled={busy}
+              />
+            </Form.Item>
+            {formPolicy.data.fields.find((field) => field.key === "birthday")
+              ?.visible !== false ? (
+              <Form.Item
+                label="出生日期"
+                name="birthday"
+                rules={
+                  requiredGapsField("birthday", formPolicy.data.fields)
+                    ? [{ required: true }]
+                    : []
+                }
+              >
+                <Input
+                  placeholder="YYYY-MM-DD"
+                  maxLength={10}
+                  disabled={
+                    busy ||
+                    (maskedFields.includes("STUDENT_BIRTHDAY") &&
+                      Boolean(detail.data.birthday))
+                  }
+                />
+              </Form.Item>
+            ) : null}
+            {formPolicy.data.fields.find((field) => field.key === "certCode")
+              ?.visible !== false ? (
+              <>
+                <Form.Item label="证件类型" name="certType">
+                  <Select
+                    options={[
+                      { value: "ID_CARD", label: "身份证" },
+                      { value: "PASSPORT", label: "护照" },
+                      { value: "OTHER", label: "其他" },
+                    ]}
+                    disabled={
+                      busy ||
+                      (maskedFields.includes("STUDENT_CERT") &&
+                        Boolean(detail.data.certCode))
+                    }
+                  />
+                </Form.Item>
+                <Form.Item
+                  label="证件号"
+                  name="certCode"
+                  rules={
+                    requiredGapsField("certCode", formPolicy.data.fields)
+                      ? [{ required: true, whitespace: true }]
+                      : []
+                  }
+                >
+                  <Input
+                    maxLength={40}
+                    disabled={
+                      busy ||
+                      (maskedFields.includes("STUDENT_CERT") &&
+                        Boolean(detail.data.certCode))
+                    }
+                  />
+                </Form.Item>
+              </>
+            ) : null}
+            {formPolicy.data.fields.find((field) => field.key === "phone")
+              ?.visible !== false ? (
+              <Form.Item
+                label="学员电话"
+                name="phone"
+                rules={
+                  requiredGapsField("phone", formPolicy.data.fields)
+                    ? [{ required: true, whitespace: true }]
+                    : []
+                }
+              >
+                <Input
+                  maxLength={30}
+                  disabled={
+                    busy ||
+                    (maskedFields.includes("STUDENT_PHONE") &&
+                      Boolean(detail.data.phone))
+                  }
+                />
+              </Form.Item>
+            ) : null}
+            {formPolicy.data.fields.find((field) => field.key === "email")
+              ?.visible !== false ? (
+              <Form.Item
+                label="邮箱"
+                name="email"
+                rules={
+                  requiredGapsField("email", formPolicy.data.fields)
+                    ? [{ required: true, whitespace: true }]
+                    : []
+                }
+              >
+                <Input
+                  maxLength={100}
+                  disabled={
+                    busy ||
+                    (maskedFields.includes("STUDENT_EMAIL") &&
+                      Boolean(detail.data.email))
+                  }
+                />
+              </Form.Item>
+            ) : null}
+            {formPolicy.data.fields.some(
+              (field) =>
+                (field.key === "guardianName" ||
+                  field.key === "guardianPhone") &&
+                field.visible,
+            ) ? (
+              <>
+                <Typography.Text type="secondary">主要联系人</Typography.Text>
+                {formPolicy.data.fields.find(
+                  (field) => field.key === "guardianName",
+                )?.visible !== false ? (
+                  <Form.Item
+                    label="联系人姓名"
+                    name="guardianName"
+                    rules={
+                      requiredGapsField("guardianName", formPolicy.data.fields)
+                        ? [{ required: true, whitespace: true }]
+                        : []
+                    }
+                  >
+                    <Input maxLength={50} disabled={busy} />
+                  </Form.Item>
+                ) : null}
+                <Form.Item label="与学员关系" name="guardianRelation">
+                  <Select
+                    options={Object.entries(RELATION_LABEL).map(
+                      ([value, label]) => ({ value, label }),
+                    )}
+                    disabled={busy}
+                  />
+                </Form.Item>
+                {formPolicy.data.fields.find(
+                  (field) => field.key === "guardianPhone",
+                )?.visible !== false ? (
+                  <Form.Item
+                    label="联系人电话"
+                    name="guardianPhone"
+                    rules={
+                      requiredGapsField("guardianPhone", formPolicy.data.fields)
+                        ? [{ required: true, whitespace: true }]
+                        : []
+                    }
+                  >
+                    <Input
+                      maxLength={30}
+                      disabled={
+                        busy ||
+                        (maskedFields.includes("CONTACT_PHONE") &&
+                          Boolean(primaryContact?.phone))
+                      }
+                    />
+                  </Form.Item>
+                ) : null}
+              </>
+            ) : null}
+            {requiredGaps.masked.length > 0 ? (
+              <Alert
+                type="info"
+                showIcon
+                style={{ marginBottom: 16 }}
+                title="部分必填字段没有查看权限，请由有字段权限的账号补录。"
+              />
+            ) : null}
+            <Space>
+              <Button
+                type="primary"
+                loading={busy}
+                disabled={busy}
+                onClick={() => void saveProfile()}
+              >
+                保存资料
+              </Button>
+              <Button disabled={busy} onClick={() => setEditOpen(false)}>
+                取消
+              </Button>
+            </Space>
+          </Form>
+        </Modal>
       ) : null}
     </Drawer>
   );

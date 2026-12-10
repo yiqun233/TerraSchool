@@ -9,6 +9,7 @@ import styles from "./OrganizationPage.module.css";
 type Unit = components["schemas"]["OrganizationUnit"];
 type DistanceRow = components["schemas"]["CampusDistance"];
 type Matrix = components["schemas"]["CampusDistanceMatrix"];
+type MatrixCampus = NonNullable<Matrix["campuses"]>[number];
 
 /** 通勤分钟上限：一天。旧系统的“超过一天”不再保留。 */
 const MAX_MINUTES = 1440;
@@ -48,7 +49,9 @@ export function CampusDistanceEditor({
   });
   useEffect(() => {
     if (detail.data)
-      setRows(detail.data.map((row) => ({ ...row, minutes: row.minutes ?? 0 })));
+      setRows(
+        detail.data.map((row) => ({ ...row, minutes: row.minutes ?? 0 })),
+      );
   }, [detail.data]);
   async function save() {
     if (busy) return;
@@ -97,8 +100,8 @@ export function CampusDistanceEditor({
         destroyOnHidden
       >
         <p className={styles.hint}>
-          单位是分钟，指两个校区之间通勤要花的时间。留空或填 0 表示未配置，排课时不参与通勤判断；上限是
-          1440 分钟（一天）。
+          单位是分钟，指两个校区之间通勤要花的时间。留空或填 0
+          表示未配置，排课时不参与通勤判断；上限是 1440 分钟（一天）。
         </p>
         <p className={styles.hint}>
           教师同一天在两个校区上课，两节课之间的空档小于这里填的分钟数，就记为通勤冲突。该设置对两个方向同时生效。
@@ -191,6 +194,10 @@ export function CampusDistanceMatrixModal({
     () => (matrix.data?.campuses ?? []) as NonNullable<Matrix["campuses"]>,
     [matrix.data],
   );
+  const campusLabel = (campus: MatrixCampus) =>
+    campus.schoolId === schoolId
+      ? campus.shortName || campus.name
+      : `${campus.schoolName} · ${campus.shortName || campus.name}`;
   async function save(from: string, to: string, minutes: number) {
     const key = pairKey(from, to);
     // 没有改动就不写；避免每次失焦都产生一条审计记录。
@@ -235,21 +242,25 @@ export function CampusDistanceMatrixModal({
       open={open}
       title={`${schoolName} · 校区通勤时间（分钟）`}
       onCancel={onClose}
-      footer={
-        <Button onClick={onClose}>关闭</Button>
-      }
+      footer={<Button onClick={onClose}>关闭</Button>}
       width={960}
       destroyOnHidden
     >
       <p className={styles.hint}>
-        点格子直接改，改完立即保存，两个方向同时生效。留空表示未配置，排课时不参与通勤判断；上限 1440 分钟（一天）。
+        本校校区与有共享教师关系的其他学校校区都可设置通勤时间。保存跨校距离需要同时拥有两所学校的组织维护权限。点格子直接改，改完立即保存，两个方向同时生效；上限
+        1440 分钟（一天）。
+      </p>
+      <p className={styles.hint}>
+        留空表示未配置。跨校教师排课时会提示通勤时间未配置；保存后，系统按两节课间隔检查通勤是否充足。
       </p>
       <p className={styles.hint}>对角线是同一校区，不需要填。</p>
       {error ? <p style={{ color: "#cf1322" }}>{error}</p> : null}
       {matrix.isLoading ? (
         <LoadingBlock>正在读取…</LoadingBlock>
       ) : campuses.length < 2 ? (
-        <p className={styles.hint}>这所学校只有一个校区，暂不需要配置校区之间通勤。</p>
+        <p className={styles.hint}>
+          这所学校只有一个校区，暂不需要配置校区之间通勤。
+        </p>
       ) : (
         <div className={styles.matrixWrap}>
           <table className={styles.matrixTable}>
@@ -257,14 +268,14 @@ export function CampusDistanceMatrixModal({
               <tr>
                 <th />
                 {campuses.map((campus) => (
-                  <th key={campus.id}>{campus.shortName || campus.name}</th>
+                  <th key={campus.id}>{campusLabel(campus)}</th>
                 ))}
               </tr>
             </thead>
             <tbody>
               {campuses.map((row) => (
                 <tr key={row.id}>
-                  <th>{row.name}</th>
+                  <th>{campusLabel(row)}</th>
                   {campuses.map((column) => {
                     if (row.id === column.id)
                       return (

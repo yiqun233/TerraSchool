@@ -1,51 +1,59 @@
 import { expect, it, vi } from "vitest";
-import { render, screen, waitFor } from "@testing-library/react";
+import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { PersonnelAttachments } from "./PersonnelAttachments";
-const { get, csrf } = vi.hoisted(() => ({ get: vi.fn(), csrf: vi.fn() }));
-vi.mock("../../shared/http", () => ({ api: { GET: get }, csrf }));
-it("上传结果不确定时重试保留原文件和请求身份，后续拒绝后禁止继续提交", async () => {
-  get.mockResolvedValue({ response: { ok: true }, data: [] });
-  csrf.mockResolvedValue({ headerName: "X-CSRF", token: "test" });
+vi.mock("../../shared/http", () => ({
+  csrf: vi.fn(async () => ({ headerName: "X-CSRF", token: "test" })),
+  SessionExpired: class extends Error {},
+}));
+it("员工附件复用通用多文件入口并使用人事归属路由", async () => {
+  const requests: string[] = [];
   const send = vi
     .spyOn(globalThis, "fetch")
-    .mockResolvedValueOnce(new Response(null, { status: 502 }))
-    .mockResolvedValueOnce(new Response(null, { status: 403 }));
+    .mockImplementation(async (input, init) => {
+      requests.push(String(input));
+      if (init?.method === "POST")
+        return Response.json(
+          {
+            id: "attachment-1",
+            fileId: "file-1",
+            slotId: "slot-1",
+            version: 1,
+            name: "员工合同.pdf",
+            contentType: "application/pdf",
+            size: 7,
+            status: "ACTIVE",
+            createdAt: "2026-12-09T00:00:00Z",
+          },
+          { status: 201 },
+        );
+      return Response.json([]);
+    });
   const user = userEvent.setup();
   render(
-    <QueryClientProvider
-      client={
-        new QueryClient({ defaultOptions: { queries: { retry: false } } })
-      }
-    >
-      <PersonnelAttachments
-        row={{
-          id: "e",
-          schoolId: "s",
-          kind: "EMPLOYEE",
-          name: "员工",
-          active: true,
-          version: 0,
-        }}
-      />
-    </QueryClientProvider>,
+    <PersonnelAttachments
+      row={{
+        id: "e",
+        schoolId: "s",
+        kind: "EMPLOYEE",
+        name: "员工甲",
+        active: true,
+        version: 0,
+      }}
+    />,
   );
   await user.click(screen.getByRole("button", { name: "档案附件" }));
-  const picker = await screen.findByLabelText("选择附件");
-  await user.upload(
-    picker,
-    new File(["content"], "测试.txt", { type: "text/plain" }),
-  );
-  await user.click(screen.getByRole("button", { name: /上\s*传/ }));
-  await screen.findByText("上传结果尚未确认，请重试相同文件。");
-  await user.click(screen.getByRole("button", { name: "重试相同上传" }));
-  await screen.findByText("先前上传结果仍未确认，请关闭后核对附件列表。");
-  await waitFor(() => expect(send).toHaveBeenCalledTimes(2));
-  expect(send.mock.calls[0][0]).toEqual(send.mock.calls[1][0]);
-  expect(
-    (screen.getByRole("button", { name: /上\s*传/ }) as HTMLButtonElement)
-      .disabled,
-  ).toBe(true);
+  expect(await screen.findByText("暂时没有附件")).toBeTruthy();
+  expect(screen.getByText("档案附件：员工甲")).toBeTruthy();
+  const picker = document.querySelector('input[type="file"][multiple]');
+  if (!(picker instanceof HTMLInputElement))
+    throw new Error("缺少多文件输入框");
+  fireEvent.change(picker, {
+    target: { files: [new File(["content"], "员工合同.pdf")] },
+  });
+  await user.click(screen.getByRole("button", { name: "逐项上传 / 重试" }));
+  await waitFor(() => expect(send).toHaveBeenCalledTimes(3));
+  expect(requests[0]).toBe("/api/business-attachments/PERSONNEL/e");
+  expect(requests[1]).toBe("/api/business-attachments/PERSONNEL/e");
   send.mockRestore();
 }, 10000);

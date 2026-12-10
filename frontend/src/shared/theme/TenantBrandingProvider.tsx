@@ -139,7 +139,11 @@ export function TenantBrandingProvider({
 
   return (
     <BrandingContext.Provider value={value}>
-      <ConfigProvider theme={theme} locale={zhCN} button={{ autoInsertSpace: false }}>
+      <ConfigProvider
+        theme={theme}
+        locale={zhCN}
+        button={{ autoInsertSpace: false }}
+      >
         {children}
       </ConfigProvider>
     </BrandingContext.Provider>

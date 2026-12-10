@@ -6,4 +6,8 @@ public interface PeriodCommands {
   PeriodView lock(UUID schoolId, LockPeriod command);
 
   PeriodView unlock(UUID schoolId, LockPeriod command);
+
+  PeriodBatchResult batchLock(PeriodBatchRequest request);
+
+  PeriodBatchResult batchUnlock(PeriodBatchRequest request);
 }

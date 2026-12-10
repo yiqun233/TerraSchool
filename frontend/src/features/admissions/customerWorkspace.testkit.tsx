@@ -72,7 +72,13 @@ export function resetCustomerMocks({ get, post, put, csrf }: Mocks) {
     if (path.endsWith("/capabilities"))
       return response({
         schools: [
-          { id: "s1", name: "学校一", maintainable: true, phoneReadable: true },
+          {
+            id: "s1",
+            name: "学校一",
+            maintainable: true,
+            phoneReadable: true,
+            canOverrideDuplicate: true,
+          },
         ],
       });
     if (path.endsWith("/channels"))
@@ -80,7 +86,19 @@ export function resetCustomerMocks({ get, post, put, csrf }: Mocks) {
         items: [{ id: "c1", name: "原渠道", active: true }],
         hasMore: false,
       });
+    if (path.endsWith("/sources/customer-options"))
+      return response([
+        {
+          id: "source-referral",
+          parentId: null,
+          level: 1,
+          code: "REFERRAL",
+          name: "转介绍",
+        },
+      ]);
     if (path.endsWith("/reminders"))
+      return response({ items: [], hasMore: false });
+    if (path.endsWith("/claim-requests"))
       return response({ items: [], hasMore: false });
     return response({
       items: [{ id: "p1", name: "本人客户", maskedPhone: "****1001" }],

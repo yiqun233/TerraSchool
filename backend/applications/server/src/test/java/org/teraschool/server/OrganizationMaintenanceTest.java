@@ -29,8 +29,11 @@ class OrganizationMaintenanceTest {
   static final UUID TENANT = UUID.randomUUID(),
       SCHOOL = UUID.randomUUID(),
       OTHER = UUID.randomUUID(),
-      USER = UUID.randomUUID();
+      USER = UUID.randomUUID(),
+      TENANT_USER = UUID.randomUUID();
   static final String PASSWORD = UUID.randomUUID().toString();
+  static final String LOGIN = "maintainer-fixture-" + USER;
+  static final String TENANT_LOGIN = "tenant-maintainer-fixture-" + TENANT_USER;
   @LocalServerPort int port;
   @Autowired OrganizationCommands commands;
   @Autowired DataDictionaries dictionaries;
@@ -53,9 +56,16 @@ class OrganizationMaintenanceTest {
           TENANT,
           id);
     update(
-        "insert into identity.account(id,tenant_id,login,password_hash) values (?,?,'maintainer-fixture',?)",
+        "insert into identity.account(id,tenant_id,login,password_hash) values (?,?,?,?)",
         USER,
         TENANT,
+        LOGIN,
+        PasswordEncoderFactories.createDelegatingPasswordEncoder().encode(PASSWORD));
+    update(
+        "insert into identity.account(id,tenant_id,login,password_hash) values (?,?,?,?)",
+        TENANT_USER,
+        TENANT,
+        TENANT_LOGIN,
         PasswordEncoderFactories.createDelegatingPasswordEncoder().encode(PASSWORD));
     for (var id : List.of(SCHOOL, OTHER))
       update(
@@ -68,6 +78,18 @@ class OrganizationMaintenanceTest {
         TENANT,
         USER,
         SCHOOL);
+    for (var id : List.of(SCHOOL, OTHER)) {
+      update(
+          "insert into identity.account_permission(tenant_id,account_id,school_id,action,effect) values (?,?,?,'ORGANIZATION_MAINTAIN','ALLOW')",
+          TENANT,
+          TENANT_USER,
+          id);
+      update(
+          "insert into identity.account_permission(account_id,tenant_id,school_id,action,effect) values (?,?,?,'ORGANIZATION_READ','ALLOW')",
+          TENANT_USER,
+          TENANT,
+          id);
+    }
   }
 
   <T> T asActor(Supplier<T> work) {
@@ -75,6 +97,19 @@ class OrganizationMaintenanceTest {
     var context = SecurityContextHolder.createEmptyContext();
     context.setAuthentication(
         new UsernamePasswordAuthenticationToken(USER.toString(), null, List.of()));
+    SecurityContextHolder.setContext(context);
+    try {
+      return work.get();
+    } finally {
+      SecurityContextHolder.setContext(old);
+    }
+  }
+
+  <T> T asTenantActor(Supplier<T> work) {
+    var old = SecurityContextHolder.getContext();
+    var context = SecurityContextHolder.createEmptyContext();
+    context.setAuthentication(
+        new UsernamePasswordAuthenticationToken(TENANT_USER.toString(), null, List.of()));
     SecurityContextHolder.setContext(context);
     try {
       return work.get();
@@ -188,11 +223,13 @@ class OrganizationMaintenanceTest {
     assertThat(detailBefore)
         .isEqualTo(
             "{\"shortName\":null,\"address\":null,\"postalCode\":null,\"busRoutes\":null,"
-                + "\"managerName\":null,\"longitude\":null,\"latitude\":null,\"schoolLicenseNumber\":null}");
+                + "\"managerName\":null,\"managerEmployeeId\":null,\"longitude\":null,\"latitude\":null,"
+                + "\"schoolLicenseNumber\":null,\"code\":null,\"contactPhone\":null}");
     assertThat(detailAfter)
         .isEqualTo(
             "{\"shortName\":\"合成\",\"address\":\"新地址\",\"postalCode\":\"200000\",\"busRoutes\":\"2路、8路\","
-                + "\"managerName\":\"校区负责人\",\"longitude\":\"121.473701\",\"latitude\":\"31.230416\",\"schoolLicenseNumber\":\"TEST-001\"}");
+                + "\"managerName\":\"校区负责人\",\"managerEmployeeId\":null,\"longitude\":\"121.473701\","
+                + "\"latitude\":\"31.230416\",\"schoolLicenseNumber\":\"TEST-001\",\"code\":null,\"contactPhone\":null}");
     assertThatThrownBy(
             () ->
                 asActor(
@@ -311,6 +348,80 @@ class OrganizationMaintenanceTest {
     assertThat(item.schoolId()).isEqualTo(SCHOOL);
   }
 
+  @Test
+  void dictionaryBatchImportIsAtomicScopedAndIdempotent() throws Exception {
+    var category = testDictionaryCode();
+    var requestId = UUID.randomUUID();
+    var request =
+        new DataDictionaries.ImportRequest(
+            requestId,
+            List.of(
+                new DataDictionaries.ImportItem("CASH", "现金", 10),
+                new DataDictionaries.ImportItem("BANK", "银行转账", 20)));
+    var imported = asActor(() -> dictionaries.importItems(SCHOOL, category, request));
+    assertThat(imported).isEqualTo(new DataDictionaries.ImportResult(2, false));
+    assertThat(asActor(() -> dictionaries.importItems(SCHOOL, category, request)))
+        .isEqualTo(new DataDictionaries.ImportResult(2, true));
+    assertThat(asActor(() -> dictionaries.list(SCHOOL, category, false)))
+        .extracting(DataDictionaries.Item::itemCode)
+        .containsExactly("CASH", "BANK");
+    try (var connection = EngineeringTest.admin();
+        var statement =
+            connection.prepareStatement(
+                "select count(*) from organization.dictionary_item_import_request where request_id=?")) {
+      statement.setObject(1, requestId);
+      try (var rows = statement.executeQuery()) {
+        assertThat(rows.next()).isTrue();
+        assertThat(rows.getLong(1)).isEqualTo(1);
+      }
+    }
+
+    var conflictRows =
+        new DataDictionaries.ImportRequest(
+            UUID.randomUUID(),
+            List.of(
+                new DataDictionaries.ImportItem("NEW", "新值", 30),
+                new DataDictionaries.ImportItem("CASH", "覆盖现金", 40)));
+    assertThatThrownBy(
+            () -> asActor(() -> dictionaries.importItems(SCHOOL, category, conflictRows)))
+        .isInstanceOf(OrganizationConflict.class)
+        .hasMessage("DICTIONARY_ITEM_EXISTS");
+    assertThat(asActor(() -> dictionaries.list(SCHOOL, category, false)))
+        .extracting(DataDictionaries.Item::itemCode)
+        .containsExactly("CASH", "BANK");
+
+    assertThatThrownBy(
+            () ->
+                asActor(
+                    () ->
+                        dictionaries.importItems(
+                            SCHOOL,
+                            category,
+                            new DataDictionaries.ImportRequest(
+                                UUID.randomUUID(),
+                                List.of(
+                                    new DataDictionaries.ImportItem("DUP", "甲", 0),
+                                    new DataDictionaries.ImportItem("DUP", "乙", 1))))))
+        .isInstanceOf(IllegalArgumentException.class)
+        .hasMessage("导入文件含重复字典代码");
+  }
+
+  @Test
+  void tenantDictionaryBatchImportIsVisibleAcrossSchools() {
+    var category = testDictionaryCode();
+    var request =
+        new DataDictionaries.ImportRequest(
+            UUID.randomUUID(), List.of(new DataDictionaries.ImportItem("REASON_A", "课程调整", 1)));
+    var result = asTenantActor(() -> dictionaries.importTenant(category, request));
+    assertThat(result).isEqualTo(new DataDictionaries.ImportResult(1, false));
+    assertThat(asActor(() -> dictionaries.list(SCHOOL, category, false)))
+        .extracting(DataDictionaries.Item::tenantDefault)
+        .containsExactly(true);
+    assertThat(asActor(() -> dictionaries.list(OTHER, category, false)))
+        .extracting(DataDictionaries.Item::label)
+        .containsExactly("课程调整");
+  }
+
   private String testDictionaryCode() {
     return "TEST_" + UUID.randomUUID().toString().replace("-", "").toUpperCase(Locale.ROOT);
   }
@@ -345,6 +456,68 @@ class OrganizationMaintenanceTest {
                             "VALID_CATEGORY",
                             new DataDictionaries.CreateItem(UUID.randomUUID(), "VALID", "\n", 0))))
         .isInstanceOf(IllegalArgumentException.class);
+  }
+
+  @Test
+  void tenantDictionaryItemsFlowIntoSchoolsWithoutAllowingOverrides() throws Exception {
+    var category = testDictionaryCode();
+    var tenantItem =
+        asTenantActor(
+            () ->
+                dictionaries.createTenant(
+                    category,
+                    new DataDictionaries.CreateItem(UUID.randomUUID(), "LEAD", "潜在客户", 10)));
+    assertThat(tenantItem.schoolId()).isNull();
+    assertThat(tenantItem.tenantDefault()).isTrue();
+    assertThat(asTenantActor(() -> dictionaries.tenantCapabilities().canManageTenantDefaults()))
+        .isTrue();
+    assertThat(asActor(() -> dictionaries.tenantCapabilities().canManageTenantDefaults()))
+        .isFalse();
+    assertThat(asActor(() -> dictionaries.list(SCHOOL, category, false)))
+        .containsExactly(tenantItem);
+    assertThat(asActor(() -> dictionaries.list(OTHER, category, false)))
+        .containsExactly(tenantItem);
+    assertThatThrownBy(
+            () ->
+                asActor(
+                    () ->
+                        dictionaries.create(
+                            SCHOOL,
+                            category,
+                            new DataDictionaries.CreateItem(
+                                UUID.randomUUID(), "LEAD", "学校另义", 15))))
+        .isInstanceOf(OrganizationConflict.class)
+        .hasMessage("DICTIONARY_ITEM_EXISTS");
+
+    var schoolItem =
+        asActor(
+            () ->
+                dictionaries.create(
+                    SCHOOL,
+                    category,
+                    new DataDictionaries.CreateItem(UUID.randomUUID(), "LOCAL", "学校补充项", 20)));
+    assertThat(asActor(() -> dictionaries.list(SCHOOL, category, false)))
+        .containsExactly(tenantItem, schoolItem);
+    assertThatThrownBy(
+            () ->
+                asActor(
+                    () ->
+                        dictionaries.update(
+                            tenantItem.id(),
+                            new DataDictionaries.UpdateItem(0L, "越权修改", 10, true))))
+        .isInstanceOf(org.springframework.security.access.AccessDeniedException.class);
+
+    var disabledTenantItem =
+        asTenantActor(
+            () ->
+                dictionaries.update(
+                    tenantItem.id(), new DataDictionaries.UpdateItem(0L, "潜在客户", 10, false)));
+    assertThat(disabledTenantItem.version()).isEqualTo(1);
+    assertThat(asActor(() -> dictionaries.list(SCHOOL, category, false)))
+        .containsExactly(schoolItem);
+    assertThat(asActor(() -> dictionaries.list(SCHOOL, category, true)))
+        .containsExactly(disabledTenantItem, schoolItem);
+    assertThat(count("audit.business_event", tenantItem.id())).isEqualTo(2);
   }
 
   @Test
@@ -544,7 +717,7 @@ class OrganizationMaintenanceTest {
     var json = JsonMapper.builder().build();
     String token = json.readTree(get(c, "/api/session/csrf").body()).get("token").asText();
     assertThat(
-            post(c, "/api/session/login", "username=maintainer-fixture&password=" + PASSWORD, token)
+            post(c, "/api/session/login", "username=" + LOGIN + "&password=" + PASSWORD, token)
                 .statusCode())
         .isEqualTo(204);
     var openApi = get(c, "/v3/api-docs");
@@ -571,11 +744,38 @@ class OrganizationMaintenanceTest {
                 .path("paths")
                 .has("/api/organization/schools/{schoolId}/dictionaries/{dictionaryCode}/items"))
         .isTrue();
+    var openApiPaths = json.readTree(openApi.body()).path("paths");
+    assertThat(openApiPaths.has("/api/organization/tenant/dictionary-capabilities")).isTrue();
+    assertThat(openApiPaths.has("/api/organization/tenant/dictionaries/{dictionaryCode}/items"))
+        .isTrue();
+    assertThat(
+            openApiPaths.has("/api/organization/tenant/dictionaries/{dictionaryCode}/items/import"))
+        .isTrue();
+    assertThat(
+            openApiPaths.has(
+                "/api/organization/schools/{schoolId}/dictionaries/{dictionaryCode}/items/import"))
+        .isTrue();
     token = json.readTree(get(c, "/api/session/csrf").body()).get("token").asText();
     assertThat(
             get(c, "/api/organization/schools/not-a-uuid/dictionaries/CUSTOMER_STATUS/items")
                 .statusCode())
         .isEqualTo(400);
+    var tenantCapabilities = get(c, "/api/organization/tenant/dictionary-capabilities");
+    assertThat(tenantCapabilities.statusCode()).isEqualTo(200);
+    assertThat(json.readTree(tenantCapabilities.body()).path("canManageTenantDefaults").asBoolean())
+        .isFalse();
+    assertThat(get(c, "/api/organization/tenant/dictionaries/CUSTOMER_STATUS/items").statusCode())
+        .isEqualTo(200);
+    assertThat(
+            post(
+                    c,
+                    "/api/organization/tenant/dictionaries/CUSTOMER_STATUS/items",
+                    "{\"requestId\":\""
+                        + UUID.randomUUID()
+                        + "\",\"itemCode\":\"HTTP\",\"label\":\"HTTP\",\"sortOrder\":0}",
+                    token)
+                .statusCode())
+        .isEqualTo(403);
     assertThat(
             tx.execute(
                 TENANT,

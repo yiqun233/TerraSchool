@@ -10,6 +10,9 @@ public interface ChannelQueries {
 
   record ChannelPage(List<Channel> items, int page, int size, boolean hasMore) {}
 
+  /** 仅供角色范围编辑使用；不返回地址或联系人等渠道敏感字段。 */
+  record ChannelScopeOption(UUID id, UUID schoolId, String name, boolean active) {}
+
   record ChannelAddress(UUID id, String address, long version) {}
 
   ChannelAddress address(UUID id);
@@ -17,4 +20,7 @@ public interface ChannelQueries {
   ChannelCapabilities capabilities();
 
   ChannelPage list(UUID schoolId, int page, int size);
+
+  /** 仅授权管理者可读取其可管理学校内的渠道名称，用于配置角色实体范围。 */
+  List<ChannelScopeOption> roleScopeOptions(List<UUID> schoolIds);
 }

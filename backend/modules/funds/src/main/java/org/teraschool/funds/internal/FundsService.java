@@ -24,8 +24,10 @@ import org.teraschool.enrollment.api.ReverseServiceFeeRefund;
 import org.teraschool.finance.api.PeriodGate;
 import org.teraschool.funds.api.*;
 import org.teraschool.identity.api.Actor;
+import org.teraschool.identity.api.CodedValueScope;
 import org.teraschool.identity.api.CurrentActor;
 import org.teraschool.identity.api.ResourceScope;
+import org.teraschool.organization.api.DataDictionaries;
 import org.teraschool.organization.api.SchoolAccess;
 import org.teraschool.platform.api.RequestTrace;
 import org.teraschool.platform.api.TenantTransactions;
@@ -47,6 +49,7 @@ public class FundsService implements FundsQueries, FundsCommands {
   private final TenantTransactions tx;
   private final DSLContext sql;
   private final SchoolAccess schools;
+  private final DataDictionaries dictionaries;
   private final StudentAccess students;
   private final EnrollmentAccess enrollments;
   private final ConsumptionAccess consumption;
@@ -61,6 +64,7 @@ public class FundsService implements FundsQueries, FundsCommands {
       TenantTransactions tx,
       DSLContext sql,
       SchoolAccess schools,
+      DataDictionaries dictionaries,
       StudentAccess students,
       EnrollmentAccess enrollments,
       ConsumptionAccess consumption,
@@ -73,6 +77,7 @@ public class FundsService implements FundsQueries, FundsCommands {
     this.tx = tx;
     this.sql = sql;
     this.schools = schools;
+    this.dictionaries = dictionaries;
     this.students = students;
     this.enrollments = enrollments;
     this.consumption = consumption;
@@ -198,6 +203,8 @@ public class FundsService implements FundsQueries, FundsCommands {
           var student = students.require(studentId);
           if (!scope.readableSchoolIds().contains(student.schoolId()))
             throw new AccessDeniedException("无该学员的资金读取权限");
+          var amountTypes = actors.requireAmountTypeScopeInTransaction(student.schoolId(), false);
+          if (!amountTypes.unrestricted()) throw new AccessDeniedException("学员账户余额需要全部金额类型的查看范围");
           var allocated = activeAllocated(studentId);
           var total = accountTotal(studentId);
           var reserved = reservedTotal(studentId);
@@ -217,19 +224,29 @@ public class FundsService implements FundsQueries, FundsCommands {
     return tx.execute(
         scope.tenantId(),
         () -> {
+          schools.lockTenant(scope.tenantId());
           var student = students.require(studentId);
           if (!scope.readableSchoolIds().contains(student.schoolId()))
             throw new AccessDeniedException("无该学员的资金读取权限");
-          return sql.fetch(
-                  "select r.id,r.school_id,r.student_id,r.amount,r.method,r.occurred_on,r.status,"
-                      + "r.version,r.purpose,r.intended_enrollment_id,r.void_reason,"
-                      + "(select coalesce(sum(a.amount),0) from funds.allocation a"
-                      + " where a.receipt_id=r.id and a.status='ACTIVE') as allocated,"
-                      + "(select coalesce(sum(f.amount),0) from funds.cash_refund f"
-                      + " where f.source_receipt_id=r.id and f.status in ('PREPARED','PAID')) as refunded"
-                      + " from funds.receipt r where r.student_id=? order by r.occurred_on desc, r.id"
-                      + " limit 200",
-                  studentId)
+          var verified = actors.requireResourceScopeInTransaction("FUNDS");
+          if (!verified.readableSchoolIds().contains(student.schoolId()))
+            throw new AccessDeniedException("无该学员的资金读取权限");
+          var amountTypes = actors.requireAmountTypeScopeInTransaction(student.schoolId(), false);
+          var query =
+              "select r.id,r.school_id,r.student_id,r.amount,r.method,r.method_label_snapshot,"
+                  + "r.occurred_on,r.status,r.version,r.purpose,r.purpose_label_snapshot,"
+                  + "r.intended_enrollment_id,r.void_reason,"
+                  + "(select coalesce(sum(a.amount),0) from funds.allocation a"
+                  + " where a.receipt_id=r.id and a.status='ACTIVE') as allocated,"
+                  + "(select coalesce(sum(f.amount),0) from funds.cash_refund f"
+                  + " where f.source_receipt_id=r.id and f.status in ('PREPARED','PAID')) as refunded"
+                  + " from funds.receipt r where r.student_id=?"
+                  + codedValueFilter("r.purpose", amountTypes)
+                  + " order by r.occurred_on desc, r.id limit 200";
+          var bindings = new ArrayList<Object>();
+          bindings.add(studentId);
+          addCodedValueBindings(bindings, amountTypes);
+          return sql.fetch(query, bindings.toArray())
               .map(
                   row -> {
                     var amount = row.get("amount", BigDecimal.class);
@@ -251,7 +268,9 @@ public class FundsService implements FundsQueries, FundsCommands {
                         row.get("version", Long.class),
                         row.get("purpose", String.class),
                         row.get("intended_enrollment_id", UUID.class),
-                        row.get("void_reason", String.class));
+                        row.get("void_reason", String.class),
+                        row.get("method_label_snapshot", String.class),
+                        row.get("purpose_label_snapshot", String.class));
                   });
         });
   }
@@ -265,10 +284,18 @@ public class FundsService implements FundsQueries, FundsCommands {
           var enrollment = enrollments.require(enrollmentId);
           if (!scope.readableSchoolIds().contains(enrollment.schoolId()))
             throw new AccessDeniedException("无该报名的资金读取权限");
-          return sql.fetch(
-                  "select id,receipt_id,enrollment_id,amount,status,created_at from funds.allocation"
-                      + " where enrollment_id=? order by created_at, id",
-                  enrollmentId)
+          var amountTypes =
+              actors.requireAmountTypeScopeInTransaction(enrollment.schoolId(), false);
+          var query =
+              "select a.id,a.receipt_id,a.enrollment_id,a.amount,a.status,a.created_at "
+                  + "from funds.allocation a join funds.receipt r on r.id=a.receipt_id "
+                  + "where a.enrollment_id=?"
+                  + codedValueFilter("r.purpose", amountTypes)
+                  + " order by a.created_at,a.id";
+          var bindings = new ArrayList<Object>();
+          bindings.add(enrollmentId);
+          addCodedValueBindings(bindings, amountTypes);
+          return sql.fetch(query, bindings.toArray())
               .map(
                   row ->
                       new Allocation(
@@ -294,6 +321,9 @@ public class FundsService implements FundsQueries, FundsCommands {
           var enrollment = enrollments.require(enrollmentId);
           if (!scope.readableSchoolIds().contains(enrollment.schoolId()))
             throw new AccessDeniedException("无该报名的资金读取权限");
+          var amountTypes =
+              actors.requireAmountTypeScopeInTransaction(enrollment.schoolId(), false);
+          if (!amountTypes.unrestricted()) throw new AccessDeniedException("报名未收金额需要全部金额类型的查看范围");
           return money(outstandingOf(enrollmentId));
         });
   }
@@ -328,6 +358,8 @@ public class FundsService implements FundsQueries, FundsCommands {
             throw new AccessDeniedException("学员不在指定收款学校");
           if (!verified.schools().contains(schoolId)) throw new AccessDeniedException("无该学校的收款权限");
           if (!schools.require(schoolId).active()) throw new AccessDeniedException("学校已停用，不能确认收款");
+          var amountTypes = actors.requireAmountTypeScopeInTransaction(schoolId, true);
+          if (!amountTypes.allows(purpose)) throw new AccessDeniedException("无该金额类型的收款登记权限");
           periods.requireOpen(schoolId, occurredOn);
           lockStudent(student.id());
           var legacy = "UNSPECIFIED".equals(purpose) && command.intendedEnrollmentId() == null;
@@ -347,12 +379,19 @@ public class FundsService implements FundsQueries, FundsCommands {
                       Objects.toString(command.intendedEnrollmentId(), ""));
           var previous = previousRequest(receipt, command.requestId(), fingerprint);
           if (previous != null) return receiptView(requireReceipt(previous), student.name());
+          var methodLabel =
+              configuredLabel(
+                  schoolId, "PAYMENT_METHOD", method, defaultMethodLabel(method), "收款方式");
+          var purposeLabel =
+              configuredLabel(
+                  schoolId, "AMOUNT_TYPE", purpose, defaultPurposeLabel(purpose), "金额类型");
           admission.verifyCollection(
               schoolId, student.id(), command.intendedEnrollmentId(), purpose);
           var id = UUID.randomUUID();
           sql.execute(
               "insert into funds.receipt(id,tenant_id,school_id,student_id,amount,method,occurred_on,"
-                  + "purpose,intended_enrollment_id) values (?,?,?,?,?,?,?,?,?)",
+                  + "purpose,intended_enrollment_id,method_label_snapshot,purpose_label_snapshot)"
+                  + " values (?,?,?,?,?,?,?,?,?,?,?)",
               id,
               receipt.tenantId(),
               schoolId,
@@ -361,7 +400,9 @@ public class FundsService implements FundsQueries, FundsCommands {
               method,
               occurredOn,
               purpose,
-              command.intendedEnrollmentId());
+              command.intendedEnrollmentId(),
+              methodLabel,
+              purposeLabel);
           sql.execute(
               "insert into funds.account_entry(tenant_id,student_id,kind,amount,source_id)"
                   + " values (?,?,'RECEIPT',?,?)",
@@ -394,6 +435,9 @@ public class FundsService implements FundsQueries, FundsCommands {
           var row = requireReceiptForUpdate(id);
           var schoolId = row.get("school_id", UUID.class);
           if (!verified.schools().contains(schoolId)) throw new AccessDeniedException("无该学校的收款权限");
+          var amountTypes = actors.requireAmountTypeScopeInTransaction(schoolId, true);
+          if (!amountTypes.allows(row.get("purpose", String.class)))
+            throw new AccessDeniedException("无该金额类型的收款维护权限");
           if (!schools.require(schoolId).active()) throw new AccessDeniedException("学校已停用，不能撤销收款");
           var student = students.require(row.get("student_id", UUID.class));
           periods.requireOpen(schoolId, row.get("occurred_on", LocalDate.class));
@@ -451,6 +495,10 @@ public class FundsService implements FundsQueries, FundsCommands {
           var enrollment = enrollments.require(command.enrollmentId());
           var schoolId = receipt.get("school_id", UUID.class);
           if (!verified.schools().contains(schoolId)) throw new AccessDeniedException("无该学校的分配权限");
+          var amountTypes =
+              actors.requireAmountTypeScopeInTransaction(schoolId, "FUNDS_ALLOCATE", true);
+          if (!amountTypes.allows(receipt.get("purpose", String.class)))
+            throw new AccessDeniedException("无该金额类型的收款分配权限");
           if (!schools.require(schoolId).active()) throw new AccessDeniedException("学校已停用，不能分配收款");
           var studentId = receipt.get("student_id", UUID.class);
           periods.requireOpen(schoolId, receipt.get("occurred_on", LocalDate.class));
@@ -513,6 +561,10 @@ public class FundsService implements FundsQueries, FundsCommands {
           var receipt = requireReceipt(row.get("receipt_id", UUID.class));
           var schoolId = receipt.get("school_id", UUID.class);
           if (!verified.schools().contains(schoolId)) throw new AccessDeniedException("无该学校的分配权限");
+          var amountTypes =
+              actors.requireAmountTypeScopeInTransaction(schoolId, "FUNDS_ALLOCATE", true);
+          if (!amountTypes.allows(receipt.get("purpose", String.class)))
+            throw new AccessDeniedException("无该金额类型的收款分配权限");
           if (!schools.require(schoolId).active()) throw new AccessDeniedException("学校已停用，不能释放分配");
           var studentId = receipt.get("student_id", UUID.class);
           periods.requireOpen(schoolId, receipt.get("occurred_on", LocalDate.class));
@@ -549,11 +601,46 @@ public class FundsService implements FundsQueries, FundsCommands {
           var enrollment = enrollments.require(enrollmentId);
           if (!scope.readableSchoolIds().contains(enrollment.schoolId()))
             throw new AccessDeniedException("无该报名的资金读取权限");
+          var amountTypes =
+              actors.requireAmountTypeScopeInTransaction(enrollment.schoolId(), false);
+          var query =
+              "select f.id,f.enrollment_id,f.student_id,f.amount,f.status,f.reference,f.prepared_at,"
+                  + "f.paid_at,f.version,f.source_receipt_id from funds.cash_refund f "
+                  + "join funds.receipt r on r.id=f.source_receipt_id "
+                  + "where f.enrollment_id=?"
+                  + codedValueFilter("r.purpose", amountTypes)
+                  + " order by f.prepared_at,f.id";
+          var bindings = new ArrayList<Object>();
+          bindings.add(enrollmentId);
+          addCodedValueBindings(bindings, amountTypes);
+          return sql.fetch(query, bindings.toArray()).map(this::cashRefundView);
+        });
+  }
+
+  @Override
+  public List<ServiceFeeRefundView> serviceFeeRefunds(UUID enrollmentId) {
+    var scope = actors.requireResourceScope("FUNDS");
+    return tx.execute(
+        scope.tenantId(),
+        () -> {
+          var enrollment = enrollments.require(enrollmentId);
+          if (!scope.readableSchoolIds().contains(enrollment.schoolId()))
+            throw new AccessDeniedException("无该报名的资金读取权限");
           return sql.fetch(
-                  "select id,enrollment_id,student_id,amount,status,reference,prepared_at,paid_at,version,source_receipt_id"
-                      + " from funds.cash_refund where enrollment_id=? order by prepared_at, id",
+                  "select r.id,r.enrollment_id,r.amount,r.reason,r.refunded_at,"
+                      + "exists(select 1 from enrollment.service_fee_refund_reversal v where v.tenant_id=r.tenant_id and v.refund_id=r.id) as reversed"
+                      + " from enrollment.service_fee_refund r where r.enrollment_id=?"
+                      + " order by r.refunded_at,r.id",
                   enrollmentId)
-              .map(this::cashRefundView);
+              .map(
+                  row ->
+                      new ServiceFeeRefundView(
+                          row.get("id", UUID.class),
+                          row.get("enrollment_id", UUID.class),
+                          money(row.get("amount", BigDecimal.class)),
+                          row.get("reason", String.class),
+                          row.get("reversed", Boolean.class),
+                          row.get("refunded_at", java.time.OffsetDateTime.class).toString()));
         });
   }
 
@@ -1174,16 +1261,24 @@ public class FundsService implements FundsQueries, FundsCommands {
       return tx.execute(
           scope.tenantId(),
           () -> {
-            var rows =
-                sql.fetch(
-                    "select s.student_no,s.name as student_name,r.amount,r.method,r.occurred_on,"
-                        + "r.status from funds.receipt r"
-                        + " join archive.student s on s.id=r.student_id and s.tenant_id=r.tenant_id"
-                        + " where r.school_id=? and r.occurred_on between ? and ?"
-                        + " order by r.occurred_on, r.id limit 5001",
-                    schoolId,
-                    start,
-                    end);
+            schools.lockTenant(scope.tenantId());
+            var verified = actors.requireResourceScopeInTransaction("FUNDS");
+            if (!verified.readableSchoolIds().contains(schoolId))
+              throw new AccessDeniedException("无该学校的收款读取权限");
+            var amountTypes = actors.requireAmountTypeScopeInTransaction(schoolId, false);
+            var query =
+                "select s.student_no,s.name as student_name,r.amount,r.method,r.occurred_on,"
+                    + "r.status from funds.receipt r"
+                    + " join archive.student s on s.id=r.student_id and s.tenant_id=r.tenant_id"
+                    + " where r.school_id=? and r.occurred_on between ? and ?"
+                    + codedValueFilter("r.purpose", amountTypes)
+                    + " order by r.occurred_on, r.id limit 5001";
+            var bindings = new ArrayList<Object>();
+            bindings.add(schoolId);
+            bindings.add(start);
+            bindings.add(end);
+            addCodedValueBindings(bindings, amountTypes);
+            var rows = sql.fetch(query, bindings.toArray());
             org.teraschool.platform.api.CsvExport.requireComplete(rows.size());
             var csv = new StringBuilder();
             csv.append("学员号,学员姓名,金额,方式,收款日期,状态").append(NEWLINE);
@@ -1208,6 +1303,20 @@ public class FundsService implements FundsQueries, FundsCommands {
   }
 
   private static final char NEWLINE = (char) 10;
+
+  private static String codedValueFilter(String column, CodedValueScope scope) {
+    if (scope.unrestricted()) return "";
+    if (scope.itemCodes().isEmpty()) return " and false";
+    return " and "
+        + column
+        + " in ("
+        + String.join(",", Collections.nCopies(scope.itemCodes().size(), "?"))
+        + ")";
+  }
+
+  private static void addCodedValueBindings(List<Object> bindings, CodedValueScope scope) {
+    if (!scope.unrestricted()) bindings.addAll(new TreeSet<>(scope.itemCodes()));
+  }
 
   private String cell(String value) {
     return org.teraschool.platform.api.CsvExport.cell(value);
@@ -1333,7 +1442,8 @@ public class FundsService implements FundsQueries, FundsCommands {
   private Record requireReceipt(UUID id) {
     var row =
         sql.fetchOne(
-            "select id,school_id,student_id,amount,method,occurred_on,status,version,purpose,intended_enrollment_id,void_reason"
+            "select id,school_id,student_id,amount,method,method_label_snapshot,occurred_on,status,version,"
+                + "purpose,purpose_label_snapshot,intended_enrollment_id,void_reason"
                 + " from funds.receipt where id=?",
             id);
     if (row == null) throw new AccessDeniedException("收款不存在或不可访问");
@@ -1343,7 +1453,8 @@ public class FundsService implements FundsQueries, FundsCommands {
   private Record requireReceiptForUpdate(UUID id) {
     var row =
         sql.fetchOne(
-            "select id,school_id,student_id,amount,method,occurred_on,status,version,purpose,intended_enrollment_id,void_reason from funds.receipt"
+            "select id,school_id,student_id,amount,method,method_label_snapshot,occurred_on,status,version,"
+                + "purpose,purpose_label_snapshot,intended_enrollment_id,void_reason from funds.receipt"
                 + " where id=? for update",
             id);
     if (row == null) throw new AccessDeniedException("收款不存在或不可访问");
@@ -1385,7 +1496,9 @@ public class FundsService implements FundsQueries, FundsCommands {
         row.get("version", Long.class),
         row.get("purpose", String.class),
         row.get("intended_enrollment_id", UUID.class),
-        row.get("void_reason", String.class));
+        row.get("void_reason", String.class),
+        row.get("method_label_snapshot", String.class),
+        row.get("purpose_label_snapshot", String.class));
   }
 
   private Allocation allocationView(Record row) {
@@ -1404,6 +1517,32 @@ public class FundsService implements FundsQueries, FundsCommands {
     var text = value == null ? "CASH" : value.strip().toUpperCase(Locale.ROOT);
     if (!METHODS.contains(text)) throw new IllegalArgumentException("收款方式无效");
     return text;
+  }
+
+  private String configuredLabel(
+      UUID schoolId, String dictionaryCode, String itemCode, String fallback, String label) {
+    for (var item : dictionaries.list(schoolId, dictionaryCode, true)) {
+      if (!itemCode.equals(item.itemCode())) continue;
+      if (!item.active()) throw new IllegalArgumentException(label + "已停用，请重新选择");
+      return item.label();
+    }
+    return fallback;
+  }
+
+  private static String defaultMethodLabel(String method) {
+    return switch (method) {
+      case "CASH" -> "现金";
+      case "BANK" -> "银行转账";
+      default -> "其他";
+    };
+  }
+
+  private static String defaultPurposeLabel(String purpose) {
+    return switch (purpose) {
+      case "DEPOSIT" -> "定金";
+      case "TUITION" -> "学费";
+      default -> "预收或历史收款";
+    };
   }
 
   private BigDecimal moneyAmount(String value, String label) {

@@ -16,7 +16,11 @@ const TEACHER_TYPES = [
 ];
 
 export const typeOptions = (kind: ResourceKind) =>
-  kind === "EMPLOYEE" ? EMPLOYEE_TYPES : kind === "TEACHER" ? TEACHER_TYPES : [];
+  kind === "EMPLOYEE"
+    ? EMPLOYEE_TYPES
+    : kind === "TEACHER"
+      ? TEACHER_TYPES
+      : [];
 
 export const typeLabel = (kind: ResourceKind, value?: string | null) =>
   typeOptions(kind).find((item) => item.value === value)?.label ?? "—";

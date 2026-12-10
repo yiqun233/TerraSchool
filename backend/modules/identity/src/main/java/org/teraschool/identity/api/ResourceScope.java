@@ -13,11 +13,21 @@ public record ResourceScope(
     UUID tenantId,
     Set<UUID> readableSchoolIds,
     Set<UUID> maintainableSchoolIds,
-    Set<UUID> sensitiveSchoolIds) {
+    Set<UUID> sensitiveSchoolIds,
+    boolean tenantAdmin) {
   public ResourceScope {
     readableSchoolIds = Set.copyOf(readableSchoolIds);
     maintainableSchoolIds = Set.copyOf(maintainableSchoolIds);
     sensitiveSchoolIds = Set.copyOf(sensitiveSchoolIds);
+  }
+
+  public ResourceScope(
+      UUID accountId,
+      UUID tenantId,
+      Set<UUID> readableSchoolIds,
+      Set<UUID> maintainableSchoolIds,
+      Set<UUID> sensitiveSchoolIds) {
+    this(accountId, tenantId, readableSchoolIds, maintainableSchoolIds, sensitiveSchoolIds, false);
   }
 
   /** 维护与敏感字段都要能定位学校，单独判断可减少调用方重复计算。 */

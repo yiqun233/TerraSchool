@@ -109,8 +109,12 @@ it("班级计划保存起止日期及原版本", async () => {
   renderWithClient(
     <ClassPlanEditor
       classView={{
-        id: "class-1", name: "周末班", classType: "NORMAL", version: 7,
-        beginsOn: "2026-12-02", endsOn: "2026-12-23",
+        id: "class-1",
+        name: "周末班",
+        classType: "NORMAL",
+        version: 7,
+        beginsOn: "2026-12-02",
+        endsOn: "2026-12-23",
       }}
       onCancel={vi.fn()}
       onUpdated={onUpdated}
@@ -120,12 +124,17 @@ it("班级计划保存起止日期及原版本", async () => {
   fillText(screen.getByLabelText("计划结束日期"), "2026-12-30");
   fireEvent.click(screen.getByRole("button", { name: "保存计划日期" }));
   await waitFor(() => expect(onUpdated).toHaveBeenCalledTimes(1));
-  expect(post).toHaveBeenCalledWith("/api/teaching/classes/{id}/plan-dates", expect.objectContaining({
-    params: { path: { id: "class-1" } },
-    body: expect.objectContaining({
-      expectedVersion: 7, beginsOn: "2026-12-02", endsOn: "2026-12-30",
+  expect(post).toHaveBeenCalledWith(
+    "/api/teaching/classes/{id}/plan-dates",
+    expect.objectContaining({
+      params: { path: { id: "class-1" } },
+      body: expect.objectContaining({
+        expectedVersion: 7,
+        beginsOn: "2026-12-02",
+        endsOn: "2026-12-30",
+      }),
     }),
-  }));
+  );
 });
 
 it("调整班级名额提交版本、请求身份、原因和新的容量", async () => {
@@ -439,4 +448,121 @@ it("结班需确认并提交班级版本", async () => {
     params: { path: { id: "class-1" } },
     body: { expectedVersion: 7 },
   });
+});
+
+it("只读教务账号可打开排课设置并读取待调整课次，但没有处理入口", async () => {
+  vi.clearAllMocks();
+  const readOnlyCapabilities = {
+    canRead: true,
+    canMaintain: false,
+    canReadMySchedule: false,
+    canRecordAttendance: false,
+    canCloseLesson: false,
+    schools: [
+      {
+        id: "school-1",
+        name: "只读学校",
+        maintainable: false,
+        canRecordAttendance: false,
+        canCloseLesson: false,
+      },
+    ],
+  };
+  get.mockImplementation(async (path: string) => {
+    if (path === "/api/teaching/capabilities")
+      return {
+        response: { ok: true, status: 200 },
+        data: readOnlyCapabilities,
+      };
+    if (path === "/api/teaching/classes")
+      return { response: { ok: true, status: 200 }, data: [] };
+    if (path === "/api/teaching/me/workbench")
+      return {
+        response: { ok: true, status: 200 },
+        data: { classes: [], lessons: [] },
+      };
+    if (path === "/api/teaching/reports/resource-daily-schedule")
+      return {
+        response: { ok: true, status: 200 },
+        data: {
+          day: "2026-11-12",
+          lessons: [],
+          missingTeacher: 0,
+          missingRoom: 0,
+        },
+      };
+    if (path === "/api/teaching/reports/student-consumption")
+      return { response: { ok: false, status: 403 } };
+    if (path === "/api/teaching/reports/attendance")
+      return {
+        response: { ok: true, status: 200 },
+        data: { from: "2026-10-05", to: "2026-11-04", lessons: [] },
+      };
+    if (path === "/api/teaching/room-adjustments")
+      return {
+        response: { ok: true, status: 200 },
+        data: {
+          items: [
+            {
+              id: "adj-1",
+              schoolId: "school-1",
+              lessonId: "lesson-1",
+              classId: "class-1",
+              className: "待调整班级A",
+              roomId: "room-1",
+              roomName: "101教室",
+              lessonDate: "2026-05-02",
+              startsAt: "09:00",
+              endsAt: "10:00",
+              lessonStatus: "PUBLISHED",
+              reason: "ROOM_UNAVAILABLE",
+              source: "RESOURCE_BLOCK",
+              status: "OPEN",
+              detail: "教室临时不可用影响课次",
+              version: 7,
+            },
+          ],
+          page: 0,
+          size: 20,
+          total: 1,
+        },
+      };
+    if (path === "/api/teaching/schedule-policy")
+      return {
+        response: { ok: true, status: 200 },
+        data: {
+          schoolId: "school-1",
+          blockTeacherUnavailable: true,
+          blockRoomUnavailable: true,
+          minGapMinutes: 0,
+          version: 0,
+        },
+      };
+    if (path === "/api/teaching/resource-blocks")
+      return { response: { ok: true, status: 200 }, data: [] };
+    if (path === "/api/organization/resources/{kind}/options")
+      return { response: { ok: true, status: 200 }, data: [] };
+    if (path === "/api/teaching/school-closures")
+      return { response: { ok: true, status: 200 }, data: [] };
+    return { response: { ok: true, status: 200 }, data: [] };
+  });
+  const user = userEvent.setup({ pointerEventsCheck: 0 });
+  renderWithClient(<TeachingWorkspace onUnauthorized={vi.fn()} />);
+
+  const settings = await screen.findByRole("button", { name: "排课设置" });
+  expect(screen.queryByRole("button", { name: "新建班级" })).toBeNull();
+  expect(screen.queryByRole("button", { name: "多班自动排课" })).toBeNull();
+  await user.click(settings);
+  expect(await screen.findByText("当前账号只能查看")).toBeTruthy();
+  await user.click(await screen.findByRole("tab", { name: "待调整课次" }));
+  expect(await screen.findByText("待调整班级A")).toBeTruthy();
+  expect(screen.queryByRole("button", { name: "处理" })).toBeNull();
+  expect(get).toHaveBeenCalledWith(
+    "/api/teaching/room-adjustments",
+    expect.objectContaining({
+      params: {
+        query: { schoolId: "school-1", status: "OPEN", page: 0, size: 20 },
+      },
+    }),
+  );
 });

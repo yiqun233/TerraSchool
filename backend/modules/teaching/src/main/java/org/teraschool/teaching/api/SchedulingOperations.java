@@ -13,9 +13,16 @@ public interface SchedulingOperations {
 
   ScheduleResult confirm(UUID classId, ScheduleRule rule);
 
+  ResourceBlockPreview previewBlock(ResourceBlock command);
+
   ResourceBlockView createBlock(ResourceBlock command);
 
-  List<ResourceBlockView> blocks(UUID schoolId, String from, String to);
+  /** 默认只返回未撤销记录；includeRevoked=true 供审计/历史核对。 */
+  default List<ResourceBlockView> blocks(UUID schoolId, String from, String to) {
+    return blocks(schoolId, from, to, false);
+  }
+
+  List<ResourceBlockView> blocks(UUID schoolId, String from, String to, boolean includeRevoked);
 
   SchedulePolicyView policyOf(UUID schoolId);
 

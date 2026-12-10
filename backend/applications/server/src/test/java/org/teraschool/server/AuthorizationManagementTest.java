@@ -92,6 +92,46 @@ class AuthorizationManagementTest {
     as(root);
   }
 
+  @Test
+  void campusOptionsOnlyExposeManagedSchools() throws Exception {
+    var campusA = UUID.randomUUID();
+    var campusB = UUID.randomUUID();
+    update(
+        "insert into organization.unit(id,tenant_id,school_id,kind,name) values"
+            + " (?,?,?,'CAMPUS','甲校区'),(?,?,?,'CAMPUS','乙校区')",
+        campusA,
+        tenant,
+        a,
+        campusB,
+        tenant,
+        b);
+
+    as(delegate);
+    assertThat(service.campuses(List.of(a, b)))
+        .extracting(AuthorizationManagement.AuthorizationCampusOption::id)
+        .containsExactly(campusA);
+  }
+
+  @Test
+  void departmentOptionsOnlyExposeManagedSchools() throws Exception {
+    var departmentA = UUID.randomUUID();
+    var departmentB = UUID.randomUUID();
+    update(
+        "insert into organization.unit(id,tenant_id,school_id,kind,name) values"
+            + " (?,?,?,'DEPARTMENT','甲校部门'),(?,?,?,'DEPARTMENT','乙校部门')",
+        departmentA,
+        tenant,
+        a,
+        departmentB,
+        tenant,
+        b);
+
+    as(delegate);
+    assertThat(service.departments(List.of(a, b)))
+        .extracting(AuthorizationDepartmentOption::id)
+        .containsExactly(departmentA);
+  }
+
   @AfterEach
   void clear() {
     SecurityContextHolder.clearContext();

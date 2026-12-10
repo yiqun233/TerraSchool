@@ -221,7 +221,8 @@ class LessonExceptions implements LessonExceptionOperations {
                     + lesson.get("lesson_date", LocalDate.class)
                     + " "
                     + lookups.time(lesson.get("starts_at", LocalTime.class)),
-                lessonId);
+                lessonId,
+                command.requestId().toString());
             return result(lesson(lessonId));
           });
     }

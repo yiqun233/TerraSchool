@@ -21,10 +21,13 @@ export function StudentConversionPolicyEditor({
   const policy = useQuery({
     queryKey: ["student-conversion-policy", schoolId],
     queryFn: async ({ signal }) => {
-      const { response, data } = await api.GET("/api/admissions/customers/conversion-policy", {
-        params: { query: { schoolId } },
-        signal,
-      });
+      const { response, data } = await api.GET(
+        "/api/admissions/customers/conversion-policy",
+        {
+          params: { query: { schoolId } },
+          signal,
+        },
+      );
       if (response.status === 401) onUnauthorized();
       if (!response.ok || !data) throw new Error("无法读取本校转学员规则。");
       return data;
@@ -38,11 +41,18 @@ export function StudentConversionPolicyEditor({
     setError("");
     try {
       const token = await csrf();
-      const { response } = await api.POST("/api/admissions/customers/conversion-policy", {
-        params: { query: { schoolId } },
-        headers: { [token.headerName!]: token.token! },
-        body: { requestId: newRequestId(), expectedVersion: policy.data.version, inheritOwner: draft },
-      });
+      const { response } = await api.POST(
+        "/api/admissions/customers/conversion-policy",
+        {
+          params: { query: { schoolId } },
+          headers: { [token.headerName!]: token.token! },
+          body: {
+            requestId: newRequestId(),
+            expectedVersion: policy.data.version,
+            inheritOwner: draft,
+          },
+        },
+      );
       if (response.status === 401) onUnauthorized();
       else if (response.ok) onSaved();
       else if (response.status === 409) {
@@ -71,8 +81,12 @@ export function StudentConversionPolicyEditor({
       closable={!busy}
       mask={{ closable: !busy }}
     >
-      {error || policy.error ? <Alert type="error" title={error || policy.error?.message} /> : null}
-      {policy.isPending ? <Typography.Text>正在读取本校规则。</Typography.Text> : null}
+      {error || policy.error ? (
+        <Alert type="error" title={error || policy.error?.message} />
+      ) : null}
+      {policy.isPending ? (
+        <Typography.Text>正在读取本校规则。</Typography.Text>
+      ) : null}
       {policy.data ? (
         <Space orientation="vertical">
           <label>
@@ -83,7 +97,9 @@ export function StudentConversionPolicyEditor({
               disabled={busy || policy.isFetching}
             />
           </label>
-          <Typography.Text type="secondary">仅继承本校仍有效的负责人。直接新建学员默认未分派。</Typography.Text>
+          <Typography.Text type="secondary">
+            仅继承本校仍有效的负责人。直接新建学员默认未分派。
+          </Typography.Text>
         </Space>
       ) : null}
     </Modal>

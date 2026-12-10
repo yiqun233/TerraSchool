@@ -3,6 +3,7 @@ import { useQuery } from "@tanstack/react-query";
 import {
   Alert,
   Button,
+  Collapse,
   Form,
   Input,
   Modal,
@@ -218,17 +219,89 @@ export function AuthorizationForm({
   const [busy, setBusy] = useState(false);
   const [blocked, setBlocked] = useState(false);
   const [error, setError] = useState("");
+  const [preview, setPreview] = useState<
+    components["schemas"]["AuthorizationImpactPreview"] | undefined
+  >();
+  const [draftRevision, setDraftRevision] = useState(0);
+  const [previewRevision, setPreviewRevision] = useState<number>();
   const inFlight = useRef(false);
   // 版本固定为打开编辑时读取的值，查询刷新不能暗中替换expectedVersion。
   const snapshot = useRef({
     id: account.accountId!,
     version: account.version!,
   });
-  async function save(values: Replacement) {
+  function setWorking(value: boolean) {
+    setBusy(value);
+    onBusy(value);
+  }
+  async function previewDraft() {
     if (inFlight.current || blocked) return;
     inFlight.current = true;
-    setBusy(true);
-    onBusy(true);
+    let values: Replacement;
+    try {
+      values = await form.validateFields();
+    } catch {
+      setError("请先补齐每条权限规则的操作、范围和效果");
+      inFlight.current = false;
+      return;
+    }
+    setWorking(true);
+    setError("");
+    setPreview(undefined);
+    setPreviewRevision(undefined);
+    let sent = false;
+    try {
+      const token = await csrf();
+      sent = true;
+      const { data, response } = await api.POST(
+        "/api/authorization/accounts/{id}/preview",
+        {
+          params: { path: { id: snapshot.current.id } },
+          headers: { [token.headerName!]: token.token! },
+          body: {
+            expectedVersion: snapshot.current.version,
+            rules: (values.rules ?? []).map((rule) => ({
+              ...rule,
+              schoolId:
+                rule.schoolId === functional ? undefined : rule.schoolId,
+            })),
+            assignments: values.assignments ?? [],
+          },
+        },
+      );
+      if (!response.ok || !data) {
+        if (response.status === 409 || response.status === 403)
+          setBlocked(true);
+        setError(
+          response.status === 409
+            ? "授权或角色定义已变化，请关闭后重新读取"
+            : response.status === 403
+              ? "当前没有管理权限或草稿超出委派范围，请重新读取"
+              : "无法预览保存结果，请检查规则后重试",
+        );
+        return;
+      }
+      setPreview(data);
+      setPreviewRevision(draftRevision);
+    } catch {
+      setError(
+        sent
+          ? "预览请求未完成，请重试；本次没有提交授权修改"
+          : "无法获取安全令牌，请重试",
+      );
+    } finally {
+      inFlight.current = false;
+      setWorking(false);
+    }
+  }
+  async function save(values: Replacement) {
+    if (inFlight.current || blocked) return;
+    if (!preview || previewRevision !== draftRevision) {
+      setError("请先预览当前草稿的最终权限，再保存");
+      return;
+    }
+    inFlight.current = true;
+    setWorking(true);
     setError("");
     let sent = false;
     try {
@@ -287,8 +360,7 @@ export function AuthorizationForm({
       );
     } finally {
       inFlight.current = false;
-      setBusy(false);
-      onBusy(false);
+      setWorking(false);
     }
   }
   return (
@@ -301,6 +373,12 @@ export function AuthorizationForm({
           schoolId: rule.schoolId ?? functional,
         })),
         assignments: account.assignments ?? [],
+      }}
+      onValuesChange={() => {
+        setDraftRevision((revision) => revision + 1);
+        setPreview(undefined);
+        setPreviewRevision(undefined);
+        setError("");
       }}
       onFinish={save}
       disabled={busy || blocked}
@@ -315,6 +393,22 @@ export function AuthorizationForm({
         所，可管理授权{account.effective?.manageableSchoolIds?.length ?? 0}
         所。下方为待保存规则。
       </p>
+      {account.effective?.tenantAdmin ? (
+        <Alert
+          type="info"
+          showIcon
+          message="这是租户最高管理员账号。普通权限规则不能收窄其机构级权限；如需限制，须通过受控的管理员身份交接处理。"
+          style={{ marginBottom: 16 }}
+        />
+      ) : null}
+      {!account.active ? (
+        <Alert
+          type="warning"
+          showIcon
+          message="账号已停用，预览仅展示恢复后配置；停用期间所有权限均不生效。"
+          style={{ marginBottom: 16 }}
+        />
+      ) : null}
       {error ? <Alert title={error} type="error" /> : null}
       <Typography.Title level={5}>直接权限</Typography.Title>
       <Form.List name="rules">
@@ -429,10 +523,87 @@ export function AuthorizationForm({
           </>
         )}
       </Form.List>
+      {preview ? (
+        <section aria-label="保存后权限预览" style={{ marginTop: 24 }}>
+          <Typography.Title level={5}>保存后有效权限与来源</Typography.Title>
+          <Collapse
+            items={[
+              ...new Set(
+                preview.actions?.map((action) => action.group ?? "其他"),
+              ),
+            ].map((group) => ({
+              key: group,
+              label: group,
+              children: (
+                <Space orientation="vertical" style={{ width: "100%" }}>
+                  {(preview.actions ?? [])
+                    .filter((action) => (action.group ?? "其他") === group)
+                    .map((action) => (
+                      <div key={action.action}>
+                        <Typography.Text strong>{action.label}</Typography.Text>
+                        {action.tenantAdminOverride ? (
+                          <Typography.Text type="secondary">
+                            {" "}
+                            · 租户管理员覆盖
+                          </Typography.Text>
+                        ) : null}
+                        <div>
+                          最终效果：
+                          {!action.granted
+                            ? "未授予"
+                            : action.scope === "TENANT"
+                              ? "机构级有效（不按学校区分）"
+                              : action.schools?.length
+                                ? action.schools
+                                    .map((school) => school.name)
+                                    .join("、")
+                                : "动作已开通，但没有学校数据范围"}
+                        </div>
+                        {action.sources?.length ? (
+                          <ul>
+                            {action.sources.map((source, index) => (
+                              <li
+                                key={`${source.type}-${source.roleId}-${source.effect}-${index}`}
+                              >
+                                {source.type === "ROLE"
+                                  ? `角色「${source.name}」`
+                                  : "账号直接权限"}
+                                {source.functionalOnly
+                                  ? "（仅功能级）"
+                                  : source.schools?.length
+                                    ? `（${source.schools.map((school) => school.name).join("、")}）`
+                                    : "（未指定学校）"}
+                                {source.effect === "DENY" ? "：拒绝" : "：允许"}
+                              </li>
+                            ))}
+                          </ul>
+                        ) : (
+                          <Typography.Text type="secondary">
+                            尚无直接规则或角色授权来源
+                          </Typography.Text>
+                        )}
+                      </div>
+                    ))}
+                </Space>
+              ),
+            }))}
+          />
+        </section>
+      ) : null}
       <Form.Item style={{ marginTop: 24 }}>
-        <Button type="primary" htmlType="submit" loading={busy}>
-          保存整套授权
-        </Button>
+        <Space>
+          <Button onClick={previewDraft} loading={busy} disabled={blocked}>
+            预览保存后权限
+          </Button>
+          <Button
+            type="primary"
+            htmlType="submit"
+            loading={busy}
+            disabled={blocked || !preview || previewRevision !== draftRevision}
+          >
+            保存整套授权
+          </Button>
+        </Space>
       </Form.Item>
     </Form>
   );

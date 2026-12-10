@@ -28,6 +28,7 @@ const capabilities = {
 
 const enrollment = {
   id: "enrollment-1",
+  enrollmentNo: "EN-2026-000001",
   schoolId: "school-1",
   studentId: "student-1",
   studentName: "学员甲",
@@ -67,6 +68,7 @@ it("报名列表展示冻结价格与净应收字符串", async () => {
   });
   renderWithClient(<EnrollmentWorkspace onUnauthorized={vi.fn()} />);
   expect(await screen.findByText("少儿英语年卡")).toBeTruthy();
+  expect(screen.getByText("EN-2026-000001")).toBeTruthy();
   expect(screen.getByText("1000.00 元 / 10.00 课时")).toBeTruthy();
   expect(screen.getByText("1000.00")).toBeTruthy();
 });

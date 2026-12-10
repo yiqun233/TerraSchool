@@ -15,7 +15,9 @@ import org.teraschool.enrollment.api.EnrollmentAccess;
 import org.teraschool.enrollment.api.EnrollmentQueries;
 import org.teraschool.identity.api.Actor;
 import org.teraschool.identity.api.CurrentActor;
+import org.teraschool.identity.api.EntityIdScope;
 import org.teraschool.identity.api.ResourceScope;
+import org.teraschool.organization.api.RoomTeachingAccess;
 import org.teraschool.platform.api.TenantTransactions;
 import org.teraschool.teaching.api.*;
 
@@ -36,6 +38,7 @@ class TeachingReporting {
   private final EnrollmentQueries enrollmentQueries;
   private final StudentAccess students;
   private final TeachingLookups lookups;
+  private final RoomTeachingAccess roomAccess;
 
   TeachingReporting(
       CurrentActor actors,
@@ -44,7 +47,8 @@ class TeachingReporting {
       EnrollmentAccess enrollments,
       EnrollmentQueries enrollmentQueries,
       StudentAccess students,
-      TeachingLookups lookups) {
+      TeachingLookups lookups,
+      RoomTeachingAccess roomAccess) {
     this.actors = actors;
     this.tx = tx;
     this.sql = sql;
@@ -52,6 +56,7 @@ class TeachingReporting {
     this.enrollmentQueries = enrollmentQueries;
     this.students = students;
     this.lookups = lookups;
+    this.roomAccess = roomAccess;
   }
 
   public TeacherWorkbench myWorkbench(String fromText, String toText) {
@@ -72,10 +77,21 @@ class TeachingReporting {
           args.addAll(schoolIds);
           args.add(from);
           args.add(to);
+          var curriculumFilters = new ArrayList<String>();
+          var curriculumFilterArgs = new ArrayList<Object>();
+          for (var schoolId : schoolIds) {
+            var courseScope = workbenchCurriculumScope(schoolId);
+            var filterArgs = new ArrayList<Object>();
+            var predicate = TeachingCurriculumScope.classPredicate(courseScope, "c", filterArgs);
+            curriculumFilters.add("(c.school_id=? " + predicate + ")");
+            curriculumFilterArgs.add(schoolId);
+            curriculumFilterArgs.addAll(filterArgs);
+          }
+          args.addAll(curriculumFilterArgs);
           var rows =
               sql.fetch(
-                  "select l.id,l.class_id,c.name as class_name,cur.name as curriculum_name,"
-                      + "l.lesson_date,l.starts_at,l.ends_at,l.room_name,l.topic,l.status,l.version,"
+                  "select l.id,l.class_id,c.school_id,c.name as class_name,cur.name as curriculum_name,"
+                      + "l.lesson_date,l.starts_at,l.ends_at,l.room_id,l.room_name,l.topic,l.status,l.version,"
                       + "c.status as class_status,c.group_training "
                       + "from teaching.lesson l join teaching.class c on c.id=l.class_id "
                       + "join product.curriculum cur on cur.id=c.curriculum_id "
@@ -84,8 +100,12 @@ class TeachingReporting {
                       + "where e.account_id=? and t.active and t.school_id in ("
                       + marks
                       + ")) and l.lesson_date between ? and ? "
+                      + "and ("
+                      + String.join(" or ", curriculumFilters)
+                      + ") "
                       + "order by l.lesson_date,l.starts_at,l.id limit 1000",
                   args.toArray());
+          var roomVisibility = roomVisibility(rows);
           var lessonViews =
               rows.map(
                   row ->
@@ -97,7 +117,10 @@ class TeachingReporting {
                           lookups.date(row.get("lesson_date", LocalDate.class)),
                           row.get("starts_at").toString(),
                           row.get("ends_at").toString(),
-                          row.get("room_name", String.class),
+                          roomVisibility.name(
+                              row.get("school_id", UUID.class),
+                              row.get("room_id", UUID.class),
+                              row.get("room_name", String.class)),
                           row.get("topic", String.class),
                           row.get("status", String.class),
                           row.get("version", Long.class),
@@ -139,6 +162,20 @@ class TeachingReporting {
     return new Actor(schoolReader.accountId(), schoolReader.tenantId(), schools);
   }
 
+  private EntityIdScope workbenchCurriculumScope(UUID schoolId) {
+    EntityIdScope scope = null;
+    for (var action : List.of("TEACHING_READ", "TEACHING_SELF_READ")) {
+      try {
+        var candidate = actors.requireCurriculumScopeInTransaction(schoolId, action, false);
+        scope = scope == null ? candidate : TeachingCurriculumScope.union(scope, candidate);
+      } catch (AccessDeniedException ignored) {
+        // 当前账号没有该动作在此校的授权；另一个课表读取动作仍可能授权本人课表。
+      }
+    }
+    if (scope == null) throw new AccessDeniedException("无该学校的教务读取权限");
+    return scope;
+  }
+
   private static LocalDate workbenchDate(String input) {
     try {
       if (input == null || !input.matches("[0-9]{4}-[0-9]{2}-[0-9]{2}"))
@@ -175,8 +212,8 @@ class TeachingReporting {
           var assignedTeacherId = teacherId.get("id", UUID.class);
           var lessons =
               sql.fetch(
-                  "select l.id,l.class_id,c.name as class_name,cur.name as curriculum_name,"
-                      + "l.lesson_date,l.starts_at,l.ends_at,l.room_name,l.topic,l.status,l.version "
+                  "select l.id,l.class_id,c.school_id,c.name as class_name,cur.name as curriculum_name,"
+                      + "l.lesson_date,l.starts_at,l.ends_at,l.room_id,l.room_name,l.topic,l.status,l.version "
                       + "from teaching.lesson l join teaching.class c on c.id=l.class_id "
                       + "join product.curriculum cur on cur.id=c.curriculum_id "
                       + "where l.class_id=? and l.teacher_id=? "
@@ -184,6 +221,7 @@ class TeachingReporting {
                   classId,
                   assignedTeacherId);
           if (lessons.isEmpty()) throw new AccessDeniedException("当前教师不是该班级的任课教师");
+          var roomVisibility = roomVisibility(lessons);
 
           var memberRows =
               sql.fetch(
@@ -221,7 +259,10 @@ class TeachingReporting {
                           lookups.date(row.get("lesson_date", LocalDate.class)),
                           row.get("starts_at").toString(),
                           row.get("ends_at").toString(),
-                          row.get("room_name", String.class),
+                          roomVisibility.name(
+                              row.get("school_id", UUID.class),
+                              row.get("room_id", UUID.class),
+                              row.get("room_name", String.class)),
                           row.get("topic", String.class),
                           row.get("status", String.class),
                           row.get("version", Long.class),
@@ -247,6 +288,33 @@ class TeachingReporting {
     }
   }
 
+  private record RoomVisibility(Map<UUID, Set<UUID>> visibleRooms, Set<UUID> unlinkedNamesVisible) {
+    String name(UUID schoolId, UUID roomId, String roomName) {
+      if (roomName == null) return null;
+      if (roomId == null) return unlinkedNamesVisible.contains(schoolId) ? roomName : null;
+      return visibleRooms.getOrDefault(schoolId, Set.of()).contains(roomId) ? roomName : null;
+    }
+  }
+
+  private RoomVisibility roomVisibility(Collection<? extends org.jooq.Record> rows) {
+    var idsBySchool = new LinkedHashMap<UUID, List<UUID>>();
+    var unlinkedSchools = new LinkedHashSet<UUID>();
+    for (var row : rows) {
+      var schoolId = row.get("school_id", UUID.class);
+      var roomId = row.get("room_id", UUID.class);
+      if (roomId != null)
+        idsBySchool.computeIfAbsent(schoolId, ignored -> new ArrayList<>()).add(roomId);
+      else if (row.get("room_name", String.class) != null) unlinkedSchools.add(schoolId);
+    }
+    var visibleRooms = new HashMap<UUID, Set<UUID>>();
+    idsBySchool.forEach(
+        (schoolId, ids) -> visibleRooms.put(schoolId, roomAccess.visibleRoomIds(schoolId, ids)));
+    var visibleUnlinkedSchools = new HashSet<UUID>();
+    for (var schoolId : unlinkedSchools)
+      if (roomAccess.visibleUnlinkedName(schoolId)) visibleUnlinkedSchools.add(schoolId);
+    return new RoomVisibility(visibleRooms, visibleUnlinkedSchools);
+  }
+
   public DailyResourceSchedule dailyResourceSchedule(
       UUID schoolId, String dayText, int page, int pageSize, UUID classId) {
     var scope = actors.requireResourceScope("TEACHING");
@@ -258,33 +326,36 @@ class TeachingReporting {
         () -> {
           var verified = actors.requireResourceScopeInTransaction("TEACHING");
           lookups.requireReadable(verified, schoolId);
+          var curriculumScope = curriculumReadScope(schoolId);
+          var totalsArgs = TeachingCurriculumScope.baseArguments(schoolId, day, classId, classId);
+          var curriculumPredicate =
+              TeachingCurriculumScope.classPredicate(curriculumScope, "c", totalsArgs);
+          var rowsArgs = TeachingCurriculumScope.baseArguments(schoolId, day, classId, classId);
+          TeachingCurriculumScope.classPredicate(curriculumScope, "c", rowsArgs);
+          rowsArgs.add(pageSize);
+          rowsArgs.add((long) page * pageSize);
           var totals =
               sql.fetchOne(
                   "select count(*) as total,count(*) filter (where l.teacher_id is null) as missing_teacher,"
                       + "count(*) filter (where l.room_id is null) as missing_room"
                       + " from teaching.occupied_lesson l join teaching.class c on c.id=l.class_id"
-                      + " where c.school_id=? and l.lesson_date=? and (cast(? as uuid) is null or c.id=?)",
-                  schoolId,
-                  day,
-                  classId,
-                  classId);
+                      + " where c.school_id=? and l.lesson_date=? and (cast(? as uuid) is null or c.id=?)"
+                      + curriculumPredicate,
+                  totalsArgs.toArray());
           var rows =
               sql.fetch(
                   "select l.id,c.name as class_name,l.lesson_date,l.starts_at,l.ends_at,"
                       + "coalesce(t.name,l.teacher_name) as teacher_name,coalesce(r.name,l.room_name) as room_name,"
-                      + "l.topic,l.status,l.teacher_id,l.room_id,l.clash_flags"
+                      + "l.topic,l.status,l.teacher_id,l.room_id,l.clash_flags,c.school_id"
                       + " from teaching.occupied_lesson l"
                       + " join teaching.class c on c.id=l.class_id"
                       + " left join organization.teacher t on t.id=l.teacher_id"
                       + " left join organization.room r on r.id=l.room_id"
                       + " where c.school_id=? and l.lesson_date=? and (cast(? as uuid) is null or c.id=?)"
+                      + curriculumPredicate
                       + " order by l.starts_at,c.name,l.id limit ? offset ?",
-                  schoolId,
-                  day,
-                  classId,
-                  classId,
-                  pageSize,
-                  (long) page * pageSize);
+                  rowsArgs.toArray());
+          var roomVisibility = roomVisibility(rows);
           var slots =
               rows.map(
                   row ->
@@ -295,7 +366,10 @@ class TeachingReporting {
                           row.get("starts_at").toString(),
                           row.get("ends_at").toString(),
                           row.get("teacher_name", String.class),
-                          row.get("room_name", String.class),
+                          roomVisibility.name(
+                              row.get("school_id", UUID.class),
+                              row.get("room_id", UUID.class),
+                              row.get("room_name", String.class)),
                           row.get("topic", String.class),
                           row.get("status", String.class),
                           row.get("clash_flags", String.class)));
@@ -328,7 +402,12 @@ class TeachingReporting {
           if (!verifiedTeaching.readableSchoolIds().contains(schoolId)
               || !verifiedFunds.schools().contains(schoolId))
             throw new AccessDeniedException("无该学校学员消费报表权限");
-          var bases = enrollmentQueries.consumptionBase(schoolId, page, size);
+          var curriculumScope = curriculumReadScope(schoolId);
+          var allowedCurricula =
+              curriculumScope.unrestricted()
+                  ? null
+                  : curriculumScope.ids().stream().sorted().toList();
+          var bases = enrollmentQueries.consumptionBase(schoolId, allowedCurricula, page, size);
           var studentIds =
               bases.items().stream().map(EnrollmentQueries.ConsumptionBase::studentId).toList();
           var studentNames = students.names(studentIds);
@@ -412,6 +491,9 @@ class TeachingReporting {
               || !verifiedEnrollment.readableSchoolIds().contains(schoolId)
               || !verifiedFunds.schools().contains(schoolId))
             throw new AccessDeniedException("需要报名、教务和资金的学校读取权限");
+          var args = TeachingCurriculumScope.baseArguments(schoolId, from, to);
+          var curriculumPredicate =
+              TeachingCurriculumScope.classPredicate(curriculumReadScope(schoolId), "c", args);
           var rows =
               sql.fetch(
                   "select c.id as class_id,c.name as class_name,count(distinct l.id) as lesson_count,"
@@ -420,10 +502,9 @@ class TeachingReporting {
                       + " join teaching.lesson l on l.id=x.lesson_id and l.tenant_id=x.tenant_id"
                       + " join teaching.class c on c.id=l.class_id and c.tenant_id=l.tenant_id"
                       + " where c.school_id=? and l.lesson_date between ? and ?"
+                      + curriculumPredicate
                       + " group by c.id,c.name order by c.name,c.id limit 5001",
-                  schoolId,
-                  from,
-                  to);
+                  args.toArray());
           org.teraschool.platform.api.CsvExport.requireComplete(rows.size());
           return new ClassConsumptionReport(
               from.toString(),
@@ -439,12 +520,19 @@ class TeachingReporting {
         });
   }
 
-  public AttendanceReport attendanceReport(UUID schoolId, String fromText, String toText) {
+  public AttendanceReport attendanceReport(
+      UUID schoolId, String fromText, String toText, String requestedReasonCode) {
     if (schoolId == null) throw new IllegalArgumentException("需要学校");
     var from = workbenchDate(fromText);
     var to = workbenchDate(toText);
     if (to.isBefore(from) || to.isAfter(from.plusDays(30)))
       throw new IllegalArgumentException("考勤报表日期范围须为 1 至 31 天");
+    var reasonCode =
+        requestedReasonCode == null || requestedReasonCode.isBlank()
+            ? null
+            : requestedReasonCode.strip();
+    if (reasonCode != null && !reasonCode.matches("[A-Z][A-Z0-9_]{0,63}"))
+      throw new IllegalArgumentException("考勤原因筛选代码无效");
     var scope = actors.requireResourceScope("TEACHING");
     lookups.requireReadable(scope, schoolId);
     return tx.execute(
@@ -452,6 +540,10 @@ class TeachingReporting {
         () -> {
           var verified = actors.requireResourceScopeInTransaction("TEACHING");
           lookups.requireReadable(verified, schoolId);
+          var args =
+              TeachingCurriculumScope.baseArguments(schoolId, from, to, reasonCode, reasonCode);
+          var curriculumPredicate =
+              TeachingCurriculumScope.classPredicate(curriculumReadScope(schoolId), "c", args);
           var rows =
               sql.fetch(
                   "select l.id,c.name as class_name,l.lesson_date,l.starts_at,l.ends_at,l.status,"
@@ -459,14 +551,22 @@ class TeachingReporting {
                       + "count(a.enrollment_id) filter (where a.status='PARTIAL') as partial,"
                       + "count(a.enrollment_id) filter (where a.status='ABSENT') as absent,"
                       + "count(a.enrollment_id) filter (where a.status='LEAVE') as leave,"
-                      + "count(a.enrollment_id) as recorded from teaching.lesson l"
+                      + "count(a.enrollment_id) as recorded,"
+                      + "coalesce(max(reason_summary.reason_summary),'') as reason_summary "
+                      + "from teaching.lesson l"
                       + " join teaching.class c on c.id=l.class_id"
                       + " left join teaching.effective_attendance a on a.lesson_id=l.id"
+                      + " left join lateral (select string_agg(reason_count.reason_label_snapshot"
+                      + " || '（' || reason_count.reason_total || '）','、' order by reason_count.reason_label_snapshot)"
+                      + " as reason_summary from (select reason_code,reason_label_snapshot,count(*) as reason_total"
+                      + " from teaching.effective_attendance where lesson_id=l.id and reason_code is not null"
+                      + " group by reason_code,reason_label_snapshot) reason_count) reason_summary on true"
                       + " where c.school_id=? and l.lesson_date between ? and ?"
+                      + " and (cast(? as text) is null or exists (select 1 from teaching.effective_attendance reason_filter"
+                      + " where reason_filter.lesson_id=l.id and reason_filter.reason_code=cast(? as text)))"
+                      + curriculumPredicate
                       + " group by l.id,c.name order by l.lesson_date,l.starts_at,c.name,l.id",
-                  schoolId,
-                  from,
-                  to);
+                  args.toArray());
           return new AttendanceReport(
               from.toString(),
               to.toString(),
@@ -483,7 +583,8 @@ class TeachingReporting {
                           row.get("partial", Long.class),
                           row.get("absent", Long.class),
                           row.get("leave", Long.class),
-                          row.get("recorded", Long.class))));
+                          row.get("recorded", Long.class),
+                          row.get("reason_summary", String.class))));
         });
   }
 
@@ -501,13 +602,21 @@ class TeachingReporting {
         () -> {
           var verified = actors.requireResourceScopeInTransaction("TEACHING");
           lookups.requireReadable(verified, schoolId);
+          var classArgs = TeachingCurriculumScope.baseArguments(schoolId);
+          var classPredicate =
+              TeachingCurriculumScope.classPredicate(curriculumReadScope(schoolId), "c", classArgs);
           var classes =
               sql.fetchOne(
                   "select count(*) filter (where status='ACTIVE') as active,"
                       + "count(*) filter (where status='CLOSED') as closed,"
                       + "count(*) filter (where status='CANCELLED') as cancelled "
-                      + "from teaching.class where school_id=?",
-                  schoolId);
+                      + "from teaching.class c where c.school_id=?"
+                      + classPredicate,
+                  classArgs.toArray());
+          var lessonArgs = TeachingCurriculumScope.baseArguments(schoolId, from, to);
+          var lessonPredicate =
+              TeachingCurriculumScope.classPredicate(
+                  curriculumReadScope(schoolId), "c", lessonArgs);
           var lessons =
               sql.fetchOne(
                   "select count(l.id) as total,"
@@ -516,10 +625,13 @@ class TeachingReporting {
                       + "count(l.id) filter (where l.status='CONFIRMED') as confirmed,"
                       + "count(l.id) filter (where l.status='CLOSED') as closed "
                       + "from teaching.lesson l join teaching.class c on c.id=l.class_id "
-                      + "where c.school_id=? and l.lesson_date between ? and ?",
-                  schoolId,
-                  from,
-                  to);
+                      + "where c.school_id=? and l.lesson_date between ? and ?"
+                      + lessonPredicate,
+                  lessonArgs.toArray());
+          var attendanceArgs = TeachingCurriculumScope.baseArguments(schoolId, from, to);
+          var attendancePredicate =
+              TeachingCurriculumScope.classPredicate(
+                  curriculumReadScope(schoolId), "c", attendanceArgs);
           var attendance =
               sql.fetchOne(
                   "select count(a.enrollment_id) filter (where a.status='PRESENT') as present,"
@@ -529,10 +641,9 @@ class TeachingReporting {
                       + "count(a.enrollment_id) as recorded "
                       + "from teaching.effective_attendance a join teaching.lesson l on l.id=a.lesson_id "
                       + "join teaching.class c on c.id=l.class_id "
-                      + "where c.school_id=? and l.lesson_date between ? and ?",
-                  schoolId,
-                  from,
-                  to);
+                      + "where c.school_id=? and l.lesson_date between ? and ?"
+                      + attendancePredicate,
+                  attendanceArgs.toArray());
           return new TeachingOverviewReport(
               from.toString(),
               to.toString(),
@@ -550,5 +661,13 @@ class TeachingReporting {
               attendance.get("leave", Long.class),
               attendance.get("recorded", Long.class));
         });
+  }
+
+  private EntityIdScope curriculumReadScope(UUID schoolId) {
+    try {
+      return actors.requireCurriculumScopeInTransaction(schoolId, "TEACHING_READ", false);
+    } catch (AccessDeniedException noSchoolRead) {
+      return actors.requireCurriculumScopeInTransaction(schoolId, "TEACHING_SELF_READ", false);
+    }
   }
 }

@@ -55,6 +55,25 @@ class Errors {
     return problem(500, "OPERATION_FAILED");
   }
 
+  @ExceptionHandler(org.teraschool.organization.api.OrganizationBlocked.class)
+  ResponseEntity<ProblemDetail> organizationBlocked(
+      org.teraschool.organization.api.OrganizationBlocked error) {
+    // 沿用统一 ProblemDetail 的 type/code/traceId，再附加部门/校区停用阻断明细；
+    // 不改变其他 409 的全局返回结构，也不把阻断写入请求正文或异常消息。
+    var response = problem(409, error.code());
+    response.getBody().setProperty("blockers", error.blockers());
+    return response;
+  }
+
+  @ExceptionHandler(org.teraschool.organization.api.EmployeeOffboardingBlocked.class)
+  ResponseEntity<ProblemDetail> employeeOffboardingBlocked(
+      org.teraschool.organization.api.EmployeeOffboardingBlocked error) {
+    // 员工停用阻断与学校/校区阻断共用稳定 409 响应，但 blockers 只含安全摘要和数量，不含客户个人信息。
+    var response = problem(409, error.code());
+    response.getBody().setProperty("blockers", error.blockers());
+    return response;
+  }
+
   @ExceptionHandler(org.teraschool.organization.api.OrganizationConflict.class)
   ResponseEntity<ProblemDetail> conflict(
       org.teraschool.organization.api.OrganizationConflict error) {
@@ -121,6 +140,12 @@ class Errors {
   @ExceptionHandler(org.teraschool.admissions.api.ChannelConflict.class)
   ResponseEntity<ProblemDetail> channelConflict(
       org.teraschool.admissions.api.ChannelConflict error) {
+    return problem(409, error.code());
+  }
+
+  @ExceptionHandler(org.teraschool.admissions.api.AdmissionSourceConflict.class)
+  ResponseEntity<ProblemDetail> admissionSourceConflict(
+      org.teraschool.admissions.api.AdmissionSourceConflict error) {
     return problem(409, error.code());
   }
 

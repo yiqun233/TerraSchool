@@ -38,10 +38,28 @@ class CustomerHttp {
     return noStore(queries.recyclePolicy(schoolId));
   }
 
+  @PostMapping(value = "/recycle-policy/preview", consumes = "application/json")
+  ResponseEntity<CustomerQueries.CustomerRecyclePreview> previewRecyclePolicy(
+      @RequestParam UUID schoolId,
+      @RequestBody CustomerQueries.RecyclePolicyPreviewCommand command) {
+    return noStore(queries.previewRecyclePolicy(schoolId, command));
+  }
+
   @PutMapping(value = "/recycle-policy", consumes = "application/json")
   ResponseEntity<CustomerRecyclePolicy> updateRecyclePolicy(
       @RequestParam UUID schoolId, @RequestBody UpdateCustomerRecyclePolicy command) {
     return noStore(commands.updateRecyclePolicy(schoolId, command));
+  }
+
+  @GetMapping("/claim-policy")
+  ResponseEntity<CustomerClaimPolicy> claimPolicy(@RequestParam UUID schoolId) {
+    return noStore(queries.claimPolicy(schoolId));
+  }
+
+  @PutMapping(value = "/claim-policy", consumes = "application/json")
+  ResponseEntity<CustomerClaimPolicy> updateClaimPolicy(
+      @RequestParam UUID schoolId, @RequestBody UpdateCustomerClaimPolicy command) {
+    return noStore(commands.updateClaimPolicy(schoolId, command));
   }
 
   @GetMapping("/conversion-policy")
@@ -61,16 +79,20 @@ class CustomerHttp {
   ResponseEntity<CustomerQueries.CustomerPage> list(
       @RequestParam UUID schoolId,
       @RequestParam(defaultValue = "0") int page,
-      @RequestParam(defaultValue = "20") int size) {
-    return noStore(queries.list(schoolId, page, size));
+      @RequestParam(defaultValue = "20") int size,
+      @RequestParam(required = false) UUID channelId,
+      @RequestParam(required = false) UUID sourceCategoryId) {
+    return noStore(queries.list(schoolId, page, size, channelId, sourceCategoryId));
   }
 
   @GetMapping("/pool")
   ResponseEntity<CustomerQueries.CustomerPage> pool(
       @RequestParam UUID schoolId,
       @RequestParam(defaultValue = "0") int page,
-      @RequestParam(defaultValue = "20") int size) {
-    return noStore(queries.pool(schoolId, page, size));
+      @RequestParam(defaultValue = "20") int size,
+      @RequestParam(required = false) UUID channelId,
+      @RequestParam(required = false) UUID sourceCategoryId) {
+    return noStore(queries.pool(schoolId, page, size, channelId, sourceCategoryId));
   }
 
   @PostMapping(value = "/{id}/release-to-pool", consumes = "application/json")
@@ -80,8 +102,23 @@ class CustomerHttp {
   }
 
   @PostMapping(value = "/{id}/claim", consumes = "application/json")
-  ResponseEntity<Customer> claim(@PathVariable UUID id, @RequestBody CustomerPoolCommand command) {
-    return noStore(commands.claim(id, command.expectedVersion()));
+  ResponseEntity<CustomerCommands.CustomerClaimResult> claim(
+      @PathVariable UUID id, @RequestBody CustomerCommands.CustomerClaim command) {
+    return noStore(commands.claim(id, command));
+  }
+
+  @GetMapping("/claim-requests")
+  ResponseEntity<CustomerClaimRequest.Page> pendingClaims(
+      @RequestParam UUID schoolId,
+      @RequestParam(defaultValue = "0") int page,
+      @RequestParam(defaultValue = "20") int size) {
+    return noStore(queries.pendingClaims(schoolId, page, size));
+  }
+
+  @PostMapping(value = "/claim-requests/{id}/decision", consumes = "application/json")
+  ResponseEntity<CustomerCommands.CustomerClaimResult> decideClaim(
+      @PathVariable UUID id, @RequestBody CustomerCommands.CustomerClaimDecision command) {
+    return noStore(commands.decideClaim(id, command));
   }
 
   @GetMapping("/assignable-employees")
@@ -94,6 +131,12 @@ class CustomerHttp {
   ResponseEntity<Customer> assignOwner(
       @PathVariable UUID id, @RequestBody CustomerCommands.CustomerAssign command) {
     return noStore(commands.assignOwner(id, command));
+  }
+
+  @PostMapping(value = "/batch-assign", consumes = "application/json")
+  ResponseEntity<CustomerCommands.CustomerBatchAssignResult> assignOwners(
+      @RequestBody CustomerCommands.CustomerBatchAssign command) {
+    return noStore(commands.assignOwners(command));
   }
 
   @GetMapping("/{id}/merges")

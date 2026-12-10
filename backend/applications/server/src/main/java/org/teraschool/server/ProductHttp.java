@@ -22,6 +22,12 @@ class ProductHttp {
     return queries.capabilities();
   }
 
+  @GetMapping("/api/product/curriculum-role-scope-options")
+  List<ProductQueries.CurriculumScopeOption> curriculumRoleScopeOptions(
+      @RequestParam List<UUID> schoolIds) {
+    return queries.curriculumScopeOptions(schoolIds);
+  }
+
   @GetMapping("/api/product/catalog")
   ProductCatalog catalog(@RequestParam UUID schoolId) {
     return queries.catalog(schoolId);

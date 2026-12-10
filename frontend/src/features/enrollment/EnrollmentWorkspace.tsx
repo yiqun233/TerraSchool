@@ -314,6 +314,7 @@ export function EnrollmentWorkspace({
               },
             })}
             columns={[
+              { title: "报名号", dataIndex: "enrollmentNo" },
               { title: "学员", dataIndex: "studentName" },
               { title: "校区", dataIndex: "campusName" },
               { title: "顾问", dataIndex: "consultantName" },

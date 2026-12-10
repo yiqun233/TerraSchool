@@ -20,8 +20,13 @@ import {
   StateBlock,
 } from "../../shared/ui/Page";
 import { CustomerRecyclePolicyEditor } from "./CustomerRecyclePolicyEditor";
+import { CustomerClaimPolicyEditor } from "./CustomerClaimPolicyEditor";
 import { StudentConversionPolicyEditor } from "./StudentConversionPolicyEditor";
-import { CustomerPoolCard, CustomerRemindersCard } from "./CustomerPanels";
+import {
+  CustomerClaimRequestsCard,
+  CustomerPoolCard,
+  CustomerRemindersCard,
+} from "./CustomerPanels";
 import {
   CustomerCreateFields,
   type CustomerDraft,
@@ -31,6 +36,7 @@ import { newRequestId } from "../../shared/ids";
 import { digestText } from "../../shared/digest";
 
 type Customer = components["schemas"]["Customer"];
+type CustomerSourceOption = components["schemas"]["CustomerSourceOption"];
 type MergedCustomer = components["schemas"]["MergedCustomer"];
 type CustomerStudentLink = components["schemas"]["CustomerStudentLinkView"];
 type CustomerConversion = components["schemas"]["CustomerConversionResult"];
@@ -39,6 +45,7 @@ type Pending = {
   schoolId: string;
   fingerprint: string;
   channelId: string | null;
+  sourceCategoryId: string | null;
 };
 
 /** 浏览器仅保存请求身份与摘要，不持久化客户姓名或电话。 */
@@ -60,13 +67,21 @@ function readPending(key: string): Pending | null {
       typeof value.requestId === "string" &&
       typeof value.schoolId === "string" &&
       typeof value.fingerprint === "string" &&
-      (value.channelId === null || typeof value.channelId === "string")
+      (value.channelId === null || typeof value.channelId === "string") &&
+      (!("sourceCategoryId" in value) ||
+        value.sourceCategoryId === null ||
+        typeof value.sourceCategoryId === "string")
     )
       return {
         requestId: value.requestId,
         schoolId: value.schoolId,
         fingerprint: value.fingerprint,
         channelId: value.channelId,
+        sourceCategoryId:
+          "sourceCategoryId" in value &&
+          typeof value.sourceCategoryId === "string"
+            ? value.sourceCategoryId
+            : null,
       };
   } catch {
     /* 读取失败时后续持久化仍会检查。 */
@@ -90,10 +105,17 @@ export function CustomerWorkspace({
   const [page, setPage] = useState(0);
   const [poolPage, setPoolPage] = useState(0);
   const [channelPage, setChannelPage] = useState(0);
+  const [filterChannelId, setFilterChannelId] = useState<string>();
+  const [filterSourceCategoryId, setFilterSourceCategoryId] =
+    useState<string>();
   const [channelId, setChannelId] = useState<string | undefined>(
     () => pending?.channelId ?? undefined,
   );
+  const [sourceCategoryId, setSourceCategoryId] = useState<string | undefined>(
+    () => pending?.sourceCategoryId ?? undefined,
+  );
   const [duplicate, setDuplicate] = useState<{ token: string } | null>(null);
+  const [duplicateOverrideReason, setDuplicateOverrideReason] = useState("");
   const [notice, setNotice] = useState("");
   const [busy, setBusy] = useState(false);
   const [followupTarget, setFollowupTarget] = useState<string | null>(null);
@@ -108,17 +130,29 @@ export function CustomerWorkspace({
   const [conversionResult, setConversionResult] =
     useState<CustomerConversion | null>(null);
   const [conversionBusy, setConversionBusy] = useState(false);
-  const [conversionPolicySchool, setConversionPolicySchool] = useState<string>();
+  const [conversionPolicySchool, setConversionPolicySchool] =
+    useState<string>();
   const [assignmentTarget, setAssignmentTarget] = useState<Customer | null>(
     null,
   );
   const [assignmentAccount, setAssignmentAccount] = useState<string>();
   const [assignmentReason, setAssignmentReason] = useState("");
   const [assignmentRequestId, setAssignmentRequestId] = useState<string>();
+  const [selectedCustomers, setSelectedCustomers] = useState<
+    Map<string, Customer>
+  >(() => new Map());
+  const [batchAssignmentOpen, setBatchAssignmentOpen] = useState(false);
+  const [batchAssignmentAccount, setBatchAssignmentAccount] =
+    useState<string>();
+  const [batchAssignmentReason, setBatchAssignmentReason] = useState("");
+  const [batchAssignmentRequestId, setBatchAssignmentRequestId] =
+    useState<string>();
   const conversionGuard = useRef(false);
   const [mergePrimaryId, setMergePrimaryId] = useState<string>();
   const [mergeHistoryFor, setMergeHistoryFor] = useState<string | null>(null);
   const [recyclePolicyOpen, setRecyclePolicyOpen] = useState(false);
+  const [claimPolicyOpen, setClaimPolicyOpen] = useState(false);
+  const claimRequestIds = useRef(new Map<string, string>());
   const guard = useRef(false);
   // 逐字符输入的状态在 CustomerCreateFields 里；主组件只保留最新草稿与重置键。
   const draft = useRef<CustomerDraft>({ name: "", phone: "" });
@@ -172,11 +206,27 @@ export function CustomerWorkspace({
     },
   });
   const rows = useQuery({
-    queryKey: ["customers", current, page],
+    queryKey: [
+      "customers",
+      current,
+      page,
+      filterChannelId,
+      filterSourceCategoryId,
+    ],
     enabled: !!current,
     queryFn: async ({ signal }) => {
       const { data, response } = await api.GET("/api/admissions/customers", {
-        params: { query: { schoolId: current!, page, size: 20 } },
+        params: {
+          query: {
+            schoolId: current!,
+            page,
+            size: 20,
+            ...(filterChannelId ? { channelId: filterChannelId } : {}),
+            ...(filterSourceCategoryId
+              ? { sourceCategoryId: filterSourceCategoryId }
+              : {}),
+          },
+        },
         signal,
       });
       if (response.status === 401) {
@@ -189,13 +239,29 @@ export function CustomerWorkspace({
     },
   });
   const poolRows = useQuery({
-    queryKey: ["customer-pool", current, poolPage],
+    queryKey: [
+      "customer-pool",
+      current,
+      poolPage,
+      filterChannelId,
+      filterSourceCategoryId,
+    ],
     enabled: !!current && !!currentSchool?.poolReadable,
     queryFn: async ({ signal }) => {
       const { data, response } = await api.GET(
         "/api/admissions/customers/pool",
         {
-          params: { query: { schoolId: current!, page: poolPage, size: 20 } },
+          params: {
+            query: {
+              schoolId: current!,
+              page: poolPage,
+              size: 20,
+              ...(filterChannelId ? { channelId: filterChannelId } : {}),
+              ...(filterSourceCategoryId
+                ? { sourceCategoryId: filterSourceCategoryId }
+                : {}),
+            },
+          },
           signal,
         },
       );
@@ -205,6 +271,29 @@ export function CustomerWorkspace({
       }
       if (!response.ok || !data)
         throw new Error("无法读取学校公海客户，请核对权限。");
+      return data;
+    },
+  });
+  const claimRequests = useQuery({
+    queryKey: ["customer-claim-requests", current],
+    enabled:
+      !!current &&
+      !!currentSchool?.poolReadable &&
+      !!currentSchool?.poolManageable,
+    queryFn: async ({ signal }) => {
+      const { data, response } = await api.GET(
+        "/api/admissions/customers/claim-requests",
+        {
+          params: { query: { schoolId: current!, page: 0, size: 20 } },
+          signal,
+        },
+      );
+      if (response.status === 401) {
+        onUnauthorized();
+        throw new Error("登录已失效");
+      }
+      if (!response.ok || !data)
+        throw new Error("无法读取待处理认领申请，请核对权限。");
       return data;
     },
   });
@@ -245,7 +334,7 @@ export function CustomerWorkspace({
   });
   const channels = useQuery({
     queryKey: ["customer-channel-options", current, channelPage],
-    enabled: !!current && !!currentSchool?.maintainable,
+    enabled: !!current,
     queryFn: async ({ signal }) => {
       const { data, response } = await api.GET("/api/admissions/channels", {
         params: { query: { schoolId: current!, page: channelPage, size: 20 } },
@@ -258,6 +347,22 @@ export function CustomerWorkspace({
       if (response.status === 403) return null;
       if (!response.ok || !data)
         throw new Error("无法读取渠道，仍可不选择渠道录入。");
+      return data;
+    },
+  });
+  const sourceOptions = useQuery({
+    queryKey: ["customer-source-options", current],
+    enabled: !!current,
+    queryFn: async ({ signal }): Promise<CustomerSourceOption[]> => {
+      const { data, response } = await api.GET(
+        "/api/admissions/sources/customer-options",
+        { params: { query: { schoolId: current! } }, signal },
+      );
+      if (response.status === 401) {
+        onUnauthorized();
+        throw new Error("登录已失效");
+      }
+      if (!response.ok || !data) throw new Error("无法读取本校来源可用项。");
       return data;
     },
   });
@@ -284,14 +389,31 @@ export function CustomerWorkspace({
     !rows.error;
   const visibleChannels = channels.error ? null : channels.data;
   const channelUnavailable = !!channelId && !visibleChannels;
+  const visibleSourceOptions =
+    sourceOptions.error || !Array.isArray(sourceOptions.data)
+      ? []
+      : sourceOptions.data;
+  const sourceUnavailable =
+    !!sourceCategoryId &&
+    !visibleSourceOptions.some((item) => item.id === sourceCategoryId);
   useEffect(() => {
     if (!currentSchool?.phoneReadable || schools.error || rows.error) {
       setPhoneDetail(null);
       setFollowupTarget(null);
     }
   }, [currentSchool?.phoneReadable, schools.error, rows.error]);
+  useEffect(() => {
+    setSelectedCustomers(new Map());
+  }, [current]);
   async function create(confirmationToken?: string) {
-    if (guard.current || !current || !canEdit || channelUnavailable) return;
+    if (
+      guard.current ||
+      !current ||
+      !canEdit ||
+      channelUnavailable ||
+      sourceUnavailable
+    )
+      return;
     const cleanName = draft.current.name.trim(),
       cleanPhone = draft.current.phone.trim();
     if (!cleanName || !cleanPhone) {
@@ -304,14 +426,18 @@ export function CustomerWorkspace({
     let sent = false;
     try {
       const requestId = pending?.requestId ?? newRequestId();
-      const digest = await fingerprint(requestId, [
+      const fingerprintValues: unknown[] = [
         current,
         cleanName,
         cleanPhone,
         channelId ?? null,
-      ]);
+      ];
+      if (sourceCategoryId) fingerprintValues.push(sourceCategoryId);
+      const digest = await fingerprint(requestId, fingerprintValues);
       if (pending && digest !== pending.fingerprint) {
-        setNotice("输入与待确认请求不一致，请重新填写原姓名、电话和渠道。");
+        setNotice(
+          "输入与待确认请求不一致，请重新填写原姓名、电话、渠道和来源。",
+        );
         return;
       }
       const token = await csrf();
@@ -320,6 +446,7 @@ export function CustomerWorkspace({
         schoolId: current,
         fingerprint: digest,
         channelId: channelId ?? null,
+        sourceCategoryId: sourceCategoryId ?? null,
       };
       localStorage.setItem(storageKey, JSON.stringify(next));
       setPending(next);
@@ -332,6 +459,10 @@ export function CustomerWorkspace({
           name: cleanName,
           phone: cleanPhone,
           channelId,
+          ...(sourceCategoryId ? { sourceCategoryId } : {}),
+          ...(confirmationToken
+            ? { duplicateOverrideReason: duplicateOverrideReason.trim() }
+            : {}),
           confirmationToken,
         },
       });
@@ -356,7 +487,7 @@ export function CustomerWorkspace({
       ) {
         setDuplicate({ token: data.confirmationToken });
         setNotice(
-          "本人有完整电话权限的学校中有相同号码，请核对后决定是否继续录入。",
+          "本校发现相同号码，系统不会显示重复客户的身份信息；如需继续，须由具备例外权限的人员填写原因。",
         );
         return;
       }
@@ -364,6 +495,7 @@ export function CustomerWorkspace({
         localStorage.removeItem(storageKey);
         setPending(null);
         setDuplicate(null);
+        setDuplicateOverrideReason("");
         setNotice("该请求已取消，未录入客户。");
         return;
       }
@@ -376,7 +508,9 @@ export function CustomerWorkspace({
       draft.current = { name: "", phone: "" };
       setFormKey((key) => key + 1);
       setChannelId(undefined);
+      setSourceCategoryId(undefined);
       setDuplicate(null);
+      setDuplicateOverrideReason("");
       setPage(0);
       setNotice("客户已录入，当前负责人可查看。");
       await client.invalidateQueries({ queryKey: ["customers", current] });
@@ -403,14 +537,19 @@ export function CustomerWorkspace({
     setBusy(true);
     setNotice("");
     try {
-      const digest = await fingerprint(pending.requestId, [
+      const fingerprintValues: unknown[] = [
         pending.schoolId,
         cleanName,
         cleanPhone,
         channelId ?? null,
-      ]);
+      ];
+      if (pending.sourceCategoryId)
+        fingerprintValues.push(pending.sourceCategoryId);
+      const digest = await fingerprint(pending.requestId, fingerprintValues);
       if (digest !== pending.fingerprint) {
-        setNotice("输入与待确认请求不一致，请重新填写原姓名、电话和渠道。");
+        setNotice(
+          "输入与待确认请求不一致，请重新填写原姓名、电话、渠道和来源。",
+        );
         return;
       }
       const token = await csrf();
@@ -424,6 +563,9 @@ export function CustomerWorkspace({
             name: cleanName,
             phone: cleanPhone,
             channelId,
+            ...(pending.sourceCategoryId
+              ? { sourceCategoryId: pending.sourceCategoryId }
+              : {}),
           },
         },
       );
@@ -442,6 +584,7 @@ export function CustomerWorkspace({
       localStorage.removeItem(storageKey);
       setPending(null);
       setDuplicate(null);
+      setDuplicateOverrideReason("");
       draft.current = { name: "", phone: "" };
       setFormKey((key) => key + 1);
       setChannelId(undefined);
@@ -501,14 +644,84 @@ export function CustomerWorkspace({
     setNotice("");
     try {
       const token = await csrf();
-      const { response } = await api.POST(
+      const requestId =
         action === "claim"
-          ? "/api/admissions/customers/{id}/claim"
-          : "/api/admissions/customers/{id}/release-to-pool",
-        {
+          ? (claimRequestIds.current.get(id) ?? newRequestId())
+          : undefined;
+      if (requestId) claimRequestIds.current.set(id, requestId);
+      let responseStatus: number;
+      let responseOk: boolean;
+      let pendingApproval = false;
+      if (action === "claim") {
+        const result = await api.POST("/api/admissions/customers/{id}/claim", {
           params: { path: { id } },
           headers: { [token.headerName!]: token.token! },
-          body: { expectedVersion: version },
+          body: { requestId: requestId!, expectedVersion: version },
+        });
+        responseStatus = result.response.status;
+        responseOk = result.response.ok;
+        pendingApproval = result.data?.status === "PENDING";
+      } else {
+        const result = await api.POST(
+          "/api/admissions/customers/{id}/release-to-pool",
+          {
+            params: { path: { id } },
+            headers: { [token.headerName!]: token.token! },
+            body: { expectedVersion: version },
+          },
+        );
+        responseStatus = result.response.status;
+        responseOk = result.response.ok;
+      }
+      if (responseStatus === 401) {
+        onUnauthorized();
+        return;
+      }
+      if (!responseOk) {
+        setNotice(
+          responseStatus === 409
+            ? "客户归属已变化，请刷新列表后重试。"
+            : "客户归属调整失败，请核对权限后重试。",
+        );
+        return;
+      }
+      if (action === "claim") {
+        claimRequestIds.current.delete(id);
+        setNotice(
+          pendingApproval ? "认领申请已提交，等待主管审批。" : "已认领客户。",
+        );
+      } else setNotice("客户已转入公海。");
+      await Promise.all([
+        client.invalidateQueries({ queryKey: ["customers", current] }),
+        client.invalidateQueries({ queryKey: ["customer-pool", current] }),
+        client.invalidateQueries({
+          queryKey: ["customer-claim-requests", current],
+        }),
+      ]);
+    } catch {
+      setNotice("操作结果未确认，请刷新本人客户和公海后核对。");
+    } finally {
+      guard.current = false;
+      setBusy(false);
+    }
+  }
+  async function decideCustomerClaim(
+    request: { id?: string; version?: number },
+    approve: boolean,
+    reason: string,
+  ) {
+    if (!request.id || !current || guard.current) return;
+    guard.current = true;
+    setBusy(true);
+    setNotice("");
+    try {
+      const token = await csrf();
+      const { response } = await api.POST(
+        "/api/admissions/customers/claim-requests/{id}/decision",
+        {
+          params: { path: { id: request.id } },
+          headers: { [token.headerName!]: token.token! },
+          body: { expectedVersion: request.version ?? 0, approve, reason },
         },
       );
       if (response.status === 401) {
@@ -518,18 +731,21 @@ export function CustomerWorkspace({
       if (!response.ok) {
         setNotice(
           response.status === 409
-            ? "客户归属已变化，请刷新列表后重试。"
-            : "客户归属调整失败，请核对权限后重试。",
+            ? "申请或客户状态已变化，请刷新后复核。"
+            : "审批未完成，请核对权限和原因后重试。",
         );
         return;
       }
-      setNotice(action === "claim" ? "已认领客户。" : "客户已转入公海。");
+      setNotice(approve ? "认领申请已批准。" : "认领申请已驳回。");
       await Promise.all([
+        client.invalidateQueries({
+          queryKey: ["customer-claim-requests", current],
+        }),
         client.invalidateQueries({ queryKey: ["customers", current] }),
         client.invalidateQueries({ queryKey: ["customer-pool", current] }),
       ]);
     } catch {
-      setNotice("操作结果未确认，请刷新本人客户和公海后核对。");
+      setNotice("审批结果未确认，请刷新待处理申请后核对。");
     } finally {
       guard.current = false;
       setBusy(false);
@@ -585,6 +801,66 @@ export function CustomerWorkspace({
       await client.invalidateQueries({ queryKey: ["customers", current] });
     } catch {
       setNotice("转派结果未确认；保留当前请求身份后可安全重试。 ");
+    } finally {
+      guard.current = false;
+      setBusy(false);
+    }
+  }
+  async function assignSelectedCustomerOwners() {
+    if (
+      !current ||
+      !batchAssignmentAccount ||
+      selectedCustomers.size === 0 ||
+      selectedCustomers.size > 100 ||
+      guard.current
+    )
+      return;
+    const cleanReason = batchAssignmentReason.trim();
+    if (!cleanReason || cleanReason.length > 300) return;
+    const requestId = batchAssignmentRequestId ?? newRequestId();
+    setBatchAssignmentRequestId(requestId);
+    guard.current = true;
+    setBusy(true);
+    setNotice("");
+    try {
+      const token = await csrf();
+      const { data, response } = await api.POST(
+        "/api/admissions/customers/batch-assign",
+        {
+          headers: { [token.headerName!]: token.token! },
+          body: {
+            requestId,
+            schoolId: current,
+            ownerAccountId: batchAssignmentAccount,
+            targets: [...selectedCustomers.values()].map((customer) => ({
+              customerId: customer.id!,
+              expectedVersion: customer.version ?? 0,
+            })),
+            reason: cleanReason,
+          },
+        },
+      );
+      if (response.status === 401) {
+        onUnauthorized();
+        return;
+      }
+      if (!response.ok || !data) {
+        setNotice(
+          response.status === 409
+            ? "客户或负责人状态已变化，本批未转派；刷新后重新选择。"
+            : "批量转派未完成，本批未转派；请核对权限和原因。",
+        );
+        return;
+      }
+      setSelectedCustomers(new Map());
+      setBatchAssignmentOpen(false);
+      setBatchAssignmentAccount(undefined);
+      setBatchAssignmentReason("");
+      setBatchAssignmentRequestId(undefined);
+      setNotice(`已将 ${data.assignedCount} 位客户转派给新负责人。`);
+      await client.invalidateQueries({ queryKey: ["customers", current] });
+    } catch {
+      setNotice("批量转派结果未确认，请保留同一内容后重试或刷新核对。");
     } finally {
       guard.current = false;
       setBusy(false);
@@ -766,12 +1042,21 @@ export function CustomerWorkspace({
         actions={
           <>
             {currentSchool?.canManageConversionOwner ? (
-              <Button onClick={() => setConversionPolicySchool(currentSchool.id)}>转学员规则</Button>
+              <Button
+                onClick={() => setConversionPolicySchool(currentSchool.id)}
+              >
+                转学员规则
+              </Button>
             ) : null}
             {currentSchool?.canManageRecyclePolicy ? (
-              <Button onClick={() => setRecyclePolicyOpen(true)}>
-                自动回收规则
-              </Button>
+              <Space>
+                <Button onClick={() => setClaimPolicyOpen(true)}>
+                  公海认领规则
+                </Button>
+                <Button onClick={() => setRecyclePolicyOpen(true)}>
+                  自动回收规则
+                </Button>
+              </Space>
             ) : null}
             <Button
               onClick={() => void rows.refetch()}
@@ -797,7 +1082,7 @@ export function CustomerWorkspace({
         <Alert
           type="warning"
           showIcon
-          title="存在待确认的请求。重新进入后请填写原姓名和电话；原渠道已保留，可重试或取消该请求。"
+          title="存在待确认的请求。重新进入后请填写原姓名和电话；原渠道与来源已保留，可重试或取消该请求。"
           action={
             <Button disabled={busy} onClick={() => void cancel()}>
               取消此请求
@@ -817,20 +1102,47 @@ export function CustomerWorkspace({
       {duplicate ? (
         <Alert
           type="warning"
-          title="本人有完整电话权限的学校中发现相同号码，是否仍要录入？"
-          action={
-            <Space>
-              <Button disabled={busy} onClick={() => void cancel()}>
-                取消录入
-              </Button>
-              <Button
-                onClick={() => void create(duplicate.token)}
-                loading={busy}
-                disabled={!canEdit || channelUnavailable}
-              >
-                确认重复仍录入
-              </Button>
-            </Space>
+          title="本校发现相同联系电话。系统不会显示重复客户的身份信息。"
+          description={
+            currentSchool?.canOverrideDuplicate ? (
+              <Space orientation="vertical" style={{ width: "100%" }}>
+                <Input
+                  aria-label="重复客户例外原因"
+                  maxLength={300}
+                  placeholder="填写例外录入原因"
+                  value={duplicateOverrideReason}
+                  onChange={(event) =>
+                    setDuplicateOverrideReason(event.target.value)
+                  }
+                />
+                <Space>
+                  <Button disabled={busy} onClick={() => void cancel()}>
+                    取消录入
+                  </Button>
+                  <Button
+                    onClick={() => void create(duplicate.token)}
+                    loading={busy}
+                    disabled={
+                      !canEdit ||
+                      !duplicateOverrideReason.trim() ||
+                      channelUnavailable ||
+                      sourceUnavailable
+                    }
+                  >
+                    填写原因并继续
+                  </Button>
+                </Space>
+              </Space>
+            ) : (
+              <Space orientation="vertical">
+                <Typography.Text>
+                  当前账号没有重复录入例外权限，请取消录入或联系主管处理。
+                </Typography.Text>
+                <Button disabled={busy} onClick={() => void cancel()}>
+                  取消录入
+                </Button>
+              </Space>
+            )
           }
           showIcon
           style={{ marginBottom: 12 }}
@@ -861,10 +1173,14 @@ export function CustomerWorkspace({
             setChannelPage(0);
             // 公海分页也要归零：它的 queryKey 含 page，不重置会去请求新学校的第 N 页。
             setPoolPage(0);
+            setFilterChannelId(undefined);
+            setFilterSourceCategoryId(undefined);
             setChannelId(undefined);
+            setSourceCategoryId(undefined);
             setPhoneDetail(null);
             setFollowupTarget(null);
             setDuplicate(null);
+            setSelectedCustomers(new Map());
           }}
         />
         {canEdit || pending ? (
@@ -894,21 +1210,26 @@ export function CustomerWorkspace({
                 }}
               />
             ) : null}
-            {visibleChannels && (channelPage > 0 || visibleChannels.hasMore) ? (
-              <Space>
-                <Button
-                  disabled={channelPage === 0 || busy || !!pending}
-                  onClick={() => setChannelPage(channelPage - 1)}
-                >
-                  上一组渠道
-                </Button>
-                <Button
-                  disabled={!visibleChannels.hasMore || busy || !!pending}
-                  onClick={() => setChannelPage(channelPage + 1)}
-                >
-                  下一组渠道
-                </Button>
-              </Space>
+            {!sourceOptions.error ? (
+              <Select
+                aria-label="客户来源"
+                allowClear
+                showSearch
+                optionFilterProp="label"
+                placeholder="来源（可选）"
+                value={sourceCategoryId}
+                loading={sourceOptions.isPending}
+                disabled={busy || !!duplicate || !!pending}
+                style={{ width: 220 }}
+                options={visibleSourceOptions.map((item) => ({
+                  value: item.id,
+                  label: `${"　".repeat(Math.max(0, (item.level ?? 1) - 1))}${item.name}（${item.code}）`,
+                }))}
+                onChange={(value) => {
+                  setSourceCategoryId(value);
+                  setDuplicate(null);
+                }}
+              />
             ) : null}
             {channelUnavailable && !pending ? (
               <Button
@@ -921,10 +1242,21 @@ export function CustomerWorkspace({
                 不选择渠道
               </Button>
             ) : null}
+            {sourceUnavailable && !pending ? (
+              <Button
+                disabled={busy}
+                onClick={() => {
+                  setSourceCategoryId(undefined);
+                  setDuplicate(null);
+                }}
+              >
+                不选择来源
+              </Button>
+            ) : null}
             <Button
               type="primary"
               loading={busy}
-              disabled={!canEdit || channelUnavailable}
+              disabled={!canEdit || channelUnavailable || sourceUnavailable}
               onClick={() => void create()}
             >
               {pending ? "重试录入" : "录入客户"}
@@ -940,6 +1272,104 @@ export function CustomerWorkspace({
           style={{ marginTop: 12 }}
         />
       ) : null}
+      {sourceOptions.error ? (
+        <Alert
+          type="warning"
+          title="来源暂不可用；仍可不选来源录入客户。"
+          showIcon
+          style={{ marginTop: 12 }}
+        />
+      ) : null}
+      <Space wrap style={{ marginTop: 12 }}>
+        <Typography.Text>
+          列表组合筛选（同时作用于本人客户和学校公海）
+        </Typography.Text>
+        {currentSchool?.assignmentManageable ? (
+          <Button
+            disabled={busy || selectedCustomers.size === 0}
+            onClick={() => {
+              setBatchAssignmentAccount(undefined);
+              setBatchAssignmentReason("");
+              setBatchAssignmentRequestId(undefined);
+              setBatchAssignmentOpen(true);
+            }}
+          >
+            批量转派
+            {selectedCustomers.size ? `（${selectedCustomers.size}）` : ""}
+          </Button>
+        ) : null}
+        {visibleChannels ? (
+          <Select
+            aria-label="客户列表渠道筛选"
+            allowClear
+            showSearch
+            optionFilterProp="label"
+            placeholder="全部渠道"
+            value={filterChannelId}
+            style={{ width: 200 }}
+            options={(visibleChannels.items ?? [])
+              .filter((item) => item.active || item.id === filterChannelId)
+              .map((item) => ({ value: item.id, label: item.name }))}
+            onChange={(value) => {
+              setFilterChannelId(value);
+              setPage(0);
+              setPoolPage(0);
+              setSelectedCustomers(new Map());
+            }}
+          />
+        ) : null}
+        {!sourceOptions.error ? (
+          <Select
+            aria-label="客户列表来源筛选"
+            allowClear
+            showSearch
+            optionFilterProp="label"
+            placeholder="全部来源"
+            value={filterSourceCategoryId}
+            loading={sourceOptions.isPending}
+            style={{ width: 220 }}
+            options={visibleSourceOptions.map((item) => ({
+              value: item.id,
+              label: `${"　".repeat(Math.max(0, (item.level ?? 1) - 1))}${item.name}（${item.code}）`,
+            }))}
+            onChange={(value) => {
+              setFilterSourceCategoryId(value);
+              setPage(0);
+              setPoolPage(0);
+              setSelectedCustomers(new Map());
+            }}
+          />
+        ) : null}
+        {visibleChannels && (channelPage > 0 || visibleChannels.hasMore) ? (
+          <Space>
+            <Button
+              disabled={channelPage === 0 || busy || !!pending}
+              onClick={() => setChannelPage(channelPage - 1)}
+            >
+              上一组渠道
+            </Button>
+            <Button
+              disabled={!visibleChannels.hasMore || busy || !!pending}
+              onClick={() => setChannelPage(channelPage + 1)}
+            >
+              下一组渠道
+            </Button>
+          </Space>
+        ) : null}
+        {filterChannelId || filterSourceCategoryId ? (
+          <Button
+            onClick={() => {
+              setFilterChannelId(undefined);
+              setFilterSourceCategoryId(undefined);
+              setPage(0);
+              setPoolPage(0);
+              setSelectedCustomers(new Map());
+            }}
+          >
+            清除筛选
+          </Button>
+        ) : null}
+      </Space>
       <Panel
         ariaLabel="本人客户列表"
         footer={
@@ -950,10 +1380,12 @@ export function CustomerWorkspace({
               onPrev={() => {
                 setPage(page - 1);
                 setPhoneDetail(null);
+                setSelectedCustomers(new Map());
               }}
               onNext={() => {
                 setPage(page + 1);
                 setPhoneDetail(null);
+                setSelectedCustomers(new Map());
               }}
               disabled={busy || !!schools.error}
             />
@@ -969,12 +1401,32 @@ export function CustomerWorkspace({
         ) : (
           <Table<Customer>
             rowKey={(row) => row.id!}
+            rowSelection={
+              currentSchool?.assignmentManageable
+                ? {
+                    selectedRowKeys: [...selectedCustomers.keys()],
+                    onChange: (_keys, selectedRows) =>
+                      setSelectedCustomers(
+                        new Map(
+                          selectedRows
+                            .filter((row) => !!row.id)
+                            .map((row) => [row.id!, row]),
+                        ),
+                      ),
+                  }
+                : undefined
+            }
             loading={rows.isFetching}
             dataSource={schools.error ? [] : (rows.data?.items ?? [])}
             pagination={false}
             columns={[
               { title: "客户姓名", dataIndex: "name" },
               { title: "联系电话", dataIndex: "maskedPhone" },
+              {
+                title: "来源",
+                dataIndex: "sourceCategoryName",
+                render: (value: string | null | undefined) => value ?? "未填写",
+              },
               {
                 title: "操作",
                 render: (_, row) =>
@@ -1077,6 +1529,18 @@ export function CustomerWorkspace({
           onClaim={(row) => void poolAction(row.id!, row.version ?? 0, "claim")}
         />
       ) : null}
+      {currentSchool?.poolReadable && currentSchool.poolManageable ? (
+        <CustomerClaimRequestsCard
+          items={claimRequests.data?.items ?? []}
+          error={claimRequests.error}
+          fetching={claimRequests.isFetching}
+          busy={busy}
+          onRefresh={() => void claimRequests.refetch()}
+          onDecide={(request, approve, reason) =>
+            void decideCustomerClaim(request, approve, reason)
+          }
+        />
+      ) : null}
       {followupTarget &&
       currentSchool?.phoneReadable &&
       !schools.error &&
@@ -1107,7 +1571,19 @@ export function CustomerWorkspace({
           }}
         />
       ) : null}
-      {conversionPolicySchool && conversionPolicySchool === currentSchool?.id &&
+      {claimPolicyOpen && currentSchool?.canManageRecyclePolicy ? (
+        <CustomerClaimPolicyEditor
+          schoolId={currentSchool.id!}
+          onClose={() => setClaimPolicyOpen(false)}
+          onUnauthorized={onUnauthorized}
+          onUpdated={() => {
+            setClaimPolicyOpen(false);
+            setNotice("公海认领规则已保存。");
+          }}
+        />
+      ) : null}
+      {conversionPolicySchool &&
+      conversionPolicySchool === currentSchool?.id &&
       currentSchool.canManageConversionOwner ? (
         <StudentConversionPolicyEditor
           key={conversionPolicySchool}
@@ -1167,6 +1643,58 @@ export function CustomerWorkspace({
             onChange={(event) => {
               setAssignmentReason(event.target.value);
               setAssignmentRequestId(newRequestId());
+            }}
+          />
+        </Space>
+      </Modal>
+      <Modal
+        title={`批量转派客户（${selectedCustomers.size}）`}
+        open={batchAssignmentOpen}
+        confirmLoading={busy}
+        okText="确认批量转派"
+        okButtonProps={{
+          disabled:
+            !batchAssignmentAccount ||
+            !batchAssignmentReason.trim() ||
+            batchAssignmentReason.trim().length > 300 ||
+            selectedCustomers.size === 0 ||
+            selectedCustomers.size > 100,
+        }}
+        onOk={() => void assignSelectedCustomerOwners()}
+        onCancel={() => {
+          setBatchAssignmentOpen(false);
+          setBatchAssignmentRequestId(undefined);
+        }}
+      >
+        <Typography.Paragraph>
+          本次选中的客户会作为一个事务统一转派；任一客户版本或负责人校验失败时整批不生效。每位客户保留原跟进记录并写入转派历史。
+        </Typography.Paragraph>
+        {assignees.error ? (
+          <Alert type="error" title={assignees.error.message} showIcon />
+        ) : null}
+        <Space orientation="vertical" style={{ width: "100%" }}>
+          <Select
+            aria-label="批量新负责人"
+            placeholder="选择同校负责人"
+            loading={assignees.isFetching}
+            value={batchAssignmentAccount}
+            onChange={(value) => {
+              setBatchAssignmentAccount(value);
+              setBatchAssignmentRequestId(undefined);
+            }}
+            options={(assignees.data ?? []).map((employee) => ({
+              value: employee.accountId!,
+              label: employee.name,
+            }))}
+          />
+          <Input.TextArea
+            aria-label="批量转派原因"
+            placeholder="填写批量转派原因"
+            maxLength={300}
+            value={batchAssignmentReason}
+            onChange={(event) => {
+              setBatchAssignmentReason(event.target.value);
+              setBatchAssignmentRequestId(undefined);
             }}
           />
         </Space>

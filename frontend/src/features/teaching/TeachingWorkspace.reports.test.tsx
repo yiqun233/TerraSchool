@@ -397,14 +397,25 @@ it("同课程转班提交已批准单据和稳定请求身份", async () => {
 
 it("退班提交已批准单据并沿用稳定请求身份", async () => {
   vi.clearAllMocks();
-  vi.spyOn(window, "prompt")
-    .mockReturnValueOnce("withdrawal-approval")
-    .mockReturnValueOnce("家庭原因");
   csrf.mockResolvedValue({ headerName: "X-CSRF", token: "csrf-token" });
   post.mockResolvedValue({ response: { ok: true, status: 200 } });
   get.mockImplementation(async (path: string) => {
     if (path === "/api/teaching/capabilities")
       return { response: { ok: true, status: 200 }, data: capabilities };
+    if (
+      path ===
+      "/api/organization/schools/{schoolId}/dictionaries/{dictionaryCode}/items"
+    )
+      return {
+        response: { ok: true, status: 200 },
+        data: [
+          {
+            itemCode: "FAMILY_REASON",
+            label: "家庭原因",
+            active: true,
+          },
+        ],
+      };
     if (path === "/api/teaching/classes")
       return {
         response: { ok: true, status: 200 },
@@ -458,6 +469,13 @@ it("退班提交已批准单据并沿用稳定请求身份", async () => {
   await user.click(await screen.findByText("退班测试班"));
   expect(await screen.findByText("退班学员")).toBeTruthy();
   await user.click(await screen.findByRole("button", { name: /退\s*班/ }));
+  fillText(
+    await screen.findByRole("textbox", { name: "已批准的退班审批单号" }),
+    "withdrawal-approval",
+  );
+  await user.click(await screen.findByRole("combobox", { name: "退班原因" }));
+  await user.click(await screen.findByText("家庭原因"));
+  await user.click(await screen.findByRole("button", { name: "确认退班" }));
   await waitFor(() => expect(post).toHaveBeenCalledTimes(1));
   expect(post).toHaveBeenCalledWith(
     "/api/teaching/enrollments/{id}/withdraw",
@@ -466,7 +484,8 @@ it("退班提交已批准单据并沿用稳定请求身份", async () => {
       body: expect.objectContaining({
         classId: "class-1",
         approvalId: "withdrawal-approval",
-        reason: "家庭原因",
+        reason: "",
+        reasonCode: "FAMILY_REASON",
         requestId: expect.any(String),
       }),
     }),

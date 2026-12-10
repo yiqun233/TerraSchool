@@ -26,6 +26,10 @@ public interface EnrollmentQueries {
   /** 报名消费对账的最小无姓名数据基底，按报名权限分页。 */
   ConsumptionBasePage consumptionBase(UUID schoolId, int page, int size);
 
+  /** 只返回课程全部落在教学项目范围内的报名；范围过滤先于计数和分页。 */
+  ConsumptionBasePage consumptionBase(
+      UUID schoolId, List<UUID> curriculumIds, int page, int size);
+
   EnrollmentView detail(UUID id);
 
   List<ServiceFeeItemView> serviceFeeItems(UUID id);

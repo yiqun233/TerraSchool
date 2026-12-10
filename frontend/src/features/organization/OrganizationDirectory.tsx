@@ -1,8 +1,20 @@
 import { useEffect, useMemo, useState } from "react";
-import { useQuery } from "@tanstack/react-query";
-import { Button, Space, Table, Tabs, Tree } from "antd";
+import type { ReactNode } from "react";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
+import {
+  Alert,
+  App as AntApp,
+  Button,
+  Input,
+  Select,
+  Space,
+  Table,
+  Tabs,
+  Tree,
+} from "antd";
 import type { components } from "../../shared/generated/api";
-import { api } from "../../shared/http";
+import { api, csrf } from "../../shared/http";
+import { newRequestId } from "../../shared/ids";
 import {
   LoadingBlock,
   Page,
@@ -12,7 +24,17 @@ import {
   StatusTag,
 } from "../../shared/ui/Page";
 import { useSession } from "../../app/session";
-import { CampusDistanceEditor, CampusDistanceMatrixModal } from "./CampusDistances";
+import {
+  CampusDistanceEditor,
+  CampusDistanceMatrixModal,
+} from "./CampusDistances";
+import {
+  CampusGroupAssign,
+  CampusGroupManager,
+  type CampusGroupMemberInput,
+  type CampusGroupView,
+} from "./CampusGroups";
+import { DepartmentManager } from "./DepartmentManager";
 import { OnboardingGuide } from "./OnboardingGuide";
 import { OrganizationEditor } from "./OrganizationEditor";
 import { ResourceWorkspace } from "./ResourceWorkspace";
@@ -21,7 +43,24 @@ import { SchoolEditor } from "./SchoolEditor";
 import styles from "./OrganizationPage.module.css";
 
 type Unit = components["schemas"]["OrganizationUnit"];
+// 生成契约尚未包含部门 parentId 时也能先通过本地收窄；真实 OpenAPI 导出后由生成器替换。
+type DepartmentUnit = Unit & { parentId?: string | null };
+type TreeItem = { key: string; title: ReactNode; children?: TreeItem[] };
 type Overview = components["schemas"]["OrganizationOverview"];
+// 生成器把 record 字段一律标成可选；后端实际全给，这里收窄一次。
+type DirectoryHit = Required<components["schemas"]["DirectoryHit"]>;
+type DirectoryResult = components["schemas"]["OrganizationDirectory"];
+type BatchResult = components["schemas"]["BatchResult"];
+type BatchRequest = components["schemas"]["BatchRequest"];
+// 生成契约尚未包含 A05 分组筛选字段；后端 BatchRequest 已扩展，真实 OpenAPI 导出后由生成器替换。
+type BatchRequestWithGroup = BatchRequest & {
+  campusGroupId?: string;
+  ungrouped?: boolean;
+};
+type CampusFilter = "ALL" | "ACTIVE" | "INACTIVE";
+
+type KindFilter = "ALL" | "SCHOOL" | "CAMPUS" | "DEPARTMENT";
+type ActiveFilter = "ALL" | "ACTIVE" | "INACTIVE";
 
 /**
  * 学校节点：校区与部门都直属学校，人员计数 -1 表示当前账号没有该类资源的查看范围。
@@ -37,11 +76,13 @@ type School = {
   employees: number;
   teachers: number;
   rooms: number;
+  code?: string;
+  shortName?: string;
+  campusGroups?: CampusGroupView[];
 };
 
 /** 右侧分页：学校页的三个 tab。 */
 type TabKey = "CAMPUS" | "DEPARTMENT" | "PERSON";
-
 
 /** 树节点能定位到一所学校：学校、分组（校区/部门）与具体校区或部门。 */
 function locate(key: string, schools: School[]) {
@@ -52,7 +93,10 @@ function locate(key: string, schools: School[]) {
   for (const school of schools) {
     if (type === "CAMPUS" && school.campuses.some((unit) => unit.id === id))
       return { schoolId: school.id, tab: "CAMPUS" as TabKey };
-    if (type === "DEPARTMENT" && school.departments.some((unit) => unit.id === id))
+    if (
+      type === "DEPARTMENT" &&
+      school.departments.some((unit) => unit.id === id)
+    )
       return { schoolId: school.id, tab: "DEPARTMENT" as TabKey };
   }
   return { schoolId: undefined, tab: undefined };
@@ -70,6 +114,80 @@ function counts(school: School) {
   return parts.join(" · ");
 }
 
+function kindLabel(kind: string) {
+  if (kind === "SCHOOL") return "学校";
+  if (kind === "CAMPUS") return "校区";
+  if (kind === "DEPARTMENT") return "部门";
+  return kind;
+}
+
+/** 部门树标题：编码和停用状态只作辅助，不替代名称。 */
+function departmentTitle(unit: DepartmentUnit) {
+  return (
+    <span>
+      {unit.name}
+      {unit.code ? <span className={styles.treeMeta}>{unit.code}</span> : null}
+      {unit.active === false ? (
+        <span className={styles.treeMeta}>已停用</span>
+      ) : null}
+    </span>
+  );
+}
+
+/**
+ * 把学校下的部门平铺列表整理成同校上下级树。
+ *
+ * <p>父级缺失或历史环中的节点不会被静默丢掉：无法从学校根到达的节点统一放在“层级异常/未挂接部门”下，
+ * 提示迁移或历史数据需要核对，而不是假装是一棵完整树。
+ */
+function departmentTreeNodes(units: DepartmentUnit[]): TreeItem[] {
+  const ids = new Set(units.map((unit) => unit.id).filter(Boolean) as string[]);
+  const children = new Map<string | null, DepartmentUnit[]>();
+  for (const unit of units) {
+    if (!unit.id) continue;
+    const parent =
+      unit.parentId && unit.parentId !== unit.id && ids.has(unit.parentId)
+        ? unit.parentId
+        : null;
+    const list = children.get(parent) ?? [];
+    list.push(unit);
+    children.set(parent, list);
+  }
+  const seen = new Set<string>();
+  const build = (parent: string | null): TreeItem[] =>
+    (children.get(parent) ?? [])
+      .sort(
+        (a, b) =>
+          (a.name ?? "").localeCompare(b.name ?? "") ||
+          (a.id ?? "").localeCompare(b.id ?? ""),
+      )
+      .map((unit) => {
+        const id = unit.id!;
+        if (seen.has(id))
+          return { key: `DEPARTMENT:${id}`, title: departmentTitle(unit) };
+        seen.add(id);
+        const nested = build(id);
+        return {
+          key: `DEPARTMENT:${id}`,
+          title: departmentTitle(unit),
+          ...(nested.length ? { children: nested } : {}),
+        };
+      });
+  const roots = build(null);
+  const leftovers = units.filter((unit) => unit.id && !seen.has(unit.id));
+  if (leftovers.length) {
+    roots.push({
+      key: "DEPARTMENT:__ORPHAN__",
+      title: "层级异常或未挂接部门",
+      children: leftovers.map((unit) => ({
+        key: `DEPARTMENT:${unit.id}`,
+        title: departmentTitle(unit),
+      })),
+    });
+  }
+  return roots;
+}
+
 /**
  * 组织目录：左侧是“在哪”，右侧是“这所学校里有什么”。
  *
@@ -84,8 +202,35 @@ export function OrganizationDirectory() {
     useSession();
   // 引导可以跳过，但跳过只在本次访问有效：不落库、不记住，刷新后仍按事实判定。
   const [guideSkipped, setGuideSkipped] = useState(false);
-  const [chosen, setChosen] = useState<{ key: string; tab: TabKey } | null>(null);
+  const [chosen, setChosen] = useState<{ key: string; tab: TabKey } | null>(
+    null,
+  );
   const [expanded, setExpanded] = useState<string[]>([]);
+  // 搜索输入与真正提交给服务端的条件分开：输入过程中不按每个按键发起查询。
+  const [searchInput, setSearchInput] = useState("");
+  const [search, setSearch] = useState("");
+  const [schoolFilter, setSchoolFilter] = useState<string>();
+  const [kindFilter, setKindFilter] = useState<KindFilter>("ALL");
+  const [activeFilter, setActiveFilter] = useState<ActiveFilter>("ALL");
+  const [resultPage, setResultPage] = useState(0);
+  const [matrixOpen, setMatrixOpen] = useState(false);
+  // 校区页自己的筛选与批量选择；与上面的全目录检索分开，避免把“当前筛选”误解成别的范围。
+  const [campusSearch, setCampusSearch] = useState("");
+  const [campusFilter, setCampusFilter] = useState<CampusFilter>("ALL");
+  const [campusGroupFilter, setCampusGroupFilter] = useState("ALL");
+  const [assignOpen, setAssignOpen] = useState(false);
+  const [selectedCampusKeys, setSelectedCampusKeys] = useState<string[]>([]);
+  const [lastBatch, setLastBatch] = useState<{
+    request: BatchRequestWithGroup;
+    result: BatchResult;
+  } | null>(null);
+  const { message, modal } = AntApp.useApp();
+  const queryClient = useQueryClient();
+  const hasCriteria =
+    search.trim().length > 0 ||
+    !!schoolFilter ||
+    kindFilter !== "ALL" ||
+    activeFilter !== "ALL";
   const canRead = !!permissions?.canReadOrganizations;
   const needsOnboarding =
     canRead &&
@@ -115,6 +260,76 @@ export function OrganizationDirectory() {
     },
   });
 
+  // 搜索与筛选同样走服务端：总数和条目都只在当前账号的可读学校内计算。
+  const directory = useQuery({
+    queryKey: [
+      "organization-directory",
+      session.accountId,
+      session.tenantId,
+      search,
+      schoolFilter,
+      kindFilter,
+      activeFilter,
+      resultPage,
+    ],
+    enabled: canRead && !showGuide && hasCriteria,
+    queryFn: async ({ signal }) => {
+      const { data, response } = await api.GET(
+        "/api/organization/directory/search",
+        {
+          signal,
+          params: {
+            query: {
+              search: search.trim(),
+              schoolId: schoolFilter,
+              kind: kindFilter === "ALL" ? undefined : kindFilter,
+              active:
+                activeFilter === "ALL" ? undefined : activeFilter === "ACTIVE",
+              page: resultPage,
+              size: 20,
+            },
+          },
+        },
+      );
+      if (response.status === 401) {
+        onUnauthorized();
+        throw new Error("登录已失效，请重新登录");
+      }
+      if (!response.ok)
+        throw new Error(
+          response.status === 403
+            ? "没有查看该组织结果的权限，请联系机构管理员"
+            : "无法搜索组织，请稍后重试",
+        );
+      return data as DirectoryResult;
+    },
+  });
+
+  /**
+   * 建校成功后同时刷新权限快照和目录缓存。
+   *
+   * <p>建校会向创建者铺开新学校的动作集合；只刷新目录会让侧栏和按钮继续使用旧权限，
+   * 只刷新权限则左树仍可能是建校前的空列表。两处一起失效，等权限落地后目录查询自动重取。
+   */
+  const refreshAfterProvision = () => {
+    reload();
+    void queryClient.invalidateQueries({
+      queryKey: ["organization-overview"],
+    });
+    void queryClient.invalidateQueries({
+      queryKey: ["organization-directory"],
+    });
+  };
+
+  const clearFilters = () => {
+    setSearchInput("");
+    setSearch("");
+    setSchoolFilter(undefined);
+    setKindFilter("ALL");
+    setActiveFilter("ALL");
+    setResultPage(0);
+  };
+
   const schools = (overview.data?.schools ?? []) as School[];
   const treeData = useMemo(
     () =>
@@ -123,6 +338,9 @@ export function OrganizationDirectory() {
         title: (
           <span>
             {school.name}
+            {school.code ? (
+              <span className={styles.treeMeta}> {school.code}</span>
+            ) : null}
             <span className={styles.treeMeta}>{counts(school)}</span>
           </span>
         ),
@@ -132,16 +350,15 @@ export function OrganizationDirectory() {
             title: `校区 ${school.campuses.length}`,
             children: school.campuses.map((unit) => ({
               key: `CAMPUS:${unit.id}`,
-              title: unit.name,
+              title: unit.code ? `${unit.name}（${unit.code}）` : unit.name,
             })),
           },
           {
             key: `GROUP:${school.id}:DEPARTMENT`,
             title: `部门 ${school.departments.length}`,
-            children: school.departments.map((unit) => ({
-              key: `DEPARTMENT:${unit.id}`,
-              title: unit.name,
-            })),
+            children: departmentTreeNodes(
+              (school.departments ?? []) as DepartmentUnit[],
+            ),
           },
         ],
       })),
@@ -192,9 +409,31 @@ export function OrganizationDirectory() {
           description="学校是校区、部门、员工、班级和报名的起点；建好后本页会显示完整的组织目录。"
         />
         <OnboardingGuide
-          onSchoolCreated={() => reload()}
+          onSchoolCreated={refreshAfterProvision}
           onSkip={() => setGuideSkipped(true)}
         />
+      </Page>
+    );
+  }
+
+  // 刷新失败时 TanStack Query 仍保留上一份 data；这里整块回到错误态，
+  // 不复用旧学校标题、计数、详情、筛选学校选项或左树，避免把过期组织显示成当前事实。
+  if (overview.error) {
+    return (
+      <Page>
+        <PageHeader
+          title="组织目录"
+          description="组织目录读取失败；恢复后可重试，成功前不展示上一次的学校与计数。"
+        />
+        <Panel>
+          <StateBlock
+            title="组织目录加载失败"
+            hint={overview.error.message}
+            action={
+              <Button onClick={() => void overview.refetch()}>重试</Button>
+            }
+          />
+        </Panel>
       </Page>
     );
   }
@@ -206,15 +445,190 @@ export function OrganizationDirectory() {
       ? { schoolId: first.id, tab: "CAMPUS" as TabKey }
       : null;
   const school = schools.find((item) => item.id === located?.schoolId);
+  const campusGroups = (school?.campusGroups ?? []) as CampusGroupView[];
+  const groupByCampus = new Map<string, CampusGroupView>();
+  for (const group of campusGroups)
+    for (const campusId of group.campusIds) groupByCampus.set(campusId, group);
   const tab: TabKey = chosen?.tab ?? "CAMPUS";
   const selectedKeys = chosen
     ? [chosen.key]
     : first
       ? [`SCHOOL:${first.id}`]
       : [];
-  const canManage = !!permissions?.canManageAuthorizations;
-  const [matrixOpen, setMatrixOpen] = useState(false);
-  const refetch = () => void overview.refetch();
+  /**
+   * 切换左侧定位点时处理校区页的跨学校状态。
+   *
+   * <p>分组筛选与勾选都属于当前学校：跨校后旧分组可能在新学校不存在，继续沿用会让
+   * 新学校看起来没有校区，批量按钮也可能落进空范围。只有实际跨学校才清空；同校切换
+   * tab 或定位到另一个校区/部门节点时保留，避免用户每次跳转都重新筛选。上一校的批量
+   * 结果也一并清掉，切回原校时不会重新展示已离开学校的旧结果。
+   */
+  const selectLocation = (next: { key: string; tab: TabKey }) => {
+    const nextSchoolId = locate(next.key, schools).schoolId;
+    if (nextSchoolId && nextSchoolId !== located?.schoolId) {
+      setCampusGroupFilter("ALL");
+      setSelectedCampusKeys([]);
+      setLastBatch(null);
+    }
+    setChosen(next);
+  };
+
+  const locateHit = (hit: DirectoryHit) => {
+    const nextTab: TabKey = hit.kind === "DEPARTMENT" ? "DEPARTMENT" : "CAMPUS";
+    selectLocation({ key: `${hit.kind}:${hit.id}`, tab: nextTab });
+    setExpanded((current) => [
+      ...new Set([
+        ...current,
+        `SCHOOL:${hit.schoolId}`,
+        `GROUP:${hit.schoolId}:${nextTab}`,
+      ]),
+    ]);
+  };
+
+  const canManageProfile = !!permissions?.canManageAuthorizations;
+  // A05 分组与 A04 批量启停都沿用服务端的组织维护权限；学校档案仍走更严的授权管理权限。
+  const canMaintainSchool =
+    !!school && (permissions?.maintainableSchoolIds ?? []).includes(school.id);
+  const schoolOptions = schools.map((item) => ({
+    value: item.id,
+    label: item.code ? `${item.name}（${item.code}）` : item.name,
+  }));
+  const refetch = () => {
+    void overview.refetch();
+    if (hasCriteria) void directory.refetch();
+  };
+  const hits = (directory.data?.items ?? []) as DirectoryHit[];
+  // 刷新失败时 data 还是上一次成功的结果；标题总数必须回到 0，不能继续显示旧 total。
+  const directoryTotal = directory.error ? 0 : (directory.data?.total ?? 0);
+  const campusRows = (school?.campuses ?? []).filter((unit) => {
+    // 与服务端筛选同口径：名称或编码的字面子串，均不区分大小写，避免同数量但成员不同的范围。
+    const keyword = campusSearch.trim().toLocaleLowerCase();
+    if (
+      keyword &&
+      !(unit.name ?? "").toLocaleLowerCase().includes(keyword) &&
+      !(unit.code ?? "").toLocaleLowerCase().includes(keyword)
+    )
+      return false;
+    if (campusFilter === "ACTIVE" && unit.active === false) return false;
+    if (campusFilter === "INACTIVE" && unit.active !== false) return false;
+    const group = unit.id ? groupByCampus.get(unit.id) : undefined;
+    if (campusGroupFilter === "NONE") return !group;
+    if (campusGroupFilter !== "ALL") return group?.id === campusGroupFilter;
+    return true;
+  });
+  async function runCampusBatch(request: BatchRequestWithGroup) {
+    try {
+      const token = await csrf();
+      const { data, response } = await api.POST(
+        "/api/organization/campuses/status/batch",
+        {
+          headers: { [token.headerName!]: token.token! },
+          body: request,
+        },
+      );
+      if (!response.ok || !data) {
+        message.error(
+          response.status === 409
+            ? "当前筛选范围已变化或存在冲突，请刷新后重新确认。"
+            : response.status === 403
+              ? "当前权限不足，不能批量操作这些校区。"
+              : "批量操作失败，请刷新后重试。",
+        );
+        return;
+      }
+      setLastBatch({ request, result: data });
+      setSelectedCampusKeys([]);
+      if ((data.failed ?? 0) > 0) {
+        message.warning(
+          `已处理 ${data.succeeded ?? 0} 个，${data.failed ?? 0} 个需处理后再试。`,
+        );
+      } else {
+        message.success(`已处理 ${data.succeeded ?? 0} 个校区。`);
+      }
+      refetch();
+    } catch {
+      message.error("批量操作结果尚未确认，请刷新后核对。");
+    }
+  }
+  function askCampusBatch(targetActive: boolean) {
+    if (!school) return;
+    const selected = new Set(selectedCampusKeys);
+    const rows =
+      selected.size > 0
+        ? campusRows.filter((unit) => selected.has(unit.id!))
+        : campusRows;
+    if (rows.length === 0) {
+      message.info("当前范围没有校区可操作。");
+      return;
+    }
+    const mode = selected.size > 0 ? "SELECTED" : "FILTERED";
+    const groupFilterActive =
+      mode === "FILTERED" && campusGroupFilter !== "ALL";
+    const groupLabel = !groupFilterActive
+      ? ""
+      : campusGroupFilter === "NONE"
+        ? "、分组“未分组”"
+        : `、分组“${campusGroups.find((group) => group.id === campusGroupFilter)?.name ?? "已选分组"}”`;
+    const request: BatchRequestWithGroup = {
+      requestId: newRequestId(),
+      mode,
+      // FILTERED 也带上确认框里显示的行，服务端据此核对成员集合；数量只用于变化检测。
+      campusIds: rows.map((unit) => unit.id!),
+      schoolId: school.id,
+      search: mode === "FILTERED" ? campusSearch.trim() : undefined,
+      currentActive:
+        mode === "FILTERED" && campusFilter !== "ALL"
+          ? campusFilter === "ACTIVE"
+          : undefined,
+      // 分组筛选与名称/编码/状态一起由服务端重新解析，并纳入请求指纹；旧无组请求保持原摘要。
+      campusGroupId:
+        groupFilterActive && campusGroupFilter !== "NONE"
+          ? campusGroupFilter
+          : undefined,
+      ungrouped:
+        groupFilterActive && campusGroupFilter === "NONE" ? true : undefined,
+      targetActive,
+      expectedCount: rows.length,
+    };
+    modal.confirm({
+      title: `${targetActive ? "恢复" : "停用"} ${mode === "SELECTED" ? "所选" : "当前筛选"} ${rows.length} 个校区`,
+      content: (
+        <div>
+          <p>
+            范围：
+            {mode === "SELECTED"
+              ? "勾选的校区"
+              : `当前校区名称/编码/状态${groupLabel}筛选`}
+            ；数量：{rows.length}；目标：{targetActive ? "恢复可用" : "停用"}。
+          </p>
+          <p>
+            服务端会重新核对权限、版本和未结退款/课次；每个校区独立返回结果，可只重试失败项。
+          </p>
+        </div>
+      ),
+      okText: "确认执行",
+      okButtonProps: { danger: !targetActive },
+      cancelText: "取消",
+      onOk: () => runCampusBatch(request),
+    });
+  }
+  function retryFailedCampusBatch() {
+    if (!lastBatch) return;
+    const failed = (lastBatch.result.items ?? []).filter((item) => !item.ok);
+    if (failed.length === 0) return;
+    const request: BatchRequestWithGroup = {
+      ...lastBatch.request,
+      requestId: newRequestId(),
+      mode: "SELECTED",
+      campusIds: failed.map((item) => item.campusId!),
+      search: undefined,
+      currentActive: undefined,
+      campusGroupId: undefined,
+      ungrouped: undefined,
+      expectedCount: failed.length,
+    };
+    void runCampusBatch(request);
+  }
 
   return (
     <Page>
@@ -223,23 +637,202 @@ export function OrganizationDirectory() {
         description="左侧选学校，右侧显示这所学校的校区、部门与人员。停用后不可用于新业务，历史资料仍可查看。"
         actions={
           <>
-            <SchoolCreator onClosed={refetch} />
+            <SchoolCreator onClosed={refreshAfterProvision} />
             <Button loading={overview.isFetching} onClick={refetch}>
               刷新
             </Button>
           </>
         }
       />
+      <Panel ariaLabel="组织搜索与筛选">
+        <div className={styles.filters}>
+          <div className={`${styles.filterField} ${styles.searchField}`}>
+            <span className={styles.filterLabel}>名称搜索</span>
+            <Input.Search
+              aria-label="搜索学校、校区、部门名称"
+              placeholder="搜索学校、校区、部门名称"
+              value={searchInput}
+              allowClear
+              enterButton="搜索"
+              onChange={(event) => {
+                const value = event.target.value;
+                setSearchInput(value);
+                // 点清除时立即回到未搜索状态，避免旧的搜索词继续过滤。
+                if (!value) {
+                  setSearch("");
+                  setResultPage(0);
+                }
+              }}
+              onSearch={(value) => {
+                setSearch(value.trim());
+                setResultPage(0);
+              }}
+            />
+          </div>
+          <div className={styles.filterField}>
+            <span className={styles.filterLabel}>学校</span>
+            <Select
+              aria-label="按学校筛选"
+              allowClear
+              placeholder="全部可读学校"
+              value={schoolFilter}
+              options={schoolOptions}
+              style={{ minWidth: 180 }}
+              onChange={(value) => {
+                setSchoolFilter(value);
+                setResultPage(0);
+              }}
+            />
+          </div>
+          <div className={styles.filterField}>
+            <span className={styles.filterLabel}>组织类型</span>
+            <Select<KindFilter>
+              aria-label="按组织类型筛选"
+              value={kindFilter}
+              style={{ minWidth: 140 }}
+              options={[
+                { value: "ALL", label: "全部类型" },
+                { value: "SCHOOL", label: "学校" },
+                { value: "CAMPUS", label: "校区" },
+                { value: "DEPARTMENT", label: "部门" },
+              ]}
+              onChange={(value) => {
+                setKindFilter(value);
+                setResultPage(0);
+              }}
+            />
+          </div>
+          <div className={styles.filterField}>
+            <span className={styles.filterLabel}>启停状态</span>
+            <Select<ActiveFilter>
+              aria-label="按启停状态筛选"
+              value={activeFilter}
+              style={{ minWidth: 140 }}
+              options={[
+                { value: "ALL", label: "全部状态" },
+                { value: "ACTIVE", label: "可用" },
+                { value: "INACTIVE", label: "停用" },
+              ]}
+              onChange={(value) => {
+                setActiveFilter(value);
+                setResultPage(0);
+              }}
+            />
+          </div>
+          <Button onClick={clearFilters} disabled={!hasCriteria}>
+            清除筛选
+          </Button>
+        </div>
+        <p className={styles.hint}>
+          按名称搜索学校、校区或部门；条件可组合，结果与数量只包含当前账号可读学校内的数据。
+        </p>
+      </Panel>
+      {hasCriteria ? (
+        <Panel
+          ariaLabel="组织搜索结果"
+          head={`搜索结果 ${directoryTotal}`}
+          headEnd={
+            directory.isFetching && directory.data ? (
+              <span className={styles.treeMeta}>正在更新…</span>
+            ) : null
+          }
+        >
+          {directory.isPending ? (
+            <LoadingBlock>正在搜索组织目录…</LoadingBlock>
+          ) : directory.error ? (
+            <StateBlock
+              title="组织搜索失败"
+              hint={directory.error.message}
+              action={
+                <Button onClick={() => void directory.refetch()}>重试</Button>
+              }
+            />
+          ) : hits.length === 0 ? (
+            <StateBlock
+              title="没有匹配的学校、校区或部门"
+              hint="检查名称是否正确，或放宽学校、类型和启停状态筛选。"
+            />
+          ) : (
+            <Table<DirectoryHit>
+              rowKey="id"
+              dataSource={hits}
+              // 窄窗保留可读列宽，只在表格内部横向滚动；避免名称逐字竖排。
+              scroll={{ x: 740 }}
+              pagination={{
+                current: resultPage + 1,
+                pageSize: directory.data?.size ?? 20,
+                total: directory.data?.total ?? 0,
+                showSizeChanger: false,
+                onChange: (page) => setResultPage(page - 1),
+              }}
+              columns={[
+                {
+                  title: "名称",
+                  dataIndex: "name",
+                  width: 220,
+                  render: (name: string, hit: DirectoryHit) => (
+                    <div>
+                      <div>{name}</div>
+                      <div className={styles.shortName}>
+                        {hit.kind === "SCHOOL"
+                          ? "学校"
+                          : `所属学校：${hit.schoolName}`}
+                      </div>
+                    </div>
+                  ),
+                },
+                {
+                  title: "类型",
+                  dataIndex: "kind",
+                  width: 90,
+                  render: (kind: string) => kindLabel(kind),
+                },
+                {
+                  title: "所属学校 / 父级定位",
+                  key: "location",
+                  width: 250,
+                  render: (_: unknown, hit: DirectoryHit) =>
+                    hit.kind === "SCHOOL" ? (
+                      "本校"
+                    ) : (
+                      <span>
+                        {hit.schoolName}
+                        <span className={styles.treeMeta}>
+                          {kindLabel(hit.kind)}
+                        </span>
+                      </span>
+                    ),
+                },
+                {
+                  title: "状态",
+                  dataIndex: "active",
+                  width: 90,
+                  render: (active: boolean) =>
+                    active ? (
+                      <StatusTag tone="ok">可用</StatusTag>
+                    ) : (
+                      <StatusTag tone="neutral">停用</StatusTag>
+                    ),
+                },
+                {
+                  title: "操作",
+                  key: "locate",
+                  width: 90,
+                  render: (_: unknown, hit: DirectoryHit) => (
+                    <Button size="small" onClick={() => locateHit(hit)}>
+                      定位
+                    </Button>
+                  ),
+                },
+              ]}
+            />
+          )}
+        </Panel>
+      ) : null}
       <div className={styles.layout}>
         <Panel ariaLabel="组织树" head={`学校 ${schools.length}`}>
           {overview.isPending ? (
             <LoadingBlock>正在读取组织目录…</LoadingBlock>
-          ) : overview.error ? (
-            <StateBlock
-              title="组织目录加载失败"
-              hint={overview.error.message}
-              action={<Button onClick={refetch}>重试</Button>}
-            />
           ) : schools.length === 0 ? (
             <StateBlock
               title="当前范围内暂无学校"
@@ -257,7 +850,7 @@ export function OrganizationDirectory() {
                 if (!key) return;
                 const found = locate(key, schools);
                 if (!found.schoolId) return;
-                setChosen({ key, tab: found.tab ?? tab });
+                selectLocation({ key, tab: found.tab ?? tab });
               }}
             />
           )}
@@ -278,8 +871,12 @@ export function OrganizationDirectory() {
             )
           }
           headEnd={
-            school && canManage ? (
-              <SchoolEditor school={school} onSaved={refetch} />
+            school && canManageProfile ? (
+              <SchoolEditor
+                school={school}
+                onSaved={refetch}
+                canManageCities={!!session.tenantAdmin}
+              />
             ) : null
           }
         >
@@ -290,9 +887,13 @@ export function OrganizationDirectory() {
             />
           ) : (
             <Tabs
+              className={styles.tabs}
               activeKey={tab}
               onChange={(key) =>
-                setChosen({ key: chosen?.key ?? `SCHOOL:${school.id}`, tab: key as TabKey })
+                selectLocation({
+                  key: chosen?.key ?? `SCHOOL:${school.id}`,
+                  tab: key as TabKey,
+                })
               }
               items={[
                 {
@@ -300,15 +901,143 @@ export function OrganizationDirectory() {
                   label: `校区 ${school.campuses.length}`,
                   children: (
                     <>
+                      <Space wrap style={{ marginBottom: 12 }}>
+                        <Input
+                          allowClear
+                          value={campusSearch}
+                          onChange={(event) => {
+                            setCampusSearch(event.target.value);
+                            setSelectedCampusKeys([]);
+                          }}
+                          placeholder="按校区名称或编码筛选当前学校"
+                          style={{ width: 260 }}
+                        />
+                        <Select<CampusFilter>
+                          aria-label="按校区状态筛选"
+                          value={campusFilter}
+                          onChange={(value) => {
+                            setCampusFilter(value);
+                            setSelectedCampusKeys([]);
+                          }}
+                          options={[
+                            { value: "ALL", label: "全部状态" },
+                            { value: "ACTIVE", label: "只看可用" },
+                            { value: "INACTIVE", label: "只看停用" },
+                          ]}
+                          style={{ width: 130 }}
+                        />
+                        <Select
+                          aria-label="按分组筛选校区"
+                          value={campusGroupFilter}
+                          onChange={(value) => {
+                            setCampusGroupFilter(value);
+                            setSelectedCampusKeys([]);
+                          }}
+                          options={[
+                            { value: "ALL", label: "全部分组" },
+                            { value: "NONE", label: "未分组" },
+                            ...campusGroups.map((group) => ({
+                              value: group.id,
+                              label: group.active
+                                ? group.name
+                                : `${group.name}（已停用）`,
+                            })),
+                          ]}
+                          style={{ width: 180 }}
+                        />
+                        <Button
+                          danger
+                          onClick={() => askCampusBatch(false)}
+                          disabled={!canMaintainSchool}
+                        >
+                          批量停用
+                        </Button>
+                        <Button
+                          onClick={() => askCampusBatch(true)}
+                          disabled={!canMaintainSchool}
+                        >
+                          批量恢复
+                        </Button>
+                        <Button
+                          onClick={() => setAssignOpen(true)}
+                          disabled={
+                            !canMaintainSchool ||
+                            selectedCampusKeys.length === 0
+                          }
+                        >
+                          设置分组
+                        </Button>
+                        <CampusGroupManager
+                          schoolId={school.id}
+                          groups={campusGroups}
+                          canManage={canMaintainSchool}
+                          onChanged={refetch}
+                        />
+                        <span className={styles.treeMeta}>
+                          当前范围 {campusRows.length} 个
+                        </span>
+                      </Space>
+                      {lastBatch && lastBatch.request.schoolId === school.id ? (
+                        <Alert
+                          type={
+                            (lastBatch.result.failed ?? 0) > 0
+                              ? "warning"
+                              : "success"
+                          }
+                          showIcon
+                          style={{ marginBottom: 12 }}
+                          title={`${lastBatch.result.scopeLabel ?? "批量范围"}：成功 ${lastBatch.result.succeeded ?? 0} 个，失败 ${lastBatch.result.failed ?? 0} 个`}
+                          description={
+                            (lastBatch.result.failed ?? 0) > 0 ? (
+                              <div>
+                                <ul style={{ margin: 0, paddingLeft: 18 }}>
+                                  {(lastBatch.result.items ?? [])
+                                    .filter((item) => !item.ok)
+                                    .map((item) => {
+                                      const unit = school.campuses.find(
+                                        (campus) => campus.id === item.campusId,
+                                      );
+                                      const reason =
+                                        item.blockers?.[0]?.summary ||
+                                        item.blockers?.[0]?.reference ||
+                                        item.code ||
+                                        "未返回原因";
+                                      return (
+                                        <li key={item.campusId}>
+                                          {unit?.name ?? item.campusId}：
+                                          {reason}
+                                        </li>
+                                      );
+                                    })}
+                                </ul>
+                                <Button
+                                  size="small"
+                                  style={{ marginTop: 8 }}
+                                  onClick={retryFailedCampusBatch}
+                                >
+                                  重试失败项
+                                </Button>
+                              </div>
+                            ) : undefined
+                          }
+                        />
+                      ) : null}
                       <Table<Unit>
                         rowKey="id"
-                        dataSource={school.campuses}
+                        dataSource={campusRows}
                         pagination={false}
-                        locale={{ emptyText: "这所学校还没有校区" }}
+                        scroll={{ x: 1200 }}
+                        locale={{ emptyText: "当前筛选没有校区" }}
+                        rowSelection={{
+                          selectedRowKeys: selectedCampusKeys,
+                          onChange: (keys) =>
+                            setSelectedCampusKeys(keys.map(String)),
+                        }}
                         columns={[
                           {
                             title: "名称",
                             dataIndex: "name",
+                            width: 180,
                             render: (name: string, unit: Unit) => (
                               <div>
                                 <div>{name}</div>
@@ -321,20 +1050,37 @@ export function OrganizationDirectory() {
                             ),
                           },
                           {
+                            title: "编码",
+                            dataIndex: "code",
+                            width: 110,
+                            render: (value: string | undefined) => value || "—",
+                          },
+                          {
+                            title: "联系电话",
+                            dataIndex: "contactPhone",
+                            width: 130,
+                            render: (value: string | undefined) => value || "—",
+                          },
+                          {
                             title: "地址",
                             dataIndex: "address",
                             className: styles.textCell,
+                            width: 200,
                             render: (value: string | undefined) => value || "—",
                           },
                           {
                             title: "负责人",
-                            dataIndex: "managerName",
-                            render: (value: string | undefined) => value || "—",
+                            key: "manager",
+                            width: 130,
+                            render: (_: unknown, unit: Unit) =>
+                              unit.managerEmployeeName ||
+                              unit.managerName ||
+                              "—",
                           },
                           {
                             title: "状态",
                             dataIndex: "active",
-                            width: 100,
+                            width: 90,
                             render: (active: boolean | undefined) =>
                               active === false ? (
                                 <StatusTag tone="neutral">停用</StatusTag>
@@ -343,9 +1089,35 @@ export function OrganizationDirectory() {
                               ),
                           },
                           {
+                            title: "分组",
+                            key: "group",
+                            width: 160,
+                            render: (_: unknown, unit: Unit) => {
+                              const group = unit.id
+                                ? groupByCampus.get(unit.id)
+                                : undefined;
+                              if (!group)
+                                return (
+                                  <span className={styles.shortName}>
+                                    未分组
+                                  </span>
+                                );
+                              return (
+                                <span>
+                                  {group.name}
+                                  {group.active ? null : (
+                                    <span className={styles.treeMeta}>
+                                      已停用
+                                    </span>
+                                  )}
+                                </span>
+                              );
+                            },
+                          },
+                          {
                             title: "操作",
                             key: "actions",
-                            width: 220,
+                            width: 200,
                             render: (_: unknown, unit: Unit) => (
                               <Space size="small">
                                 <OrganizationEditor
@@ -353,7 +1125,7 @@ export function OrganizationDirectory() {
                                   identityKey={session.accountId}
                                   onSaved={refetch}
                                 />
-                                {canManage ? (
+                                {canManageProfile ? (
                                   <CampusDistanceEditor
                                     campus={unit}
                                     onSaved={refetch}
@@ -372,37 +1144,21 @@ export function OrganizationDirectory() {
                   key: "DEPARTMENT",
                   label: `部门 ${school.departments.length}`,
                   children: (
-                    <Table<Unit>
-                      rowKey="id"
-                      dataSource={school.departments}
-                      pagination={false}
-                      locale={{ emptyText: "这所学校还没有部门" }}
-                      columns={[
-                        { title: "名称", dataIndex: "name" },
-                        {
-                          title: "状态",
-                          dataIndex: "active",
-                          width: 100,
-                          render: (active: boolean | undefined) =>
-                            active === false ? (
-                              <StatusTag tone="neutral">停用</StatusTag>
-                            ) : (
-                              <StatusTag tone="ok">可用</StatusTag>
-                            ),
-                        },
-                        {
-                          title: "操作",
-                          key: "actions",
-                          width: 120,
-                          render: (_: unknown, unit: Unit) => (
-                            <OrganizationEditor
-                              selected={unit}
-                              identityKey={session.accountId}
-                              onSaved={refetch}
-                            />
-                          ),
-                        },
-                      ]}
+                    <DepartmentManager
+                      schoolId={school.id}
+                      identityKey={session.accountId}
+                      active={tab === "DEPARTMENT"}
+                      canManage={canMaintainSchool}
+                      departments={
+                        (school.departments ?? []) as DepartmentUnit[]
+                      }
+                      onChanged={refetch}
+                      onOpenEmployees={() =>
+                        selectLocation({
+                          key: `GROUP:${school.id}:PERSON`,
+                          tab: "PERSON",
+                        })
+                      }
                     />
                   ),
                 },
@@ -420,9 +1176,9 @@ export function OrganizationDirectory() {
                 },
               ]}
               tabBarExtraContent={
-                tab === "PERSON" ? null : (
+                tab === "CAMPUS" ? (
                   <Space size="small">
-                    {tab === "CAMPUS" && canManage ? (
+                    {canManageProfile ? (
                       <Button onClick={() => setMatrixOpen(true)}>
                         通勤距离
                       </Button>
@@ -430,12 +1186,12 @@ export function OrganizationDirectory() {
                     <OrganizationEditor
                       identityKey={session.accountId}
                       schoolId={school.id}
-                      kind={tab === "CAMPUS" ? "CAMPUS" : "DEPARTMENT"}
-                      label={tab === "CAMPUS" ? "新增校区" : "新增部门"}
+                      kind="CAMPUS"
+                      label="新增校区"
                       onSaved={refetch}
                     />
                   </Space>
-                )
+                ) : null
               }
             />
           )}
@@ -448,6 +1204,23 @@ export function OrganizationDirectory() {
           open={matrixOpen}
           onClose={() => setMatrixOpen(false)}
           onSaved={refetch}
+        />
+      ) : null}
+      {school ? (
+        <CampusGroupAssign
+          open={assignOpen}
+          schoolId={school.id}
+          groups={campusGroups}
+          members={(school.campuses ?? [])
+            .filter((unit) => !!unit.id && selectedCampusKeys.includes(unit.id))
+            .map<CampusGroupMemberInput>((unit) => ({
+              id: unit.id!,
+              name: unit.name ?? "",
+              version: unit.version,
+              groupId: groupByCampus.get(unit.id!)?.id ?? null,
+            }))}
+          onClose={() => setAssignOpen(false)}
+          onChanged={refetch}
         />
       ) : null}
     </Page>
