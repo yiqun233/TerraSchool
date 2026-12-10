@@ -37,8 +37,6 @@ desktop.ini
 /frontend/src/shared/generated/
 **/__pycache__/
 /.openidea/
-# 开发总览是 tools/progress/build.py 的生成物，只在本地产出，不进版本库
-/doc/04-执行计划/开发总览.html
 
 # 工具与代理留下的临时文件
 /.tmp-*
