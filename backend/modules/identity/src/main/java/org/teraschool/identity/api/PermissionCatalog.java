@@ -330,6 +330,14 @@ public final class PermissionCatalog {
               List.of("本校客户"),
               Scope.SCHOOL,
               Risk.SENSITIVE),
+          new Action(
+              "CUSTOMER_IMPORT",
+              "招生",
+              "客户批量导入",
+              "从文件批量导入客户资源并处理重复",
+              List.of("本人客户"),
+              Scope.SCHOOL,
+              Risk.SENSITIVE),
           // 报名与收款
           new Action(
               "ENROLLMENT_READ",
@@ -641,5 +649,10 @@ public final class PermissionCatalog {
 
   /** 明确不随建校铺开的按学校动作；租户级动作不随学校生效，不在此列。 */
   public static final Set<String> SCHOOL_PROVISION_EXCLUDED =
-      Set.of("CUSTOMER_DUPLICATE_OVERRIDE", "CUSTOMER_TRANSFER_APPLY", "CUSTOMER_SHARE_APPLY");
+  public static final Set<String> SCHOOL_PROVISION_EXCLUDED =
+      Set.of(
+          "CUSTOMER_DUPLICATE_OVERRIDE",
+          "CUSTOMER_TRANSFER_APPLY",
+          "CUSTOMER_SHARE_APPLY",
+          "CUSTOMER_IMPORT");
 }
