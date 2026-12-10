@@ -1,5 +1,7 @@
 package org.teraschool.organization.api;
 
+import java.util.UUID;
+
 /** 版本来自最近读取结果，避免覆盖其他员工已经提交的内容；字段为 null 表示不改。 */
 public record RenameOrganizationUnit(
     Long expectedVersion,
@@ -27,9 +29,29 @@ public record RenameOrganizationUnit(
     String businessHours,
     String district,
     String contractTemplateType,
-    String areaGroupId) {
+    String contactPhone,
+    UUID managerEmployeeId,
+    Boolean clearManagerEmployee) {
   public RenameOrganizationUnit(Long expectedVersion, String name) {
-    this(expectedVersion, name, null, null, null, null);
+    this(
+        expectedVersion, name, null, null, null, null, null, null,
+        null, null, null, null, null, null, null, null,
+        null, null, null, null, null, null, null, null,
+        null, null, null, null);
+  }
+
+  public RenameOrganizationUnit(
+      Long expectedVersion,
+      String name,
+      String shortName,
+      String address,
+      String postalCode,
+      String busRoutes) {
+    this(
+        expectedVersion, name, shortName, address, postalCode, busRoutes, null, null,
+        null, null, null, null, null, null, null, null,
+        null, null, null, null, null, null, null, null,
+        null, null, null, null);
   }
 
   public RenameOrganizationUnit(
@@ -44,32 +66,10 @@ public record RenameOrganizationUnit(
       String latitude,
       String schoolLicenseNumber) {
     this(
-        expectedVersion,
-        name,
-        shortName,
-        address,
-        postalCode,
-        busRoutes,
-        managerName,
-        longitude,
-        latitude,
-        schoolLicenseNumber,
-        null,
-        null,
-        null,
-        null,
-        null,
-        null,
-        null,
-        null,
-        null,
-        null,
-        null,
-        null,
-        null,
-        null,
-        null,
-        null);
+        expectedVersion, name, shortName, address, postalCode, busRoutes, managerName, longitude,
+        latitude, schoolLicenseNumber, null, null, null, null, null, null,
+        null, null, null, null, null, null, null, null,
+        null, null, null, null);
   }
 
   public RenameOrganizationUnit(
@@ -78,7 +78,18 @@ public record RenameOrganizationUnit(
       String shortName,
       String address,
       String postalCode,
-      String busRoutes) {
-    this(expectedVersion, name, shortName, address, postalCode, busRoutes, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null);
+      String busRoutes,
+      String managerName,
+      String longitude,
+      String latitude,
+      String schoolLicenseNumber,
+      String code,
+      String contactPhone,
+      UUID managerEmployeeId,
+      Boolean clearManagerEmployee) {
+    this(
+        expectedVersion, name, shortName, address, postalCode, busRoutes, managerName, longitude,
+        latitude, schoolLicenseNumber, code, null, null, null, null, null, null, null, null, null,
+        null, null, null, null, null, contactPhone, managerEmployeeId, clearManagerEmployee);
   }
 }

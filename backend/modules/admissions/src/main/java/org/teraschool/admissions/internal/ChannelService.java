@@ -68,14 +68,63 @@ class ChannelService implements ChannelCommands, ChannelQueries {
           var verified = actors.requireResourceScopeInTransaction("CHANNEL");
           if (!verified.readableSchoolIds().contains(schoolId))
             throw new AccessDeniedException("无该学校渠道查看权限");
-          var rows =
-              sql.fetch(
-                  "select id,school_id,name,active,version,contact_name from admissions.channel where school_id=? order by name,id limit ? offset ?",
-                  schoolId,
-                  size + 1,
-                  (long) page * size);
+          var entityScope = actors.requireChannelEntityScopeInTransaction(schoolId, false);
+          var query =
+              new StringBuilder(
+                  "select id,school_id,name,active,version,contact_name from admissions.channel where school_id=?");
+          var bindings = new ArrayList<Object>();
+          bindings.add(schoolId);
+          if (!entityScope.unrestricted()) {
+            if (entityScope.ids().isEmpty()) query.append(" and false");
+            else {
+              query.append(" and id in (");
+              query.append(String.join(",", Collections.nCopies(entityScope.ids().size(), "?")));
+              query.append(')');
+              entityScope.ids().stream().sorted().forEach(bindings::add);
+            }
+          }
+          query.append(" order by name,id limit ? offset ?");
+          bindings.add(size + 1);
+          bindings.add((long) page * size);
+          var rows = sql.fetch(query.toString(), bindings.toArray());
           return new ChannelPage(
               rows.stream().limit(size).map(this::view).toList(), page, size, rows.size() > size);
+        });
+  }
+
+  @Override
+  public List<ChannelScopeOption> roleScopeOptions(List<UUID> schoolIds) {
+    if (schoolIds == null
+        || schoolIds.isEmpty()
+        || schoolIds.size() > 200
+        || schoolIds.stream().anyMatch(Objects::isNull)
+        || new HashSet<>(schoolIds).size() != schoolIds.size())
+      throw new IllegalArgumentException("学校范围缺失、重复或超过200所");
+    var requested = schoolIds.stream().sorted().toList();
+    var manager = actors.requireAction("AUTHORIZATION_MANAGE");
+    if (!manager.schools().containsAll(requested))
+      throw new AccessDeniedException("只能读取可管理学校的招生渠道选项");
+    return tx.execute(
+        manager.tenantId(),
+        () -> {
+          var verified = actors.requireActionInTransaction("AUTHORIZATION_MANAGE");
+          if (!verified.schools().containsAll(requested))
+            throw new AccessDeniedException("只能读取可管理学校的招生渠道选项");
+          var rows =
+              sql.fetch(
+                  "select id,school_id,name,active from admissions.channel where school_id in ("
+                      + String.join(",", Collections.nCopies(requested.size(), "?"))
+                      + ") order by school_id,name,id",
+                  requested.toArray());
+          return rows.stream()
+              .map(
+                  row ->
+                      new ChannelScopeOption(
+                          row.get("id", UUID.class),
+                          row.get("school_id", UUID.class),
+                          row.get("name", String.class),
+                          row.get("active", Boolean.class)))
+              .toList();
         });
   }
 
@@ -91,7 +140,7 @@ class ChannelService implements ChannelCommands, ChannelQueries {
           () -> {
             schools.lockTenant(scope.tenantId());
             var verified = actors.requireResourceScopeInTransaction("CHANNEL");
-            requireWrite(verified, command.schoolId());
+            requireCreate(verified, command.schoolId());
             var prior =
                 sql.fetchOne(
                     "select school_id,channel_id,created_name from admissions.channel_request where actor_id=? and request_id=?",
@@ -145,7 +194,7 @@ class ChannelService implements ChannelCommands, ChannelQueries {
                     id);
             if (row == null) throw new AccessDeniedException("渠道不存在或不可访问");
             var schoolId = row.get("school_id", UUID.class);
-            requireWrite(verified, schoolId);
+            requireWrite(verified, schoolId, id);
             if (!row.get("version", Long.class).equals(command.expectedVersion()))
               throw new ChannelConflict("VERSION_CONFLICT");
             var changed = new ArrayList<String>();
@@ -183,8 +232,7 @@ class ChannelService implements ChannelCommands, ChannelQueries {
           var row =
               sql.fetchOne(
                   "select id,school_id,address,version from admissions.channel where id=?", id);
-          if (row == null
-              || !verified.readableSchoolIds().contains(row.get("school_id", UUID.class)))
+          if (row == null || !canRead(verified, row.get("school_id", UUID.class), id))
             throw new AccessDeniedException("渠道不存在或不可访问");
           return new ChannelAddress(
               id, row.get("address", String.class), row.get("version", Long.class));
@@ -210,7 +258,7 @@ class ChannelService implements ChannelCommands, ChannelQueries {
                     "select school_id,address,version from admissions.channel where id=?", id);
             if (row == null) throw new AccessDeniedException("渠道不存在或不可访问");
             var school = row.get("school_id", UUID.class);
-            requireWrite(verified, school);
+            requireWrite(verified, school, id);
             var version = row.get("version", Long.class);
             if (!version.equals(command.expectedVersion()))
               throw new ChannelConflict("VERSION_CONFLICT");
@@ -250,6 +298,8 @@ class ChannelService implements ChannelCommands, ChannelQueries {
                     (Object) schoolsAllowed.toArray(UUID[]::new));
             if (row == null) throw new AccessDeniedException("渠道不存在或不可访问");
             var schoolId = row.get("school_id", UUID.class);
+            var entities = actors.requireChannelEntityScopeInTransaction(schoolId, false);
+            if (!entities.allows(id)) throw new AccessDeniedException("渠道不存在或不可访问");
             audit(verified, schoolId, id, "CONTACT_VIEWED", "contact_name,contact_method");
             return new ChannelContact(
                 row.get("contact_name", String.class),
@@ -276,7 +326,7 @@ class ChannelService implements ChannelCommands, ChannelQueries {
                     id);
             if (row == null) throw new AccessDeniedException("渠道不存在或不可访问");
             var school = row.get("school_id", UUID.class);
-            requireWrite(verified, school);
+            requireWrite(verified, school, id);
             var version = row.get("version", Long.class);
             if (!version.equals(command.expectedVersion()))
               throw new ChannelConflict("VERSION_CONFLICT");
@@ -323,9 +373,23 @@ class ChannelService implements ChannelCommands, ChannelQueries {
     return value.isEmpty() ? null : value;
   }
 
-  private void requireWrite(ResourceScope scope, UUID schoolId) {
+  private void requireCreate(ResourceScope scope, UUID schoolId) {
     if (!scope.maintainableSchoolIds().contains(schoolId) || !schools.require(schoolId).active())
       throw new AccessDeniedException("无该学校渠道维护权限或学校已停用");
+    if (!actors.requireChannelEntityScopeInTransaction(schoolId, true).unrestricted())
+      throw new AccessDeniedException("指定渠道范围不能创建新的渠道");
+  }
+
+  private void requireWrite(ResourceScope scope, UUID schoolId, UUID channelId) {
+    if (!scope.maintainableSchoolIds().contains(schoolId)
+        || !schools.require(schoolId).active()
+        || !actors.requireChannelEntityScopeInTransaction(schoolId, true).allows(channelId))
+      throw new AccessDeniedException("无该学校或渠道实体维护权限，或学校已停用");
+  }
+
+  private boolean canRead(ResourceScope scope, UUID schoolId, UUID channelId) {
+    return scope.readableSchoolIds().contains(schoolId)
+        && actors.requireChannelEntityScopeInTransaction(schoolId, false).allows(channelId);
   }
 
   private String name(String value) {

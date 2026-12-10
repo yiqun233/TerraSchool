@@ -12,6 +12,7 @@ import org.teraschool.organization.api.OrganizationConflict;
 import org.teraschool.organization.api.PersonnelManagement.*;
 import org.teraschool.platform.api.*;
 import tools.jackson.databind.json.JsonMapper;
+import tools.jackson.databind.node.ObjectNode;
 
 @Service
 public class PersonnelService {
@@ -19,17 +20,20 @@ public class PersonnelService {
   private final TenantTransactions transactions;
   private final DSLContext sql;
   private final SchoolWriteGuard guard;
+  private final EmployeeDepartmentAccess employeeDepartmentAccess;
   private final JsonMapper json = JsonMapper.builder().build();
 
   public PersonnelService(
       CurrentActor actors,
       TenantTransactions transactions,
       DSLContext sql,
-      SchoolWriteGuard guard) {
+      SchoolWriteGuard guard,
+      EmployeeDepartmentAccess employeeDepartmentAccess) {
     this.actors = actors;
     this.transactions = transactions;
     this.sql = sql;
     this.guard = guard;
+    this.employeeDepartmentAccess = employeeDepartmentAccess;
   }
 
   private void authorized(UUID school, Actor actor, boolean write) {
@@ -43,6 +47,20 @@ public class PersonnelService {
     return org.jooq.impl.DSL.using(sql.configuration().derive(settings.withExecuteLogging(false)));
   }
 
+  private PersonnelData withEmploymentDates(
+      PersonnelData data, LocalDate hireDate, LocalDate terminationDate) {
+    var profile = (ObjectNode) json.valueToTree(data);
+    profile.put("entryDate", hireDate == null ? null : hireDate.toString());
+    profile.put("leaveDate", terminationDate == null ? null : terminationDate.toString());
+    return json.readValue(profile.toString(), PersonnelData.class);
+  }
+
+  /** null 表示旧客户端未提交该日期，空串表示明确清空，避免部分档案更新误删入离职日期。 */
+  private LocalDate requestedDate(String value, LocalDate current) {
+    if (value == null) return current;
+    return value.isBlank() ? null : LocalDate.parse(value);
+  }
+
   public PersonnelView get(UUID id) {
     if (id == null) throw new IllegalArgumentException("需要员工身份");
     var actor = actors.requireResource("PERSONNEL", false);
@@ -53,17 +71,26 @@ public class PersonnelService {
           var row =
               privateSql()
                   .fetchOne(
-                      "select e.school_id,e.version,p.profile from organization.employee e left join organization.personnel_profile p on p.employee_id=e.id where e.id=?",
+                      "select e.school_id,e.version,e.hire_date,e.termination_date,e.legacy_review_status,p.profile from organization.employee e left join organization.personnel_profile p on p.employee_id=e.id where e.id=?",
                       id);
           if (row == null) throw new AccessDeniedException("人事档案不可访问");
           UUID school = row.get("school_id", UUID.class);
           authorized(school, current, false);
+          employeeDepartmentAccess.requireInTransaction(id, false);
           var profile = row.get("profile", org.jooq.JSONB.class);
+          var data = profile == null ? null : json.readValue(profile.data(), PersonnelData.class);
+          if (data != null)
+            data =
+                withEmploymentDates(
+                    data,
+                    row.get("hire_date", LocalDate.class),
+                    row.get("termination_date", LocalDate.class));
           return new PersonnelView(
               id,
               school,
               row.get("version", Long.class),
-              profile == null ? null : json.readValue(profile.data(), PersonnelData.class));
+              data,
+              row.get("legacy_review_status", Boolean.class));
         });
   }
 
@@ -176,14 +203,24 @@ public class PersonnelService {
           var current = actors.requireResourceInTransaction("PERSONNEL", true);
           var employee =
               sql.fetchOne(
-                  "select school_id,version from organization.employee where id=? for update", id);
+                  "select school_id,version,hire_date,termination_date,legacy_review_status from organization.employee where id=? for update",
+                  id);
           if (employee == null) throw new AccessDeniedException("人事档案不可访问");
           UUID school = employee.get("school_id", UUID.class);
           authorized(school, current, true);
+          employeeDepartmentAccess.requireInTransaction(id, true);
           guard.requireActive(school);
           long version = employee.get("version", Long.class);
           if (version != input.expectedVersion())
             throw new OrganizationConflict("VERSION_CONFLICT");
+          LocalDate hireDate =
+              requestedDate(input.data().entryDate(), employee.get("hire_date", LocalDate.class));
+          LocalDate terminationDate =
+              requestedDate(
+                  input.data().leaveDate(), employee.get("termination_date", LocalDate.class));
+          if (hireDate != null && terminationDate != null && hireDate.isAfter(terminationDate))
+            throw new IllegalArgumentException("结束日期不能早于开始日期");
+          PersonnelData normalized = withEmploymentDates(input.data(), hireDate, terminationDate);
           // jOOQ DEBUG 执行日志默认可能输出绑定值；档案正文始终禁用该执行日志。
           privateSql()
               .execute(
@@ -191,11 +228,15 @@ public class PersonnelService {
                   actor.tenantId(),
                   school,
                   id,
-                  json.writeValueAsString(input.data()));
-          sql.execute(
-              "update organization.employee set version=version+1 where id=? and version=?",
-              id,
-              version);
+                  json.writeValueAsString(normalized));
+          int updated =
+              sql.execute(
+                  "update organization.employee set hire_date=?,termination_date=?,version=version+1 where id=? and version=?",
+                  hireDate,
+                  terminationDate,
+                  id,
+                  version);
+          if (updated != 1) throw new OrganizationConflict("VERSION_CONFLICT");
           sql.execute(
               "insert into audit.resource_event(tenant_id,actor_id,school_id,resource_id,kind,action,before_json,after_json,trace_id) values (?,?,?,?,'PERSONNEL','UPDATE',?::jsonb,?::jsonb,?)",
               actor.tenantId(),
@@ -205,7 +246,12 @@ public class PersonnelService {
               json.writeValueAsString(Map.of("version", version)),
               json.writeValueAsString(Map.of("version", version + 1)),
               RequestTrace.id());
-          return new PersonnelView(id, school, version + 1, input.data());
+          return new PersonnelView(
+              id,
+              school,
+              version + 1,
+              normalized,
+              employee.get("legacy_review_status", Boolean.class));
         });
   }
 }

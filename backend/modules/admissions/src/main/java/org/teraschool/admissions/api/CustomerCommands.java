@@ -1,5 +1,6 @@
 package org.teraschool.admissions.api;
 
+import java.util.List;
 import java.util.UUID;
 
 public interface CustomerCommands {
@@ -15,7 +16,30 @@ public interface CustomerCommands {
       String name,
       String phone,
       UUID channelId,
-      UUID confirmationToken) {}
+      UUID sourceCategoryId,
+      UUID confirmationToken,
+      String duplicateOverrideReason) {
+    public CustomerCreate(
+        UUID requestId,
+        UUID schoolId,
+        String name,
+        String phone,
+        UUID channelId,
+        UUID sourceCategoryId,
+        UUID confirmationToken) {
+      this(requestId, schoolId, name, phone, channelId, sourceCategoryId, confirmationToken, null);
+    }
+
+    public CustomerCreate(
+        UUID requestId,
+        UUID schoolId,
+        String name,
+        String phone,
+        UUID channelId,
+        UUID confirmationToken) {
+      this(requestId, schoolId, name, phone, channelId, null, confirmationToken, null);
+    }
+  }
 
   record CustomerCreateResult(String status, Customer customer, UUID confirmationToken) {}
 
@@ -23,7 +47,30 @@ public interface CustomerCommands {
 
   record CustomerAssign(UUID requestId, long expectedVersion, UUID ownerAccountId, String reason) {}
 
+  record CustomerVersion(UUID customerId, long expectedVersion) {}
+
+  record CustomerBatchAssign(
+      UUID requestId,
+      UUID schoolId,
+      UUID ownerAccountId,
+      List<CustomerVersion> targets,
+      String reason) {}
+
+  record CustomerBatchAssignResult(int assignedCount, List<UUID> customerIds) {}
+
+  record CustomerClaim(UUID requestId, long expectedVersion) {}
+
+  record CustomerClaimResult(String status, Customer customer, UUID claimRequestId) {}
+
+  record CustomerClaimDecision(long expectedVersion, boolean approve, String reason) {}
+
   CustomerRecyclePolicy updateRecyclePolicy(UUID schoolId, UpdateCustomerRecyclePolicy command);
+
+  CustomerClaimPolicy updateClaimPolicy(UUID schoolId, UpdateCustomerClaimPolicy command);
+
+  CustomerClaimResult claim(UUID id, CustomerClaim command);
+
+  CustomerClaimResult decideClaim(UUID claimRequestId, CustomerClaimDecision command);
 
   CustomerCreateResult create(CustomerCreate command);
 
@@ -37,6 +84,8 @@ public interface CustomerCommands {
   Customer releaseToPool(UUID id, long expectedVersion);
 
   Customer assignOwner(UUID id, CustomerAssign command);
+
+  CustomerBatchAssignResult assignOwners(CustomerBatchAssign command);
 
   CustomerMergeResult merge(
       UUID sourceId, UUID primaryId, long expectedSourceVersion, long expectedPrimaryVersion);

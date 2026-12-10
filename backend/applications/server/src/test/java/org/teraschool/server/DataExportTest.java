@@ -165,7 +165,7 @@ class DataExportTest {
     var enrollment = enrollment(student("X0002"));
     var before = exportAudit("ENROLLMENTS_EXPORTED");
     var csv = asActor(OPS, () -> enrollmentQueries.exportCsv(SCHOOL));
-    assertThat(csv).startsWith("学员号,学员姓名,产品,课程,价格,课时,净应收,状态,报名时间");
+    assertThat(csv).startsWith("报名号,学员号,学员姓名,产品,课程,价格,课时,净应收,状态,报名时间");
     assertThat(csv).contains("X0002").contains("1000.00");
     assertThat(exportAudit("ENROLLMENTS_EXPORTED")).isEqualTo(before + 1);
     assertThat(enrollment.id()).isNotNull();

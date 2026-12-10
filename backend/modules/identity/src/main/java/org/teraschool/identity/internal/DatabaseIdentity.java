@@ -1,6 +1,6 @@
 package org.teraschool.identity.internal;
 
-import java.util.UUID;
+import java.util.*;
 import javax.sql.DataSource;
 import org.springframework.beans.factory.annotation.Qualifier;
 import org.springframework.jdbc.core.JdbcTemplate;
@@ -212,6 +212,356 @@ public class DatabaseIdentity implements UserDetailsService, CurrentActor {
         kind,
         value.tenantAdmin(),
         value.tenantSchoolIds());
+  }
+
+  @Override
+  public java.util.Set<UUID> teamMemberAccounts(String kind, UUID schoolId, boolean maintenance) {
+    var value = snapshot();
+    return tx.execute(
+        value.tenant(), () -> teamMembers(transactionSnapshot(), kind, schoolId, maintenance));
+  }
+
+  @Override
+  public java.util.Set<UUID> teamMemberAccountsInTransaction(
+      String kind, UUID schoolId, boolean maintenance) {
+    return teamMembers(transactionSnapshot(), kind, schoolId, maintenance);
+  }
+
+  @Override
+  public CodedValueScope requireAmountTypeScope(UUID schoolId, String action, boolean maintenance) {
+    var value = snapshot();
+    return tx.execute(
+        value.tenant(),
+        () -> amountTypeScope(transactionSnapshot(), schoolId, action, maintenance));
+  }
+
+  @Override
+  public CodedValueScope requireAmountTypeScopeInTransaction(
+      UUID schoolId, String action, boolean maintenance) {
+    return amountTypeScope(transactionSnapshot(), schoolId, action, maintenance);
+  }
+
+  @Override
+  public EntityIdScope requireChannelEntityScope(UUID schoolId, boolean maintenance) {
+    var value = snapshot();
+    return tx.execute(
+        value.tenant(), () -> channelEntityScope(transactionSnapshot(), schoolId, maintenance));
+  }
+
+  @Override
+  public EntityIdScope requireChannelEntityScopeInTransaction(UUID schoolId, boolean maintenance) {
+    return channelEntityScope(transactionSnapshot(), schoolId, maintenance);
+  }
+
+  @Override
+  public EntityIdScope requireCurriculumScope(UUID schoolId, String action, boolean maintenance) {
+    var value = snapshot();
+    return tx.execute(
+        value.tenant(),
+        () -> curriculumScope(transactionSnapshot(), schoolId, action, maintenance));
+  }
+
+  @Override
+  public EntityIdScope requireCurriculumScopeInTransaction(
+      UUID schoolId, String action, boolean maintenance) {
+    return curriculumScope(transactionSnapshot(), schoolId, action, maintenance);
+  }
+
+  private EntityIdScope curriculumScope(
+      Snapshot value, UUID schoolId, String action, boolean maintenance) {
+    if (schoolId == null || action == null || action.isBlank())
+      throw new IllegalArgumentException("需要学校和权限动作");
+    var grant =
+        PermissionRules.action(
+            value.account(),
+            value.tenant(),
+            value.rules(),
+            action,
+            value.tenantAdmin(),
+            value.tenantSchoolIds());
+    if (!grant.schools().contains(schoolId)) throw new AccessDeniedException("无该学校的教学项目范围权限");
+    if (value.tenantAdmin()) return EntityIdScope.all();
+    if (sql.fetchOne(
+            "select 1 from identity.account_permission where tenant_id=? and account_id=? "
+                + "and action=? and effect='ALLOW' and (school_id is null or school_id=?) limit 1",
+            value.tenant(),
+            value.account(),
+            action,
+            schoolId)
+        != null) return EntityIdScope.all();
+
+    var roles =
+        sql.fetch(
+                "select assignment.role_id from identity.account_role assignment "
+                    + "join identity.permission_role role on role.tenant_id=assignment.tenant_id "
+                    + "and role.id=assignment.role_id and role.active "
+                    + "join identity.role_action grant_rule on grant_rule.tenant_id=role.tenant_id "
+                    + "and grant_rule.role_id=role.id and grant_rule.action=? and grant_rule.effect='ALLOW' "
+                    + "where assignment.tenant_id=? and assignment.account_id=? and assignment.school_id=?",
+                action,
+                value.tenant(),
+                value.account(),
+                schoolId)
+            .map(row -> row.get("role_id", UUID.class));
+    if (roles.isEmpty()) return EntityIdScope.all();
+
+    var allowed = new LinkedHashSet<UUID>();
+    for (var roleId : roles) {
+      var ids = new HashMap<String, Set<UUID>>();
+      var modes = new HashMap<String, String>();
+      sql.fetch(
+              "select configured.access_level,configured.scope_mode,member.curriculum_id "
+                  + "from identity.role_curriculum_scope configured "
+                  + "left join identity.role_curriculum_member member on member.tenant_id=configured.tenant_id "
+                  + "and member.role_id=configured.role_id and member.school_id=configured.school_id "
+                  + "and member.access_level=configured.access_level "
+                  + "where configured.tenant_id=? and configured.role_id=? and configured.school_id=?",
+              value.tenant(),
+              roleId,
+              schoolId)
+          .forEach(
+              row -> {
+                var level = row.get("access_level", String.class);
+                modes.put(level, row.get("scope_mode", String.class));
+                var curriculumId = row.get("curriculum_id", UUID.class);
+                if (curriculumId != null)
+                  ids.computeIfAbsent(level, ignored -> new LinkedHashSet<>()).add(curriculumId);
+              });
+      var read = configuredCurriculumIds("READ", modes, ids);
+      var maintain = maintenance ? configuredCurriculumIds("MAINTAIN", modes, ids) : null;
+      if (read == null && maintain == null) return EntityIdScope.all();
+      var roleAllowed =
+          read == null
+              ? new LinkedHashSet<>(maintain)
+              : maintain == null ? new LinkedHashSet<>(read) : new LinkedHashSet<>(read);
+      if (read != null && maintain != null) roleAllowed.retainAll(maintain);
+      allowed.addAll(roleAllowed);
+    }
+    return new EntityIdScope(false, allowed);
+  }
+
+  /** null 表示没有限制或全部可用项目；空集合表示明确不给任何项目。 */
+  private Set<UUID> configuredCurriculumIds(
+      String level, Map<String, String> modes, Map<String, Set<UUID>> ids) {
+    var mode = modes.get(level);
+    return mode == null || "ALL_AVAILABLE".equals(mode) ? null : ids.getOrDefault(level, Set.of());
+  }
+
+  private EntityIdScope channelEntityScope(Snapshot value, UUID schoolId, boolean maintenance) {
+    if (schoolId == null) throw new IllegalArgumentException("需要学校");
+    String action = maintenance ? "CHANNEL_MAINTAIN" : "CHANNEL_READ";
+    var grant =
+        PermissionRules.action(
+            value.account(),
+            value.tenant(),
+            value.rules(),
+            action,
+            value.tenantAdmin(),
+            value.tenantSchoolIds());
+    if (!grant.schools().contains(schoolId)) throw new AccessDeniedException("无该学校的渠道范围权限");
+    if (value.tenantAdmin()) return EntityIdScope.all();
+
+    // 直接授权仍保持原学校级语义；实体细分通过角色显式配置。
+    if (sql.fetchOne(
+            "select 1 from identity.account_permission where tenant_id=? and account_id=? "
+                + "and action=? and effect='ALLOW' and (school_id is null or school_id=?) limit 1",
+            value.tenant(),
+            value.account(),
+            action,
+            schoolId)
+        != null) return EntityIdScope.all();
+
+    var roles =
+        sql.fetch(
+                "select assignment.role_id from identity.account_role assignment "
+                    + "join identity.permission_role role on role.tenant_id=assignment.tenant_id "
+                    + "and role.id=assignment.role_id and role.active "
+                    + "join identity.role_action grant_rule on grant_rule.tenant_id=role.tenant_id "
+                    + "and grant_rule.role_id=role.id and grant_rule.action=? and grant_rule.effect='ALLOW' "
+                    + "where assignment.tenant_id=? and assignment.account_id=? and assignment.school_id=?",
+                action,
+                value.tenant(),
+                value.account(),
+                schoolId)
+            .map(row -> row.get("role_id", UUID.class));
+    if (roles.isEmpty()) return EntityIdScope.all();
+
+    var allowed = new java.util.LinkedHashSet<UUID>();
+    for (var roleId : roles) {
+      var configured = new java.util.LinkedHashMap<String, java.util.Set<UUID>>();
+      var modes = new java.util.HashMap<String, String>();
+      sql.fetch(
+              "select configured.access_level,configured.scope_mode,member.channel_id "
+                  + "from identity.role_channel_scope configured "
+                  + "left join identity.role_channel_member member on member.tenant_id=configured.tenant_id "
+                  + "and member.role_id=configured.role_id and member.school_id=configured.school_id "
+                  + "and member.access_level=configured.access_level "
+                  + "where configured.tenant_id=? and configured.role_id=? and configured.school_id=?",
+              value.tenant(),
+              roleId,
+              schoolId)
+          .forEach(
+              row -> {
+                var level = row.get("access_level", String.class);
+                modes.put(level, row.get("scope_mode", String.class));
+                var channelId = row.get("channel_id", UUID.class);
+                if (channelId != null)
+                  configured
+                      .computeIfAbsent(level, ignored -> new java.util.LinkedHashSet<>())
+                      .add(channelId);
+              });
+      var read = configuredChannelIds("READ", modes, configured);
+      var maintain = maintenance ? configuredChannelIds("MAINTAIN", modes, configured) : null;
+      if (read == null && maintain == null) return EntityIdScope.all();
+      var roleAllowed =
+          read == null
+              ? new java.util.LinkedHashSet<>(maintain)
+              : maintain == null
+                  ? new java.util.LinkedHashSet<>(read)
+                  : new java.util.LinkedHashSet<>(read);
+      if (read != null && maintain != null) roleAllowed.retainAll(maintain);
+      allowed.addAll(roleAllowed);
+    }
+    return new EntityIdScope(false, allowed);
+  }
+
+  /** null 表示未配置或全部渠道；空集合表示选定范围明确不包含任何渠道。 */
+  private java.util.Set<UUID> configuredChannelIds(
+      String level,
+      java.util.Map<String, String> modes,
+      java.util.Map<String, java.util.Set<UUID>> configured) {
+    var mode = modes.get(level);
+    return mode == null || "ALL_AVAILABLE".equals(mode)
+        ? null
+        : configured.getOrDefault(level, java.util.Set.of());
+  }
+
+  private CodedValueScope amountTypeScope(
+      Snapshot value, UUID schoolId, String action, boolean maintenance) {
+    if (schoolId == null) throw new IllegalArgumentException("需要学校");
+    if (action == null || action.isBlank()) throw new IllegalArgumentException("需要权限动作");
+    var grant =
+        PermissionRules.action(
+            value.account(),
+            value.tenant(),
+            value.rules(),
+            action,
+            value.tenantAdmin(),
+            value.tenantSchoolIds());
+    if (!grant.schools().contains(schoolId)) throw new AccessDeniedException("无该学校的收款范围权限");
+    if (value.tenantAdmin()) return CodedValueScope.all();
+
+    // 账号直接授权没有金额类型配置，保留其原有的学校级访问口径。
+    if (sql.fetchOne(
+            "select 1 from identity.account_permission where tenant_id=? and account_id=? "
+                + "and action=? and effect='ALLOW' and (school_id is null or school_id=?) limit 1",
+            value.tenant(),
+            value.account(),
+            action,
+            schoolId)
+        != null) return CodedValueScope.all();
+
+    var roles =
+        sql.fetch(
+                "select assignment.role_id from identity.account_role assignment "
+                    + "join identity.permission_role role on role.tenant_id=assignment.tenant_id "
+                    + "and role.id=assignment.role_id and role.active "
+                    + "join identity.role_action grant_rule on grant_rule.tenant_id=role.tenant_id "
+                    + "and grant_rule.role_id=role.id and grant_rule.action=? and grant_rule.effect='ALLOW' "
+                    + "where assignment.tenant_id=? and assignment.account_id=? and assignment.school_id=?",
+                action,
+                value.tenant(),
+                value.account(),
+                schoolId)
+            .map(row -> row.get("role_id", UUID.class));
+    if (roles.isEmpty()) return CodedValueScope.all();
+
+    var allowed = new java.util.LinkedHashSet<String>();
+    for (var roleId : roles) {
+      var configured = new java.util.LinkedHashMap<String, java.util.Set<String>>();
+      var modes = new java.util.HashMap<String, String>();
+      sql.fetch(
+              "select configured.access_level,configured.scope_mode,member.item_code "
+                  + "from identity.role_amount_type_scope configured "
+                  + "left join identity.role_amount_type_member member on member.tenant_id=configured.tenant_id "
+                  + "and member.role_id=configured.role_id and member.school_id=configured.school_id "
+                  + "and member.access_level=configured.access_level "
+                  + "where configured.tenant_id=? and configured.role_id=? and configured.school_id=?",
+              value.tenant(),
+              roleId,
+              schoolId)
+          .forEach(
+              row -> {
+                var level = row.get("access_level", String.class);
+                modes.put(level, row.get("scope_mode", String.class));
+                var code = row.get("item_code", String.class);
+                if (code != null)
+                  configured
+                      .computeIfAbsent(level, ignored -> new java.util.LinkedHashSet<>())
+                      .add(code);
+              });
+      var read = configuredCodes("READ", modes, configured);
+      var maintain = maintenance ? configuredCodes("MAINTAIN", modes, configured) : null;
+      if (read == null && maintain == null) return CodedValueScope.all();
+      var roleAllowed =
+          read == null
+              ? new java.util.LinkedHashSet<>(maintain)
+              : maintain == null
+                  ? new java.util.LinkedHashSet<>(read)
+                  : new java.util.LinkedHashSet<>(read);
+      if (read != null && maintain != null) roleAllowed.retainAll(maintain);
+      allowed.addAll(roleAllowed);
+    }
+    return new CodedValueScope(false, allowed);
+  }
+
+  /** null means unconfigured or ALL_AVAILABLE; an empty set denies every code. */
+  private java.util.Set<String> configuredCodes(
+      String level,
+      java.util.Map<String, String> modes,
+      java.util.Map<String, java.util.Set<String>> configured) {
+    var mode = modes.get(level);
+    return mode == null || "ALL_AVAILABLE".equals(mode)
+        ? null
+        : configured.getOrDefault(level, java.util.Set.of());
+  }
+
+  private java.util.Set<UUID> teamMembers(
+      Snapshot value, String kind, UUID schoolId, boolean maintenance) {
+    if (schoolId == null) throw new IllegalArgumentException("需要学校");
+    var scope =
+        PermissionRules.scope(
+            value.account(),
+            value.tenant(),
+            value.rules(),
+            kind,
+            value.tenantAdmin(),
+            value.tenantSchoolIds());
+    if (!scope.readableSchoolIds().contains(schoolId)
+        || (maintenance && !scope.maintainableSchoolIds().contains(schoolId)))
+      throw new AccessDeniedException("无该学校的资源范围查看权限");
+
+    String accessLevel = maintenance ? "MAINTAIN" : "READ";
+    String action = kind + (maintenance ? "_MAINTAIN" : "_READ");
+    return new java.util.LinkedHashSet<>(
+        sql.fetch(
+                "select distinct team.member_account_id from identity.account_role assignment "
+                    + "join identity.permission_role role on role.tenant_id=assignment.tenant_id "
+                    + "and role.id=assignment.role_id and role.active "
+                    + "join identity.role_action grant_rule on grant_rule.tenant_id=role.tenant_id "
+                    + "and grant_rule.role_id=role.id and grant_rule.action=? and grant_rule.effect='ALLOW' "
+                    + "join identity.role_team_member team on team.tenant_id=assignment.tenant_id "
+                    + "and team.role_id=role.id and team.school_id=assignment.school_id "
+                    + "and team.resource_kind=? and team.access_level=? "
+                    + "where assignment.tenant_id=? and assignment.account_id=? and assignment.school_id=? "
+                    + "order by team.member_account_id",
+                action,
+                kind,
+                accessLevel,
+                value.tenant(),
+                value.account(),
+                schoolId)
+            .map(row -> row.get("member_account_id", UUID.class)));
   }
 
   private Snapshot transactionSnapshot() {

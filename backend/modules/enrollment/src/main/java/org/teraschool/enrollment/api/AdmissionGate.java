@@ -17,6 +17,8 @@ public interface AdmissionGate {
 
   boolean receiptNeedsReview(UUID schoolId);
 
+  boolean blocksConsumedServiceFeeRefund(UUID schoolId);
+
   /** 草稿检查不计次。START 实际确认时传入课次，放行次数随授课确认一同提交。 */
   boolean permits(
       EnrollmentAccess.EnrollmentRef enrollment,

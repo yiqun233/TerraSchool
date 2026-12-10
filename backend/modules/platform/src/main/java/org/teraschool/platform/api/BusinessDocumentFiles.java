@@ -1,12 +1,9 @@
 package org.teraschool.platform.api;
 
-import java.time.LocalDate;
 import java.util.UUID;
 
-/** 正式业务凭证编号、私有原件与审计，调用方在当前租户事务内完成授权。 */
+/** 正式业务凭证私有原件与审计，调用方在当前租户事务内完成授权。编号由组织模块统一管理。 */
 public interface BusinessDocumentFiles {
-  String number(UUID tenant, String kind, LocalDate date);
-
   String storePdf(UUID tenant, String area, byte[] pdf);
 
   byte[] readPdf(String objectKey);

@@ -16,16 +16,19 @@ public class OrganizationService implements OrganizationQueries {
   private final TenantTransactions tx;
   private final DSLContext sql;
   private final EmployeeAccountLinkService employeeLinks;
+  private final EmployeeDepartmentAccess employeeDepartmentAccess;
 
   public OrganizationService(
       CurrentActor actors,
       TenantTransactions tx,
       DSLContext sql,
-      EmployeeAccountLinkService employeeLinks) {
+      EmployeeAccountLinkService employeeLinks,
+      EmployeeDepartmentAccess employeeDepartmentAccess) {
     this.actors = actors;
     this.tx = tx;
     this.sql = sql;
     this.employeeLinks = employeeLinks;
+    this.employeeDepartmentAccess = employeeDepartmentAccess;
   }
 
   public OrganizationPage list(int page, int size) {
@@ -54,21 +57,27 @@ public class OrganizationService implements OrganizationQueries {
   @Override
   public OrganizationOverview overview() {
     var actor = actors.requireOrganizationReader();
-    if (actor.schools().isEmpty()) return new OrganizationOverview(List.of());
+    var directoryScope = directorySchools(actor);
+    if (directoryScope.isEmpty()) return new OrganizationOverview(List.of());
     var employeeSchools = readableSchoolsOrNull("EMPLOYEE");
     var teacherSchools = readableSchoolsOrNull("TEACHER");
     var roomSchools = readableSchoolsOrNull("ROOM");
+    var organizationSchools = Set.copyOf(directoryScope);
     return tx.execute(
         actor.tenantId(),
         () -> {
           var units =
               sql.selectFrom(UNIT)
-                  .where(UNIT.SCHOOL_ID.in(actor.schools()))
+                  .where(UNIT.SCHOOL_ID.in(directoryScope))
                   .orderBy(UNIT.KIND, UNIT.NAME, UNIT.ID)
                   .fetch(OrganizationMaintenance::view);
-          var employees = countBySchool("organization.employee", employeeSchools, actor.schools());
-          var teachers = countBySchool("organization.teacher", teacherSchools, actor.schools());
-          var rooms = countBySchool("organization.room", roomSchools, actor.schools());
+          var groupsBySchool = campusGroupsBySchool(directoryScope);
+          var employees =
+              employeeSchools == null
+                  ? null
+                  : countEmployeesBySchool(employeeSchools, organizationSchools);
+          var teachers = countBySchool("organization.teacher", teacherSchools, organizationSchools);
+          var rooms = countBySchool("organization.room", roomSchools, organizationSchools);
           var children = new HashMap<UUID, List<OrganizationUnit>>();
           for (var unit : units) {
             if ("SCHOOL".equals(unit.kind())) continue;
@@ -88,29 +97,208 @@ public class OrganizationService implements OrganizationQueries {
                               childList(children, unit.id(), "DEPARTMENT"),
                               count(employees, unit.id()),
                               count(teachers, unit.id()),
-                              count(rooms, unit.id())))
+                              count(rooms, unit.id()),
+                              unit.code(),
+                              unit.shortName(),
+                              groupsBySchool.getOrDefault(unit.id(), List.of())))
                   .toList();
           return new OrganizationOverview(schools);
         });
   }
 
+  /**
+   * 组织总览中的校区分组：一次读取学校范围内全部分组和成员，避免逐校/逐组查询。
+   *
+   * <p>停用分组也返回（带 active=false），这样历史成员仍能按组筛选和恢复；区分的“大区”来自城市字典， 与这里无关。
+   */
+  private Map<UUID, List<CampusGroups.CampusGroupView>> campusGroupsBySchool(Set<UUID> schoolIds) {
+    if (schoolIds.isEmpty()) return Map.of();
+    String marks = String.join(",", Collections.nCopies(schoolIds.size(), "?"));
+    var groups =
+        sql.fetch(
+            "select id,school_id,name,active,version from organization.campus_group"
+                + " where school_id in ("
+                + marks
+                + ") order by active desc,name,id",
+            schoolIds.toArray());
+    var memberships =
+        sql.fetch(
+            "select id,group_id from organization.unit"
+                + " where kind='CAMPUS' and group_id is not null and school_id in ("
+                + marks
+                + ") order by name,id",
+            schoolIds.toArray());
+    var membersByGroup = new HashMap<UUID, List<UUID>>();
+    for (var row : memberships)
+      membersByGroup
+          .computeIfAbsent(row.get("group_id", UUID.class), key -> new ArrayList<>())
+          .add(row.get("id", UUID.class));
+    var result = new HashMap<UUID, List<CampusGroups.CampusGroupView>>();
+    for (var row : groups) {
+      var schoolId = row.get("school_id", UUID.class);
+      var groupId = row.get("id", UUID.class);
+      result
+          .computeIfAbsent(schoolId, key -> new ArrayList<>())
+          .add(
+              new CampusGroups.CampusGroupView(
+                  groupId,
+                  schoolId,
+                  row.get("name", String.class),
+                  row.get("active", Boolean.class),
+                  row.get("version", Long.class),
+                  membersByGroup.getOrDefault(groupId, List.of())));
+    }
+    return result;
+  }
+
   @Override
-  public List<AreaGroups.AreaGroup> areaGroups(UUID schoolId, boolean includeInactive) {
+  public OrganizationDirectory directory(
+      String search, UUID schoolId, String kind, Boolean active, int page, int size) {
     var actor = actors.requireOrganizationReader();
-    if (schoolId == null) throw new IllegalArgumentException("需要学校");
-    if (!actor.schools().contains(schoolId)) return List.of();
+    if (page < 0 || page > 100000 || size < 1 || size > 100)
+      throw new IllegalArgumentException("分页超出范围");
+    var keyword = search == null ? "" : search.strip();
+    if (keyword.length() > 100) throw new IllegalArgumentException("检索条件过长");
+    String kindFilter = kind == null ? null : kind.strip().toUpperCase(Locale.ROOT);
+    if (kindFilter != null && !Set.of("SCHOOL", "CAMPUS", "DEPARTMENT").contains(kindFilter))
+      throw new IllegalArgumentException("组织类型无效");
+    var visibleSchools = directorySchools(actor);
+    // 显式传入的学校筛选也必须先落在可读范围内；不能借筛选探测其他学校是否存在。
+    if (schoolId != null && !visibleSchools.contains(schoolId))
+      throw new org.springframework.security.access.AccessDeniedException("学校不可访问");
+    if (visibleSchools.isEmpty()) return new OrganizationDirectory(List.of(), page, size, 0);
     return tx.execute(
         actor.tenantId(),
-        () ->
-            sql.fetch(
-                    "select id, school_id, name, active, version from organization.area_group"
-                        + " where school_id = ? and (? or active) order by name, id",
-                    schoolId,
-                    includeInactive)
-                .stream()
-                .map(OrganizationMaintenance::viewAreaGroup)
-                .toList());
+        () -> {
+          var child = UNIT.as("child");
+          var school = UNIT.as("school");
+          var condition =
+              school
+                  .ID
+                  .eq(child.SCHOOL_ID)
+                  .and(school.KIND.eq("SCHOOL"))
+                  .and(child.SCHOOL_ID.in(visibleSchools));
+          if (schoolId != null) condition = condition.and(child.SCHOOL_ID.eq(schoolId));
+          // 同名学校/校区靠编码区分；编码与名称都可检索，避免只能凭名称猜身份。
+          if (!keyword.isEmpty())
+            condition =
+                condition.and(
+                    child
+                        .NAME
+                        .containsIgnoreCase(keyword)
+                        .or(child.CODE.containsIgnoreCase(keyword)));
+          if (kindFilter != null) condition = condition.and(child.KIND.eq(kindFilter));
+          if (active != null) condition = condition.and(child.ACTIVE.eq(active));
+          long total =
+              sql.selectCount()
+                  .from(child)
+                  .join(school)
+                  .on(school.ID.eq(child.SCHOOL_ID))
+                  .where(condition)
+                  .fetchOne(0, Long.class);
+          var items =
+              sql.select(
+                      child.ID,
+                      child.SCHOOL_ID,
+                      school.NAME,
+                      child.KIND,
+                      child.NAME,
+                      child.ACTIVE,
+                      child.VERSION,
+                      child.CODE)
+                  .from(child)
+                  .join(school)
+                  .on(school.ID.eq(child.SCHOOL_ID))
+                  .where(condition)
+                  // 先按所属学校，再按类型/名称，保证分页稳定。
+                  .orderBy(school.NAME, child.KIND, child.NAME, child.ID)
+                  .limit(size)
+                  .offset(page * size)
+                  .fetch(
+                      row ->
+                          new DirectoryHit(
+                              row.get(child.ID),
+                              row.get(child.SCHOOL_ID),
+                              row.get(school.NAME),
+                              row.get(child.KIND),
+                              row.get(child.NAME),
+                              row.get(child.ACTIVE),
+                              row.get(child.VERSION),
+                              row.get(child.CODE)));
+          return new OrganizationDirectory(items, page, size, total);
+        });
   }
+
+  @Override
+  public DepartmentPage departments(
+      java.util.UUID schoolId,
+      String search,
+      java.util.UUID parentId,
+      boolean rootOnly,
+      Boolean active,
+      int page,
+      int size) {
+    var actor = actors.requireOrganizationReader();
+    if (schoolId == null) throw new IllegalArgumentException("需要学校身份");
+    if (page < 0 || page > 100000 || size < 1 || size > 200)
+      throw new IllegalArgumentException("分页超出范围");
+    var keyword = search == null ? "" : search.strip();
+    if (keyword.length() > 100) throw new IllegalArgumentException("检索条件过长");
+    if (rootOnly && parentId != null) throw new IllegalArgumentException("上级部门与仅看根节点不能同时指定");
+    if (!actor.schools().contains(schoolId))
+      throw new org.springframework.security.access.AccessDeniedException("学校不可访问");
+    return tx.execute(
+        actor.tenantId(),
+        () -> {
+          var where = new StringBuilder(" where d.kind='DEPARTMENT' and d.school_id=?");
+          var args = new java.util.ArrayList<Object>();
+          args.add(schoolId);
+          if (!keyword.isEmpty()) {
+            // 与页面同一口径：名称或编码的字面子串，均不区分大小写；转义 % _ ! 防止用户输入变成通配符。
+            where.append(" and (d.name ilike ? escape '!' or d.code ilike ? escape '!')");
+            String pattern = likeContains(keyword);
+            args.add(pattern);
+            args.add(pattern);
+          }
+          if (parentId != null) {
+            where.append(" and d.parent_id=?");
+            args.add(parentId);
+          }
+          if (rootOnly) where.append(" and d.parent_id is null");
+          if (active != null) {
+            where.append(" and d.active=?");
+            args.add(active);
+          }
+          long total =
+              sql.fetchOne("select count(*) from organization.unit d" + where, args.toArray())
+                  .get(0, Long.class);
+          var pageArgs = new java.util.ArrayList<Object>(args);
+          pageArgs.add(size);
+          pageArgs.add(page * size);
+          var items =
+              sql.fetch(
+                      DepartmentMaintenance.DEPARTMENT_SELECT
+                          + where
+                          + " order by d.name,d.id limit ? offset ?",
+                      pageArgs.toArray())
+                  .map(DepartmentMaintenance::view);
+          return new DepartmentPage(items, page, size, total);
+        });
+  }
+
+  private static String likeContains(String search) {
+    return "%" + search.replace("!", "!!").replace("%", "!%").replace("_", "!_") + "%";
+  }
+
+  /**
+   * 组织目录当前可见的学校范围。
+   *
+   * <p>本批只有学校边界；A11-03 的校区/部门细粒度数据范围在第四批接入时在这里求交， 并让总览、检索和资源计数共用同一条件，避免各入口各自拼授权。
+   */
+  private static Set<UUID> directorySchools(org.teraschool.identity.api.Actor actor) {
+    return actor.schools();
+  }
+
   /**
    * 该类资源可读的学校范围；没有读取权限时返回 null。
    *
@@ -140,10 +328,29 @@ public class OrganizationService implements OrganizationQueries {
                 + placeholders
                 + ") and active group by school_id",
             scope.toArray())
-        .forEach(
-            row ->
-                counts.put(
-                    row.get("school_id", UUID.class), row.get("total", Long.class)));
+        .forEach(row -> counts.put(row.get("school_id", UUID.class), row.get("total", Long.class)));
+    return counts;
+  }
+
+  private Map<UUID, Long> countEmployeesBySchool(Set<UUID> visible, Set<UUID> organizationSchools) {
+    var scope = new LinkedHashSet<>(visible);
+    scope.retainAll(organizationSchools);
+    if (scope.isEmpty()) return null;
+    var actor = actors.requireResourceInTransaction("EMPLOYEE", false);
+    var filter =
+        employeeDepartmentAccess.filter(
+            actor, "READ", "e.department_id", "e.campus_id", "e.school_id");
+    var args = new ArrayList<Object>(scope);
+    args.addAll(filter.args());
+    var counts = new HashMap<UUID, Long>();
+    sql.fetch(
+            "select e.school_id,count(*) as total from organization.employee e where e.school_id in ("
+                + String.join(",", Collections.nCopies(scope.size(), "?"))
+                + ") and e.active"
+                + filter.sql()
+                + " group by e.school_id",
+            args.toArray())
+        .forEach(row -> counts.put(row.get("school_id", UUID.class), row.get("total", Long.class)));
     return counts;
   }
 
@@ -269,15 +476,37 @@ public class OrganizationService implements OrganizationQueries {
     return tx.execute(
         actor.tenantId(),
         () -> {
+          var partnerSchools =
+              sql.fetch(
+                      "select s.target_school_id as school_id from organization.teacher_school_share s"
+                          + " join organization.teacher t on t.tenant_id=s.tenant_id and t.id=s.teacher_id"
+                          + " where t.school_id=? and s.target_school_id=any(cast(? as uuid[]))"
+                          + " union select t.school_id from organization.teacher_school_share s"
+                          + " join organization.teacher t on t.tenant_id=s.tenant_id and t.id=s.teacher_id"
+                          + " where s.target_school_id=? and t.school_id=any(cast(? as uuid[]))",
+                      schoolId,
+                      (Object) actor.schools().toArray(java.util.UUID[]::new),
+                      schoolId,
+                      (Object) actor.schools().toArray(java.util.UUID[]::new))
+                  .map(row -> row.get("school_id", java.util.UUID.class));
+          var visibleSchools = new java.util.LinkedHashSet<java.util.UUID>();
+          visibleSchools.add(schoolId);
+          visibleSchools.addAll(partnerSchools);
           var campuses =
               sql.fetch(
-                      "select id,name,short_name from organization.unit"
-                          + " where school_id=? and kind='CAMPUS' and active order by name",
-                      schoolId)
+                      "select c.id,c.school_id,s.name as school_name,c.name,c.short_name"
+                          + " from organization.unit c join organization.unit s"
+                          + " on s.tenant_id=c.tenant_id and s.id=c.school_id and s.kind='SCHOOL'"
+                          + " where c.school_id in ("
+                          + marks(visibleSchools.size())
+                          + ") and c.kind='CAMPUS' and c.active order by s.name,c.name",
+                      visibleSchools.toArray())
                   .map(
                       row ->
                           new CampusDistanceMatrix.Campus(
                               row.get("id", java.util.UUID.class),
+                              row.get("school_id", java.util.UUID.class),
+                              row.get("school_name", String.class),
                               row.get("name", String.class),
                               row.get("short_name", String.class)));
           var ids = campuses.stream().map(CampusDistanceMatrix.Campus::id).toList();
@@ -291,8 +520,7 @@ public class OrganizationService implements OrganizationQueries {
                               + ") and to_campus_id in ("
                               + marks(ids.size())
                               + ") order by from_campus_id,to_campus_id",
-                          java.util.stream.Stream.concat(ids.stream(), ids.stream())
-                              .toArray())
+                          java.util.stream.Stream.concat(ids.stream(), ids.stream()).toArray())
                       .map(
                           row ->
                               new CampusDistanceMatrix.Entry(
@@ -302,7 +530,6 @@ public class OrganizationService implements OrganizationQueries {
           return new CampusDistanceMatrix(schoolId, campuses, entries);
         });
   }
-
 
   /** n 个占位符，用于把集合展开成 IN 列表（jOOQ 不认 List 作为单值绑定）。 */
   private static String marks(int n) {

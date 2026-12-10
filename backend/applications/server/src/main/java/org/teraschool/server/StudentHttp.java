@@ -11,17 +11,59 @@ class StudentHttp {
   private final StudentQueries queries;
   private final StudentCommands commands;
   private final StudentExportTaskService exports;
+  private final StudentProfileFormPolicy formPolicy;
 
-  StudentHttp(StudentQueries queries, StudentCommands commands, StudentExportTaskService exports) {
+  StudentHttp(
+      StudentQueries queries,
+      StudentCommands commands,
+      StudentExportTaskService exports,
+      StudentProfileFormPolicy formPolicy) {
     this.queries = queries;
     this.commands = commands;
     this.exports = exports;
+    this.formPolicy = formPolicy;
   }
 
   @GetMapping("/api/archive/capabilities")
   StudentCapabilities capabilities() {
     return queries.capabilities();
   }
+
+  @GetMapping("/api/archive/student-profile-form")
+  StudentProfileFormPolicy.View studentProfileForm(@RequestParam UUID schoolId) {
+    return formPolicy.effective(schoolId);
+  }
+
+  @GetMapping("/api/archive/student-profile-form/tenant-defaults")
+  StudentProfileFormPolicy.View studentProfileFormTenantDefaults() {
+    return formPolicy.tenantDefaults();
+  }
+
+  @PutMapping(
+      value = "/api/archive/student-profile-form/schools/{schoolId}",
+      consumes = "application/json")
+  StudentProfileFormPolicy.View saveStudentProfileForm(
+      @PathVariable UUID schoolId, @RequestBody StudentProfileFormPolicy.Update update) {
+    return formPolicy.saveSchool(schoolId, update);
+  }
+
+  @PutMapping(
+      value = "/api/archive/student-profile-form/tenant-defaults",
+      consumes = "application/json")
+  StudentProfileFormPolicy.View saveStudentProfileFormTenantDefaults(
+      @RequestBody StudentProfileFormPolicy.Update update) {
+    return formPolicy.saveTenantDefaults(update);
+  }
+
+  @PostMapping(
+      value = "/api/archive/student-profile-form/schools/{schoolId}/inherit",
+      consumes = "application/json")
+  StudentProfileFormPolicy.View inheritStudentProfileForm(
+      @PathVariable UUID schoolId, @RequestBody RuleVersionInput input) {
+    return formPolicy.inheritTenantDefaults(schoolId, input.expectedVersion());
+  }
+
+  record RuleVersionInput(Long expectedVersion) {}
 
   @GetMapping("/api/archive/students/assignees")
   java.util.List<org.teraschool.organization.api.OrganizationQueries.EmployeeAssignmentOption>
@@ -35,8 +77,10 @@ class StudentHttp {
       @RequestParam(defaultValue = "20") int size,
       @RequestParam(defaultValue = "") String search,
       @RequestParam(defaultValue = "") String status,
-      @RequestParam(required = false) java.util.UUID schoolId) {
-    return queries.list(page, size, search, status, schoolId);
+      @RequestParam(required = false) java.util.UUID schoolId,
+      @RequestParam(defaultValue = "studentNo") String sort,
+      @RequestParam(defaultValue = "ASC") String direction) {
+    return queries.list(page, size, search, status, schoolId, sort, direction);
   }
 
   @GetMapping("/api/archive/students/counts")

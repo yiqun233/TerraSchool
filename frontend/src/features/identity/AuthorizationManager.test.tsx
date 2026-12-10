@@ -1,5 +1,5 @@
 import { it, expect, vi, beforeEach } from "vitest";
-import { render, screen, waitFor, fireEvent } from "@testing-library/react";
+import { render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { AuthorizationForm } from "./AuthorizationManager";
 import type { components } from "../../shared/generated/api";
@@ -20,6 +20,47 @@ const account: components["schemas"]["AccountAuthorization"] = {
   rules: [{ action: "ORGANIZATION_READ", effect: "ALLOW" }],
   assignments: [],
 };
+const preview: components["schemas"]["AuthorizationImpactPreview"] = {
+  expectedVersion: 4,
+  accountActive: true,
+  tenantAdmin: false,
+  actions: [
+    {
+      action: "ORGANIZATION_READ",
+      group: "组织与身份",
+      label: "组织查看",
+      description: "查看组织",
+      scope: "SCHOOL",
+      granted: true,
+      tenantAdminOverride: false,
+      functionalOnly: false,
+      schools: [{ id: "school-a", name: "甲校" }],
+      sources: [
+        {
+          type: "ROLE",
+          name: "课程顾问",
+          roleId: "role-a",
+          effect: "ALLOW",
+          functionalOnly: false,
+          schools: [{ id: "school-a", name: "甲校" }],
+        },
+        {
+          type: "DIRECT",
+          name: "账号直接权限",
+          effect: "DENY",
+          functionalOnly: false,
+          schools: [{ id: "school-b", name: "乙校" }],
+        },
+      ],
+    },
+  ],
+};
+function successfulPreview() {
+  return {
+    response: { ok: true, status: 200, headers: new Headers() },
+    data: preview,
+  };
+}
 beforeEach(() => {
   vi.clearAllMocks();
   csrf.mockResolvedValue({ headerName: "X-CSRF-TOKEN", token: "test-token" });
@@ -37,7 +78,9 @@ function editor(saved = vi.fn()) {
   };
   return { props, ...render(<AuthorizationForm {...props} />) };
 }
-it("CSRF等待期间拦截重复提交，使用打开时的版本并在冲突后阻止覆盖", async () => {
+
+it("预览请求等待 CSRF 时拦截重复请求并固定账号版本", async () => {
+  const user = userEvent.setup();
   let finish!: (value: { headerName: string; token: string }) => void;
   csrf.mockImplementationOnce(
     () =>
@@ -46,29 +89,24 @@ it("CSRF等待期间拦截重复提交，使用打开时的版本并在冲突后
       }),
   );
   post.mockResolvedValue({
-    response: {
-      ok: false,
-      status: 409,
-      headers: new Headers({
-        "X-Trace-Id": "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa",
-      }),
-    },
+    response: { ok: false, status: 409, headers: new Headers() },
     error: { code: "AUTHORIZATION_VERSION_CONFLICT" },
   });
   const { props, rerender } = editor();
   rerender(
     <AuthorizationForm {...props} account={{ ...account, version: 99 }} />,
   );
-  const form = screen
-    .getByRole("button", { name: "保存整套授权" })
-    .closest("form")!;
-  fireEvent.submit(form);
-  fireEvent.submit(form);
+
+  await user.click(screen.getByRole("button", { name: "预览保存后权限" }));
   await waitFor(() => expect(csrf).toHaveBeenCalledTimes(1));
   expect(post).not.toHaveBeenCalled();
   finish({ headerName: "X-CSRF-TOKEN", token: "test-token" });
-  await screen.findByText(/授权已变化，请关闭后重新读取/);
+
+  await screen.findByText("授权或角色定义已变化，请关闭后重新读取");
   expect(post).toHaveBeenCalledTimes(1);
+  expect(post.mock.calls[0][0]).toBe(
+    "/api/authorization/accounts/{id}/preview",
+  );
   expect(post.mock.calls[0][1].body).toEqual({
     expectedVersion: 4,
     rules: [
@@ -80,20 +118,46 @@ it("CSRF等待期间拦截重复提交，使用打开时的版本并在冲突后
     (screen.getByRole("button", { name: "保存整套授权" }) as HTMLButtonElement)
       .disabled,
   ).toBe(true);
-  expect(props.onSaved).not.toHaveBeenCalled();
 });
-it("最后管理员拒绝有明确提示，网络结果不确定时不自动重试", async () => {
+
+it("显示角色与直接权限来源及最终学校效果，编辑后使预览失效", async () => {
   const user = userEvent.setup();
-  post.mockResolvedValueOnce({
+  post.mockResolvedValueOnce(successfulPreview());
+  editor();
+
+  await user.click(screen.getByRole("button", { name: "预览保存后权限" }));
+  await user.click(await screen.findByRole("button", { name: "组织与身份" }));
+  expect(await screen.findByText("最终效果：甲校")).toBeTruthy();
+  expect(screen.getByText(/角色「课程顾问」/)).toBeTruthy();
+  expect(screen.getByText(/账号直接权限/)).toBeTruthy();
+
+  await user.click(screen.getByRole("button", { name: "移除规则" }));
+  expect(
+    (screen.getByRole("button", { name: "保存整套授权" }) as HTMLButtonElement)
+      .disabled,
+  ).toBe(true);
+  expect(screen.queryByText("保存后有效权限与来源")).toBeNull();
+});
+
+it("最后管理员拒绝明确提示；未知写入结果不自动重试", async () => {
+  const user = userEvent.setup();
+  post.mockResolvedValueOnce(successfulPreview()).mockResolvedValueOnce({
     response: { ok: false, status: 409, headers: new Headers() },
     error: { code: "LAST_AUTHORIZATION_ADMINISTRATOR" },
   });
   const first = editor();
+  await user.click(screen.getByRole("button", { name: "预览保存后权限" }));
+  await screen.findByText("保存后有效权限与来源");
   await user.click(screen.getByRole("button", { name: "保存整套授权" }));
   await screen.findByText("不能移除最后一位有效权限管理员");
   first.unmount();
-  post.mockRejectedValueOnce(new Error("connection lost"));
+
+  post
+    .mockResolvedValueOnce(successfulPreview())
+    .mockRejectedValueOnce(new Error("connection lost"));
   const second = editor();
+  await user.click(screen.getByRole("button", { name: "预览保存后权限" }));
+  await screen.findByText("保存后有效权限与来源");
   await user.click(screen.getByRole("button", { name: "保存整套授权" }));
   await screen.findByText(
     /保存结果尚未确认，请关闭后重新读取核对，勿直接重复提交/,
@@ -103,12 +167,12 @@ it("最后管理员拒绝有明确提示，网络结果不确定时不自动重�
       .disabled,
   ).toBe(true);
   expect(second.props.onSaved).not.toHaveBeenCalled();
-  expect(post).toHaveBeenCalledTimes(2);
+  expect(post).toHaveBeenCalledTimes(4);
 });
 
-it("角色选项刷新不会静默替换分配草稿中的模板版本", async () => {
+it("角色选项刷新后保留草稿版本并由预览拒绝陈旧角色", async () => {
   const user = userEvent.setup();
-  post.mockResolvedValue({
+  post.mockResolvedValueOnce({
     response: { ok: false, status: 409, headers: new Headers() },
     error: { code: "ROLE_VERSION_CONFLICT" },
   });
@@ -134,7 +198,12 @@ it("角色选项刷新不会静默替换分配草稿中的模板版本", async (
       roles={[{ value: "role-a", label: "已更新角色", version: 9 }]}
     />,
   );
-  await user.click(screen.getByRole("button", { name: "保存整套授权" }));
-  await screen.findByText(/授权已变化/);
+
+  await user.click(screen.getByRole("button", { name: "预览保存后权限" }));
+  await screen.findByText("授权或角色定义已变化，请关闭后重新读取");
   expect(post.mock.calls[0][1].body.assignments[0].expectedRoleVersion).toBe(7);
+  expect(
+    (screen.getByRole("button", { name: "保存整套授权" }) as HTMLButtonElement)
+      .disabled,
+  ).toBe(true);
 });

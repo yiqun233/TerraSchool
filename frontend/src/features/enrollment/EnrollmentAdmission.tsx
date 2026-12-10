@@ -1,4 +1,4 @@
-import { useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import {
   Alert,
@@ -17,6 +17,7 @@ import { api, csrf, SessionExpired } from "../../shared/http";
 import type { components } from "../../shared/generated/api";
 import { newRequestId } from "../../shared/ids";
 import { businessError, checked, errorMessage } from "../shared/commercial";
+import { BusinessAttachmentButton } from "../shared/BusinessAttachmentPanel";
 
 type Context = components["schemas"]["ContractContext"];
 type Contract = components["schemas"]["ContractSummary"];
@@ -100,7 +101,7 @@ export function EnrollmentAdmission({
           <>
             <Button
               onClick={() => setContractMode("generate")}
-              disabled={!contracts.data.templateRevision}
+              disabled={!contracts.data.templates?.length}
             >
               生成合同
             </Button>
@@ -160,6 +161,17 @@ export function EnrollmentAdmission({
                 ) : null}
               </Space>
             ),
+          },
+          {
+            title: "附件",
+            render: (_: unknown, row: Contract) =>
+              row.id ? (
+                <BusinessAttachmentButton
+                  kind="CONTRACT"
+                  ownerId={row.id}
+                  onUnauthorized={onUnauthorized}
+                />
+              ) : null,
           },
         ]}
       />
@@ -251,14 +263,22 @@ function ContractForm({
   const [file, setFile] = useState<File>();
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
+  const [previewBusy, setPreviewBusy] = useState(false);
+  const [previewUrl, setPreviewUrl] = useState<string>();
   const request = useRef(newRequestId());
   const existing = typeof mode === "object" ? mode : undefined;
   const generating = mode === "generate";
+
+  useEffect(() => {
+    if (!previewUrl) return;
+    return () => URL.revokeObjectURL(previewUrl);
+  }, [previewUrl]);
 
   async function save(input: {
     enrollmentIds?: string[];
     signedOn?: string;
     externalNumber?: string;
+    templateId?: string;
   }) {
     if (!generating && !file) {
       setError("请选择已签署的合同 PDF。");
@@ -271,6 +291,11 @@ function ContractForm({
       const headers = { [token.headerName!]: token.token! };
       const enrollmentIds = [...new Set([id, ...(input.enrollmentIds ?? [])])];
       if (generating) {
+        const template = context.templates?.find(
+          (candidate) => candidate.id === input.templateId,
+        );
+        if (!template)
+          throw new Error("请选择适用于当前报名的已发布合同模板。");
         checked(
           await api.POST("/api/enrollment/enrollments/{id}/contracts", {
             params: { path: { id } },
@@ -278,7 +303,8 @@ function ContractForm({
             body: {
               requestId: request.current,
               enrollmentIds,
-              templateRevision: context.templateRevision,
+              templateId: template.id,
+              templateRevision: template.revision,
             },
           }),
           "生成合同失败",
@@ -319,6 +345,55 @@ function ContractForm({
     }
   }
 
+  async function preview() {
+    const input = form.getFieldsValue();
+    const template = context.templates?.find(
+      (candidate) => candidate.id === input.templateId,
+    );
+    if (!template) {
+      setError("请选择适用于当前报名的合同模板。");
+      return;
+    }
+    setPreviewBusy(true);
+    setError("");
+    try {
+      const token = await csrf();
+      const enrollmentIds = [...new Set([id, ...(input.enrollmentIds ?? [])])];
+      const response = await fetch(
+        "/api/enrollment/schools/" +
+          encodeURIComponent(context.schoolId!) +
+          "/contract-templates/preview",
+        {
+          method: "POST",
+          credentials: "same-origin",
+          headers: {
+            "Content-Type": "application/json",
+            [token.headerName!]: token.token!,
+          },
+          body: JSON.stringify({
+            templateId: template.id,
+            revision: template.revision,
+            enrollmentId: id,
+            enrollmentIds,
+          }),
+        },
+      );
+      if (response.status === 401) throw new SessionExpired();
+      if (!response.ok)
+        throw new Error(
+          businessError(
+            await response.json().catch(() => null),
+            "生成真实报名合同预览失败",
+          ),
+        );
+      setPreviewUrl(URL.createObjectURL(await response.blob()));
+    } catch (failure) {
+      setError(errorMessage(failure, onUnauthorized));
+    } finally {
+      setPreviewBusy(false);
+    }
+  }
+
   return (
     <Modal
       open
@@ -334,9 +409,27 @@ function ContractForm({
       <Form
         form={form}
         layout="vertical"
-        initialValues={{ enrollmentIds: [id] }}
+        initialValues={{
+          enrollmentIds: [id],
+          templateId: context.templates?.[0]?.id,
+        }}
         onFinish={(input) => void save(input)}
       >
+        {generating ? (
+          <Form.Item
+            name="templateId"
+            label="已发布合同模板"
+            rules={[{ required: true, message: "请选择合同模板" }]}
+          >
+            <Select
+              options={context.templates?.map((template) => ({
+                value: template.id,
+                label: template.name + " · v" + template.revision,
+              }))}
+              onChange={() => setPreviewUrl(undefined)}
+            />
+          </Form.Item>
+        ) : null}
         {!existing ? (
           <Form.Item
             name="enrollmentIds"
@@ -347,11 +440,37 @@ function ContractForm({
               mode="multiple"
               options={context.options?.map((item) => ({
                 value: item.id,
-                label: `${item.productName} · ${item.enrollmentDate} · ${item.amount} 元`,
+                label:
+                  item.productName +
+                  " · " +
+                  item.enrollmentDate +
+                  " · " +
+                  (item.campusName ? item.campusName + " · " : "") +
+                  item.amount +
+                  " 元",
                 disabled: item.id === id,
               }))}
+              onChange={() => setPreviewUrl(undefined)}
             />
           </Form.Item>
+        ) : null}
+        {generating ? (
+          <Space direction="vertical" style={{ width: "100%" }}>
+            <Button
+              htmlType="button"
+              loading={previewBusy}
+              onClick={() => void preview()}
+            >
+              用已选报名数据预览
+            </Button>
+            {previewUrl ? (
+              <iframe
+                title="合同真实数据预览"
+                src={previewUrl}
+                style={{ width: "100%", height: 440, border: "1px solid #ddd" }}
+              />
+            ) : null}
+          </Space>
         ) : null}
         {mode === "external" ? (
           <Form.Item

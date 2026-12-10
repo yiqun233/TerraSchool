@@ -51,7 +51,11 @@ export function TenantApp() {
 
   if (session.error) {
     return (
-      <ConfigProvider theme={bootTheme} locale={zhCN} button={{ autoInsertSpace: false }}>
+      <ConfigProvider
+        theme={bootTheme}
+        locale={zhCN}
+        button={{ autoInsertSpace: false }}
+      >
         <AntApp>
           <div style={{ padding: 24 }}>
             <Page>
@@ -76,7 +80,11 @@ export function TenantApp() {
 
   if (!session.data) {
     return (
-      <ConfigProvider theme={bootTheme} locale={zhCN} button={{ autoInsertSpace: false }}>
+      <ConfigProvider
+        theme={bootTheme}
+        locale={zhCN}
+        button={{ autoInsertSpace: false }}
+      >
         <AntApp>
           <LoginPage onSignedIn={signedIn} notice={notice} />
         </AntApp>
@@ -86,7 +94,11 @@ export function TenantApp() {
 
   if (session.data.passwordChangeRequired) {
     return (
-      <ConfigProvider theme={bootTheme} locale={zhCN} button={{ autoInsertSpace: false }}>
+      <ConfigProvider
+        theme={bootTheme}
+        locale={zhCN}
+        button={{ autoInsertSpace: false }}
+      >
         <AntApp>
           <PasswordChangePage
             onChanged={passwordChanged}

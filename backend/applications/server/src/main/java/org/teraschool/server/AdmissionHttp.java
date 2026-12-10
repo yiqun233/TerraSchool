@@ -37,17 +37,119 @@ class AdmissionHttp {
     return policies.update(school, input);
   }
 
-  @GetMapping("/api/enrollment/schools/{school}/contract-template")
-  EnrollmentContracts.ContractTemplate template(@PathVariable UUID school) {
-    return contracts.template(school);
+  @PostMapping(
+      value = "/api/enrollment/schools/{school}/admission-policy/impact-preview",
+      consumes = "application/json")
+  AdmissionPolicy.AdmissionPolicyImpact previewPolicy(
+      @PathVariable UUID school, @RequestBody AdmissionPolicy.AdmissionPolicyUpdate input) {
+    return policies.preview(school, input);
+  }
+
+  @GetMapping("/api/enrollment/tenant/admission-policy")
+  AdmissionPolicy.AdmissionPolicyView tenantAdmissionPolicy() {
+    return policies.tenantDefaults();
+  }
+
+  @PutMapping(value = "/api/enrollment/tenant/admission-policy", consumes = "application/json")
+  AdmissionPolicy.AdmissionPolicyView saveTenantAdmissionPolicy(
+      @RequestBody AdmissionPolicy.AdmissionPolicyUpdate input) {
+    return policies.updateTenantDefaults(input);
+  }
+
+  @PostMapping(
+      value = "/api/enrollment/tenant/admission-policy/impact-preview",
+      consumes = "application/json")
+  AdmissionPolicy.AdmissionPolicyImpact previewTenantAdmissionPolicy(
+      @RequestBody AdmissionPolicy.AdmissionPolicyUpdate input) {
+    return policies.previewTenantDefaults(input);
+  }
+
+  @PostMapping(
+      value = "/api/enrollment/schools/{school}/admission-policy/inherit",
+      consumes = "application/json")
+  AdmissionPolicy.AdmissionPolicyView inheritTenantAdmissionPolicy(
+      @PathVariable UUID school, @RequestBody InheritAdmissionPolicy input) {
+    return policies.inheritTenantDefaults(school, input.expectedVersion());
+  }
+
+  @GetMapping("/api/enrollment/schools/{school}/admission-policy/history")
+  List<AdmissionPolicy.AdmissionPolicyVersion> admissionPolicyHistory(@PathVariable UUID school) {
+    return policies.history(school);
+  }
+
+  @PostMapping(
+      value = "/api/enrollment/schools/{school}/admission-policy/history/{historyId}/restore",
+      consumes = "application/json")
+  AdmissionPolicy.AdmissionPolicyView restoreAdmissionPolicy(
+      @PathVariable UUID school,
+      @PathVariable UUID historyId,
+      @RequestBody RestoreAdmissionPolicy input) {
+    return policies.restore(school, historyId, input.expectedVersion());
+  }
+
+  @GetMapping("/api/enrollment/tenant/admission-policy/history")
+  List<AdmissionPolicy.AdmissionPolicyVersion> tenantAdmissionPolicyHistory() {
+    return policies.tenantHistory();
+  }
+
+  @PostMapping(
+      value = "/api/enrollment/tenant/admission-policy/history/{historyId}/restore",
+      consumes = "application/json")
+  AdmissionPolicy.AdmissionPolicyView restoreTenantAdmissionPolicy(
+      @PathVariable UUID historyId, @RequestBody RestoreAdmissionPolicy input) {
+    return policies.restoreTenant(historyId, input.expectedVersion());
+  }
+
+  record InheritAdmissionPolicy(Long expectedVersion) {}
+
+  record RestoreAdmissionPolicy(Long expectedVersion) {}
+
+  @GetMapping("/api/enrollment/schools/{school}/contract-templates")
+  EnrollmentContracts.ContractTemplateCatalog templateCatalog(@PathVariable UUID school) {
+    return contracts.templateCatalog(school);
   }
 
   @PutMapping(
-      value = "/api/enrollment/schools/{school}/contract-template",
+      value = "/api/enrollment/schools/{school}/contract-templates/{templateId}/draft",
       consumes = "application/json")
-  EnrollmentContracts.ContractTemplate publish(
-      @PathVariable UUID school, @RequestBody EnrollmentContracts.PublishContractTemplate input) {
-    return contracts.publish(school, input);
+  EnrollmentContracts.ContractTemplateVersion saveTemplateDraft(
+      @PathVariable UUID school,
+      @PathVariable UUID templateId,
+      @RequestBody EnrollmentContracts.SaveContractTemplateDraft input) {
+    if (input == null || !templateId.equals(input.templateId()))
+      throw new IllegalArgumentException("模板路径与请求身份不一致");
+    return contracts.saveTemplateDraft(school, input);
+  }
+
+  @PostMapping(
+      value = "/api/enrollment/schools/{school}/contract-templates/{templateId}/publish",
+      consumes = "application/json")
+  EnrollmentContracts.ContractTemplateVersion publishTemplate(
+      @PathVariable UUID school,
+      @PathVariable UUID templateId,
+      @RequestBody EnrollmentContracts.PublishContractTemplateVersion input) {
+    return contracts.publishTemplate(school, templateId, input);
+  }
+
+  @PostMapping(
+      value = "/api/enrollment/schools/{school}/contract-templates/preview",
+      consumes = "application/json",
+      produces = "application/pdf")
+  ResponseEntity<byte[]> previewTemplate(
+      @PathVariable UUID school,
+      @RequestBody EnrollmentContracts.ContractTemplatePreviewRequest input) {
+    var file = contracts.previewTemplate(school, input);
+    return pdf(file.fileName(), file.content(), false);
+  }
+
+  @PutMapping(
+      value = "/api/enrollment/schools/{school}/contract-signing-parties/{unitId}",
+      consumes = "application/json")
+  EnrollmentContracts.ContractSigningParty updateSigningParty(
+      @PathVariable UUID school,
+      @PathVariable UUID unitId,
+      @RequestBody EnrollmentContracts.SaveContractSigningParty input) {
+    return contracts.updateSigningParty(school, unitId, input);
   }
 
   @GetMapping("/api/enrollment/enrollments/{id}/payment-rules")

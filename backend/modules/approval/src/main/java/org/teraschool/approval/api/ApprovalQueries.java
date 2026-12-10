@@ -8,5 +8,7 @@ public interface ApprovalQueries {
 
   List<ApprovalPolicyView> policies(UUID schoolId);
 
+  List<ApprovalApproverOption> approvers(UUID schoolId, String search);
+
   List<ApprovalRequestView> requests(UUID schoolId, String status);
 }

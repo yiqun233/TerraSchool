@@ -62,7 +62,12 @@ public interface PersonnelManagement {
     }
   }
 
-  record PersonnelView(UUID employeeId, UUID schoolId, long version, PersonnelData data) {}
+  record PersonnelView(
+      UUID employeeId,
+      UUID schoolId,
+      long version,
+      PersonnelData data,
+      Boolean legacyReviewStatus) {}
 
   record UpdatePersonnel(Long expectedVersion, PersonnelData data) {
     @Override

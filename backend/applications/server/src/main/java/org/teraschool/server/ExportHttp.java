@@ -23,6 +23,16 @@ class ExportHttp {
     return ResponseEntity.accepted().body(tasks.create(command));
   }
 
+  @GetMapping("/columns")
+  ExportColumnSettings columns(@RequestParam String exportType, @RequestParam UUID schoolId) {
+    return tasks.columns(exportType, schoolId);
+  }
+
+  @PostMapping(value = "/preview", consumes = "application/json")
+  ExportPreview preview(@RequestBody CreateExportPreview input) {
+    return tasks.preview(input);
+  }
+
   @GetMapping
   List<StudentExportTask> list(@RequestParam String exportType, @RequestParam UUID schoolId) {
     return tasks.list(exportType, schoolId);

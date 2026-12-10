@@ -50,6 +50,14 @@ export const TENANT_NAV: NavItem[] = [
     visible: (permissions) => granted(permissions, "CHANNEL_READ"),
   },
   {
+    path: "/admission-sources",
+    label: "客户来源分类",
+    group: "招生",
+    enabled: true,
+    title: "客户来源分类",
+    visible: (permissions) => granted(permissions, "CHANNEL_READ"),
+  },
+  {
     path: "/customers",
     label: "本人客户",
     group: "招生",
@@ -177,6 +185,14 @@ export const TENANT_NAV: NavItem[] = [
     group: "管理",
     enabled: true,
     title: "统一字典",
+    visible: (permissions) => admin(permissions),
+  },
+  {
+    path: "/business-numbers",
+    label: "业务编号规则",
+    group: "设置",
+    enabled: true,
+    title: "业务编号规则",
     visible: (permissions) => admin(permissions),
   },
   {

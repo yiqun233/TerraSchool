@@ -3,6 +3,8 @@ package org.teraschool.migration.internal;
 import java.math.BigDecimal;
 import java.math.RoundingMode;
 import java.nio.charset.StandardCharsets;
+import java.security.MessageDigest;
+import java.security.NoSuchAlgorithmException;
 import java.time.LocalDate;
 import java.time.format.DateTimeParseException;
 import java.util.*;
@@ -15,6 +17,7 @@ import org.teraschool.identity.api.Actor;
 import org.teraschool.identity.api.CurrentActor;
 import org.teraschool.migration.api.*;
 import org.teraschool.organization.api.SchoolAccess;
+import org.teraschool.platform.api.LegacyPersonnelAttachmentImporter;
 import org.teraschool.platform.api.RequestTrace;
 import org.teraschool.platform.api.TenantTransactions;
 
@@ -28,6 +31,13 @@ public class LegacyMigrationService implements LegacyMigration {
   private static final Pattern DAY = Pattern.compile("\\d{4}-\\d{2}-\\d{2}");
   private static final Set<String> SEX = Set.of("MALE", "FEMALE", "UNKNOWN");
 
+  private record LegacyPersonnelFileMetadata(
+      String extension,
+      Long size,
+      Boolean uploadFinished,
+      Boolean contentAvailable,
+      String sha256) {}
+
   private final CurrentActor actors;
   private final TenantTransactions tx;
   private final DSLContext sql;
@@ -37,6 +47,7 @@ public class LegacyMigrationService implements LegacyMigration {
   private final org.teraschool.teaching.api.TeachingCommands teaching;
   private final org.teraschool.finance.api.PeriodGate periods;
   private final LegacyPreflightService preflight;
+  private final LegacyPersonnelAttachmentImporter personnelAttachmentImporter;
 
   public LegacyMigrationService(
       CurrentActor actors,
@@ -47,7 +58,8 @@ public class LegacyMigrationService implements LegacyMigration {
       org.teraschool.funds.api.FundsCommands funds,
       org.teraschool.teaching.api.TeachingCommands teaching,
       org.teraschool.finance.api.PeriodGate periods,
-      LegacyPreflightService preflight) {
+      LegacyPreflightService preflight,
+      LegacyPersonnelAttachmentImporter personnelAttachmentImporter) {
     this.actors = actors;
     this.tx = tx;
     this.sql = sql;
@@ -57,6 +69,7 @@ public class LegacyMigrationService implements LegacyMigration {
     this.teaching = teaching;
     this.periods = periods;
     this.preflight = preflight;
+    this.personnelAttachmentImporter = personnelAttachmentImporter;
   }
 
   @Override
@@ -124,6 +137,491 @@ public class LegacyMigrationService implements LegacyMigration {
             return report(verified, schoolId, "DRY_RUN");
           });
     }
+  }
+
+  @Override
+  public LegacyPersonnelAttachments.Report stagePersonnelAttachments(
+      UUID schoolId, LegacyPersonnelAttachments.Manifest manifest) {
+    try (var trace = RequestTrace.open(RequestTrace.Source.APPLICATION)) {
+      if (manifest == null) throw new IllegalArgumentException("需要人事附件迁移清单");
+      if (manifest.attachments().size() > 5000 || manifest.files().size() > 5000)
+        throw new IllegalArgumentException("单次最多暂存5000条附件和5000条文件元数据");
+      var actor = actors.requireAction("MIGRATION_MANAGE");
+      return tx.execute(
+          actor.tenantId(),
+          () -> {
+            schools.lockTenant(actor.tenantId());
+            var verified = actors.requireActionInTransaction("MIGRATION_MANAGE");
+            requireSchool(verified, schoolId);
+            var fileCodes = new HashSet<String>();
+            for (var file : manifest.files()) {
+              if (file == null) throw new IllegalArgumentException("文件元数据缺失");
+              var code = sourceText(file.code(), 20, "旧文件编码");
+              if (!fileCodes.add(code.toLowerCase(Locale.ROOT).strip()))
+                throw new IllegalArgumentException("清单内旧文件编码重复");
+              if (file.size() != null && file.size() < 0)
+                throw new IllegalArgumentException("旧文件大小不能为负数");
+              if (file.uploadFinished() == null || file.contentAvailable() == null)
+                throw new IllegalArgumentException("旧文件上传状态和内容可读状态必填");
+              var extension = sourceOptionalText(file.extension(), 10, "旧文件扩展名");
+              var sha256 = sourceHash(file.sha256());
+              persistLegacyPersonnelFile(
+                  verified.tenantId(),
+                  schoolId,
+                  code,
+                  extension,
+                  file.size(),
+                  file.uploadFinished(),
+                  file.contentAvailable(),
+                  sha256);
+            }
+            var attachmentCodes = new HashSet<String>();
+            for (var attachment : manifest.attachments()) {
+              if (attachment == null) throw new IllegalArgumentException("旧员工附件行缺失");
+              var code = sourceText(attachment.code(), 20, "旧附件编码");
+              if (!attachmentCodes.add(code.toLowerCase(Locale.ROOT).strip()))
+                throw new IllegalArgumentException("清单内旧附件编码重复");
+              var employeeCode = sourceText(attachment.employeeCode(), 20, "旧员工编码");
+              if (attachment.type() == null) throw new IllegalArgumentException("旧附件类型缺失");
+              var name = sourceText(attachment.name(), 200, "旧附件名称");
+              var fileCode = sourceText(attachment.fileCode(), 20, "旧文件编码");
+              persistLegacyPersonnelAttachment(
+                  verified.tenantId(),
+                  schoolId,
+                  code,
+                  employeeCode,
+                  attachment.type(),
+                  name,
+                  fileCode);
+            }
+            return legacyPersonnelAttachmentReport(verified.tenantId(), schoolId);
+          });
+    }
+  }
+
+  @Override
+  public LegacyPersonnelAttachments.Report preflightPersonnelAttachments(UUID schoolId) {
+    try (var trace = RequestTrace.open(RequestTrace.Source.APPLICATION)) {
+      var actor = actors.requireAction("MIGRATION_MANAGE");
+      return tx.execute(
+          actor.tenantId(),
+          () -> {
+            var verified = actors.requireActionInTransaction("MIGRATION_MANAGE");
+            requireSchool(verified, schoolId);
+            return legacyPersonnelAttachmentReport(verified.tenantId(), schoolId);
+          });
+    }
+  }
+
+  @Override
+  public LegacyPersonnelAttachments.Report importPersonnelAttachment(
+      UUID schoolId, String legacyCode, byte[] content) {
+    if (content == null || content.length == 0 || content.length > 5 * 1024 * 1024)
+      throw new IllegalArgumentException("旧附件正文须为 1 字节至 5 MB");
+    var code = sourceText(legacyCode, 20, "旧附件编码");
+    var digest = contentHash(content);
+    var actor = actors.requireAction("MIGRATION_MANAGE");
+    var candidate =
+        tx.execute(
+            actor.tenantId(),
+            () -> {
+              schools.lockTenant(actor.tenantId());
+              var verified = actors.requireActionInTransaction("MIGRATION_MANAGE");
+              requireSchool(verified, schoolId);
+              var source =
+                  sql.fetchOne(
+                      "select legacy_code,legacy_employee_code,legacy_type,original_name,legacy_file_code,status,target_employee_id,target_attachment_id"
+                          + " from migration.legacy_personnel_attachment where tenant_id=? and school_id=?"
+                          + " and lower(btrim(legacy_code))=lower(btrim(?)) for update",
+                      verified.tenantId(),
+                      schoolId,
+                      code);
+              if (source == null) throw new IllegalArgumentException("未暂存该旧员工附件");
+              var report = legacyPersonnelAttachmentReport(verified.tenantId(), schoolId);
+              var row =
+                  report.rows().stream()
+                      .filter(
+                          item -> item.legacyCode().equals(source.get("legacy_code", String.class)))
+                      .findFirst()
+                      .orElseThrow(() -> new IllegalStateException("附件预检行缺失"));
+              if ("BLOCKED".equals(row.status()))
+                throw new MigrationConflict("LEGACY_PERSONNEL_ATTACHMENT_BLOCKED");
+              var file =
+                  sql.fetchOne(
+                      "select file_size,content_sha256 from migration.legacy_personnel_file"
+                          + " where tenant_id=? and school_id=? and lower(btrim(legacy_file_code))=lower(btrim(?))",
+                      verified.tenantId(),
+                      schoolId,
+                      source.get("legacy_file_code", String.class));
+              if (file == null
+                  || file.get("file_size", Long.class) == null
+                  || file.get("file_size", Long.class) != content.length
+                  || !digest.equals(file.get("content_sha256", String.class)))
+                throw new MigrationConflict("LEGACY_PERSONNEL_ATTACHMENT_CONTENT_MISMATCH");
+              if ("IMPORTED".equals(source.get("status", String.class))) {
+                if (row.targetAttachmentId() == null)
+                  throw new IllegalStateException("已导入附件缺少目标附件身份");
+                return null;
+              }
+              if (row.targetEmployeeId() == null)
+                throw new MigrationConflict("LEGACY_PERSONNEL_ATTACHMENT_EMPLOYEE_UNRESOLVED");
+              sql.execute(
+                  "update migration.legacy_personnel_attachment set status='IMPORTING'"
+                      + " where tenant_id=? and school_id=? and legacy_code=? and status in ('STAGED','IMPORTING')",
+                  verified.tenantId(),
+                  schoolId,
+                  source.get("legacy_code", String.class));
+              var targetId =
+                  legacyPersonnelUuid(
+                      verified.tenantId(),
+                      schoolId,
+                      source.get("legacy_code", String.class),
+                      "attachment");
+              var slotId =
+                  legacyPersonnelUuid(
+                      verified.tenantId(),
+                      schoolId,
+                      source.get("legacy_code", String.class),
+                      "slot");
+              var requestId =
+                  legacyPersonnelUuid(
+                      verified.tenantId(),
+                      schoolId,
+                      source.get("legacy_code", String.class),
+                      "request");
+              return new LegacyPersonnelAttachmentImporter.ImportCommand(
+                  schoolId,
+                  row.targetEmployeeId(),
+                  targetId,
+                  slotId,
+                  requestId,
+                  source.get("original_name", String.class),
+                  content.clone(),
+                  digest);
+            });
+    if (candidate == null) return preflightPersonnelAttachments(schoolId);
+    UUID targetAttachment = personnelAttachmentImporter.importPersonnelAttachment(candidate);
+    return tx.execute(
+        actor.tenantId(),
+        () -> {
+          schools.lockTenant(actor.tenantId());
+          var verified = actors.requireActionInTransaction("MIGRATION_MANAGE");
+          requireSchool(verified, schoolId);
+          var current =
+              sql.fetchOne(
+                  "select status,target_attachment_id from migration.legacy_personnel_attachment"
+                      + " where tenant_id=? and school_id=? and lower(btrim(legacy_code))=lower(btrim(?)) for update",
+                  verified.tenantId(),
+                  schoolId,
+                  code);
+          if (current == null)
+            throw new MigrationConflict("LEGACY_PERSONNEL_ATTACHMENT_SOURCE_MISSING");
+          if ("IMPORTED".equals(current.get("status", String.class))) {
+            if (!targetAttachment.equals(current.get("target_attachment_id", UUID.class)))
+              throw new MigrationConflict("LEGACY_PERSONNEL_ATTACHMENT_TARGET_CONFLICT");
+          } else {
+            int updated =
+                sql.execute(
+                    "update migration.legacy_personnel_attachment set status='IMPORTED',target_employee_id=?,target_attachment_id=?,imported_at=current_timestamp"
+                        + " where tenant_id=? and school_id=? and lower(btrim(legacy_code))=lower(btrim(?)) and status='IMPORTING'",
+                    candidate.employeeId(),
+                    targetAttachment,
+                    verified.tenantId(),
+                    schoolId,
+                    code);
+            if (updated != 1)
+              throw new MigrationConflict("LEGACY_PERSONNEL_ATTACHMENT_STATE_CHANGED");
+          }
+          return legacyPersonnelAttachmentReport(verified.tenantId(), schoolId);
+        });
+  }
+
+  private void persistLegacyPersonnelFile(
+      UUID tenant,
+      UUID school,
+      String code,
+      String extension,
+      Long size,
+      Boolean uploadFinished,
+      Boolean contentAvailable,
+      String sha256) {
+    var existing =
+        sql.fetchOne(
+            "select legacy_file_code,extension,file_size,upload_finished,content_available,content_sha256"
+                + " from migration.legacy_personnel_file where tenant_id=? and school_id=?"
+                + " and lower(btrim(legacy_file_code))=lower(btrim(?)) for update",
+            tenant,
+            school,
+            code);
+    if (existing == null) {
+      sql.execute(
+          "insert into migration.legacy_personnel_file(tenant_id,school_id,legacy_file_code,extension,file_size,upload_finished,content_available,content_sha256)"
+              + " values (?,?,?,?,?,?,?,?)",
+          tenant,
+          school,
+          code,
+          extension,
+          size,
+          uploadFinished,
+          contentAvailable,
+          sha256);
+      return;
+    }
+    boolean sameSourceCode = code.equals(existing.get("legacy_file_code", String.class));
+    boolean sameMetadata =
+        Objects.equals(extension, existing.get("extension", String.class))
+            && Objects.equals(size, existing.get("file_size", Long.class))
+            && Objects.equals(uploadFinished, existing.get("upload_finished", Boolean.class))
+            && Objects.equals(contentAvailable, existing.get("content_available", Boolean.class))
+            && Objects.equals(sha256, existing.get("content_sha256", String.class));
+    boolean alreadyUsed =
+        sql.fetchOne(
+                "select exists(select 1 from migration.legacy_personnel_attachment"
+                    + " where tenant_id=? and school_id=? and lower(btrim(legacy_file_code))=lower(btrim(?))"
+                    + " and status in ('IMPORTING','IMPORTED'))",
+                tenant,
+                school,
+                code)
+            .get(0, Boolean.class);
+    if (!sameSourceCode && alreadyUsed)
+      throw new MigrationConflict("LEGACY_ATTACHMENT_FILE_CODE_CONFLICT");
+    if (sameMetadata) return;
+    if (alreadyUsed) throw new MigrationConflict("LEGACY_ATTACHMENT_FILE_METADATA_CHANGED");
+    sql.execute(
+        "update migration.legacy_personnel_file set extension=?,file_size=?,upload_finished=?,content_available=?,content_sha256=?,loaded_at=current_timestamp"
+            + " where tenant_id=? and school_id=? and legacy_file_code=?",
+        extension,
+        size,
+        uploadFinished,
+        contentAvailable,
+        sha256,
+        tenant,
+        school,
+        existing.get("legacy_file_code", String.class));
+  }
+
+  private void persistLegacyPersonnelAttachment(
+      UUID tenant,
+      UUID school,
+      String code,
+      String employeeCode,
+      int type,
+      String name,
+      String fileCode) {
+    var existing =
+        sql.fetchOne(
+            "select legacy_code,legacy_employee_code,legacy_type,original_name,legacy_file_code,status"
+                + " from migration.legacy_personnel_attachment where tenant_id=? and school_id=?"
+                + " and lower(btrim(legacy_code))=lower(btrim(?)) for update",
+            tenant,
+            school,
+            code);
+    if (existing == null) {
+      sql.execute(
+          "insert into migration.legacy_personnel_attachment(tenant_id,school_id,legacy_code,legacy_employee_code,legacy_type,original_name,legacy_file_code)"
+              + " values (?,?,?,?,?,?,?)",
+          tenant,
+          school,
+          code,
+          employeeCode,
+          type,
+          name,
+          fileCode);
+      return;
+    }
+    boolean sameSourceCode = code.equals(existing.get("legacy_code", String.class));
+    boolean sameMetadata =
+        Objects.equals(employeeCode, existing.get("legacy_employee_code", String.class))
+            && type == existing.get("legacy_type", Integer.class)
+            && Objects.equals(name, existing.get("original_name", String.class))
+            && Objects.equals(fileCode, existing.get("legacy_file_code", String.class));
+    boolean imported = "IMPORTED".equals(existing.get("status", String.class));
+    boolean importing = "IMPORTING".equals(existing.get("status", String.class));
+    if (sameMetadata) return;
+    if (imported || importing || !sameSourceCode)
+      throw new MigrationConflict("LEGACY_ATTACHMENT_SOURCE_CHANGED");
+    sql.execute(
+        "update migration.legacy_personnel_attachment set legacy_employee_code=?,legacy_type=?,original_name=?,legacy_file_code=?,loaded_at=current_timestamp"
+            + " where tenant_id=? and school_id=? and legacy_code=? and status='STAGED'",
+        employeeCode,
+        type,
+        name,
+        fileCode,
+        tenant,
+        school,
+        existing.get("legacy_code", String.class));
+  }
+
+  private LegacyPersonnelAttachments.Report legacyPersonnelAttachmentReport(
+      UUID tenant, UUID school) {
+    var rows = new ArrayList<LegacyPersonnelAttachments.RowResult>();
+    int ready = 0;
+    int imported = 0;
+    int importing = 0;
+    int blocked = 0;
+    var stagedRows =
+        sql.fetch(
+            "select legacy_code,legacy_employee_code,legacy_type,original_name,legacy_file_code,status,target_employee_id,target_attachment_id"
+                + " from migration.legacy_personnel_attachment where tenant_id=? and school_id=?"
+                + " order by legacy_code",
+            tenant,
+            school);
+    var employeeIdsByCode = new HashMap<String, List<UUID>>();
+    for (var employee :
+        sql.fetch(
+            "select id,code from organization.employee where tenant_id=? and school_id=? and code is not null",
+            tenant,
+            school)) {
+      employeeIdsByCode
+          .computeIfAbsent(
+              normalizedLegacyCode(employee.get("code", String.class)), key -> new ArrayList<>())
+          .add(employee.get("id", UUID.class));
+    }
+    var filesByCode = new HashMap<String, LegacyPersonnelFileMetadata>();
+    for (var file :
+        sql.fetch(
+            "select legacy_file_code,extension,file_size,upload_finished,content_available,content_sha256"
+                + " from migration.legacy_personnel_file where tenant_id=? and school_id=?",
+            tenant,
+            school)) {
+      filesByCode.put(
+          normalizedLegacyCode(file.get("legacy_file_code", String.class)),
+          new LegacyPersonnelFileMetadata(
+              file.get("extension", String.class),
+              file.get("file_size", Long.class),
+              file.get("upload_finished", Boolean.class),
+              file.get("content_available", Boolean.class),
+              file.get("content_sha256", String.class)));
+    }
+    for (var row : stagedRows) {
+      var legacyCode = row.get("legacy_code", String.class);
+      var employeeCode = row.get("legacy_employee_code", String.class);
+      var fileCode = row.get("legacy_file_code", String.class);
+      int legacyType = row.get("legacy_type", Integer.class);
+      var targetEmployeeId = row.get("target_employee_id", UUID.class);
+      var targetAttachmentId = row.get("target_attachment_id", UUID.class);
+      if ("IMPORTED".equals(row.get("status", String.class))) {
+        imported++;
+        rows.add(
+            new LegacyPersonnelAttachments.RowResult(
+                legacyCode,
+                employeeCode,
+                fileCode,
+                legacyType,
+                "IMPORTED",
+                targetEmployeeId,
+                targetAttachmentId,
+                List.of()));
+        continue;
+      }
+      var issues = new ArrayList<String>();
+      var employeeMatches =
+          employeeIdsByCode.getOrDefault(normalizedLegacyCode(employeeCode), List.of());
+      if (employeeMatches.isEmpty()) issues.add("EMPLOYEE_NOT_FOUND");
+      else if (employeeMatches.size() > 1) issues.add("EMPLOYEE_AMBIGUOUS");
+      else targetEmployeeId = employeeMatches.getFirst();
+      var file = filesByCode.get(normalizedLegacyCode(fileCode));
+      if (file == null) {
+        issues.add("FILE_METADATA_MISSING");
+      } else {
+        var size = file.size();
+        if (size == null || size <= 0) issues.add("FILE_SIZE_MISSING_OR_INVALID");
+        else if (size > 5L * 1024 * 1024) issues.add("FILE_EXCEEDS_5MB_LIMIT");
+        if (!Boolean.TRUE.equals(file.uploadFinished())) issues.add("FILE_UPLOAD_INCOMPLETE");
+        if (!Boolean.TRUE.equals(file.contentAvailable())) issues.add("FILE_CONTENT_UNAVAILABLE");
+        var hash = file.sha256();
+        if (hash == null) issues.add("FILE_CONTENT_HASH_MISSING");
+        else if (!hash.matches("(?i)[0-9a-f]{64}")) issues.add("FILE_CONTENT_HASH_INVALID");
+      }
+      if (!Set.of(1, 2, 3).contains(legacyType)) issues.add("UNKNOWN_LEGACY_TYPE_RETAINED");
+      var name = row.get("original_name", String.class);
+      if (!safeLegacyAttachmentName(name)) issues.add("ATTACHMENT_NAME_UNSAFE");
+      String status;
+      if (issues.stream().anyMatch(issue -> !"UNKNOWN_LEGACY_TYPE_RETAINED".equals(issue))) {
+        status = "BLOCKED";
+        blocked++;
+      } else if ("IMPORTING".equals(row.get("status", String.class))) {
+        status = "IMPORTING";
+        importing++;
+      } else {
+        status = issues.isEmpty() ? "READY" : "READY_WITH_WARNING";
+        ready++;
+      }
+      rows.add(
+          new LegacyPersonnelAttachments.RowResult(
+              legacyCode,
+              employeeCode,
+              fileCode,
+              legacyType,
+              status,
+              targetEmployeeId,
+              null,
+              issues));
+    }
+    int attachmentCount =
+        count(
+            "select count(*) from migration.legacy_personnel_attachment where tenant_id=? and school_id=?",
+            tenant,
+            school);
+    int fileCount =
+        count(
+            "select count(*) from migration.legacy_personnel_file where tenant_id=? and school_id=?",
+            tenant,
+            school);
+    int unreferencedFiles =
+        count(
+            "select count(*) from migration.legacy_personnel_file f where f.tenant_id=? and f.school_id=?"
+                + " and not exists(select 1 from migration.legacy_personnel_attachment a"
+                + " where a.tenant_id=f.tenant_id and a.school_id=f.school_id"
+                + " and lower(btrim(a.legacy_file_code))=lower(btrim(f.legacy_file_code)))",
+            tenant,
+            school);
+    return new LegacyPersonnelAttachments.Report(
+        school,
+        attachmentCount,
+        fileCount,
+        ready,
+        importing,
+        imported,
+        blocked,
+        unreferencedFiles,
+        rows);
+  }
+
+  private boolean safeLegacyAttachmentName(String name) {
+    return name != null
+        && !name.isBlank()
+        && name.length() <= 200
+        && !name.contains("/")
+        && !name.contains("\\")
+        && !name.strip().equals(".")
+        && !name.strip().equals("..")
+        && name.codePoints().noneMatch(Character::isISOControl);
+  }
+
+  private String normalizedLegacyCode(String value) {
+    return value.strip().toLowerCase(Locale.ROOT);
+  }
+
+  private String contentHash(byte[] content) {
+    try {
+      return HexFormat.of().formatHex(MessageDigest.getInstance("SHA-256").digest(content));
+    } catch (NoSuchAlgorithmException impossible) {
+      throw new IllegalStateException(impossible);
+    }
+  }
+
+  private UUID legacyPersonnelUuid(UUID tenant, UUID school, String legacyCode, String purpose) {
+    var key =
+        "teraschool-legacy-personnel-attachment:"
+            + purpose
+            + ":"
+            + tenant
+            + ":"
+            + school
+            + ":"
+            + legacyCode.strip().toLowerCase(Locale.ROOT);
+    return UUID.nameUUIDFromBytes(key.getBytes(StandardCharsets.UTF_8));
   }
 
   @Override
@@ -931,7 +1429,9 @@ public class LegacyMigrationService implements LegacyMigration {
   private void requireSchool(Actor actor, UUID schoolId) {
     if (schoolId == null) throw new IllegalArgumentException("需要学校");
     if (!actor.schools().contains(schoolId)) throw new AccessDeniedException("无该学校的数据迁移权限");
-    if (!schools.require(schoolId).active()) throw new AccessDeniedException("学校已停用，不能迁移");
+    // 迁移读取的是历史事实：停用学校仍必须能预检、暂存和对账。这里放开 active 不放开日常写权限，
+    // 正常报名/开班/排课仍由各模块自己的学校与校区状态检查拒绝；正式 commit 仍保持禁用。
+    schools.require(schoolId);
   }
 
   private String text(String value, int max, String label) {
@@ -940,6 +1440,30 @@ public class LegacyMigrationService implements LegacyMigration {
     if (text.length() > max || text.codePoints().anyMatch(Character::isISOControl))
       throw new IllegalArgumentException(label + "超出长度或含控制字符");
     return text;
+  }
+
+  private String sourceText(String value, int max, String label) {
+    if (value == null || value.isBlank()) throw new IllegalArgumentException(label + "必填");
+    var normalized = value.strip();
+    if (normalized.length() > max || normalized.codePoints().anyMatch(Character::isISOControl))
+      throw new IllegalArgumentException(label + "超出长度或含控制字符");
+    return normalized;
+  }
+
+  private String sourceOptionalText(String value, int max, String label) {
+    if (value == null || value.isBlank()) return null;
+    var normalized = value.strip();
+    if (normalized.length() > max || normalized.codePoints().anyMatch(Character::isISOControl))
+      throw new IllegalArgumentException(label + "超出长度或含控制字符");
+    return normalized;
+  }
+
+  private String sourceHash(String value) {
+    if (value == null || value.isBlank()) return null;
+    var normalized = value.strip().toLowerCase(Locale.ROOT);
+    if (!normalized.matches("[0-9a-f]{64}"))
+      throw new IllegalArgumentException("旧文件摘要须为 SHA-256 十六进制值");
+    return normalized;
   }
 
   private String sex(String value) {

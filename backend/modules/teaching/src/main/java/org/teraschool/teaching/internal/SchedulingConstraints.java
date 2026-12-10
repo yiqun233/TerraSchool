@@ -28,7 +28,20 @@ class SchedulingConstraints {
       LocalDate date,
       LocalTime start,
       LocalTime end,
-      UUID teacherId) {}
+      UUID teacherId,
+      boolean crossSchool) {
+    Peer(
+        UUID id,
+        UUID classId,
+        String className,
+        UUID campusId,
+        LocalDate date,
+        LocalTime start,
+        LocalTime end,
+        UUID teacherId) {
+      this(id, classId, className, campusId, date, start, end, teacherId, false);
+    }
+  }
 
   record Issue(String code, boolean warning, Peer peer) {}
 
@@ -95,7 +108,9 @@ class SchedulingConstraints {
       var sharedTeacher = teacher != null && teacher.equals(peer.teacherId());
       if (!sharedStudent && !sharedTeacher) return null;
       if (start.isBefore(peer.end()) && end.isAfter(peer.start()))
-        return sharedStudent ? new Issue("STUDENT_CLASH", false, peer) : null;
+        return sharedStudent
+            ? new Issue("STUDENT_CLASH", false, peer)
+            : sharedTeacher ? new Issue("TEACHER_CLASH", false, peer) : null;
       if (campusId == null || peer.campusId() == null || campusId.equals(peer.campusId()))
         return null;
       var required = destinationMinutes.get(peer.campusId());
@@ -150,19 +165,35 @@ class SchedulingConstraints {
       }
     }
     var lessons = new HashMap<LocalDate, List<Peer>>();
+    var sharedTeachers =
+        sql.fetch(
+                "select teacher_id from organization.teacher_school_share where target_school_id=?",
+                school)
+            .map(row -> row.get("teacher_id", UUID.class));
     for (var row :
         sql.fetch(
-            "select l.id,l.class_id,c.name,c.campus_id,l.lesson_date,l.starts_at,l.ends_at,l.teacher_id"
+            "select case when c.school_id=? then l.id else null::uuid end as id,"
+                + "case when c.school_id=? then l.class_id else null::uuid end as class_id,"
+                + "case when c.school_id=? then c.name else '其他学校已排课' end as name,"
+                + "c.campus_id,l.lesson_date,l.starts_at,l.ends_at,l.teacher_id,(c.school_id<>?) as cross_school"
                 + " from teaching.occupied_lesson l join teaching.class c on c.id=l.class_id"
-                + " where c.school_id=? and c.id<>? and l.lesson_date between ? and ?"
-                + " and (c.id=any(cast(? as uuid[])) or (l.teacher_id is not null and c.campus_id<>?))"
+                + " where l.lesson_date between ? and ? and ("
+                + "(c.school_id=? and c.id<>? and (c.id=any(cast(? as uuid[]))"
+                + " or (l.teacher_id is not null and c.campus_id is distinct from ?)))"
+                + " or (c.school_id<>? and l.teacher_id=any(cast(? as uuid[]))))"
                 + " order by l.lesson_date,l.starts_at,l.id",
             school,
-            classId,
+            school,
+            school,
+            school,
             start,
             end,
+            school,
+            classId,
             (Object) studentClasses.keySet().toArray(UUID[]::new),
-            campus)) {
+            campus,
+            school,
+            (Object) sharedTeachers.toArray(UUID[]::new))) {
       var date = row.get("lesson_date", LocalDate.class);
       lessons
           .computeIfAbsent(date, ignored -> new ArrayList<>())
@@ -175,7 +206,8 @@ class SchedulingConstraints {
                   date,
                   row.get("starts_at", LocalTime.class),
                   row.get("ends_at", LocalTime.class),
-                  row.get("teacher_id", UUID.class)));
+                  row.get("teacher_id", UUID.class),
+                  Boolean.TRUE.equals(row.get("cross_school", Boolean.class))));
     }
     var period =
         "ONE_ON_ONE".equals(source.get("class_type", String.class))

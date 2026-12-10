@@ -28,6 +28,9 @@ springdoc:
   api-docs:
     version: OPENAPI_3_0
 teraschool:
+  teaching:
+    # 教务业务日期/时间口径：当前本地参考与客户回收按 Asia/Shanghai，可按部署替换；不依赖数据库会话时区。
+    business-zone: ${TERASCHOOL_TEACHING_BUSINESS_ZONE:Asia/Shanghai}
   admissions:
     auto-recycle:
       # Keep disabled until each school's legacy policy and contact definition are confirmed.

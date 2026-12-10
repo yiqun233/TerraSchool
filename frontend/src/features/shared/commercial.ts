@@ -27,7 +27,8 @@ const problems: Record<string, string> = {
   VERSION_CONFLICT: "数据已更新，请刷新后重新操作。",
   SCHOOL_CLOSED: "该日期为学校停课日，请选择其他日期。",
   LESSON_OUTSIDE_CLASS_PLAN: "该日期超出班级的计划开课范围。",
-  CLASS_PLAN_EXCLUDES_PENDING_LESSON: "新计划日期未覆盖现有待上课的课次，请先调整课次。",
+  CLASS_PLAN_EXCLUDES_PENDING_LESSON:
+    "新计划日期未覆盖现有待上课的课次，请先调整课次。",
   STUDENT_DISTANCE_CLASH: "学员两节课之间的跨校区通勤时间不足。",
   TEACHER_DISTANCE_CLASH: "教师两节课之间的跨校区通勤时间不足。",
   CAMPUS_DISTANCE_UNSET: "校区之间的通勤时间尚未维护。",

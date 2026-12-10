@@ -1,6 +1,7 @@
 """本地启动工具的进程、互斥和秘密输出回归；不连接Docker或业务库。"""
-from contextlib import ExitStack
+from contextlib import ExitStack, redirect_stdout
 import importlib.util
+import io
 from pathlib import Path
 import socket
 import subprocess
@@ -28,6 +29,175 @@ class LocalDevTests(unittest.TestCase):
         self.patch.stop()
         self.directory.cleanup()
 
+    def import_source(self):
+        source = self.local / 'source'
+        source.mkdir()
+        passwords = {key: 'fixture-' + key for key, _ in dev.ROLE_CREDENTIALS}
+        passwords['login'] = 'fixture-login'
+        state = {'workspace': 'windows-workspace-fixture', 'environment_id': 'environment-fixture',
+                 'settings': dev.SETTINGS, 'passwords': passwords}
+        dev.write_json(source / 'environment.json', state)
+        (source / 'accounts.txt').write_text('源账号说明，不打印秘密\n', encoding='utf-8')
+        (source / 'mail-credential-key.json').write_text('{"version":1,"key":"fixture"}\n', encoding='utf-8')
+        (source / 'storage.json').write_text('{"endpoint":"fixture"}\n', encoding='utf-8')
+        # 这些文件即使存在于源目录也不得进入目标状态。
+        (source / 'running.json').write_text('{"should":"not-copy"}', encoding='utf-8')
+        (source / 'build.json').write_text('{"should":"not-copy"}', encoding='utf-8')
+        (source / 'backend.log').write_text('should not copy', encoding='utf-8')
+        return source, state
+
+    def test_wsl_management_uses_wsl_exe_and_shared_root_prefix(self):
+        with patch.dict(dev.os.environ, {'WSL_DISTRO_NAME': dev.SETTINGS['wsl_distribution']}):
+            argv = dev.wsl_args('psql', '-X', '-qAt', '-d', 'postgres')
+        self.assertEqual(argv, ['wsl.exe', '-d', dev.SETTINGS['wsl_distribution'], '-u', 'root', '--',
+                                'runuser', '-u', 'postgres', '--', 'psql', '--host=/var/run/postgresql',
+                                '-X', '-qAt', '-d', 'postgres'])
+        with patch.object(dev, 'command') as command:
+            dev.start_wsl_service({'passwords': {}})
+        command.assert_called_once_with(
+            ['wsl.exe', '-d', dev.SETTINGS['wsl_distribution'], '-u', 'root', '--',
+             'systemctl', 'start', 'postgresql'], {'passwords': {}}, timeout=60)
+
+    def test_windows_management_keeps_wsl_and_does_not_require_wsl_distro_name(self):
+        with patch.object(dev.os, 'name', 'nt'), patch.dict(dev.os.environ, {}, clear=False):
+            argv = dev.wsl_args('psql', '-X')
+        self.assertEqual(argv[:7], ['wsl', '-d', dev.SETTINGS['wsl_distribution'], '-u', 'root', '--', 'runuser'])
+        self.assertEqual(argv[7:], ['-u', 'postgres', '--', 'psql', '--host=/var/run/postgresql', '-X'])
+
+    def test_wsl_rejects_other_distribution_before_management_command(self):
+        with patch.dict(dev.os.environ, {'WSL_DISTRO_NAME': 'Debian'}):
+            with self.assertRaisesRegex(RuntimeError, '发行版'):
+                dev.wsl_args('psql', '-X')
+
+    def test_wsl_prefers_corepack_and_rejects_windows_appdata_pnpm(self):
+        windows_pnpm = '/mnt/c/Users/fixture/AppData/Roaming/npm/pnpm'
+        with patch.object(dev.os, 'name', 'posix'), patch.object(
+                dev.shutil, 'which', side_effect=lambda name: {
+                    'corepack': '/usr/bin/corepack', 'pnpm': windows_pnpm}.get(name)):
+            self.assertEqual(dev.pnpm_tool(), ['corepack', 'pnpm'])
+        with patch.object(dev.os, 'name', 'posix'), patch.object(
+                dev.shutil, 'which', side_effect=lambda name: windows_pnpm if name == 'pnpm' else None):
+            with self.assertRaisesRegex(RuntimeError, '原生 pnpm'):
+                dev.pnpm_tool()
+
+    def test_java_accepts_openjdk_25_version_lines_and_reports_oserror(self):
+        jdk = self.local / 'jdk'
+        (jdk / 'bin').mkdir(parents=True)
+        (jdk / 'bin/java').write_text('', encoding='utf-8')
+        with patch.object(dev.os, 'name', 'posix'), patch.dict(dev.os.environ, {'JAVA_HOME': str(jdk)}):
+            for output in ['openjdk version "25" 2025-09-16',
+                           'openjdk version "25.0.1" 2025-10-21',
+                           'openjdk 25.0.9']:
+                with patch.object(dev, 'command', return_value=output):
+                    self.assertEqual(dev.java_tool(), str(jdk / 'bin/java'))
+            with patch.object(dev, 'command', side_effect=OSError('missing')):
+                with self.assertRaisesRegex(RuntimeError, '无法运行 Java 25'):
+                    dev.java_tool()
+            with patch.object(dev, 'command', return_value='openjdk version "21.0.5" 2024-10-15'):
+                with self.assertRaisesRegex(RuntimeError, '不是 JDK 25'):
+                    dev.java_tool()
+
+    def test_import_preserves_matching_state_and_copies_only_known_files(self):
+        source, original = self.import_source()
+        state_path = self.local / 'environment.json'
+        with patch.object(dev, 'STATE', state_path), patch.object(dev, 'assert_wsl_database') as check:
+            output = io.StringIO()
+            with redirect_stdout(output):
+                imported = dev.import_state(source)
+        self.assertEqual(imported['workspace'], dev.WORKSPACE)
+        self.assertEqual(imported['environment_id'], 'environment-fixture')
+        self.assertEqual(imported['settings'], dev.SETTINGS)
+        self.assertEqual(imported['passwords'], original['passwords'])
+        self.assertEqual(json.loads(state_path.read_text(encoding='utf-8')), imported)
+        self.assertEqual((self.local / 'accounts.txt').read_bytes(),
+                         (source / 'accounts.txt').read_bytes())
+        self.assertEqual((self.local / 'mail-credential-key.json').read_bytes(),
+                         (source / 'mail-credential-key.json').read_bytes())
+        self.assertEqual((self.local / 'storage.json').read_bytes(),
+                         (source / 'storage.json').read_bytes())
+        for name in ['running.json', 'build.json', 'backend.log']:
+            self.assertFalse((self.local / name).exists())
+        self.assertEqual(json.loads((source / 'environment.json').read_text())['workspace'],
+                         'windows-workspace-fixture')
+        check.assert_called_once_with(imported, start_service=True)
+        self.assertEqual(check.call_args.args[0]['environment_id'], 'environment-fixture')
+        self.assertNotIn('fixture-login', output.getvalue())
+
+    def test_import_refuses_foreign_database_marker_without_writing(self):
+        source, _ = self.import_source()
+        state_path = self.local / 'environment.json'
+        with patch.object(dev, 'STATE', state_path), \
+                patch.object(dev, 'assert_wsl_database', side_effect=RuntimeError('WSL项目库标记不匹配')):
+            with self.assertRaisesRegex(RuntimeError, '标记不匹配'):
+                dev.import_state(source)
+        self.assertFalse(state_path.exists())
+        self.assertFalse((self.local / 'accounts.txt').exists())
+        self.assertFalse((self.local / 'mail-credential-key.json').exists())
+
+    def test_import_reports_connection_error_after_one_service_start(self):
+        source, _ = self.import_source()
+        state_path = self.local / 'environment.json'
+        with patch.object(dev, 'STATE', state_path), \
+                patch.object(dev, 'wsl_admin', side_effect=RuntimeError('连接失败')) as admin, \
+                patch.object(dev, 'start_wsl_service') as start:
+            with self.assertRaisesRegex(RuntimeError, '连接失败'):
+                dev.import_state(source)
+        self.assertEqual(admin.call_count, 2)
+        start.assert_called_once()
+        self.assertFalse(state_path.exists())
+
+    def test_import_refuses_settings_mismatch_before_database_check(self):
+        source, original = self.import_source()
+        dev.write_json(source / 'environment.json',
+                       dict(original, settings=dict(dev.SETTINGS, database_port=5433)))
+        with patch.object(dev, 'STATE', self.local / 'environment.json'), \
+                patch.object(dev, 'assert_wsl_database') as check:
+            with self.assertRaisesRegex(RuntimeError, 'settings'):
+                dev.import_state(source)
+            check.assert_not_called()
+        self.assertFalse((self.local / 'environment.json').exists())
+
+    def test_import_refuses_foreign_destination_state_and_files(self):
+        source, original = self.import_source()
+        state_path = self.local / 'environment.json'
+        dev.write_json(state_path, dict(original, workspace=dev.WORKSPACE, environment_id='other-environment'))
+        with patch.object(dev, 'STATE', state_path), patch.object(dev, 'assert_wsl_database') as check:
+            with self.assertRaisesRegex(RuntimeError, '已有不同'):
+                dev.import_state(source)
+            check.assert_not_called()
+        self.assertEqual(json.loads(state_path.read_text())['environment_id'], 'other-environment')
+
+        state_path.unlink()
+        (self.local / 'accounts.txt').write_text('不同内容', encoding='utf-8')
+        with patch.object(dev, 'STATE', state_path), patch.object(dev, 'assert_wsl_database') as check:
+            with self.assertRaisesRegex(RuntimeError, '不一致'):
+                dev.import_state(source)
+            check.assert_not_called()
+        self.assertFalse(state_path.exists())
+        self.assertFalse((self.local / 'mail-credential-key.json').exists())
+
+    def test_import_retries_after_interrupted_identical_file_copy(self):
+        source, _ = self.import_source()
+        # 模拟上次导入已复制文件但尚未提交 state 时中断。
+        for name in ['accounts.txt', 'mail-credential-key.json']:
+            (self.local / name).write_bytes((source / name).read_bytes())
+        state_path = self.local / 'environment.json'
+        with patch.object(dev, 'STATE', state_path), patch.object(dev, 'assert_wsl_database'):
+            imported = dev.import_state(source)
+        self.assertEqual(json.loads(state_path.read_text()), imported)
+        self.assertEqual((self.local / 'accounts.txt').read_bytes(), (source / 'accounts.txt').read_bytes())
+
+    def test_missing_wsl_state_with_existing_database_requires_import(self):
+        with patch.object(dev, 'STATE', self.local / 'missing-environment.json'), \
+                patch.object(dev, 'private_directory'), \
+                patch.object(dev, 'control', return_value=None), \
+                patch.object(dev, 'wsl_database_exists', return_value=True), \
+                patch.object(dev, 'configuration') as configuration, \
+                patch.object(sys, 'argv', ['run.py', 'start']):
+            with self.assertRaisesRegex(RuntimeError, '--import-state'):
+                dev.main()
+            configuration.assert_not_called()
+
     def test_timeout_kills_descendant_and_redacts_output(self):
         # 后代若遗留会写入标记；不是只断言包装进程退出。
         marker = self.local / 'orphan.txt'
@@ -54,11 +224,13 @@ class LocalDevTests(unittest.TestCase):
                 dev.inspect_owned('volume', 'fixture', {'environment_id': 'ours'})
 
     def test_wsl_foreign_database_is_rejected_before_project_sql(self):
-        with patch.object(dev, 'wsl_admin', return_value='foreign') as admin:
+        with patch.object(dev, 'wsl_admin', return_value='foreign') as admin, \
+                patch.object(dev, 'start_wsl_service') as start:
             with self.assertRaisesRegex(RuntimeError, '标记不匹配'):
                 dev.sql({'environment_id': 'ours'}, 'DELETE FROM organization.unit')
             self.assertEqual(admin.call_count, 1)
             self.assertNotIn('DELETE', admin.call_args.args[1])
+            start.assert_not_called()
 
     def test_wsl_stop_does_not_touch_shared_database_service(self):
         with patch.object(dev, 'control', return_value=None), patch.object(dev, 'wsl_admin') as admin, \

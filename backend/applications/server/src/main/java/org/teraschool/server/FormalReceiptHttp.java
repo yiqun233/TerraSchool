@@ -19,10 +19,37 @@ class FormalReceiptHttp {
     return documents.template(school);
   }
 
+  @GetMapping("/api/funds/schools/{school}/receipt-templates")
+  FormalReceipts.ReceiptTemplateCatalog catalog(@PathVariable UUID school) {
+    return documents.catalog(school);
+  }
+
   @PutMapping(value = "/api/funds/schools/{school}/receipt-template", consumes = "application/json")
   FormalReceipts.FormalReceiptTemplate publish(
       @PathVariable UUID school, @RequestBody FormalReceipts.PublishReceiptTemplate input) {
     return documents.publish(school, input);
+  }
+
+  @PutMapping(
+      value = "/api/funds/schools/{school}/receipt-templates/{unitId}",
+      consumes = "application/json")
+  FormalReceipts.ReceiptTemplateScope publish(
+      @PathVariable UUID school,
+      @PathVariable UUID unitId,
+      @RequestBody FormalReceipts.PublishReceiptTemplateVersion input) {
+    return documents.publish(school, unitId, input);
+  }
+
+  @PostMapping(
+      value = "/api/funds/schools/{school}/receipt-templates/{unitId}/preview",
+      consumes = "application/json",
+      produces = "application/pdf")
+  ResponseEntity<byte[]> preview(
+      @PathVariable UUID school,
+      @PathVariable UUID unitId,
+      @RequestBody FormalReceipts.PreviewReceiptTemplate input) {
+    var file = documents.preview(school, unitId, input);
+    return AdmissionHttp.pdf(file.fileName(), file.content(), false);
   }
 
   @GetMapping("/api/funds/receipts/{id}/document")

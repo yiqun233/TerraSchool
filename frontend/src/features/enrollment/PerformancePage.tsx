@@ -80,7 +80,10 @@ export function PerformancePage({
   if (capabilities.error)
     return (
       <Page>
-        <PageHeader title="销售业绩" description="按课程顾问汇总报名与合同金额。" />
+        <PageHeader
+          title="销售业绩"
+          description="按课程顾问汇总报名与合同金额。"
+        />
         <Panel>
           <StateBlock
             title="无法读取报名权限"
@@ -95,7 +98,10 @@ export function PerformancePage({
   if (schools.length === 0)
     return (
       <Page>
-        <PageHeader title="销售业绩" description="按课程顾问汇总报名与合同金额。" />
+        <PageHeader
+          title="销售业绩"
+          description="按课程顾问汇总报名与合同金额。"
+        />
         <Panel>
           <StateBlock
             title="当前范围内没有学校"
@@ -189,7 +195,9 @@ export function PerformancePage({
           />
         ) : (
           <Table
-            rowKey={(row) => row.consultantId ?? row.consultantName ?? "unknown"}
+            rowKey={(row) =>
+              row.consultantId ?? row.consultantName ?? "unknown"
+            }
             loading={performance.isPending}
             dataSource={rows}
             columns={columns}

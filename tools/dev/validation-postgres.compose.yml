@@ -1,0 +1,24 @@
+# Codex-only synthetic PostgreSQL for local integration/browser validation.
+# Bind to loopback so the test database is not exposed on the LAN.
+services:
+  postgres:
+    image: postgres:18.6
+    container_name: teraschool-validation-postgres
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: postgres
+      POSTGRES_PASSWORD: ${TS_VALIDATION_POSTGRES_PASSWORD:?Set TS_VALIDATION_POSTGRES_PASSWORD}
+    command: ["postgres", "-c", "max_connections=200"]
+    ports:
+      - "127.0.0.1:45067:5432"
+    volumes:
+      - teraschool-validation-pgdata:/var/lib/postgresql
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U postgres -d postgres"]
+      interval: 5s
+      timeout: 5s
+      retries: 20
+
+volumes:
+  teraschool-validation-pgdata:
+    name: teraschool-validation-pgdata

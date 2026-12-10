@@ -14,7 +14,12 @@ public interface AdmissionPolicy {
       boolean receiptRequiresReview,
       boolean canManage,
       List<PaymentGateRule> gates,
-      boolean blockConsumedServiceFeeRefund) {}
+      boolean blockConsumedServiceFeeRefund,
+      String policySource,
+      String paymentGateSource,
+      String serviceFeeRefundSource,
+      long tenantVersion,
+      boolean canManageTenantDefaults) {}
 
   record AdmissionPolicyUpdate(
       Long expectedVersion,
@@ -39,6 +44,14 @@ public interface AdmissionPolicy {
     }
   }
 
+  record AdmissionPolicyVersion(
+      UUID id, long version, String action, String occurredAt, UUID restoredFrom) {}
+
+  record AdmissionPolicyImpact(
+      List<SchoolImpact> affectedSchools, List<String> changedSettings, String effectBoundary) {}
+
+  record SchoolImpact(UUID id, String name) {}
+
   record PaymentExceptionInput(
       String classKind,
       AdmissionGate.Checkpoint checkpoint,
@@ -60,7 +73,25 @@ public interface AdmissionPolicy {
 
   AdmissionPolicyView policy(UUID schoolId);
 
+  AdmissionPolicyView tenantDefaults();
+
   AdmissionPolicyView update(UUID schoolId, AdmissionPolicyUpdate input);
+
+  AdmissionPolicyView updateTenantDefaults(AdmissionPolicyUpdate input);
+
+  AdmissionPolicyView inheritTenantDefaults(UUID schoolId, Long expectedVersion);
+
+  List<AdmissionPolicyVersion> history(UUID schoolId);
+
+  List<AdmissionPolicyVersion> tenantHistory();
+
+  AdmissionPolicyView restore(UUID schoolId, UUID historyId, Long expectedVersion);
+
+  AdmissionPolicyView restoreTenant(UUID historyId, Long expectedVersion);
+
+  AdmissionPolicyImpact preview(UUID schoolId, AdmissionPolicyUpdate input);
+
+  AdmissionPolicyImpact previewTenantDefaults(AdmissionPolicyUpdate input);
 
   EnrollmentRules enrollmentRules(UUID enrollmentId);
 

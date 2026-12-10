@@ -2,6 +2,7 @@ package org.teraschool.admissions.internal;
 
 import java.time.LocalDate;
 import java.time.format.DateTimeParseException;
+import java.util.List;
 import java.util.Objects;
 import java.util.UUID;
 import org.jooq.DSLContext;
@@ -14,10 +15,12 @@ import org.teraschool.admissions.api.CustomerFollowupQueries;
 import org.teraschool.identity.api.CurrentActor;
 import org.teraschool.identity.api.ResourceScope;
 import org.teraschool.organization.api.SchoolAccess;
+import org.teraschool.platform.api.BusinessNotice;
+import org.teraschool.platform.api.BusinessNotificationPublisher;
 import org.teraschool.platform.api.RequestTrace;
 import org.teraschool.platform.api.TenantTransactions;
 
-/** 跟进内容可能含敏感信息，只有本人且有完整电话权限时可访问。 */
+/** 跟进内容可能含敏感信息；本人或显式团队范围内成员可访问。 */
 @Service
 class CustomerFollowupService implements CustomerFollowupQueries {
   private final CurrentActor actors;
@@ -25,22 +28,25 @@ class CustomerFollowupService implements CustomerFollowupQueries {
   private final DSLContext sql;
   private final SchoolAccess schools;
   private final CustomerService customers;
+  private final BusinessNotificationPublisher notifications;
 
   CustomerFollowupService(
       CurrentActor actors,
       TenantTransactions tx,
       DSLContext sql,
       SchoolAccess schools,
-      CustomerService customers) {
+      CustomerService customers,
+      BusinessNotificationPublisher notifications) {
     this.actors = actors;
     this.tx = tx;
     this.sql = sql;
     this.schools = schools;
     this.customers = customers;
+    this.notifications = notifications;
   }
 
   private UUID authorize(ResourceScope scope, UUID customerId, boolean write) {
-    var customer = customers.ownCustomer(scope, customerId);
+    var customer = customers.ownCustomer(scope, customerId, write);
     var school = customer.get("school_id", UUID.class);
     if (!actors.requireActionInTransaction("CUSTOMER_PHONE_READ").schools().contains(school)
         || (write
@@ -73,7 +79,7 @@ class CustomerFollowupService implements CustomerFollowupQueries {
               RequestTrace.id());
           var rows =
               sql.fetch(
-                  "select id,customer_id,content,occurred_on,next_contact_on,created_at from admissions.customer_followup"
+                  "select id,customer_id,content,contact_outcome,occurred_on,next_contact_on,created_at from admissions.customer_followup"
                       + " where customer_id=? or customer_id in (select id from admissions.customer where merged_into_id=?)"
                       + " order by created_at desc,id desc limit ? offset ?",
                   customerId,
@@ -104,21 +110,30 @@ class CustomerFollowupService implements CustomerFollowupQueries {
                   .requireActionInTransaction("CUSTOMER_PHONE_READ")
                   .schools()
                   .contains(schoolId)) throw new AccessDeniedException("无该学校的客户跟进提醒查看权限");
-          var rows =
-              sql.fetch(
+          var owners = customers.ownerAccounts(verified, schoolId, false);
+          var ownerMarks = String.join(",", java.util.Collections.nCopies(owners.size(), "?"));
+          var bindings = new java.util.ArrayList<Object>();
+          bindings.add(schoolId);
+          bindings.addAll(owners);
+          var query =
+              new StringBuilder(
                   "select f.id,f.customer_id,c.name,f.content,f.occurred_on,f.next_contact_on "
                       + "from admissions.customer_followup f join admissions.customer c "
                       + "on c.id=f.customer_id and c.school_id=f.school_id "
-                      + "where f.school_id=? and c.owner_id=? and c.in_pool=false and f.next_contact_on<=? "
-                      + "and not exists (select 1 from admissions.customer_followup newer "
-                      + "where newer.customer_id=f.customer_id "
-                      + "and (newer.created_at,newer.id)>(f.created_at,f.id)) "
-                      + "order by f.next_contact_on,f.created_at,f.id limit ? offset ?",
-                  schoolId,
-                  verified.accountId(),
-                  through,
-                  size + 1,
-                  (long) page * size);
+                      + "where f.school_id=? and c.owner_id in ("
+                      + ownerMarks
+                      + ")");
+          customers.appendCustomerDataScope(query, bindings, verified, false, "c");
+          query.append(
+              " and c.in_pool=false and f.next_contact_on<=? "
+                  + "and not exists (select 1 from admissions.customer_followup newer "
+                  + "where newer.customer_id=f.customer_id "
+                  + "and (newer.created_at,newer.id)>(f.created_at,f.id)) "
+                  + "order by f.next_contact_on,f.created_at,f.id limit ? offset ?");
+          bindings.add(through);
+          bindings.add(size + 1);
+          bindings.add((long) page * size);
+          var rows = sql.fetch(query.toString(), bindings.toArray());
           return new ReminderPage(
               rows.stream()
                   .limit(size)
@@ -150,9 +165,16 @@ class CustomerFollowupService implements CustomerFollowupQueries {
       throw new IllegalArgumentException("跟进内容必填且不超过 1000 字");
     var occurred = date(command.occurredOn(), false);
     var next = date(command.nextContactOn(), true);
+    var outcome = Objects.toString(command.contactOutcome(), "NOTE_ONLY").strip();
+    if (!List.of("CONTACTED", "NO_ANSWER", "NOTE_ONLY").contains(outcome))
+      throw new IllegalArgumentException("跟进结果无效");
     var fingerprint =
         CustomerService.fingerprint(
-            customerId.toString(), content, occurred.toString(), Objects.toString(next, ""));
+            customerId.toString(),
+            content,
+            outcome,
+            occurred.toString(),
+            Objects.toString(next, ""));
     var scope = actors.requireResourceScope("CUSTOMER");
     return tx.execute(
         scope.tenantId(),
@@ -171,20 +193,21 @@ class CustomerFollowupService implements CustomerFollowupQueries {
               throw new CustomerConflict("IDEMPOTENCY_MISMATCH");
             return view(
                 sql.fetchOne(
-                    "select id,customer_id,content,occurred_on,next_contact_on,created_at from admissions.customer_followup where id=? and author_id=?",
+                    "select id,customer_id,content,contact_outcome,occurred_on,next_contact_on,created_at from admissions.customer_followup where id=? and author_id=?",
                     previous.get("followup_id", UUID.class),
                     verified.accountId()));
           }
           var id = UUID.randomUUID();
           var row =
               sql.fetchOne(
-                  "insert into admissions.customer_followup(id,tenant_id,school_id,customer_id,author_id,content,occurred_on,next_contact_on) values (?,?,?,?,?,?,?,?) returning id,customer_id,content,occurred_on,next_contact_on,created_at",
+                  "insert into admissions.customer_followup(id,tenant_id,school_id,customer_id,author_id,content,contact_outcome,occurred_on,next_contact_on) values (?,?,?,?,?,?,?,?,?) returning id,customer_id,content,contact_outcome,occurred_on,next_contact_on,created_at",
                   id,
                   verified.tenantId(),
                   school,
                   customerId,
                   verified.accountId(),
                   content,
+                  outcome,
                   occurred,
                   next);
           sql.execute(
@@ -203,6 +226,43 @@ class CustomerFollowupService implements CustomerFollowupQueries {
               customerId,
               command.requestId(),
               RequestTrace.id());
+          notifications.closeTodo(verified.tenantId(), "customer-followup:" + customerId);
+          if (next != null) {
+            var customer =
+                sql.fetchOne(
+                    "select name,owner_id from admissions.customer where id=? and school_id=?",
+                    customerId,
+                    school);
+            var recipients = new java.util.LinkedHashSet<UUID>();
+            recipients.add(verified.accountId());
+            if (customer != null && customer.get("owner_id", UUID.class) != null)
+              recipients.add(customer.get("owner_id", UUID.class));
+            var customerName = customer == null ? "客户" : customer.get("name", String.class);
+            notifications.publish(
+                new BusinessNotice(
+                    verified.tenantId(),
+                    school,
+                    verified.accountId(),
+                    "CUSTOMER_FOLLOWUP_DUE",
+                    "CUSTOMER_PHONE_READ",
+                    "followup:" + id,
+                    "客户回访提醒",
+                    "{{customer}} · 计划回访 {{next_contact_on}}",
+                    "CUSTOMER",
+                    customerId,
+                    "/customers?schoolId=" + school + "&customerId=" + customerId,
+                    "customer-followup:" + customerId,
+                    List.copyOf(recipients),
+                    List.of(),
+                    List.of(),
+                    List.copyOf(recipients),
+                    List.of(),
+                    java.util.Map.of(
+                        "customer",
+                        customerName == null ? "客户" : customerName,
+                        "next_contact_on",
+                        next.toString())));
+          }
           return view(row);
         });
   }
@@ -226,6 +286,7 @@ class CustomerFollowupService implements CustomerFollowupQueries {
         row.get("id", UUID.class),
         row.get("customer_id", UUID.class),
         row.get("content", String.class),
+        row.get("contact_outcome", String.class),
         row.get("occurred_on", LocalDate.class).toString(),
         next == null ? null : next.toString(),
         row.get("created_at").toString());

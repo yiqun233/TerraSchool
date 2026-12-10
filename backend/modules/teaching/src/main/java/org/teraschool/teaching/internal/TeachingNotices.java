@@ -1,39 +1,251 @@
 package org.teraschool.teaching.internal;
 
+import java.util.LinkedHashMap;
+import java.util.LinkedHashSet;
+import java.util.List;
+import java.util.Map;
 import java.util.UUID;
 import org.jooq.DSLContext;
 import org.springframework.stereotype.Component;
 import org.teraschool.identity.api.Actor;
+import org.teraschool.identity.api.AuthorizationEligibility;
+import org.teraschool.platform.api.BusinessNotice;
+import org.teraschool.platform.api.BusinessNotificationPublisher;
 import org.teraschool.platform.api.RequestTrace;
 
-/** 沿用学校站内通知，按同一事务记录排课变动。 */
+/** 按有权收件人持久化站内事件，业务通知和系统通知均参与所在事务。 */
 @Component
-class TeachingNotices {
+class TeachingNotices implements BusinessNotificationPublisher {
   private final DSLContext sql;
+  private final AuthorizationEligibility authorization;
 
-  TeachingNotices(DSLContext sql) {
+  TeachingNotices(DSLContext sql, AuthorizationEligibility authorization) {
     this.sql = sql;
+    this.authorization = authorization;
   }
 
-  void send(Actor actor, UUID school, String kind, String title, String body, UUID lesson) {
+  void send(
+      Actor actor,
+      UUID school,
+      String kind,
+      String title,
+      String body,
+      UUID lesson,
+      String operationKey) {
+    send(actor, school, kind, title, body, lesson, operationKey, null);
+  }
+
+  void send(
+      Actor actor,
+      UUID school,
+      String kind,
+      String title,
+      String body,
+      UUID lesson,
+      String operationKey,
+      UUID previousTeacherId) {
+    var accounts = new LinkedHashSet<UUID>();
+    var teachers = new LinkedHashSet<UUID>();
+    accounts.add(actor.accountId());
+    var teacherAccount =
+        sql.fetchOne(
+            "select e.account_id from teaching.lesson l"
+                + " join organization.teacher t on t.tenant_id=l.tenant_id and t.id=l.teacher_id"
+                + " join organization.employee e on e.tenant_id=t.tenant_id and e.id=t.employee_id"
+                + " where l.id=?",
+            lesson);
+    if (teacherAccount != null && teacherAccount.get("account_id", UUID.class) != null)
+      teachers.add(teacherAccount.get("account_id", UUID.class));
+    if (previousTeacherId != null) {
+      var previousTeacher =
+          sql.fetchOne(
+              "select e.account_id from organization.teacher t"
+                  + " join organization.employee e on e.tenant_id=t.tenant_id and e.id=t.employee_id"
+                  + " where t.tenant_id=? and t.id=?",
+              actor.tenantId(),
+              previousTeacherId);
+      if (previousTeacher != null && previousTeacher.get("account_id", UUID.class) != null)
+        teachers.add(previousTeacher.get("account_id", UUID.class));
+    }
+    accounts.addAll(teachers);
+    publish(
+        new BusinessNotice(
+            actor.tenantId(),
+            school,
+            actor.accountId(),
+            kind,
+            "TEACHING_READ",
+            "teaching:" + kind + ":" + actor.accountId() + ":" + lesson + ":" + operationKey,
+            title,
+            body,
+            "LESSON",
+            lesson,
+            "/timetable?schoolId=" + school + "&lessonId=" + lesson,
+            null,
+            List.of(),
+            List.of(),
+            List.copyOf(teachers),
+            List.copyOf(accounts),
+            List.of(),
+            Map.of("title", title, "summary", body)));
+  }
+
+  @Override
+  public void publish(BusinessNotice notice) {
+    publish(notice, false);
+  }
+
+  @Override
+  public void publishSystem(BusinessNotice notice) {
+    if (notice == null || !"CUSTOMER_RECYCLE_REMINDER".equals(notice.kind()))
+      throw new IllegalArgumentException("系统通知类型不受支持");
+    publish(notice, true);
+  }
+
+  private void publish(BusinessNotice notice, boolean system) {
+    if (notice == null
+        || notice.tenantId() == null
+        || notice.schoolId() == null
+        || (!system && notice.actorId() == null)
+        || notice.kind() == null
+        || notice.requiredAction() == null
+        || notice.eventKey() == null
+        || notice.eventKey().isBlank()
+        || notice.eventKey().length() > 200) throw new IllegalArgumentException("站内消息事件缺少必要身份");
+    var recipients = recipients(notice);
+    var template =
+        sql.fetchOne(
+            "select title_template,body_template,version from teaching.notification_template"
+                + " where school_id=? and kind=?",
+            notice.schoolId(),
+            notice.kind());
+    var titleTemplate =
+        template == null ? notice.title() : template.get("title_template", String.class);
+    var bodyTemplate =
+        template == null ? notice.body() : template.get("body_template", String.class);
+    if (titleTemplate == null || bodyTemplate == null)
+      throw new IllegalArgumentException("站内消息模板不能为空");
+    var title = render(titleTemplate, notice.variables(), 120);
+    var body = render(bodyTemplate, notice.variables(), 500);
+    if (notice.businessUrl() != null
+        && (!notice.businessUrl().startsWith("/") || notice.businessUrl().startsWith("//")))
+      throw new IllegalArgumentException("站内消息业务入口无效");
+
+    var inserted = 0;
+    for (var recipient : recipients.entrySet()) {
+      var accountId = recipient.getKey();
+      var hasTodo = notice.todoKey() != null && recipient.getValue();
+      inserted +=
+          sql.execute(
+              "insert into teaching.notification(id,tenant_id,school_id,kind,title,body,ref_type,ref_id,"
+                  + "recipient_account_id,event_key,business_url,template_version,todo_key,todo_status)"
+                  + " values (?,?,?,?,?,?,?,?,?,?,?,?,?,?)"
+                  + " on conflict (tenant_id,event_key,recipient_account_id)"
+                  + " where event_key is not null and recipient_account_id is not null do nothing",
+              UUID.randomUUID(),
+              notice.tenantId(),
+              notice.schoolId(),
+              notice.kind(),
+              title,
+              body,
+              notice.refType(),
+              notice.refId(),
+              accountId,
+              notice.eventKey(),
+              notice.businessUrl(),
+              template == null ? null : template.get("version", Integer.class),
+              hasTodo ? notice.todoKey() : null,
+              hasTodo ? "OPEN" : null);
+    }
+    if (inserted > 0)
+      sql.execute(
+          "insert into audit.business_notification_event(tenant_id,actor_id,school_id,event_key,kind,ref_type,ref_id,trace_id)"
+              + " values (?,?,?,?,?,?,?,?) on conflict(tenant_id,event_key) do nothing",
+          notice.tenantId(),
+          notice.actorId(),
+          notice.schoolId(),
+          notice.eventKey(),
+          notice.kind(),
+          notice.refType(),
+          notice.refId(),
+          RequestTrace.id());
+  }
+
+  @Override
+  public void closeTodo(UUID tenantId, String todoKey) {
+    if (tenantId == null || todoKey == null || todoKey.isBlank()) return;
     sql.execute(
-        "insert into teaching.notification(id,tenant_id,school_id,kind,title,body,ref_type,ref_id)"
-            + " values (?,?,?,?,?,?,'LESSON',?)",
-        UUID.randomUUID(),
-        actor.tenantId(),
-        school,
-        kind,
-        title,
-        body,
-        lesson);
-    sql.execute(
-        "insert into audit.teaching_event(tenant_id,actor_id,action,resource_id,school_id,changed_fields,trace_id)"
-            + " values (?,?,'NOTIFICATION_CREATED',?,?,?,?)",
-        actor.tenantId(),
-        actor.accountId(),
-        lesson,
-        school,
-        kind,
-        RequestTrace.id());
+        "update teaching.notification set todo_status='CLOSED'"
+            + " where tenant_id=? and todo_key=? and todo_status='OPEN'",
+        tenantId,
+        todoKey);
+  }
+
+  private LinkedHashMap<UUID, Boolean> recipients(BusinessNotice notice) {
+    var candidates = new LinkedHashMap<UUID, Boolean>();
+    notice.accountRecipients().stream()
+        .filter(id -> id != null)
+        .forEach(id -> candidates.putIfAbsent(id, false));
+    notice.todoAccountRecipients().stream()
+        .filter(id -> id != null)
+        .forEach(id -> candidates.put(id, true));
+    var roles = new LinkedHashSet<UUID>();
+    var todoRoles = new LinkedHashSet<UUID>();
+    notice.roleRecipients().stream().filter(id -> id != null).forEach(roles::add);
+    notice.todoRoleRecipients().stream()
+        .filter(id -> id != null)
+        .forEach(
+            id -> {
+              roles.add(id);
+              todoRoles.add(id);
+            });
+    sql.fetch(
+            "select target_role_id,target_account_id from teaching.notification_recipient_rule"
+                + " where school_id=? and kind=?",
+            notice.schoolId(),
+            notice.kind())
+        .forEach(
+            row -> {
+              var roleId = row.get("target_role_id", UUID.class);
+              var accountId = row.get("target_account_id", UUID.class);
+              if (roleId != null) roles.add(roleId);
+              if (accountId != null) candidates.putIfAbsent(accountId, false);
+            });
+    if (!roles.isEmpty())
+      sql.fetch(
+              "select distinct a.id,ar.role_id from identity.account_role ar"
+                  + " join identity.account a on a.tenant_id=ar.tenant_id and a.id=ar.account_id"
+                  + " where ar.tenant_id=? and ar.school_id=? and ar.role_id=any(cast(? as uuid[])) and a.active",
+              notice.tenantId(),
+              notice.schoolId(),
+              (Object) roles.toArray(UUID[]::new))
+          .forEach(
+              row -> {
+                var accountId = row.get("id", UUID.class);
+                var roleId = row.get("role_id", UUID.class);
+                candidates.merge(accountId, todoRoles.contains(roleId), Boolean::logicalOr);
+              });
+    var selfReadRecipients = new LinkedHashSet<>(notice.selfReadRecipients());
+    candidates
+        .keySet()
+        .removeIf(
+            accountId ->
+                !authorization.hasActionAtSchool(
+                        accountId, notice.requiredAction(), notice.schoolId())
+                    && !(selfReadRecipients.contains(accountId)
+                        && authorization.hasActionAtSchool(
+                            accountId, "TEACHING_SELF_READ", notice.schoolId())));
+    return candidates;
+  }
+
+  private static String render(String template, Map<String, String> variables, int maxLength) {
+    var value = template;
+    for (var entry : variables.entrySet()) {
+      if (entry.getKey() == null || !entry.getKey().matches("[a-z][a-z0-9_]{0,39}")) continue;
+      value =
+          value.replace(
+              "{{" + entry.getKey() + "}}", entry.getValue() == null ? "" : entry.getValue());
+    }
+    return value.length() <= maxLength ? value : value.substring(0, maxLength);
   }
 }

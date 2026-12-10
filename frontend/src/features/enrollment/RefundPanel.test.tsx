@@ -56,6 +56,8 @@ it("账户展示总额、冻结与可用，冻结占满时不能准备退款", a
           },
         ],
       };
+    if (path === "/api/funds/enrollments/{id}/service-fee-refunds")
+      return { response: { ok: true, status: 200 }, data: [] };
     throw new Error("unexpected path " + path);
   });
   renderWithClient(

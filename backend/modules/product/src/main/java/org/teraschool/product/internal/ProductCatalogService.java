@@ -15,6 +15,7 @@ import org.springframework.security.access.AccessDeniedException;
 import org.springframework.stereotype.Service;
 import org.teraschool.identity.api.Actor;
 import org.teraschool.identity.api.CurrentActor;
+import org.teraschool.identity.api.EntityIdScope;
 import org.teraschool.identity.api.ResourceScope;
 import org.teraschool.organization.api.SchoolAccess;
 import org.teraschool.platform.api.RequestTrace;
@@ -84,6 +85,43 @@ public class ProductCatalogService implements ProductQueries, ProductCommands {
   }
 
   @Override
+  public List<CurriculumScopeOption> curriculumScopeOptions(List<UUID> schoolIds) {
+    if (schoolIds == null
+        || schoolIds.isEmpty()
+        || schoolIds.size() > 200
+        || schoolIds.stream().anyMatch(Objects::isNull)
+        || new HashSet<>(schoolIds).size() != schoolIds.size())
+      throw new IllegalArgumentException("学校范围缺失、重复或超过200所");
+    var requested = schoolIds.stream().sorted().toList();
+    var manager = actors.requireAction("AUTHORIZATION_MANAGE");
+    if (!manager.schools().containsAll(requested))
+      throw new AccessDeniedException("只能读取可管理学校的教学项目选项");
+    return tx.execute(
+        manager.tenantId(),
+        () -> {
+          var verified = actors.requireActionInTransaction("AUTHORIZATION_MANAGE");
+          if (!verified.schools().containsAll(requested))
+            throw new AccessDeniedException("只能读取可管理学校的教学项目选项");
+          var rows =
+              sql.fetch(
+                  "select id,school_id,name,active from product.curriculum where school_id in ("
+                      + String.join(",", Collections.nCopies(requested.size(), "?"))
+                      + ") order by school_id,name,id limit 5001",
+                  requested.toArray());
+          if (rows.size() > 5000) throw new IllegalArgumentException("可配置教学项目超过5000项，请缩小学校范围后重试");
+          return rows.stream()
+              .map(
+                  row ->
+                      new CurriculumScopeOption(
+                          row.get("id", UUID.class),
+                          row.get("school_id", UUID.class),
+                          row.get("name", String.class),
+                          row.get("active", Boolean.class)))
+              .toList();
+        });
+  }
+
+  @Override
   public ProductCatalog catalog(UUID schoolId) {
     var scope = actors.requireResourceScope("PRODUCT");
     requireReadable(scope, schoolId);
@@ -91,12 +129,19 @@ public class ProductCatalogService implements ProductQueries, ProductCommands {
         scope.tenantId(),
         () -> {
           var school = schools.require(schoolId);
+          var curriculumScope =
+              actors.requireCurriculumScopeInTransaction(schoolId, "PRODUCT_READ", false);
+          var curriculumArgs = new ArrayList<Object>();
+          curriculumArgs.add(schoolId);
+          var curriculumPredicate = curriculumPredicate(curriculumScope, "id", curriculumArgs);
+          curriculumArgs.add(MAX_ROWS);
           var curricula =
               sql.fetch(
                       "select id,school_id,name,category,subject,active,version from product.curriculum"
-                          + " where school_id=? order by name, id limit ?",
-                      schoolId,
-                      MAX_ROWS)
+                          + " where school_id=?"
+                          + curriculumPredicate
+                          + " order by name, id limit ?",
+                      curriculumArgs.toArray())
                   .map(
                       row ->
                           new Curriculum(
@@ -130,17 +175,14 @@ public class ProductCatalogService implements ProductQueries, ProductCommands {
                       + "pv.settlement_mode,pv.study_days,pv.effective_from,pv.effective_to,pv.status,"
                       + "pv.version,pv.service_fee_plan from product.price_version pv"
                       + " join product.product p on p.id=pv.product_id"
-                      + " where p.school_id=? and pv.status='PUBLISHED'",
-                  schoolId)) published.put(row.get("product_id", UUID.class), priceView(row));
+                      + " where p.school_id=? and pv.status='PUBLISHED'"
+                      + curriculumPriceVersionPredicate(curriculumScope),
+                  curriculumCatalogPriceArgs(schoolId, curriculumScope)))
+            published.put(row.get("product_id", UUID.class), priceView(row));
           var products =
               sql.fetch(
-                      "select p.id,p.school_id,p.curriculum_id,p.group_id,p.name,p.settlement_mode,p.one_on_one,p.active,"
-                          + "p.version,c.name as curriculum_name,g.name as group_name"
-                          + " from product.product p join product.curriculum c on c.id=p.curriculum_id"
-                          + " left join product.product_group g on g.id=p.group_id"
-                          + " where p.school_id=? order by p.name, p.id limit ?",
-                      schoolId,
-                      MAX_ROWS)
+                      productCatalogSql(curriculumScope),
+                      productCatalogArgs(schoolId, curriculumScope))
                   .map(
                       row ->
                           new CourseProduct(
@@ -170,12 +212,21 @@ public class ProductCatalogService implements ProductQueries, ProductCommands {
         scope.tenantId(),
         () -> {
           var product = requireProduct(scope, productId);
+          var projectScope =
+              actors.requireCurriculumScopeInTransaction(
+                  product.get("school_id", UUID.class), "PRODUCT_READ", false);
+          var versionArgs = new ArrayList<Object>();
+          versionArgs.add(product.get("id", UUID.class));
+          if (!projectScope.unrestricted() && !projectScope.ids().isEmpty())
+            versionArgs.addAll(projectScope.ids().stream().sorted().toList());
+          versionArgs.add(MAX_ROWS);
           return sql.fetch(
                   "select id,product_id,version_no,price,hours,service_fee,settlement_mode,study_days,"
                       + "effective_from,effective_to,status,version,service_fee_plan from product.price_version"
-                      + " where product_id=? order by version_no desc limit ?",
-                  product.get("id", UUID.class),
-                  MAX_ROWS)
+                      + " where product_id=?"
+                      + curriculumPriceVersionPredicate(projectScope)
+                      + " order by version_no desc limit ?",
+                  versionArgs.toArray())
               .map(this::priceView);
         });
   }
@@ -194,10 +245,14 @@ public class ProductCatalogService implements ProductQueries, ProductCommands {
     return tx.execute(
         scope.tenantId(),
         () -> {
-          var arguments =
-              campusId == null
-                  ? new Object[] {schoolId, date, date, MAX_ROWS}
-                  : new Object[] {schoolId, date, date, campusId, MAX_ROWS};
+          var projectScope =
+              actors.requireCurriculumScopeInTransaction(schoolId, "PRODUCT_READ", false);
+          var baseArguments = new ArrayList<Object>();
+          baseArguments.add(schoolId);
+          baseArguments.add(date);
+          baseArguments.add(date);
+          if (campusId != null) baseArguments.add(campusId);
+          baseArguments.add(MAX_ROWS);
           var rows =
               sql.fetch(
                   "select p.id as product_id,p.name as product_name,p.school_id,c.id as curriculum_id,"
@@ -209,8 +264,9 @@ public class ProductCatalogService implements ProductQueries, ProductCommands {
                       + " where p.school_id=? and p.active and c.active and pv.status='PUBLISHED'"
                       + " and pv.effective_from<=? and (pv.effective_to is null or pv.effective_to>=?)"
                       + campusFilter
+                      + curriculumSellablePredicate(projectScope)
                       + " order by c.name, p.name limit ?",
-                  arguments);
+                  curriculumSellableArguments(baseArguments, projectScope));
           var plans =
               coursePlans.byVersion(rows.map(row -> row.get("price_version_id", UUID.class)));
           return rows.map(
@@ -270,6 +326,8 @@ public class ProductCatalogService implements ProductQueries, ProductCommands {
           var current = requireProduct(verified, id);
           var schoolId = current.get("school_id", UUID.class);
           requireMaintainable(verified, schoolId);
+          requireProductCurriculaInRange(
+              schoolId, id, current.get("curriculum_id", UUID.class), "PRODUCT_MAINTAIN", true);
           if (!schools.require(schoolId).active()) throw new AccessDeniedException("学校已停用，不能修改产品");
           if (!current.get("version", Long.class).equals(command.expectedVersion()))
             throw new ProductConflict("VERSION_CONFLICT");
@@ -355,6 +413,8 @@ public class ProductCatalogService implements ProductQueries, ProductCommands {
           var current = requireProduct(verified, id);
           var schoolId = current.get("school_id", UUID.class);
           requireMaintainable(verified, schoolId);
+          requireProductCurriculaInRange(
+              schoolId, id, current.get("curriculum_id", UUID.class), "PRODUCT_MAINTAIN", true);
           if (!schools.require(schoolId).active()) throw new AccessDeniedException("学校已停用，不能修改产品");
           if (!current.get("version", Long.class).equals(command.expectedVersion()))
             throw new ProductConflict("VERSION_CONFLICT");
@@ -371,6 +431,7 @@ public class ProductCatalogService implements ProductQueries, ProductCommands {
                     item.curriculumId(),
                     schoolId);
             if (curriculum == null) throw new IllegalArgumentException("课程不属于该学校");
+            requireCurriculumRange(schoolId, item.curriculumId(), "PRODUCT_MAINTAIN", true);
             var hours =
                 item.hours() == null || item.hours().isBlank()
                     ? BigDecimal.ZERO
@@ -515,6 +576,8 @@ public class ProductCatalogService implements ProductQueries, ProductCommands {
           var current = requireProduct(verified, id);
           var schoolId = current.get("school_id", UUID.class);
           requireMaintainable(verified, schoolId);
+          requireProductCurriculaInRange(
+              schoolId, id, current.get("curriculum_id", UUID.class), "PRODUCT_MAINTAIN", true);
           if (!schools.require(schoolId).active()) throw new AccessDeniedException("学校已停用，不能修改产品");
           if (!current.get("version", Long.class).equals(command.expectedVersion()))
             throw new ProductConflict("VERSION_CONFLICT");
@@ -573,6 +636,9 @@ public class ProductCatalogService implements ProductQueries, ProductCommands {
           if (!school.active()) throw new AccessDeniedException("学校已停用，不能新增课程");
           var previous = previousRequest(scope, command.requestId(), fingerprint, "CURRICULUM");
           if (previous != null) return curriculumView(previous, command.schoolId(), school.name());
+          if (!actors
+              .requireCurriculumScopeInTransaction(command.schoolId(), "PRODUCT_MAINTAIN", true)
+              .unrestricted()) throw new AccessDeniedException("当前教学项目范围不能新增项目");
           var id = UUID.randomUUID();
           try {
             sql.execute(
@@ -619,6 +685,7 @@ public class ProductCatalogService implements ProductQueries, ProductCommands {
           var schoolId = current.get("school_id", UUID.class);
           if (!verified.maintainableSchoolIds().contains(schoolId))
             throw new AccessDeniedException("无课程维护权限");
+          requireCurriculumRange(schoolId, id, "PRODUCT_MAINTAIN", true);
           if (!schools.require(schoolId).active()) throw new AccessDeniedException("学校已停用，不能修改课程");
           if (!current.get("version", Long.class).equals(command.expectedVersion()))
             throw new ProductConflict("VERSION_CONFLICT");
@@ -684,6 +751,8 @@ public class ProductCatalogService implements ProductQueries, ProductCommands {
           var curriculum = requireCurriculum(verified, command.curriculumId());
           if (!command.schoolId().equals(curriculum.get("school_id", UUID.class)))
             throw new AccessDeniedException("课程不属于该学校");
+          requireCurriculumRange(
+              command.schoolId(), command.curriculumId(), "PRODUCT_MAINTAIN", true);
           var id = UUID.randomUUID();
           try {
             sql.execute(
@@ -728,6 +797,8 @@ public class ProductCatalogService implements ProductQueries, ProductCommands {
           var schoolId = current.get("school_id", UUID.class);
           if (!verified.maintainableSchoolIds().contains(schoolId))
             throw new AccessDeniedException("无产品维护权限");
+          requireProductCurriculaInRange(
+              schoolId, id, current.get("curriculum_id", UUID.class), "PRODUCT_MAINTAIN", true);
           if (!schools.require(schoolId).active()) throw new AccessDeniedException("学校已停用，不能修改产品");
           if (!current.get("version", Long.class).equals(command.expectedVersion()))
             throw new ProductConflict("VERSION_CONFLICT");
@@ -815,6 +886,12 @@ public class ProductCatalogService implements ProductQueries, ProductCommands {
           var schoolId = product.get("school_id", UUID.class);
           if (!verified.maintainableSchoolIds().contains(schoolId))
             throw new AccessDeniedException("无价格维护权限");
+          requireProductCurriculaInRange(
+              schoolId,
+              product.get("id", UUID.class),
+              product.get("curriculum_id", UUID.class),
+              "PRODUCT_MAINTAIN",
+              true);
           if (!schools.require(schoolId).active())
             throw new AccessDeniedException("学校已停用，不能新增价格版本");
           var previous = previousRequest(scope, command.requestId(), fingerprint, "PRICE_VERSION");
@@ -879,6 +956,12 @@ public class ProductCatalogService implements ProductQueries, ProductCommands {
           var schoolId = product.get("school_id", UUID.class);
           if (!verified.maintainableSchoolIds().contains(schoolId))
             throw new AccessDeniedException("无价格维护权限");
+          requireProductCurriculaInRange(
+              schoolId,
+              product.get("id", UUID.class),
+              product.get("curriculum_id", UUID.class),
+              "PRODUCT_MAINTAIN",
+              true);
           if (!schools.require(schoolId).active())
             throw new AccessDeniedException("学校已停用，不能修改价格版本");
           if (!"DRAFT".equals(current.get("status", String.class)))
@@ -1047,6 +1130,118 @@ public class ProductCatalogService implements ProductQueries, ProductCommands {
       throw new AccessDeniedException("无该学校的课程产品读取权限");
   }
 
+  private String curriculumPredicate(EntityIdScope scope, String column, List<Object> args) {
+    if (scope.unrestricted()) return "";
+    if (scope.ids().isEmpty()) return " and false";
+    var ids = scope.ids().stream().sorted().toList();
+    args.addAll(ids);
+    return " and "
+        + column
+        + " in ("
+        + String.join(",", Collections.nCopies(ids.size(), "?"))
+        + ")";
+  }
+
+  private String productCatalogSql(EntityIdScope scope) {
+    var sqlText =
+        new StringBuilder(
+            "select p.id,p.school_id,p.curriculum_id,p.group_id,p.name,p.settlement_mode,p.one_on_one,p.active,"
+                + "p.version,c.name as curriculum_name,g.name as group_name"
+                + " from product.product p join product.curriculum c on c.id=p.curriculum_id"
+                + " left join product.product_group g on g.id=p.group_id where p.school_id=?");
+    if (!scope.unrestricted()) {
+      if (scope.ids().isEmpty()) sqlText.append(" and false");
+      else {
+        var ids = scope.ids().stream().sorted().toList();
+        var marks = String.join(",", Collections.nCopies(ids.size(), "?"));
+        sqlText.append(" and p.curriculum_id in (").append(marks).append(')');
+        sqlText.append(
+            " and not exists (select 1 from product.product_composition pc where pc.product_id=p.id and pc.curriculum_id not in ("
+                + marks
+                + "))");
+      }
+    }
+    return sqlText.append(" order by p.name,p.id limit ?").toString();
+  }
+
+  private Object[] productCatalogArgs(UUID schoolId, EntityIdScope scope) {
+    var args = new ArrayList<Object>();
+    args.add(schoolId);
+    if (!scope.unrestricted() && !scope.ids().isEmpty()) {
+      var ids = scope.ids().stream().sorted().toList();
+      args.addAll(ids);
+      args.addAll(ids);
+    }
+    args.add(MAX_ROWS);
+    return args.toArray();
+  }
+
+  private String curriculumSellablePredicate(EntityIdScope scope) {
+    if (scope.unrestricted()) return "";
+    if (scope.ids().isEmpty()) return " and false";
+    var marks = String.join(",", Collections.nCopies(scope.ids().size(), "?"));
+    return " and c.id in ("
+        + marks
+        + ") and not exists (select 1 from product.product_composition pc"
+        + " where pc.product_id=p.id and pc.curriculum_id not in ("
+        + marks
+        + ")) and not exists (select 1 from product.price_course frozen"
+        + " where frozen.price_version_id=pv.id and frozen.curriculum_id not in ("
+        + marks
+        + "))";
+  }
+
+  private String curriculumPriceVersionPredicate(EntityIdScope scope) {
+    if (scope.unrestricted()) return "";
+    if (scope.ids().isEmpty()) return " and false";
+    var marks = String.join(",", Collections.nCopies(scope.ids().size(), "?"));
+    return " and not exists (select 1 from product.price_course frozen"
+        + " where frozen.price_version_id=pv.id"
+        + " and frozen.curriculum_id not in ("
+        + marks
+        + "))";
+  }
+
+  private Object[] curriculumCatalogPriceArgs(UUID schoolId, EntityIdScope scope) {
+    var args = new ArrayList<Object>();
+    args.add(schoolId);
+    if (!scope.unrestricted() && !scope.ids().isEmpty())
+      args.addAll(scope.ids().stream().sorted().toList());
+    return args.toArray();
+  }
+
+  private Object[] curriculumSellableArguments(List<Object> base, EntityIdScope scope) {
+    var args = new ArrayList<>(base);
+    args.removeLast();
+    if (!scope.unrestricted() && !scope.ids().isEmpty()) {
+      var ids = scope.ids().stream().sorted().toList();
+      args.addAll(ids);
+      args.addAll(ids);
+      args.addAll(ids);
+    }
+    args.add(MAX_ROWS);
+    return args.toArray();
+  }
+
+  private void requireCurriculumRange(
+      UUID schoolId, UUID curriculumId, String action, boolean maintenance) {
+    var scope = actors.requireCurriculumScopeInTransaction(schoolId, action, maintenance);
+    if (!scope.allows(curriculumId)) throw new AccessDeniedException("教学项目不可访问");
+  }
+
+  private void requireProductCurriculaInRange(
+      UUID schoolId, UUID productId, UUID primaryCurriculumId, String action, boolean maintenance) {
+    requireCurriculumRange(schoolId, primaryCurriculumId, action, maintenance);
+    var scope = actors.requireCurriculumScopeInTransaction(schoolId, action, maintenance);
+    if (scope.unrestricted()) return;
+    var rows =
+        sql.fetch(
+            "select curriculum_id from product.product_composition where product_id=?", productId);
+    for (var row : rows)
+      if (!scope.allows(row.get("curriculum_id", UUID.class)))
+        throw new AccessDeniedException("产品包含不可访问的教学项目");
+  }
+
   private void requireMaintainable(ResourceScope scope, UUID schoolId) {
     if (schoolId == null) throw new IllegalArgumentException("需要学校");
     if (!scope.readableSchoolIds().contains(schoolId))
@@ -1062,6 +1257,8 @@ public class ProductCatalogService implements ProductQueries, ProductCommands {
             id);
     if (row == null || !scope.readableSchoolIds().contains(row.get("school_id", UUID.class)))
       throw new AccessDeniedException("课程不存在或不可访问");
+    requireCurriculumRange(
+        row.get("school_id", UUID.class), row.get("id", UUID.class), "PRODUCT_READ", false);
     return row;
   }
 
@@ -1073,6 +1270,12 @@ public class ProductCatalogService implements ProductQueries, ProductCommands {
             id);
     if (row == null || !scope.readableSchoolIds().contains(row.get("school_id", UUID.class)))
       throw new AccessDeniedException("产品不存在或不可访问");
+    requireProductCurriculaInRange(
+        row.get("school_id", UUID.class),
+        row.get("id", UUID.class),
+        row.get("curriculum_id", UUID.class),
+        "PRODUCT_READ",
+        false);
     return row;
   }
 
@@ -1083,6 +1286,12 @@ public class ProductCatalogService implements ProductQueries, ProductCommands {
                 + " where id=?",
             id);
     if (row == null) throw new AccessDeniedException("产品不存在或不可访问");
+    requireProductCurriculaInRange(
+        row.get("school_id", UUID.class),
+        row.get("id", UUID.class),
+        row.get("curriculum_id", UUID.class),
+        "PRICE_PUBLISH",
+        true);
     return row;
   }
 

@@ -8,6 +8,7 @@ public interface CustomerFollowupQueries {
       UUID id,
       UUID customerId,
       String content,
+      String contactOutcome,
       String occurredOn,
       String nextContactOn,
       String recordedAt) {}

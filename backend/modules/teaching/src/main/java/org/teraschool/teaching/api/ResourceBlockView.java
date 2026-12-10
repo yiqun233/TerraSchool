@@ -12,4 +12,9 @@ public record ResourceBlockView(
     String blockDate,
     String startsAt,
     String endsAt,
-    String reason) {}
+    String reason,
+    boolean revoked,
+    String revokedAt,
+    UUID revokedBy,
+    long version,
+    UUID requestId) {}

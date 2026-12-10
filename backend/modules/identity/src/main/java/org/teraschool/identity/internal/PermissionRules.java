@@ -186,7 +186,7 @@ final class PermissionRules {
         .contains(Objects.toString(kind, ""))) throw new IllegalArgumentException("无效资源类型");
     if (tenantAdmin) {
       var all = new LinkedHashSet<>(tenantSchoolIds);
-      return new org.teraschool.identity.api.ResourceScope(account, tenant, all, all, all);
+      return new org.teraschool.identity.api.ResourceScope(account, tenant, all, all, all, true);
     }
     var read = new Decision();
     var maintain = new Decision();
@@ -204,7 +204,7 @@ final class PermissionRules {
     var sensitiveSchools = new HashSet<>(sensitive.schools());
     sensitiveSchools.retainAll(readable);
     return new org.teraschool.identity.api.ResourceScope(
-        account, tenant, readable, maintainable, sensitiveSchools);
+        account, tenant, readable, maintainable, sensitiveSchools, false);
   }
 
   /**

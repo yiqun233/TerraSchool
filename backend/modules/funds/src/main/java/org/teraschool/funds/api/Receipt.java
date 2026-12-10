@@ -17,4 +17,6 @@ public record Receipt(
     long version,
     String purpose,
     UUID intendedEnrollmentId,
-    String voidReason) {}
+    String voidReason,
+    String methodLabel,
+    String purposeLabel) {}

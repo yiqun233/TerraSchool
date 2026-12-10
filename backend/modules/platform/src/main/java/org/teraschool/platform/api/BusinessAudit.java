@@ -5,7 +5,7 @@ import org.jooq.DSLContext;
 import org.springframework.stereotype.Component;
 import org.springframework.transaction.support.TransactionSynchronizationManager;
 
-/** 本批组织名称变更的追加审计；必须加入调用方现有业务事务。 */
+/** 追加业务审计；必须加入调用方现有业务事务。租户级操作的学校归属为空。 */
 @Component
 public class BusinessAudit {
   private final DSLContext sql;

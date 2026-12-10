@@ -11,29 +11,78 @@ import java.util.function.Supplier;
 import org.junit.jupiter.api.*;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
+import org.springframework.boot.test.context.TestConfiguration;
 import org.springframework.boot.test.web.server.LocalServerPort;
+import org.springframework.context.annotation.Bean;
+import org.springframework.context.annotation.Primary;
 import org.springframework.security.authentication.UsernamePasswordAuthenticationToken;
 import org.springframework.security.core.context.SecurityContextHolder;
 import org.springframework.test.context.DynamicPropertyRegistry;
 import org.springframework.test.context.DynamicPropertySource;
 import org.teraschool.enrollment.api.*;
 import org.teraschool.funds.api.*;
+import org.teraschool.platform.api.ObjectStorage;
 import org.teraschool.platform.api.TenantTransactions;
 import tools.jackson.databind.json.JsonMapper;
 
 /** 报名与收款：价格快照、审核权限、收款与分配守恒、撤销、并发与第二入口。 */
 @SpringBootTest(webEnvironment = SpringBootTest.WebEnvironment.RANDOM_PORT)
 class EnrollmentAndReceiptTest {
+  static final ConcurrentMap<String, byte[]> DOCUMENTS = new ConcurrentHashMap<>();
+
+  @AfterEach
+  void removeReceiptDictionaryFixtures() throws Exception {
+    update(
+        "delete from organization.dictionary_item where tenant_id=? and school_id=?"
+            + " and ((dictionary_code='PAYMENT_METHOD' and item_code='CASH')"
+            + " or (dictionary_code='AMOUNT_TYPE' and item_code='UNSPECIFIED'))",
+        TENANT,
+        SCHOOL);
+  }
+
+  @TestConfiguration
+  static class ContractTestConfiguration {
+    @Bean
+    @Primary
+    ObjectStorage contractTestStorage() {
+      return new ObjectStorage() {
+        @Override
+        public boolean configured() {
+          return true;
+        }
+
+        @Override
+        public void put(String key, byte[] content, String contentType) {
+          DOCUMENTS.put(key, content.clone());
+        }
+
+        @Override
+        public byte[] get(String key) {
+          var content = DOCUMENTS.get(key);
+          if (content == null) throw new IllegalArgumentException("对象不存在");
+          return content.clone();
+        }
+
+        @Override
+        public void delete(String key) {
+          DOCUMENTS.remove(key);
+        }
+      };
+    }
+  }
+
   static final UUID TENANT = UUID.randomUUID(),
       OTHER_TENANT = UUID.randomUUID(),
       SCHOOL = UUID.randomUUID(),
       OTHER_SCHOOL = UUID.randomUUID(),
+      CAMPUS = UUID.randomUUID(),
       CURRICULUM = UUID.randomUUID(),
       PRODUCT = UUID.randomUUID(),
       PRICE = UUID.randomUUID(),
       CLERK = UUID.randomUUID(),
       APPROVER = UUID.randomUUID(),
-      READER = UUID.randomUUID();
+      READER = UUID.randomUUID(),
+      TEMPLATE_ADMIN = UUID.randomUUID();
   static final String PASSWORD = UUID.randomUUID().toString();
 
   @LocalServerPort int port;
@@ -41,7 +90,10 @@ class EnrollmentAndReceiptTest {
   @Autowired EnrollmentQueries enrollmentQueries;
   @Autowired FundsCommands fundsCommands;
   @Autowired FundsQueries fundsQueries;
+  @Autowired org.teraschool.finance.api.FinancialReportQueries financialReports;
   @Autowired AdmissionPolicy admissionPolicies;
+  @Autowired AdmissionGate admissionGate;
+  @Autowired EnrollmentContracts contracts;
   @Autowired FormalReceipts formalReceipts;
   @Autowired org.jooq.DSLContext sql;
   @Autowired TenantTransactions tx;
@@ -66,6 +118,12 @@ class EnrollmentAndReceiptTest {
           TENANT,
           id,
           id.equals(SCHOOL) ? "报名学校甲" : "报名学校乙");
+    update(
+        "insert into organization.unit(id,tenant_id,school_id,kind,name) values (?,?,?,'CAMPUS',?)",
+        CAMPUS,
+        TENANT,
+        SCHOOL,
+        "报名校区甲");
     update(
         "insert into product.curriculum(id,tenant_id,school_id,name) values (?,?,?,'报名课程')",
         CURRICULUM,
@@ -95,7 +153,9 @@ class EnrollmentAndReceiptTest {
                 APPROVER,
                 "enrollment-approver",
                 READER,
-                "enrollment-reader")
+                "enrollment-reader",
+                TEMPLATE_ADMIN,
+                "contract-template-admin")
             .entrySet())
       update(
           "insert into identity.account(id,tenant_id,login,password_hash) values (?,?,?,?)",
@@ -105,7 +165,12 @@ class EnrollmentAndReceiptTest {
           encoder.encode(PASSWORD));
     for (var action :
         new String[] {
-          "ENROLLMENT_READ", "ENROLLMENT_MAINTAIN", "FUNDS_READ", "FUNDS_RECEIPT", "FUNDS_ALLOCATE"
+          "ENROLLMENT_READ",
+          "ENROLLMENT_MAINTAIN",
+          "CONTRACT_USE",
+          "FUNDS_READ",
+          "FUNDS_RECEIPT",
+          "FUNDS_ALLOCATE"
         })
       update(
           "insert into identity.account_permission(tenant_id,account_id,school_id,action,effect)"
@@ -128,6 +193,21 @@ class EnrollmentAndReceiptTest {
               + " values (?,?,?,?,'ALLOW')",
           TENANT,
           READER,
+          SCHOOL,
+          action);
+    for (var action :
+        new String[] {
+          "ENROLLMENT_READ",
+          "CONTRACT_TEMPLATE_EDIT",
+          "CONTRACT_TEMPLATE_PREVIEW",
+          "CONTRACT_TEMPLATE_PUBLISH",
+          "ADMISSION_POLICY_MANAGE"
+        })
+      update(
+          "insert into identity.account_permission(tenant_id,account_id,school_id,action,effect)"
+              + " values (?,?,?,?,'ALLOW')",
+          TENANT,
+          TEMPLATE_ADMIN,
           SCHOOL,
           action);
   }
@@ -177,6 +257,328 @@ class EnrollmentAndReceiptTest {
     return asActor(
         APPROVER,
         () -> enrollmentCommands.approve(created.id(), new EnrollmentVersion(created.version())));
+  }
+
+  @Test
+  void contractDraftPreviewPublishAndUseHaveSeparatePermissionsAndFrozenSnapshots()
+      throws Exception {
+    var studentId = freshStudent();
+    var enrollment = approvedEnrollment(studentId);
+    var schoolParty =
+        asActor(
+            TEMPLATE_ADMIN,
+            () ->
+                contracts.updateSigningParty(
+                    SCHOOL,
+                    SCHOOL,
+                    new EnrollmentContracts.SaveContractSigningParty(
+                        signingPartyVersion(SCHOOL), "报名签约中心甲", false)));
+    assertThat(schoolParty.displayName()).isEqualTo("报名签约中心甲");
+    var campusParty =
+        asActor(
+            TEMPLATE_ADMIN,
+            () ->
+                contracts.updateSigningParty(
+                    SCHOOL,
+                    CAMPUS,
+                    new EnrollmentContracts.SaveContractSigningParty(
+                        signingPartyVersion(CAMPUS), "报名校区主体甲", false)));
+    assertThat(campusParty.inherited()).isFalse();
+    update("update enrollment.enrollment set campus_id=? where id=?", CAMPUS, enrollment.id());
+    var templateId = UUID.randomUUID();
+    var draft =
+        asActor(
+            TEMPLATE_ADMIN,
+            () ->
+                contracts.saveTemplateDraft(
+                    SCHOOL,
+                    new EnrollmentContracts.SaveContractTemplateDraft(
+                        templateId,
+                        0L,
+                        "标准培训合同",
+                        "培训服务合同",
+                        "学员：{{student.name}}；学校：{{school.name}}；签约主体：{{signingParty}}；编号：{{contract.number}}",
+                        true,
+                        List.of(),
+                        true,
+                        List.of())));
+    assertThat(draft.status()).isEqualTo("DRAFT");
+    assertThat(draft.revision()).isEqualTo(1);
+    assertThatThrownBy(
+            () ->
+                asActor(
+                    TEMPLATE_ADMIN,
+                    () ->
+                        contracts.generate(
+                            enrollment.id(),
+                            new EnrollmentContracts.CreateContract(
+                                UUID.randomUUID(), List.of(enrollment.id()), templateId, 1L))))
+        .isInstanceOf(org.springframework.security.access.AccessDeniedException.class);
+
+    var preview =
+        asActor(
+            TEMPLATE_ADMIN,
+            () ->
+                contracts.previewTemplate(
+                    SCHOOL,
+                    new EnrollmentContracts.ContractTemplatePreviewRequest(
+                        templateId, 1L, enrollment.id(), List.of(enrollment.id()))));
+    assertThat(preview.content()).startsWith(new byte[] {'%', 'P', 'D', 'F'});
+
+    var published =
+        asActor(
+            TEMPLATE_ADMIN,
+            () ->
+                contracts.publishTemplate(
+                    SCHOOL,
+                    templateId,
+                    new EnrollmentContracts.PublishContractTemplateVersion(1L)));
+    assertThat(published.status()).isEqualTo("PUBLISHED");
+
+    var context = asActor(CLERK, () -> contracts.context(enrollment.id()));
+    assertThat(context.canWrite()).isTrue();
+    assertThat(context.templates()).extracting("id").contains(templateId);
+    assertThatThrownBy(() -> asActor(CLERK, () -> contracts.templateCatalog(SCHOOL)))
+        .isInstanceOf(org.springframework.security.access.AccessDeniedException.class);
+
+    var issued =
+        asActor(
+            CLERK,
+            () ->
+                contracts.generate(
+                    enrollment.id(),
+                    new EnrollmentContracts.CreateContract(
+                        UUID.randomUUID(), List.of(enrollment.id()), templateId, 1L)));
+    var frozenBytes = asActor(CLERK, () -> contracts.download(issued.id(), false).content());
+    var snapshot =
+        tx.execute(
+            TENANT,
+            () ->
+                sql.fetchOne(
+                    "select template_id,template_revision,signing_party_snapshot,student_name_snapshot"
+                        + ",campus_id,campus_name_snapshot from enrollment.contract where id=?",
+                    issued.id()));
+    assertThat(snapshot.get("template_id", UUID.class)).isEqualTo(templateId);
+    assertThat(snapshot.get("template_revision", Long.class)).isEqualTo(1L);
+    assertThat(snapshot.get("campus_id", UUID.class)).isEqualTo(CAMPUS);
+    assertThat(snapshot.get("campus_name_snapshot", String.class)).isEqualTo("报名校区甲");
+    assertThat(snapshot.get("signing_party_snapshot", String.class)).isEqualTo("报名校区主体甲");
+    assertThat(snapshot.get("student_name_snapshot", String.class))
+        .isEqualTo(enrollment.studentName());
+
+    var restoredCampusParty =
+        asActor(
+            TEMPLATE_ADMIN,
+            () ->
+                contracts.updateSigningParty(
+                    SCHOOL,
+                    CAMPUS,
+                    new EnrollmentContracts.SaveContractSigningParty(
+                        campusParty.version(), "", true)));
+    assertThat(restoredCampusParty.inherited()).isTrue();
+    assertThat(restoredCampusParty.displayName()).isEqualTo("报名签约中心甲");
+
+    asActor(
+        TEMPLATE_ADMIN,
+        () ->
+            contracts.saveTemplateDraft(
+                SCHOOL,
+                new EnrollmentContracts.SaveContractTemplateDraft(
+                    templateId,
+                    1L,
+                    "标准培训合同",
+                    "培训服务合同新版",
+                    "新版本正文",
+                    true,
+                    List.of(),
+                    true,
+                    List.of())));
+    asActor(
+        TEMPLATE_ADMIN,
+        () ->
+            contracts.publishTemplate(
+                SCHOOL, templateId, new EnrollmentContracts.PublishContractTemplateVersion(2L)));
+    assertThat(asActor(CLERK, () -> contracts.download(issued.id(), false).content()))
+        .isEqualTo(frozenBytes);
+  }
+
+  @Test
+  void receiptTemplateCampusOverridePreviewAndIssuedOriginalAreFrozen() throws Exception {
+    var studentId = freshStudent();
+    var enrollment = approvedEnrollment(studentId);
+    update("update enrollment.enrollment set campus_id=? where id=?", CAMPUS, enrollment.id());
+    asActor(
+        TEMPLATE_ADMIN,
+        () ->
+            contracts.updateSigningParty(
+                SCHOOL,
+                SCHOOL,
+                new EnrollmentContracts.SaveContractSigningParty(
+                    signingPartyVersion(SCHOOL), "收据签约主体甲", false)));
+
+    var initial = asActor(TEMPLATE_ADMIN, () -> formalReceipts.catalog(SCHOOL));
+    assertThat(initial.school().revision()).isZero();
+    assertThat(initial.campuses()).extracting("unitId").contains(CAMPUS);
+    asActor(
+        TEMPLATE_ADMIN,
+        () ->
+            formalReceipts.publish(
+                SCHOOL,
+                SCHOOL,
+                new FormalReceipts.PublishReceiptTemplateVersion(
+                    0L, "学校收据", "400-100-1000", "学校收款说明", false, true, null)));
+    var campusTemplate =
+        asActor(
+            TEMPLATE_ADMIN,
+            () ->
+                formalReceipts.publish(
+                    SCHOOL,
+                    CAMPUS,
+                    new FormalReceipts.PublishReceiptTemplateVersion(
+                        0L, "甲校区收据", "400-200-2000", "校区收费说明", false, false, "甲校区收款主体")));
+    assertThat(campusTemplate.revision()).isEqualTo(1L);
+    var preview =
+        asActor(
+            TEMPLATE_ADMIN,
+            () ->
+                formalReceipts.preview(
+                    SCHOOL,
+                    CAMPUS,
+                    new FormalReceipts.PreviewReceiptTemplate(
+                        "预览校区收据", "400-200-2000", "预览说明", false, false, "甲校区收款主体")));
+    assertThat(preview.content()).startsWith(new byte[] {'%', 'P', 'D', 'F'});
+
+    var receipt =
+        asActor(
+            CLERK,
+            () ->
+                fundsCommands.createReceipt(
+                    new CreateReceipt(
+                        UUID.randomUUID(),
+                        SCHOOL,
+                        studentId,
+                        "50",
+                        "BANK",
+                        "2026-02-10",
+                        "TUITION",
+                        enrollment.id())));
+    var issued = asActor(CLERK, () -> formalReceipts.issueReceipt(receipt.id()));
+    assertThat(issued.number()).isNotBlank();
+    var original = asActor(CLERK, () -> formalReceipts.download(receipt.id(), false).content());
+    var voided =
+        asActor(
+            CLERK,
+            () ->
+                fundsCommands.voidReceipt(
+                    receipt.id(), new FundsVersion(receipt.version(), "收据模板录入错误")));
+    assertThat(voided.status()).isEqualTo("VOIDED");
+    assertThat(asActor(CLERK, () -> formalReceipts.download(receipt.id(), false).content()))
+        .isEqualTo(original);
+    var snapshot =
+        tx.execute(
+            TENANT,
+            () ->
+                sql.fetchOne(
+                    "select template_unit_id,template_revision,campus_id,campus_name_snapshot,"
+                        + "signing_party_snapshot from funds.formal_document where receipt_id=?",
+                    receipt.id()));
+    assertThat(snapshot.get("template_unit_id", UUID.class)).isEqualTo(CAMPUS);
+    assertThat(snapshot.get("template_revision", Long.class)).isEqualTo(1L);
+    assertThat(snapshot.get("campus_id", UUID.class)).isEqualTo(CAMPUS);
+    assertThat(snapshot.get("campus_name_snapshot", String.class)).isEqualTo("报名校区甲");
+    assertThat(snapshot.get("signing_party_snapshot", String.class)).isEqualTo("甲校区收款主体");
+
+    asActor(
+        TEMPLATE_ADMIN,
+        () ->
+            formalReceipts.publish(
+                SCHOOL,
+                CAMPUS,
+                new FormalReceipts.PublishReceiptTemplateVersion(
+                    1L, "甲校区收据新版", "400-300-3000", "更新说明", false, false, "新版收款主体")));
+    assertThat(asActor(CLERK, () -> formalReceipts.download(receipt.id(), false).content()))
+        .isEqualTo(original);
+
+    var schoolReceipt =
+        asActor(
+            CLERK,
+            () ->
+                fundsCommands.createReceipt(
+                    new CreateReceipt(
+                        UUID.randomUUID(), SCHOOL, freshStudent(), "20", "CASH", "2026-02-10")));
+    asActor(CLERK, () -> formalReceipts.issueReceipt(schoolReceipt.id()));
+    var schoolSnapshot =
+        tx.execute(
+            TENANT,
+            () ->
+                sql.fetchOne(
+                    "select template_unit_id,signing_party_snapshot,campus_id"
+                        + " from funds.formal_document where receipt_id=?",
+                    schoolReceipt.id()));
+    assertThat(schoolSnapshot.get("template_unit_id", UUID.class)).isEqualTo(SCHOOL);
+    assertThat(schoolSnapshot.get("signing_party_snapshot", String.class)).isEqualTo("收据签约主体甲");
+    assertThat(schoolSnapshot.get("campus_id", UUID.class)).isNull();
+
+    asActor(
+        TEMPLATE_ADMIN,
+        () ->
+            formalReceipts.publish(
+                SCHOOL,
+                SCHOOL,
+                new FormalReceipts.PublishReceiptTemplateVersion(
+                    1L, "自定义学校收据", "学校联系方式", "学校说明", false, false, "自定义收款主体")));
+    asActor(
+        TEMPLATE_ADMIN,
+        () ->
+            formalReceipts.publish(
+                SCHOOL, new FormalReceipts.PublishReceiptTemplate(2L, "旧接口更新标题", "旧接口更新说明")));
+    var updatedSchoolTemplate =
+        asActor(TEMPLATE_ADMIN, () -> formalReceipts.catalog(SCHOOL)).school();
+    assertThat(updatedSchoolTemplate.contact()).isEqualTo("学校联系方式");
+    assertThat(updatedSchoolTemplate.inheritContractParty()).isFalse();
+    assertThat(updatedSchoolTemplate.signingParty()).isEqualTo("自定义收款主体");
+
+    var inactiveCampus = UUID.randomUUID();
+    update(
+        "insert into organization.unit(id,tenant_id,school_id,kind,name)"
+            + " values (?,?,?,'CAMPUS','已停用历史校区')",
+        inactiveCampus,
+        TENANT,
+        SCHOOL);
+    var historicalStudent = freshStudent();
+    var historicalEnrollment = approvedEnrollment(historicalStudent);
+    update(
+        "update enrollment.enrollment set campus_id=? where id=?",
+        inactiveCampus,
+        historicalEnrollment.id());
+    update("update organization.unit set active=false where id=?", inactiveCampus);
+    var historicalReceipt =
+        asActor(
+            CLERK,
+            () ->
+                fundsCommands.createReceipt(
+                    new CreateReceipt(
+                        UUID.randomUUID(),
+                        SCHOOL,
+                        historicalStudent,
+                        "30",
+                        "BANK",
+                        "2026-02-10",
+                        "TUITION",
+                        historicalEnrollment.id())));
+    assertThat(asActor(CLERK, () -> formalReceipts.issueReceipt(historicalReceipt.id())).number())
+        .isNotBlank();
+    var historicalSnapshot =
+        tx.execute(
+            TENANT,
+            () ->
+                sql.fetchOne(
+                    "select template_unit_id,campus_id,campus_name_snapshot"
+                        + " from funds.formal_document where receipt_id=?",
+                    historicalReceipt.id()));
+    assertThat(historicalSnapshot.get("template_unit_id", UUID.class)).isEqualTo(SCHOOL);
+    assertThat(historicalSnapshot.get("campus_id", UUID.class)).isEqualTo(inactiveCampus);
+    assertThat(historicalSnapshot.get("campus_name_snapshot", String.class)).isEqualTo("已停用历史校区");
   }
 
   @Test
@@ -268,6 +670,8 @@ class EnrollmentAndReceiptTest {
 
     var retry = asActor(CLERK, () -> enrollmentCommands.create(request));
     assertThat(retry.id()).isEqualTo(original.id());
+    assertThat(original.enrollmentNo()).matches("EN-2026-\\d{6}");
+    assertThat(retry.enrollmentNo()).isEqualTo(original.enrollmentNo());
     assertThat(retry.courses()).containsExactlyElementsOf(original.courses());
     assertThat(retry.courses())
         .extracting(CourseView::curriculumId)
@@ -400,6 +804,17 @@ class EnrollmentAndReceiptTest {
                     UUID.randomUUID(), SCHOOL, studentId, amount, "CASH", "2026-02-10")));
   }
 
+  long signingPartyVersion(UUID unitId) {
+    var row =
+        tx.execute(
+            TENANT,
+            () ->
+                sql.fetchOne(
+                    "select version from enrollment.contract_signing_party where unit_id=?",
+                    unitId));
+    return row == null ? 0L : row.get("version", Long.class);
+  }
+
   Allocation allocate(UUID receiptId, UUID enrollmentId, String amount) {
     return asActor(
         CLERK, () -> fundsCommands.allocate(new AllocateReceipt(receiptId, enrollmentId, amount)));
@@ -425,6 +840,7 @@ class EnrollmentAndReceiptTest {
     assertThat(created.netAmount()).isEqualTo("1000.00");
     assertThat(created.status()).isEqualTo("PENDING_AUDIT");
     assertThat(created.productName()).isEqualTo("报名产品");
+    assertThat(created.enrollmentNo()).matches("EN-2026-\\d{6}");
     assertThat(asActor(CLERK, () -> enrollmentCommands.create(input)).id()).isEqualTo(created.id());
     assertThatThrownBy(
             () ->
@@ -669,6 +1085,232 @@ class EnrollmentAndReceiptTest {
   }
 
   @Test
+  void amountTypeRoleScopeFiltersReceiptReadsAndBlocksOutOfRangeWrites() throws Exception {
+    var student = freshStudent();
+    var reportDay = "2026-02-10";
+    var deposit =
+        asActor(
+            CLERK,
+            () ->
+                fundsCommands.createReceipt(
+                    new CreateReceipt(
+                        UUID.randomUUID(),
+                        SCHOOL,
+                        student,
+                        "30",
+                        "CASH",
+                        reportDay,
+                        "DEPOSIT",
+                        null)));
+    var tuition =
+        asActor(
+            CLERK,
+            () ->
+                fundsCommands.createReceipt(
+                    new CreateReceipt(
+                        UUID.randomUUID(),
+                        SCHOOL,
+                        student,
+                        "70",
+                        "CASH",
+                        reportDay,
+                        "TUITION",
+                        null)));
+
+    var scopedReader = UUID.randomUUID();
+    var scopedClerk = UUID.randomUUID();
+    var role = UUID.randomUUID();
+    update(
+        "insert into identity.account(id,tenant_id,login,password_hash) values (?,?,?,?),(?,?,?,?)",
+        scopedReader,
+        TENANT,
+        "amount-scope-reader-" + scopedReader,
+        "unused",
+        scopedClerk,
+        TENANT,
+        "amount-scope-clerk-" + scopedClerk,
+        "unused");
+    update(
+        "insert into identity.permission_role(id,tenant_id,code,name) values (?,?,?,?)",
+        role,
+        TENANT,
+        "AMOUNT_SCOPE_" + role.toString().replace("-", "").substring(0, 12),
+        "收款金额类型范围");
+    for (var action :
+        List.of(
+            "FUNDS_READ", "FUNDS_RECEIPT", "FUNDS_ALLOCATE", "ENROLLMENT_READ", "TEACHING_READ"))
+      update(
+          "insert into identity.role_action(tenant_id,role_id,action,effect) values (?,?,?,'ALLOW')",
+          TENANT,
+          role,
+          action);
+    for (var account : List.of(scopedReader, scopedClerk))
+      update(
+          "insert into identity.account_role(tenant_id,account_id,role_id,school_id) values (?,?,?,?)",
+          TENANT,
+          account,
+          role,
+          SCHOOL);
+    for (var access : List.of("READ", "MAINTAIN")) {
+      update(
+          "insert into identity.role_amount_type_scope(tenant_id,role_id,school_id,access_level,scope_mode)"
+              + " values (?,?,?,?,'SELECTED')",
+          TENANT,
+          role,
+          SCHOOL,
+          access);
+      update(
+          "insert into identity.role_amount_type_member(tenant_id,role_id,school_id,access_level,item_code)"
+              + " values (?,?,?,?,'TUITION')",
+          TENANT,
+          role,
+          SCHOOL,
+          access);
+    }
+
+    var visible = asActor(scopedReader, () -> fundsQueries.receipts(student));
+    assertThat(visible).extracting(Receipt::id).containsExactly(tuition.id());
+    var exported =
+        asActor(scopedReader, () -> fundsQueries.exportReceiptsCsv(SCHOOL, reportDay, reportDay));
+    var studentRows =
+        exported
+            .lines()
+            .filter(line -> line.contains("报名学员" + student.toString().substring(0, 4)))
+            .toList();
+    assertThat(studentRows)
+        .hasSize(1)
+        .allSatisfy(line -> assertThat(line).contains("70.00").doesNotContain("30.00"));
+    var visibleDaily =
+        asActor(
+            scopedReader, () -> financialReports.receiptDailyTotals(SCHOOL, reportDay, reportDay));
+    assertThat(visibleDaily)
+        .extracting(org.teraschool.finance.api.ReceiptDailyTotal::purpose)
+        .contains("TUITION")
+        .allMatch("TUITION"::equals);
+    var visibleConfirmed =
+        visibleDaily.stream().filter(item -> item.status().equals("CONFIRMED")).toList();
+    var expectedConfirmedAmount =
+        visibleConfirmed.stream()
+            .map(item -> new java.math.BigDecimal(item.grossAmount()))
+            .reduce(java.math.BigDecimal.ZERO, java.math.BigDecimal::add)
+            .setScale(2)
+            .toPlainString();
+    var overview = asActor(scopedReader, () -> financialReports.dailyOverview(SCHOOL, reportDay));
+    assertThat(overview.confirmedReceiptCount())
+        .isEqualTo(
+            visibleConfirmed.stream()
+                .mapToLong(org.teraschool.finance.api.ReceiptDailyTotal::receiptCount)
+                .sum());
+    assertThat(overview.confirmedReceiptAmount()).isEqualTo(expectedConfirmedAmount);
+    assertThatThrownBy(() -> asActor(scopedReader, () -> fundsQueries.balance(student)))
+        .isInstanceOf(org.springframework.security.access.AccessDeniedException.class);
+    assertThatThrownBy(
+            () ->
+                asActor(
+                    scopedClerk,
+                    () ->
+                        fundsCommands.createReceipt(
+                            new CreateReceipt(
+                                UUID.randomUUID(),
+                                SCHOOL,
+                                student,
+                                "20",
+                                "CASH",
+                                "2026-02-11",
+                                "DEPOSIT",
+                                null))))
+        .isInstanceOf(org.springframework.security.access.AccessDeniedException.class);
+    assertThatThrownBy(
+            () ->
+                asActor(
+                    scopedClerk,
+                    () ->
+                        fundsCommands.voidReceipt(
+                            deposit.id(), new FundsVersion(deposit.version()))))
+        .isInstanceOf(org.springframework.security.access.AccessDeniedException.class);
+    var enrollment = approvedEnrollment(student);
+    assertThatThrownBy(
+            () ->
+                asActor(
+                    scopedClerk,
+                    () ->
+                        fundsCommands.allocate(
+                            new AllocateReceipt(deposit.id(), enrollment.id(), "10"))))
+        .isInstanceOf(org.springframework.security.access.AccessDeniedException.class);
+    var allocation =
+        asActor(
+            scopedClerk,
+            () -> fundsCommands.allocate(new AllocateReceipt(tuition.id(), enrollment.id(), "10")));
+    assertThat(asActor(scopedReader, () -> fundsQueries.allocations(enrollment.id())))
+        .extracting(Allocation::id)
+        .containsExactly(allocation.id());
+  }
+
+  @Test
+  void receiptDictionaryLabelsAreSnapshottedAndInactiveTypesCannotBeUsed() throws Exception {
+    var student = freshStudent();
+    update(
+        "insert into organization.dictionary_item(tenant_id,school_id,dictionary_code,item_code,label)"
+            + " values (?,?,'PAYMENT_METHOD','CASH','现金收款'),"
+            + " (?,?,'AMOUNT_TYPE','UNSPECIFIED','预收款')",
+        TENANT,
+        SCHOOL,
+        TENANT,
+        SCHOOL);
+
+    var created = receipt(student, "50");
+    assertThat(created.methodLabel()).isEqualTo("现金收款");
+    assertThat(created.purposeLabel()).isEqualTo("预收款");
+
+    update(
+        "update organization.dictionary_item set label=case item_code "
+            + "when 'CASH' then '现金方式' else '普通预收' end, active=false "
+            + "where tenant_id=? and school_id=? and dictionary_code in ('PAYMENT_METHOD','AMOUNT_TYPE')",
+        TENANT,
+        SCHOOL);
+    var historical = asActor(CLERK, () -> fundsQueries.receipts(student)).getFirst();
+    assertThat(historical.methodLabel()).isEqualTo("现金收款");
+    assertThat(historical.purposeLabel()).isEqualTo("预收款");
+
+    update(
+        "update organization.dictionary_item set active=true where tenant_id=? and school_id=? "
+            + "and dictionary_code='PAYMENT_METHOD' and item_code='CASH'",
+        TENANT,
+        SCHOOL);
+    assertThatThrownBy(
+            () ->
+                asActor(
+                    CLERK,
+                    () ->
+                        fundsCommands.createReceipt(
+                            new CreateReceipt(
+                                UUID.randomUUID(), SCHOOL, student, "25", "CASH", "2026-02-12"))))
+        .isInstanceOf(IllegalArgumentException.class)
+        .hasMessage("金额类型已停用，请重新选择");
+
+    update(
+        "update organization.dictionary_item set active=true where tenant_id=? and school_id=? "
+            + "and dictionary_code='AMOUNT_TYPE' and item_code='UNSPECIFIED'",
+        TENANT,
+        SCHOOL);
+    update(
+        "update organization.dictionary_item set active=false where tenant_id=? and school_id=? "
+            + "and dictionary_code='PAYMENT_METHOD' and item_code='CASH'",
+        TENANT,
+        SCHOOL);
+    assertThatThrownBy(
+            () ->
+                asActor(
+                    CLERK,
+                    () ->
+                        fundsCommands.createReceipt(
+                            new CreateReceipt(
+                                UUID.randomUUID(), SCHOOL, student, "25", "CASH", "2026-02-12"))))
+        .isInstanceOf(IllegalArgumentException.class)
+        .hasMessage("收款方式已停用，请重新选择");
+  }
+
+  @Test
   void concurrentAllocationsNeverDoubleSpend() throws Exception {
     var student = freshStudent();
     var enrollment = approvedEnrollment(student);
@@ -718,6 +1360,144 @@ class EnrollmentAndReceiptTest {
                         fundsCommands.allocate(
                             new AllocateReceipt(receipt.id(), enrollment.id(), "100"))))
         .isInstanceOf(org.springframework.security.access.AccessDeniedException.class);
+  }
+
+  @Test
+  void tenantAdmissionDefaultsInheritOnlyWhereSchoolHasNoOverride() throws Exception {
+    var tenant = UUID.randomUUID();
+    var firstSchool = UUID.randomUUID();
+    var secondSchool = UUID.randomUUID();
+    var fullAdmin = UUID.randomUUID();
+    var partialAdmin = UUID.randomUUID();
+    update("insert into identity.tenant(id,name) values (?,?)", tenant, "租户默认规则样本");
+    for (var school : List.of(firstSchool, secondSchool))
+      update(
+          "insert into organization.unit(id,tenant_id,school_id,kind,name)"
+              + " values (?,?,?,'SCHOOL',?)",
+          school,
+          tenant,
+          school,
+          "租户默认样本学校");
+    var encoder =
+        org.springframework.security.crypto.factory.PasswordEncoderFactories
+            .createDelegatingPasswordEncoder();
+    for (var account : List.of(fullAdmin, partialAdmin))
+      update(
+          "insert into identity.account(id,tenant_id,login,password_hash) values (?,?,?,?)",
+          account,
+          tenant,
+          "admission-defaults-" + account,
+          encoder.encode(PASSWORD));
+    for (var school : List.of(firstSchool, secondSchool))
+      for (var action : List.of("ADMISSION_POLICY_MANAGE", "ENROLLMENT_READ"))
+        update(
+            "insert into identity.account_permission"
+                + "(tenant_id,account_id,school_id,action,effect) values (?,?,?,?,'ALLOW')",
+            tenant,
+            fullAdmin,
+            school,
+            action);
+    update(
+        "insert into identity.account_permission(tenant_id,account_id,school_id,action,effect)"
+            + " values (?,?,?,'ADMISSION_POLICY_MANAGE','ALLOW')",
+        tenant,
+        partialAdmin,
+        firstSchool);
+
+    var schoolOverride =
+        asActor(
+            fullAdmin,
+            () ->
+                admissionPolicies.update(
+                    firstSchool,
+                    new AdmissionPolicy.AdmissionPolicyUpdate(0L, false, true, false, List.of())));
+    var tenantUpdate =
+        new AdmissionPolicy.AdmissionPolicyUpdate(
+            0L,
+            true,
+            false,
+            true,
+            List.of(
+                new AdmissionPolicy.PaymentGateRule(
+                    "GROUP", AdmissionGate.Checkpoint.HOLD, "PARTIAL", null)),
+            true);
+    var impact = asActor(fullAdmin, () -> admissionPolicies.previewTenantDefaults(tenantUpdate));
+    assertThat(impact.affectedSchools())
+        .extracting(AdmissionPolicy.SchoolImpact::id)
+        .containsExactlyInAnyOrder(firstSchool, secondSchool);
+    assertThat(impact.changedSettings()).contains("收据审核", "各阶段付款门槛", "消费服务费退款");
+    var defaults = asActor(fullAdmin, () -> admissionPolicies.updateTenantDefaults(tenantUpdate));
+
+    assertThat(schoolOverride.policySource()).isEqualTo("学校覆盖");
+    assertThat(defaults.tenantVersion()).isEqualTo(1);
+    var stillOverridden = asActor(fullAdmin, () -> admissionPolicies.policy(firstSchool));
+    assertThat(stillOverridden.depositBeforeSign()).isFalse();
+    assertThat(stillOverridden.tuitionRequiresSigned()).isTrue();
+    assertThat(stillOverridden.policySource()).isEqualTo("学校覆盖");
+    assertThat(
+            asActor(
+                fullAdmin,
+                () -> tx.execute(tenant, () -> admissionGate.receiptNeedsReview(firstSchool))))
+        .isFalse();
+    var inherited = asActor(fullAdmin, () -> admissionPolicies.policy(secondSchool));
+    assertThat(inherited.depositBeforeSign()).isTrue();
+    assertThat(inherited.receiptRequiresReview()).isTrue();
+    assertThat(inherited.policySource()).isEqualTo("租户默认");
+    assertThat(inherited.paymentGateSource()).isEqualTo("租户默认");
+    assertThat(inherited.gates()).hasSize(1);
+    assertThat(inherited.blockConsumedServiceFeeRefund()).isTrue();
+    assertThat(inherited.serviceFeeRefundSource()).isEqualTo("租户默认");
+    assertThat(
+            asActor(
+                fullAdmin,
+                () ->
+                    tx.execute(
+                        tenant, () -> admissionGate.blocksConsumedServiceFeeRefund(secondSchool))))
+        .isTrue();
+
+    var reset =
+        asActor(
+            fullAdmin,
+            () -> admissionPolicies.inheritTenantDefaults(firstSchool, schoolOverride.version()));
+    assertThat(reset.policySource()).isEqualTo("租户默认");
+    assertThat(reset.depositBeforeSign()).isTrue();
+    assertThat(reset.gates()).hasSize(1);
+    assertThat(reset.blockConsumedServiceFeeRefund()).isTrue();
+    var schoolHistory = asActor(fullAdmin, () -> admissionPolicies.history(firstSchool));
+    assertThat(schoolHistory)
+        .extracting(AdmissionPolicy.AdmissionPolicyVersion::version)
+        .containsExactly(2L, 1L);
+    var restoredSchool =
+        asActor(
+            fullAdmin,
+            () ->
+                admissionPolicies.restore(firstSchool, schoolHistory.get(1).id(), reset.version()));
+    assertThat(restoredSchool.version()).isEqualTo(3);
+    assertThat(restoredSchool.policySource()).isEqualTo("学校覆盖");
+    assertThat(restoredSchool.depositBeforeSign()).isFalse();
+    var schoolRestore = asActor(fullAdmin, () -> admissionPolicies.history(firstSchool).getFirst());
+    assertThat(schoolRestore.action()).isEqualTo("RESTORE");
+    assertThat(schoolRestore.restoredFrom()).isEqualTo(schoolHistory.get(1).id());
+
+    asActor(
+        fullAdmin,
+        () ->
+            admissionPolicies.updateTenantDefaults(
+                new AdmissionPolicy.AdmissionPolicyUpdate(1L, false, false, false, List.of())));
+    var tenantHistory = asActor(fullAdmin, admissionPolicies::tenantHistory);
+    assertThat(tenantHistory)
+        .extracting(AdmissionPolicy.AdmissionPolicyVersion::version)
+        .containsExactly(2L, 1L);
+    var restoredTenant =
+        asActor(fullAdmin, () -> admissionPolicies.restoreTenant(tenantHistory.get(1).id(), 2L));
+    assertThat(restoredTenant.version()).isEqualTo(3);
+    assertThat(restoredTenant.depositBeforeSign()).isTrue();
+    var tenantRestore = asActor(fullAdmin, () -> admissionPolicies.tenantHistory().getFirst());
+    assertThat(tenantRestore.action()).isEqualTo("RESTORE");
+    assertThat(tenantRestore.restoredFrom()).isEqualTo(tenantHistory.get(1).id());
+    assertThatThrownBy(() -> asActor(partialAdmin, () -> admissionPolicies.tenantDefaults()))
+        .isInstanceOf(org.springframework.security.access.AccessDeniedException.class)
+        .hasMessage("维护租户默认规则需要覆盖租户内全部学校");
   }
 
   @Test

@@ -19,6 +19,7 @@ import org.teraschool.enrollment.api.*;
 import org.teraschool.identity.api.Actor;
 import org.teraschool.identity.api.CurrentActor;
 import org.teraschool.identity.api.ResourceScope;
+import org.teraschool.organization.api.BusinessNumbering;
 import org.teraschool.organization.api.SchoolAccess;
 import org.teraschool.platform.api.RequestTrace;
 import org.teraschool.platform.api.TenantTransactions;
@@ -40,8 +41,10 @@ public class EnrollmentService implements EnrollmentQueries, EnrollmentCommands,
   private final TenantTransactions tx;
   private final DSLContext sql;
   private final SchoolAccess schools;
+  private final BusinessNumbering businessNumbering;
   private final StudentAccess students;
   private final PriceAccess prices;
+  private final AdmissionGate admission;
   private final org.teraschool.finance.api.PeriodGate periods;
   private final List<DiscountGuard> discountGuards;
   private final DiscountApproval discountApproval;
@@ -51,8 +54,10 @@ public class EnrollmentService implements EnrollmentQueries, EnrollmentCommands,
       TenantTransactions tx,
       DSLContext sql,
       SchoolAccess schools,
+      BusinessNumbering businessNumbering,
       StudentAccess students,
       PriceAccess prices,
+      @Lazy AdmissionGate admission,
       org.teraschool.finance.api.PeriodGate periods,
       List<DiscountGuard> discountGuards,
       @Lazy DiscountApproval discountApproval) {
@@ -60,8 +65,10 @@ public class EnrollmentService implements EnrollmentQueries, EnrollmentCommands,
     this.tx = tx;
     this.sql = sql;
     this.schools = schools;
+    this.businessNumbering = businessNumbering;
     this.students = students;
     this.prices = prices;
+    this.admission = admission;
     this.periods = periods;
     this.discountGuards = List.copyOf(discountGuards);
     this.discountApproval = discountApproval;
@@ -125,7 +132,7 @@ public class EnrollmentService implements EnrollmentQueries, EnrollmentCommands,
           args.add(page * size);
           var rows =
               sql.fetch(
-                  "select e.id,e.school_id,e.student_id,e.product_id,e.price_version_id,"
+                  "select e.id,e.enrollment_no,e.school_id,e.student_id,e.product_id,e.price_version_id,"
                       + "e.curriculum_name,e.product_name,e.price,e.hours,e.service_fee,"
                       + "e.settlement_mode,e.status,e.version,e.created_at,e.valid_until,"
                       + "e.campus_id,e.consultant_id,e.one_on_one,u.name as campus_name,emp.name as consultant_name,"
@@ -150,9 +157,20 @@ public class EnrollmentService implements EnrollmentQueries, EnrollmentCommands,
 
   @Override
   public ConsumptionBasePage consumptionBase(UUID schoolId, int page, int size) {
+    return consumptionBase(schoolId, null, page, size);
+  }
+
+  @Override
+  public ConsumptionBasePage consumptionBase(
+      UUID schoolId, List<UUID> curriculumIds, int page, int size) {
     if (schoolId == null) throw new IllegalArgumentException("需要学校");
     if (page < 0 || page > 100000 || size < 1 || size > 100)
       throw new IllegalArgumentException("分页超出范围");
+    if (curriculumIds != null
+        && (curriculumIds.size() > 5000
+            || curriculumIds.stream().anyMatch(Objects::isNull)
+            || new HashSet<>(curriculumIds).size() != curriculumIds.size()))
+      throw new IllegalArgumentException("教学项目范围无效");
     var scope = actors.requireResourceScope("ENROLLMENT");
     requireReadable(scope, schoolId);
     return tx.execute(
@@ -160,10 +178,35 @@ public class EnrollmentService implements EnrollmentQueries, EnrollmentCommands,
         () -> {
           var verified = actors.requireResourceScopeInTransaction("ENROLLMENT");
           requireReadable(verified, schoolId);
+          var coursePredicate = "";
+          var args = new ArrayList<Object>();
+          args.add(schoolId);
+          if (curriculumIds != null) {
+            if (curriculumIds.isEmpty()) {
+              coursePredicate = " and false";
+            } else {
+              var marks = String.join(",", Collections.nCopies(curriculumIds.size(), "?"));
+              coursePredicate =
+                  " and exists(select 1 from enrollment.enrollment_course visible_course"
+                      + " where visible_course.enrollment_id=e.id and visible_course.curriculum_id in ("
+                      + marks
+                      + ")) and not exists(select 1 from enrollment.enrollment_course hidden_course"
+                      + " where hidden_course.enrollment_id=e.id and hidden_course.curriculum_id not in ("
+                      + marks
+                      + "))";
+              args.addAll(curriculumIds);
+              args.addAll(curriculumIds);
+            }
+          }
+          var filterArgs = args.toArray();
           var total =
               sql.fetchOne(
-                      "select count(*) from enrollment.enrollment e where e.school_id=?", schoolId)
+                      "select count(*) from enrollment.enrollment e where e.school_id=?"
+                          + coursePredicate,
+                      filterArgs)
                   .get(0, Long.class);
+          args.add(size);
+          args.add((long) page * size);
           var rows =
               sql.fetch(
                   "select e.id,e.student_id,e.status,e.settlement_mode,e.price,e.hours,"
@@ -171,10 +214,10 @@ public class EnrollmentService implements EnrollmentQueries, EnrollmentCommands,
                       + " from enrollment.enrollment e"
                       + " left join lateral (select sum(h.hours) as cancelled_hours"
                       + " from enrollment.hours_cancellation h where h.enrollment_id=e.id) c on true"
-                      + " where e.school_id=? order by e.created_at desc,e.id limit ? offset ?",
-                  schoolId,
-                  size,
-                  (long) page * size);
+                      + " where e.school_id=?"
+                      + coursePredicate
+                      + " order by e.created_at desc,e.id limit ? offset ?",
+                  args.toArray());
           return new ConsumptionBasePage(
               rows.map(
                   row ->
@@ -339,14 +382,8 @@ public class EnrollmentService implements EnrollmentQueries, EnrollmentCommands,
                     command.studentId());
             campusId = studentCampus == null ? null : studentCampus.get("campus_id", UUID.class);
           }
-          if (campusId != null
-              && sql.fetchOne(
-                      "select id from organization.unit"
-                          + " where tenant_id=? and id=? and school_id=? and kind='CAMPUS'",
-                      scope.tenantId(),
-                      campusId,
-                      schoolId)
-                  == null) throw new IllegalArgumentException("报名校区不属于该校");
+          // 新报名必须落在启用校区；历史报名仍可读，停用校区的旧记录不因本检查消失。
+          if (campusId != null) schools.requireCampus(schoolId, campusId);
           var consultantId = command.consultantId();
           if (consultantId != null
               && sql.fetchOne(
@@ -367,15 +404,17 @@ public class EnrollmentService implements EnrollmentQueries, EnrollmentCommands,
           requireSellable(snapshot, on, campusId);
           var lines = coursesForPrice(snapshot, command.courses());
           var id = UUID.randomUUID();
+          var enrollmentNo = businessNumbering.next(id, "ENROLLMENT", schoolId, campusId, on);
           sql.execute(
-              "insert into enrollment.enrollment(id,tenant_id,school_id,student_id,product_id,"
+              "insert into enrollment.enrollment(id,tenant_id,school_id,student_id,enrollment_no,product_id,"
                   + "price_version_id,curriculum_name,product_name,price,hours,service_fee,"
                   + "settlement_mode,valid_until,campus_id,consultant_id,one_on_one)"
-                  + " values (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
+                  + " values (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
               id,
               scope.tenantId(),
               schoolId,
               command.studentId(),
+              enrollmentNo,
               snapshot.productId(),
               snapshot.priceVersionId(),
               snapshot.curriculumName(),
@@ -859,11 +898,7 @@ public class EnrollmentService implements EnrollmentQueries, EnrollmentCommands,
                   .compareTo(amount)
               < 0) throw new EnrollmentConflict("SERVICE_FEE_ITEM_REFUND_EXCEEDS_REMAINING");
           if (selected.get("consumed", Boolean.class)
-              && Boolean.TRUE.equals(
-                  sql.fetchOne(
-                          "select block_consumed_service_fee_refund from organization.unit where id=?",
-                          schoolId)
-                      .get(0, Boolean.class)))
+              && admission.blocksConsumedServiceFeeRefund(schoolId))
             throw new EnrollmentConflict("SERVICE_FEE_ITEM_ALREADY_CONSUMED");
           var refundId = command.requestId();
           sql.execute(
@@ -1300,7 +1335,7 @@ public class EnrollmentService implements EnrollmentQueries, EnrollmentCommands,
           () -> {
             var rows =
                 sql.fetch(
-                    "select e.id,e.product_name,e.curriculum_name,e.price,e.hours,"
+                    "select e.id,e.enrollment_no,e.product_name,e.curriculum_name,e.price,e.hours,"
                         + "coalesce((select sum(c.amount) from enrollment.charge c"
                         + " where c.enrollment_id=e.id),0) as net_amount,"
                         + "e.status,e.created_at,s.student_no,s.name as student_name"
@@ -1310,9 +1345,11 @@ public class EnrollmentService implements EnrollmentQueries, EnrollmentCommands,
                     schoolId);
             org.teraschool.platform.api.CsvExport.requireComplete(rows.size());
             var csv = new StringBuilder();
-            csv.append("学员号,学员姓名,产品,课程,价格,课时,净应收,状态,报名时间").append(NEWLINE);
+            csv.append("报名号,学员号,学员姓名,产品,课程,价格,课时,净应收,状态,报名时间").append(NEWLINE);
             for (var row : rows) {
-              csv.append(cell(row.get("student_no", String.class)))
+              csv.append(cell(row.get("enrollment_no", String.class)))
+                  .append(',')
+                  .append(cell(row.get("student_no", String.class)))
                   .append(',')
                   .append(cell(row.get("student_name", String.class)))
                   .append(',')
@@ -1396,7 +1433,7 @@ public class EnrollmentService implements EnrollmentQueries, EnrollmentCommands,
   private Record requireEnrollmentByTenant(UUID id) {
     var row =
         sql.fetchOne(
-            "select e.id,e.school_id,e.student_id,e.product_id,e.price_version_id,e.curriculum_name,"
+            "select e.id,e.enrollment_no,e.school_id,e.student_id,e.product_id,e.price_version_id,e.curriculum_name,"
                 + "e.product_name,e.price,e.hours,e.service_fee,e.settlement_mode,e.status,e.version,"
                 + "e.created_at,e.valid_until,e.campus_id,e.consultant_id,e.one_on_one,"
                 + "u.name as campus_name,emp.name as consultant_name,"
@@ -1434,6 +1471,7 @@ public class EnrollmentService implements EnrollmentQueries, EnrollmentCommands,
   private EnrollmentView view(Record row, String studentName) {
     return new EnrollmentView(
         row.get("id", UUID.class),
+        row.get("enrollment_no", String.class),
         row.get("school_id", UUID.class),
         row.get("student_id", UUID.class),
         studentName,

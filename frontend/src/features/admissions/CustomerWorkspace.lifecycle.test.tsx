@@ -38,6 +38,8 @@ it("客户转学员时明确填写学员姓名和联系人关系，并提交幂�
       return response({ items: [], hasMore: false });
     if (path.endsWith("/reminders"))
       return response({ items: [], hasMore: false });
+    if (path.endsWith("/claim-requests"))
+      return response({ items: [], hasMore: false });
     return response({
       items: [
         {
@@ -132,7 +134,7 @@ it("按学校公海权限展示客户，并用版本号完成认领和转入公�
       hasMore: false,
     });
   });
-  post.mockResolvedValue(response({ id: "changed", version: 5 }));
+  post.mockResolvedValue(response({ status: "CLAIMED", id: "changed" }));
   const user = userEvent.setup();
   renderWorkspace();
   expect(await screen.findByText("学校公海")).toBeTruthy();
@@ -142,7 +144,7 @@ it("按学校公海权限展示客户，并用版本号完成认领和转入公�
   expect(post.mock.calls[0][0]).toBe("/api/admissions/customers/{id}/claim");
   expect(post.mock.calls[0][1]).toMatchObject({
     params: { path: { id: "pool-1" } },
-    body: { expectedVersion: 4 },
+    body: { requestId: "request-1", expectedVersion: 4 },
   });
   await user.click(await screen.findByText("转入公海"));
   await screen.findByText("客户已转入公海。");

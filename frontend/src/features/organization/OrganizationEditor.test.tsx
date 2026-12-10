@@ -11,9 +11,9 @@ vi.mock("../../shared/http", () => ({
       response: { ok: true },
       data: path.endsWith("school-options")
         ? [{ id: "school-a", name: "学校甲" }]
-        : path.includes("area-groups")
-          ? []
-          : { editableSchoolIds: ["school-a"] },
+        : path.endsWith("/options")
+            ? [{ id: "employee-a", name: "员工甲" }]
+            : { editableSchoolIds: ["school-a"] },
     })),
     POST: post,
   },
@@ -143,8 +143,8 @@ describe("组织维护提交保护", () => {
     expect(post).toHaveBeenCalledTimes(1);
   });
   it(
-    "编辑校区资料时提交当前资料和名称的同一版本更新",
-    // 校区表单补齐证照、分组、合同模板后字段数翻倍，交互式输入在慢盘上更慢。
+    "编辑校区资料时提交并集的全部资料与名称（同一版本）",
+    // 校区表单补齐证照、合同模板与负责人关联后字段数翻倍，交互式输入在慢盘上更慢。
     { timeout: 90000 },
     async () => {
       const user = userEvent.setup();
@@ -178,11 +178,35 @@ describe("组织维护提交保护", () => {
       );
       await user.clear(screen.getByRole("textbox", { name: "地址" }));
       await user.type(screen.getByRole("textbox", { name: "地址" }), "新地址");
-      await user.clear(screen.getByRole("textbox", { name: "负责人" }));
+      await user.clear(
+        screen.getByRole("textbox", { name: "负责人原姓名（未匹配时保留）" }),
+      );
       await user.type(
-        screen.getByRole("textbox", { name: "负责人" }),
+        screen.getByRole("textbox", { name: "负责人原姓名（未匹配时保留）" }),
         "新负责人",
       );
+      // 旧库补齐的证照字段：纳税人主体、电话、区县、许可证起始日期。
+      await user.type(
+        screen.getByRole("textbox", { name: "纳税人主体" }),
+        "新主体",
+      );
+      await user.type(screen.getByRole("textbox", { name: "电话" }), "021-1234");
+      await user.type(
+        screen.getByRole("textbox", { name: "区/县" }),
+        "浦东新区",
+      );
+      await user.type(
+        screen.getByRole("textbox", { name: "办学许可证有效期（起）" }),
+        "2025-01-01",
+      );
+      // origin 侧的校区联系电话。
+      await user.type(
+        screen.getByRole("textbox", { name: "联系电话" }),
+        "13800000000",
+      );
+      // HEAD 侧的合同模板类型。
+      await user.click(screen.getByRole("combobox", { name: "合同模板类型" }));
+      await user.click(await screen.findByText("4 班课"));
       await user.clear(screen.getByRole("textbox", { name: "经度" }));
       await user.click(screen.getByRole("button", { name: /保\s*存/ }));
       expect(
@@ -205,8 +229,91 @@ describe("组织维护提交保护", () => {
           longitude: "120.25",
           latitude: "31.230416",
           schoolLicenseNumber: "TEST-001",
+          taxpayerName: "新主体",
+          phone: "021-1234",
+          district: "浦东新区",
+          schoolLicenseValidFrom: "2025-01-01",
+          contactPhone: "13800000000",
+          contractTemplateType: "4",
         },
       });
     },
   );
+  it("关联负责人员工时提交员工 ID 并同步姓名快照", async () => {
+    const user = userEvent.setup();
+    const saved = vi.fn();
+    post.mockResolvedValue({ response: { ok: true, status: 200 } });
+    render(
+      wrapper(
+        <OrganizationEditor
+          selected={{
+            id: "campus-b",
+            schoolId: "school-a",
+            kind: "CAMPUS",
+            name: "校区乙",
+            version: 7,
+            managerName: "原负责人",
+          }}
+          identityKey="a"
+          onSaved={saved}
+        />,
+      ),
+    );
+    await user.click(
+      await screen.findByRole("button", { name: /编辑校区资料/ }),
+    );
+    await user.click(
+      screen.getByRole("combobox", { name: "负责人员工关联" }),
+    );
+    await user.click(await screen.findByText("员工甲"));
+    expect(
+      (
+        screen.getByRole("textbox", {
+          name: "负责人原姓名（未匹配时保留）",
+        }) as HTMLInputElement
+      ).value,
+    ).toBe("员工甲");
+    await user.click(screen.getByRole("button", { name: /保\s*存/ }));
+    await waitFor(() => expect(saved).toHaveBeenCalledTimes(1));
+    expect(post.mock.calls[0][1].body).toMatchObject({
+      managerEmployeeId: "employee-a",
+      managerName: "员工甲",
+      clearManagerEmployee: false,
+    });
+  }, 60000);
+  it("清空负责人员工关联时提交 clearManagerEmployee", async () => {
+    const user = userEvent.setup();
+    const saved = vi.fn();
+    post.mockResolvedValue({ response: { ok: true, status: 200 } });
+    render(
+      wrapper(
+        <OrganizationEditor
+          selected={{
+            id: "campus-c",
+            schoolId: "school-a",
+            kind: "CAMPUS",
+            name: "校区丙",
+            version: 8,
+            managerName: "原负责人",
+            managerEmployeeId: "employee-a",
+          }}
+          identityKey="a"
+          onSaved={saved}
+        />,
+      ),
+    );
+    await user.click(
+      await screen.findByRole("button", { name: /编辑校区资料/ }),
+    );
+    // antd v6 的清除按钮是 button，清空动作绑定在 click 上（mousedown 只负责保持焦点）。
+    const clear = document.querySelector<HTMLButtonElement>(".ant-select-clear");
+    expect(clear).toBeTruthy();
+    fireEvent.click(clear!);
+    await user.click(screen.getByRole("button", { name: /保\s*存/ }));
+    await waitFor(() => expect(saved).toHaveBeenCalledTimes(1));
+    expect(post.mock.calls[0][1].body).toMatchObject({
+      managerEmployeeId: undefined,
+      clearManagerEmployee: true,
+    });
+  }, 60000);
 });

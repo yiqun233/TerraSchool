@@ -22,6 +22,7 @@ class StudentExportTest {
   static final UUID TENANT = UUID.randomUUID(),
       SCHOOL = UUID.randomUUID(),
       OTHER_SCHOOL = UUID.randomUUID(),
+      STUDENT = UUID.randomUUID(),
       READER = UUID.randomUUID(),
       PHONE_ONLY = UUID.randomUUID();
   static final String PASSWORD = UUID.randomUUID().toString();
@@ -30,6 +31,7 @@ class StudentExportTest {
   @Autowired StudentExportTaskService exportTasks;
   @Autowired TenantTransactions tx;
   @Autowired DSLContext sql;
+  @Autowired org.teraschool.identity.api.ListViewPreferences preferences;
 
   @DynamicPropertySource
   static void config(DynamicPropertyRegistry r) {
@@ -49,7 +51,7 @@ class StudentExportTest {
     update(
         "insert into archive.student(id,tenant_id,student_no,name,sex,birthday,cert_type,cert_code,"
             + " phone,email,school_id) values (?,?,?,?,?,?,?,?,?,?,?)",
-        UUID.randomUUID(),
+        STUDENT,
         TENANT,
         "E0001",
         "导出学员",
@@ -143,7 +145,8 @@ class StudentExportTest {
     asActor(
         PHONE_ONLY,
         () -> {
-          students.authorizeCsvDownload(SCHOOL, artifact.exposedFields());
+          var rows = students.countExportRows(SCHOOL, "", "", List.of());
+          students.authorizeCsvDownload(SCHOOL, "", "", List.of(), rows, artifact.exposedFields());
           return null;
         });
     update(
@@ -156,7 +159,9 @@ class StudentExportTest {
                 asActor(
                     PHONE_ONLY,
                     () -> {
-                      students.authorizeCsvDownload(SCHOOL, artifact.exposedFields());
+                      var rows = students.countExportRows(SCHOOL, "", "", List.of());
+                      students.authorizeCsvDownload(
+                          SCHOOL, "", "", List.of(), rows, artifact.exposedFields());
                       return null;
                     }))
         .isInstanceOf(org.springframework.security.access.AccessDeniedException.class);
@@ -172,7 +177,109 @@ class StudentExportTest {
   void persistentStudentExportRunsAndCanBeDownloadedByItsOwner() throws Exception {
     var created =
         asActor(
-            READER, () -> exportTasks.create(new CreateStudentExport(SCHOOL, UUID.randomUUID())));
+            PHONE_ONLY,
+            () ->
+                exportTasks.create(
+                    new CreateExport(
+                        "STUDENT",
+                        SCHOOL,
+                        UUID.randomUUID(),
+                        null,
+                        null,
+                        "CSV",
+                        List.of("studentNo", "name", "phone"),
+                        "",
+                        "",
+                        List.of())));
+    var deadline = System.nanoTime() + java.time.Duration.ofSeconds(10).toNanos();
+    StudentExportTask status;
+    do {
+      exportTasks.dispatchPending();
+      status = asActor(PHONE_ONLY, () -> exportTasks.get(created.id()));
+      if ("COMPLETED".equals(status.status())) break;
+      Thread.sleep(50);
+    } while (System.nanoTime() < deadline);
+    assertThat(status.status()).isEqualTo("COMPLETED");
+    assertThat(status.rowCount()).isEqualTo(1);
+    assertThat(status.columnCount()).isEqualTo(3);
+    assertThat(status.snapshotAt()).isNotNull();
+    var content =
+        asActor(
+            PHONE_ONLY,
+            () ->
+                new String(
+                    exportTasks.download(created.id()), java.nio.charset.StandardCharsets.UTF_8));
+    assertThat(content).contains("导出学员").contains("13800001111");
+    assertThat(content).doesNotContain("110101201503041234");
+  }
+
+  @Test
+  void exportPreviewUsesFilteredAndSelectedStudentScopeAndRejectsHiddenColumns() {
+    var filtered =
+        asActor(
+            READER,
+            () ->
+                exportTasks.preview(
+                    new CreateExportPreview(
+                        "STUDENT",
+                        SCHOOL,
+                        null,
+                        null,
+                        "导出学员",
+                        "",
+                        List.of(),
+                        List.of("studentNo", "name"))));
+    assertThat(filtered.rowCount()).isEqualTo(1);
+    assertThat(filtered.columnCount()).isEqualTo(2);
+    assertThat(filtered.overLimit()).isFalse();
+
+    var selected =
+        asActor(
+            READER,
+            () ->
+                exportTasks.preview(
+                    new CreateExportPreview(
+                        "STUDENT", SCHOOL, null, null, "", "", List.of(STUDENT), List.of("name"))));
+    assertThat(selected.rowCount()).isEqualTo(1);
+    assertThat(selected.columnCount()).isEqualTo(1);
+
+    assertThatThrownBy(
+            () ->
+                asActor(
+                    READER,
+                    () ->
+                        exportTasks.preview(
+                            new CreateExportPreview(
+                                "STUDENT",
+                                SCHOOL,
+                                null,
+                                null,
+                                "",
+                                "",
+                                List.of(),
+                                List.of("studentNo", "phone")))))
+        .isInstanceOf(org.springframework.security.access.AccessDeniedException.class);
+  }
+
+  @Test
+  void studentExportPersistsItsSelectedColumnsAndActualSnapshot() throws Exception {
+    var requestId = UUID.randomUUID();
+    var created =
+        asActor(
+            READER,
+            () ->
+                exportTasks.create(
+                    new CreateExport(
+                        "STUDENT",
+                        SCHOOL,
+                        requestId,
+                        null,
+                        null,
+                        "CSV",
+                        List.of("name", "studentNo"),
+                        "导出学员",
+                        "",
+                        List.of())));
     var deadline = System.nanoTime() + java.time.Duration.ofSeconds(10).toNanos();
     StudentExportTask status;
     do {
@@ -181,16 +288,57 @@ class StudentExportTest {
       if ("COMPLETED".equals(status.status())) break;
       Thread.sleep(50);
     } while (System.nanoTime() < deadline);
+
     assertThat(status.status()).isEqualTo("COMPLETED");
     assertThat(status.rowCount()).isEqualTo(1);
-    var content =
+    assertThat(status.columnCount()).isEqualTo(2);
+    assertThat(status.snapshotAt()).isNotNull();
+    var csv =
         asActor(
             READER,
             () ->
                 new String(
                     exportTasks.download(created.id()), java.nio.charset.StandardCharsets.UTF_8));
-    assertThat(content).contains("导出学员").contains("138****1111");
-    assertThat(content).doesNotContain("13800001111");
+    assertThat(csv).startsWith("姓名,学员号\n").contains("导出学员,E0001");
+    assertThat(csv).doesNotContain("电话");
+  }
+
+  @Test
+  void exportViewPersonalTemplateCanBeRestoredWithoutDeletingItsSavedColumns() {
+    var initial = asActor(READER, () -> preferences.get("export.STUDENT"));
+    var savedColumns =
+        List.of(
+            new org.teraschool.identity.api.ListViewPreferences.Column("studentNo", true, 0, 180),
+            new org.teraschool.identity.api.ListViewPreferences.Column("name", false, 1, 220));
+    var saved =
+        asActor(
+            READER,
+            () ->
+                preferences.savePersonal(
+                    "export.STUDENT",
+                    new org.teraschool.identity.api.ListViewPreferences.SavePersonal(
+                        initial.personalVersion(),
+                        null,
+                        new org.teraschool.identity.api.ListViewPreferences.Preference(
+                            savedColumns,
+                            new org.teraschool.identity.api.ListViewPreferences.Sort(
+                                "studentNo", "ASC"),
+                            Map.of()))));
+    var restored =
+        asActor(
+            READER,
+            () ->
+                preferences.resetPersonal(
+                    "export.STUDENT",
+                    new org.teraschool.identity.api.ListViewPreferences.ResetPersonal(
+                        saved.personalVersion(), null)));
+
+    assertThat(restored.personalOverride()).isFalse();
+    assertThat(restored.personal()).isEqualTo(saved.personal());
+    assertThat(restored.effective().columns())
+        .filteredOn(column -> column.key().equals("studentNo"))
+        .singleElement()
+        .satisfies(column -> assertThat(column.visible()).isTrue());
   }
 
   /** 清理任务尚未运行时也须拒绝到期原件；事务内推进有效期避免后台调度竞争掩盖缺陷。 */
@@ -277,12 +425,82 @@ class StudentExportTest {
   }
 
   @Test
+  void taskStatusAndCancellationRecheckCurrentExportPermission() throws Exception {
+    var created =
+        asActor(
+            READER, () -> exportTasks.create(new CreateStudentExport(SCHOOL, UUID.randomUUID())));
+    update(
+        "delete from identity.account_permission where tenant_id=? and account_id=? and school_id=? and action='STUDENT_EXPORT'",
+        TENANT,
+        READER,
+        SCHOOL);
+    try {
+      assertThatThrownBy(() -> asActor(READER, () -> exportTasks.get(created.id())))
+          .isInstanceOf(org.springframework.security.access.AccessDeniedException.class);
+      assertThatThrownBy(() -> asActor(READER, () -> exportTasks.cancel(created.id())))
+          .isInstanceOf(org.springframework.security.access.AccessDeniedException.class);
+    } finally {
+      update(
+          "insert into identity.account_permission(tenant_id,account_id,school_id,action,effect)"
+              + " values (?,?,?,'STUDENT_EXPORT','ALLOW')",
+          TENANT,
+          READER,
+          SCHOOL);
+    }
+  }
+
+  @Test
+  void workerRejectsASelectedSensitiveColumnWhosePermissionWasRevoked() throws Exception {
+    var created =
+        asActor(
+            PHONE_ONLY,
+            () ->
+                exportTasks.create(
+                    new CreateExport(
+                        "STUDENT",
+                        SCHOOL,
+                        UUID.randomUUID(),
+                        null,
+                        null,
+                        "CSV",
+                        List.of("phone"),
+                        "",
+                        "",
+                        List.of())));
+    update(
+        "delete from identity.field_grant where tenant_id=? and account_id=? and school_id=? and field_key='STUDENT_PHONE'",
+        TENANT,
+        PHONE_ONLY,
+        SCHOOL);
+    try {
+      var deadline = System.nanoTime() + java.time.Duration.ofSeconds(10).toNanos();
+      StudentExportTask status;
+      do {
+        exportTasks.dispatchPending();
+        status = asActor(PHONE_ONLY, () -> exportTasks.get(created.id()));
+        if ("FAILED".equals(status.status())) break;
+        Thread.sleep(50);
+      } while (System.nanoTime() < deadline);
+      assertThat(status.status()).isEqualTo("FAILED");
+      assertThat(status.errorCode()).isEqualTo("EXPORT_ACCESS_REVOKED");
+      assertThat(status.snapshotAt()).isNull();
+    } finally {
+      update(
+          "insert into identity.field_grant(tenant_id,account_id,school_id,field_key,effect)"
+              + " values (?,?,?,'STUDENT_PHONE','ALLOW')",
+          TENANT,
+          PHONE_ONLY,
+          SCHOOL);
+    }
+  }
+
+  @Test
   void persistentEnrollmentReceiptAndLessonExportsUseTheirOwnReadScope() throws Exception {
     var cases =
         Map.of(
-            "ENROLLMENT", "学员号,学员姓名,产品,课程",
-            "RECEIPTS", "学员号,学员姓名,金额,方式",
-            "LESSONS", "班级,日期,开始,结束");
+            "ENROLLMENT", "报名号,学员号,学员姓名,产品,课程",
+            "RECEIPTS", "学员号,学员姓名,金额,方式,收款日期,状态",
+            "LESSONS", "班级,日期,开始,结束,教师,教室,课时,状态");
     for (var entry : cases.entrySet()) {
       var command = new CreateExport(entry.getKey(), SCHOOL, UUID.randomUUID(), "", "");
       var created = asActor(READER, () -> exportTasks.create(command));
@@ -345,7 +563,7 @@ class StudentExportTest {
       assertThat(workbook.getNumberOfSheets()).isEqualTo(1);
       assertThat(workbook.getSheetAt(0).getRow(0).getCell(0).getCellType())
           .isEqualTo(org.apache.poi.ss.usermodel.CellType.STRING);
-      assertThat(workbook.getSheetAt(0).getRow(0).getCell(0).getStringCellValue()).isEqualTo("学员号");
+      assertThat(workbook.getSheetAt(0).getRow(0).getCell(0).getStringCellValue()).isEqualTo("报名号");
     }
   }
 
@@ -361,6 +579,27 @@ class StudentExportTest {
           .isEqualTo(org.apache.poi.ss.usermodel.CellType.STRING);
       assertThat(row.getCell(0).getStringCellValue()).isEqualTo("=SUM(1,2)");
       assertThat(row.getCell(1).getStringCellValue()).isEqualTo("第一行\n第二行");
+    }
+  }
+
+  @Test
+  void xlsxExportUsesNumberAndDateTypesWhileKeepingIdentifiersAsText() throws Exception {
+    String csv =
+        "报名号,学员号,学员姓名,产品,课程,价格,课时,净应收,状态,报名时间\n"
+            + "R-0001,000042,测试学员,产品甲,课程甲,19.95,1.50,19.95,ACTIVE,2026-12-09T08:00:00Z\n";
+    byte[] content = ExportWorkbook.fromCsv(csv, "ENROLLMENT");
+    try (var workbook =
+        new org.apache.poi.xssf.usermodel.XSSFWorkbook(new java.io.ByteArrayInputStream(content))) {
+      var row = workbook.getSheetAt(0).getRow(1);
+      assertThat(row.getCell(0).getCellType())
+          .isEqualTo(org.apache.poi.ss.usermodel.CellType.STRING);
+      assertThat(row.getCell(1).getStringCellValue()).isEqualTo("000042");
+      assertThat(row.getCell(5).getCellType())
+          .isEqualTo(org.apache.poi.ss.usermodel.CellType.NUMERIC);
+      assertThat(row.getCell(5).getNumericCellValue()).isEqualTo(19.95d);
+      assertThat(row.getCell(9).getCellType())
+          .isEqualTo(org.apache.poi.ss.usermodel.CellType.NUMERIC);
+      assertThat(row.getCell(9).getCellStyle().getDataFormatString()).isEqualTo("yyyy-mm-dd hh:mm");
     }
   }
 

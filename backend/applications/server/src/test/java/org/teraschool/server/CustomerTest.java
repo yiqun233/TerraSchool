@@ -31,7 +31,10 @@ class CustomerTest {
   @Autowired CustomerConversionService conversions;
   @Autowired StudentCommands studentCommands;
   @Autowired ChannelCommands channels;
+  @Autowired AdmissionSourceCommands sourceCommands;
+  @Autowired AdmissionSourceQueries sourceQueries;
   @Autowired org.teraschool.platform.api.TenantTransactions tx;
+  @Autowired org.jooq.DSLContext sql;
   @Autowired CustomerAutoRecycleJob autoRecycle;
 
   @DynamicPropertySource
@@ -60,6 +63,8 @@ class CustomerTest {
     for (var action : List.of("STUDENT_READ", "STUDENT_MAINTAIN")) grant(A, SCHOOL, action);
     for (var action : List.of("CUSTOMER_PHONE_READ", "CHANNEL_READ", "CHANNEL_MAINTAIN"))
       grant(A, SCHOOL, action);
+    grant(A, OTHER, "CHANNEL_READ");
+    grant(A, OTHER, "CHANNEL_MAINTAIN");
     for (var action : List.of("CUSTOMER_READ", "CUSTOMER_MAINTAIN", "CUSTOMER_PHONE_READ"))
       grant(A, OTHER, action);
     grant(B, SCHOOL, "CUSTOMER_PHONE_READ");
@@ -67,7 +72,7 @@ class CustomerTest {
 
   static void grant(UUID user, UUID school, String action) throws Exception {
     update(
-        "insert into identity.account_permission(tenant_id,account_id,school_id,action,effect) values (?,?,?,?,'ALLOW')",
+        "insert into identity.account_permission(tenant_id,account_id,school_id,action,effect) values (?,?,?,?,'ALLOW') on conflict do nothing",
         TENANT,
         user,
         school,
@@ -88,12 +93,429 @@ class CustomerTest {
   }
 
   CustomerCommands.CustomerCreate input(String name, String phone) {
-    return new CustomerCommands.CustomerCreate(UUID.randomUUID(), SCHOOL, name, phone, null, null);
+    return input(SCHOOL, name, phone);
+  }
+
+  CustomerCommands.CustomerCreate input(UUID schoolId, String name, String phone) {
+    return new CustomerCommands.CustomerCreate(
+        UUID.randomUUID(), schoolId, name, phone, null, null);
+  }
+
+  String uniquePhone() {
+    return String.format(
+        Locale.ROOT,
+        "139%08d",
+        Math.floorMod(UUID.randomUUID().getLeastSignificantBits(), 100_000_000L));
   }
 
   CustomerCommands.CustomerCreate withToken(CustomerCommands.CustomerCreate input, UUID token) {
     return new CustomerCommands.CustomerCreate(
-        input.requestId(), input.schoolId(), input.name(), input.phone(), input.channelId(), token);
+        input.requestId(),
+        input.schoolId(),
+        input.name(),
+        input.phone(),
+        input.channelId(),
+        input.sourceCategoryId(),
+        token,
+        "已核验为不同家庭，允许重复建档");
+  }
+
+  @Test
+  void customerCanUseSchoolSourceWithoutChannelAndSourceOptionsNeedOnlyCustomerScope() {
+    var request = UUID.randomUUID();
+    var category =
+        as(
+            A,
+            () ->
+                sourceCommands.create(
+                    new AdmissionSourceCommands.AdmissionSourceCategoryCreate(
+                        request, null, "SRC-" + request, "家长转介绍", 0)));
+    long configurationVersion =
+        tx.execute(
+            TENANT,
+            () -> {
+              var row =
+                  sql.fetchOne(
+                      "select version from admissions.school_source_configuration where school_id=?",
+                      SCHOOL);
+              return row == null ? 0L : row.get("version", Long.class);
+            });
+    assertThat(
+            as(
+                A,
+                () ->
+                    sourceCommands.replaceSchoolOptions(
+                        new AdmissionSourceCommands.AdmissionSourceOptionsReplace(
+                            SCHOOL, configurationVersion, List.of(category.id())))))
+        .isEqualTo(configurationVersion + 1L);
+    assertThat(as(LIMITED, () -> sourceQueries.customerOptions(SCHOOL)))
+        .extracting(AdmissionSourceQueries.CustomerSourceOption::id)
+        .contains(category.id());
+
+    var command =
+        new CustomerCommands.CustomerCreate(
+            UUID.randomUUID(), SCHOOL, "来源客户", "13800008123", null, category.id(), null);
+    var created = created(A, command);
+    assertThat(created.channelId()).isNull();
+    assertThat(created.sourceCategoryId()).isEqualTo(category.id());
+    assertThat(created.sourceCategoryName()).isEqualTo("家长转介绍");
+    assertThat(
+            as(A, () -> queries.list(SCHOOL, 0, 100).items()).stream()
+                .filter(row -> row.id().equals(created.id()))
+                .findFirst()
+                .orElseThrow()
+                .sourceCategoryName())
+        .isEqualTo("家长转介绍");
+    var channel =
+        as(
+            A,
+            () ->
+                channels.create(
+                    new ChannelCommands.ChannelCreate(UUID.randomUUID(), SCHOOL, "来源组合筛选渠道")));
+    var matching =
+        created(
+            A,
+            new CustomerCommands.CustomerCreate(
+                UUID.randomUUID(),
+                SCHOOL,
+                "渠道来源匹配",
+                "13800008125",
+                channel.id(),
+                category.id(),
+                null));
+    var channelOnly =
+        created(
+            A,
+            new CustomerCommands.CustomerCreate(
+                UUID.randomUUID(), SCHOOL, "仅渠道匹配", "13800008126", channel.id(), null, null));
+    assertThat(as(A, () -> queries.list(SCHOOL, 0, 100, channel.id(), category.id()).items()))
+        .extracting(Customer::id)
+        .containsExactly(matching.id());
+    assertThat(as(A, () -> queries.list(SCHOOL, 0, 100, null, category.id()).items()))
+        .extracting(Customer::id)
+        .containsExactlyInAnyOrder(created.id(), matching.id());
+    assertThat(as(A, () -> queries.list(SCHOOL, 0, 100, channel.id(), null).items()))
+        .extracting(Customer::id)
+        .containsExactlyInAnyOrder(matching.id(), channelOnly.id());
+    assertThatThrownBy(
+            () -> as(LIMITED, () -> queries.list(SCHOOL, 0, 20, channel.id(), category.id())))
+        .isInstanceOf(org.springframework.security.access.AccessDeniedException.class);
+    assertThatThrownBy(
+            () ->
+                as(
+                    A,
+                    () ->
+                        commands.create(
+                            new CustomerCommands.CustomerCreate(
+                                UUID.randomUUID(),
+                                OTHER,
+                                "未配置来源",
+                                "13800008124",
+                                null,
+                                category.id(),
+                                null))))
+        .isInstanceOf(CustomerConflict.class)
+        .hasMessage("SOURCE_UNAVAILABLE");
+  }
+
+  @Test
+  void customerSourceRoleScopeFiltersOptionsRowsAndWrites() throws Exception {
+    var scoped = UUID.randomUUID();
+    var role = UUID.randomUUID();
+    update(
+        "insert into identity.account(id,tenant_id,login,password_hash) values (?,?,?,?)",
+        scoped,
+        TENANT,
+        "customer-source-scoped-" + scoped,
+        "unused");
+    update(
+        "insert into identity.permission_role(id,tenant_id,code,name) values (?,?,?,?)",
+        role,
+        TENANT,
+        "CUSTOMER_SOURCE_" + role.toString().replace("-", "").substring(0, 12),
+        "客户来源范围");
+    for (var action :
+        List.of(
+            "CUSTOMER_READ",
+            "CUSTOMER_MAINTAIN",
+            "CUSTOMER_PHONE_READ",
+            "CUSTOMER_POOL_READ",
+            "CUSTOMER_POOL_MANAGE",
+            "CUSTOMER_ASSIGN",
+            "CUSTOMER_RECYCLE_POLICY_MANAGE"))
+      update(
+          "insert into identity.role_action(tenant_id,role_id,action,effect) values (?,?,?,'ALLOW')",
+          TENANT,
+          role,
+          action);
+    update(
+        "insert into identity.account_role(tenant_id,account_id,role_id,school_id) values (?,?,?,?)",
+        TENANT,
+        scoped,
+        role,
+        SCHOOL);
+    grant(A, SCHOOL, "CUSTOMER_POOL_MANAGE");
+
+    var categoryA =
+        as(
+            A,
+            () ->
+                sourceCommands.create(
+                    new AdmissionSourceCommands.AdmissionSourceCategoryCreate(
+                        UUID.randomUUID(),
+                        null,
+                        "SCA-" + UUID.randomUUID().toString().replace("-", "").substring(0, 12),
+                        "范围来源甲",
+                        0)));
+    var categoryB =
+        as(
+            A,
+            () ->
+                sourceCommands.create(
+                    new AdmissionSourceCommands.AdmissionSourceCategoryCreate(
+                        UUID.randomUUID(),
+                        null,
+                        "SCB-" + UUID.randomUUID().toString().replace("-", "").substring(0, 12),
+                        "范围来源乙",
+                        1)));
+    long configurationVersion =
+        tx.execute(
+            TENANT,
+            () -> {
+              var row =
+                  sql.fetchOne(
+                      "select version from admissions.school_source_configuration where school_id=?",
+                      SCHOOL);
+              return row == null ? 0L : row.get("version", Long.class);
+            });
+    as(
+        A,
+        () ->
+            sourceCommands.replaceSchoolOptions(
+                new AdmissionSourceCommands.AdmissionSourceOptionsReplace(
+                    SCHOOL, configurationVersion, List.of(categoryA.id(), categoryB.id()))));
+
+    var roleManager = UUID.randomUUID();
+    update(
+        "insert into identity.account(id,tenant_id,login,password_hash) values (?,?,?,?)",
+        roleManager,
+        TENANT,
+        "customer-role-manager-" + roleManager,
+        "unused");
+    update(
+        "insert into identity.account_permission(tenant_id,account_id,school_id,action,effect) values (?,?,?,'AUTHORIZATION_MANAGE','ALLOW')",
+        TENANT,
+        roleManager,
+        SCHOOL);
+    assertThat(as(roleManager, () -> sourceQueries.roleCustomerOptions(SCHOOL)))
+        .extracting(AdmissionSourceQueries.CustomerSourceOption::id)
+        .containsExactlyInAnyOrder(categoryA.id(), categoryB.id());
+    assertThatThrownBy(() -> as(scoped, () -> sourceQueries.roleCustomerOptions(SCHOOL)))
+        .isInstanceOf(org.springframework.security.access.AccessDeniedException.class);
+
+    var beforeScope =
+        created(
+            scoped,
+            new CustomerCommands.CustomerCreate(
+                UUID.randomUUID(), SCHOOL, "来源范围外存量", uniquePhone(), null, categoryB.id(), null));
+    var beforeScopeUncategorized =
+        created(
+            scoped,
+            new CustomerCommands.CustomerCreate(
+                UUID.randomUUID(), SCHOOL, "未归类存量", uniquePhone(), null, null, null));
+    as(
+        scoped,
+        () ->
+            followupCommands.create(
+                beforeScope.id(),
+                new CustomerFollowupCommands.FollowupCreate(
+                    UUID.randomUUID(), "范围外回访提醒", "2026-11-01", "2026-11-02")));
+    update(
+        "update admissions.customer set owner_assigned_at=clock_timestamp()-interval '30 days' where id=?",
+        beforeScope.id());
+    var mergeSource =
+        created(
+            scoped,
+            new CustomerCommands.CustomerCreate(
+                UUID.randomUUID(),
+                SCHOOL,
+                "来源范围外合并子记录",
+                uniquePhone(),
+                null,
+                categoryB.id(),
+                null));
+    var mergePrimary =
+        created(
+            scoped,
+            new CustomerCommands.CustomerCreate(
+                UUID.randomUUID(),
+                SCHOOL,
+                "来源范围内合并主记录",
+                uniquePhone(),
+                null,
+                categoryA.id(),
+                null));
+    var merged =
+        as(
+            scoped,
+            () ->
+                commands.merge(
+                    mergeSource.id(),
+                    mergePrimary.id(),
+                    mergeSource.version(),
+                    mergePrimary.version()));
+    var poolCategoryA =
+        created(
+            A,
+            new CustomerCommands.CustomerCreate(
+                UUID.randomUUID(), SCHOOL, "公海来源范围内", uniquePhone(), null, categoryA.id(), null));
+    var poolCategoryB =
+        created(
+            A,
+            new CustomerCommands.CustomerCreate(
+                UUID.randomUUID(), SCHOOL, "公海来源范围外", uniquePhone(), null, categoryB.id(), null));
+    var poolUncategorized =
+        created(
+            A,
+            new CustomerCommands.CustomerCreate(
+                UUID.randomUUID(), SCHOOL, "公海未归类", uniquePhone(), null, null, null));
+    var poolCategoryAReleased =
+        as(A, () -> commands.releaseToPool(poolCategoryA.id(), poolCategoryA.version()));
+    var poolCategoryBReleased =
+        as(A, () -> commands.releaseToPool(poolCategoryB.id(), poolCategoryB.version()));
+    var poolUncategorizedReleased =
+        as(A, () -> commands.releaseToPool(poolUncategorized.id(), poolUncategorized.version()));
+
+    for (var access : List.of("READ", "MAINTAIN"))
+      update(
+          "insert into identity.role_customer_source_scope(tenant_id,role_id,school_id,access_level,scope_mode,include_uncategorized) values (?,?,?,?,'SELECTED',false)",
+          TENANT,
+          role,
+          SCHOOL,
+          access);
+    for (var access : List.of("READ", "MAINTAIN"))
+      update(
+          "insert into identity.role_customer_source_member(tenant_id,role_id,school_id,access_level,category_id) values (?,?,?,?,?)",
+          TENANT,
+          role,
+          SCHOOL,
+          access,
+          categoryA.id());
+
+    var options = as(scoped, () -> sourceQueries.customerOptions(SCHOOL));
+    assertThat(options)
+        .extracting(AdmissionSourceQueries.CustomerSourceOption::id)
+        .containsExactly(categoryA.id());
+    var allowed =
+        created(
+            scoped,
+            new CustomerCommands.CustomerCreate(
+                UUID.randomUUID(), SCHOOL, "来源范围内客户", uniquePhone(), null, categoryA.id(), null));
+    assertThat(as(scoped, () -> queries.list(SCHOOL, 0, 100).items()))
+        .extracting(Customer::id)
+        .containsExactlyInAnyOrder(allowed.id(), mergePrimary.id());
+    assertThatThrownBy(() -> as(scoped, () -> followupQueries.list(beforeScope.id(), 0, 20)))
+        .isInstanceOf(org.springframework.security.access.AccessDeniedException.class);
+    assertThatThrownBy(() -> as(scoped, () -> conversions.link(beforeScope.id())))
+        .isInstanceOf(org.springframework.security.access.AccessDeniedException.class)
+        .hasMessage("客户不存在或不可访问");
+    assertThatThrownBy(
+            () ->
+                as(
+                    scoped,
+                    () ->
+                        created(
+                            scoped,
+                            new CustomerCommands.CustomerCreate(
+                                UUID.randomUUID(),
+                                SCHOOL,
+                                "越界来源新建",
+                                uniquePhone(),
+                                null,
+                                categoryB.id(),
+                                null))))
+        .isInstanceOf(org.springframework.security.access.AccessDeniedException.class)
+        .hasMessage("当前角色不在该客户来源维护范围内");
+    assertThatThrownBy(
+            () -> as(scoped, () -> followupQueries.list(beforeScopeUncategorized.id(), 0, 20)))
+        .isInstanceOf(org.springframework.security.access.AccessDeniedException.class);
+    assertThat(as(scoped, () -> followupQueries.reminders(SCHOOL, "2026-12-31", 0, 100).items()))
+        .noneMatch(reminder -> reminder.customerId().equals(beforeScope.id()));
+    assertThatThrownBy(
+            () -> as(scoped, () -> commands.releaseToPool(beforeScope.id(), beforeScope.version())))
+        .isInstanceOf(org.springframework.security.access.AccessDeniedException.class)
+        .hasMessage("当前账号不在该客户来源公海管理范围内");
+    assertThatThrownBy(
+            () ->
+                as(
+                    scoped,
+                    () ->
+                        commands.assignOwner(
+                            beforeScope.id(),
+                            new CustomerCommands.CustomerAssign(
+                                UUID.randomUUID(), beforeScope.version(), A, "来源范围外转派"))))
+        .isInstanceOf(org.springframework.security.access.AccessDeniedException.class)
+        .hasMessage("当前账号不在该客户来源转派范围内");
+    assertThat(as(scoped, () -> queries.mergedInto(mergePrimary.id()))).isEmpty();
+    assertThatThrownBy(
+            () -> as(scoped, () -> commands.reverseMerge(mergeSource.id(), merged.sourceVersion())))
+        .isInstanceOf(org.springframework.security.access.AccessDeniedException.class)
+        .hasMessage("客户不存在或不可访问");
+    assertThat(
+            as(
+                    scoped,
+                    () ->
+                        queries.previewRecyclePolicy(
+                            SCHOOL,
+                            new CustomerQueries.RecyclePolicyPreviewCommand(
+                                true, 7, false, 15, false, "23:59")))
+                .affectedCount())
+        .isZero();
+    assertThat(as(scoped, () -> queries.pool(SCHOOL, 0, 100).items()))
+        .extracting(Customer::id)
+        .containsExactly(poolCategoryA.id())
+        .doesNotContain(poolCategoryB.id(), poolUncategorized.id());
+    assertThatThrownBy(
+            () ->
+                as(
+                    scoped,
+                    () -> commands.claim(poolCategoryB.id(), poolCategoryBReleased.version())))
+        .isInstanceOf(org.springframework.security.access.AccessDeniedException.class)
+        .hasMessage("当前角色不在该客户来源/渠道维护范围内");
+
+    update(
+        "update identity.role_customer_source_scope set include_uncategorized=true where tenant_id=? and role_id=? and school_id=?",
+        TENANT,
+        role,
+        SCHOOL);
+    assertThat(as(scoped, () -> queries.list(SCHOOL, 0, 100).items()))
+        .extracting(Customer::id)
+        .containsExactlyInAnyOrder(allowed.id(), beforeScopeUncategorized.id(), mergePrimary.id());
+    assertThat(as(scoped, () -> queries.pool(SCHOOL, 0, 100).items()))
+        .extracting(Customer::id)
+        .containsExactlyInAnyOrder(poolCategoryA.id(), poolUncategorized.id());
+    var unclassified =
+        created(
+            scoped,
+            new CustomerCommands.CustomerCreate(
+                UUID.randomUUID(), SCHOOL, "允许未归类", uniquePhone(), null, null, null));
+    assertThat(as(scoped, () -> queries.list(SCHOOL, 0, 100).items()))
+        .extracting(Customer::id)
+        .containsExactlyInAnyOrder(
+            allowed.id(), beforeScopeUncategorized.id(), mergePrimary.id(), unclassified.id());
+    assertThat(
+            as(
+                    scoped,
+                    () ->
+                        commands.claim(
+                            poolCategoryA.id(),
+                            new CustomerCommands.CustomerClaim(
+                                UUID.randomUUID(), poolCategoryAReleased.version())))
+                .customer()
+                .id())
+        .isEqualTo(poolCategoryA.id());
+    assertThat(as(scoped, () -> queries.pool(SCHOOL, 0, 100).items()).stream().map(Customer::id))
+        .doesNotContain(poolCategoryA.id());
   }
 
   Customer created(UUID user, CustomerCommands.CustomerCreate command) {
@@ -110,6 +532,19 @@ class CustomerTest {
             UUID.randomUUID(), "电话沟通：敏感内容", "2026-11-01", "2026-11-10");
     var first = as(A, () -> followupCommands.create(customer.id(), command));
     assertThat(as(A, () -> followupCommands.create(customer.id(), command))).isEqualTo(first);
+    var notice =
+        tx.execute(
+            TENANT,
+            () ->
+                sql.fetchOne(
+                    "select body,todo_status,event_key from teaching.notification"
+                        + " where tenant_id=? and ref_type='CUSTOMER' and ref_id=?"
+                        + " and kind='CUSTOMER_FOLLOWUP_DUE'",
+                    TENANT,
+                    customer.id()));
+    assertThat(notice.get("body", String.class)).doesNotContain("敏感内容");
+    assertThat(notice.get("todo_status", String.class)).isEqualTo("OPEN");
+    assertThat(notice.get("event_key", String.class)).isEqualTo("followup:" + first.id());
     assertThat(as(A, () -> followupQueries.list(customer.id(), 0, 20)).items())
         .containsExactly(first);
     assertThat(
@@ -155,12 +590,29 @@ class CustomerTest {
                             new CustomerFollowupCommands.FollowupCreate(
                                 UUID.randomUUID(), "内容", "2026-02-30", null))))
         .isInstanceOf(IllegalArgumentException.class);
+    as(
+        A,
+        () ->
+            followupCommands.create(
+                customer.id(),
+                new CustomerFollowupCommands.FollowupCreate(
+                    UUID.randomUUID(), "已完成回访", "2026-11-11", null)));
+    assertThat(
+            tx.execute(
+                TENANT,
+                () ->
+                    sql.fetchOne(
+                            "select todo_status from teaching.notification where tenant_id=? and event_key=?",
+                            TENANT,
+                            "followup:" + first.id())
+                        .get("todo_status", String.class)))
+        .isEqualTo("CLOSED");
     assertThat(
             count(
                 "select count(*) from audit.customer_event where tenant_id=? and customer_id=? and action='FOLLOWUP_ADDED'",
                 TENANT,
                 customer.id()))
-        .isEqualTo(1);
+        .isEqualTo(2);
   }
 
   @Test
@@ -608,6 +1060,10 @@ class CustomerTest {
     assertThatThrownBy(() -> as(A, () -> commands.create(altered)))
         .isInstanceOf(CustomerConflict.class)
         .hasMessage("IDEMPOTENCY_MISMATCH");
+    assertThatThrownBy(
+            () -> as(A, () -> commands.create(withToken(request, challenge.confirmationToken()))))
+        .isInstanceOf(org.springframework.security.access.AccessDeniedException.class);
+    grant(A, SCHOOL, "CUSTOMER_DUPLICATE_OVERRIDE");
     var confirmed = withToken(request, challenge.confirmationToken());
     var second = created(A, confirmed);
     assertThat(second.id()).isNotEqualTo(first.id());
@@ -730,6 +1186,323 @@ class CustomerTest {
   }
 
   @Test
+  void roleTeamScopeExtendsCustomerReadAndFollowupOnlyForConfiguredMembersAndActions()
+      throws Exception {
+    UUID manager = UUID.randomUUID(), role = UUID.randomUUID();
+    update(
+        "insert into identity.account(id,tenant_id,login,password_hash) values (?,?,?,?)",
+        manager,
+        TENANT,
+        "customer-team-" + manager,
+        "unused");
+    update(
+        "insert into identity.permission_role(id,tenant_id,code,name) values (?,?,?,?)",
+        role,
+        TENANT,
+        "CUSTOMER_TEAM_" + role,
+        "招生客户只读团队");
+    for (var action : List.of("CUSTOMER_READ", "CUSTOMER_PHONE_READ"))
+      update(
+          "insert into identity.role_action(tenant_id,role_id,action,effect) values (?,?,?,'ALLOW')",
+          TENANT,
+          role,
+          action);
+    update(
+        "insert into identity.account_role(tenant_id,account_id,role_id,school_id) values (?,?,?,?)",
+        TENANT,
+        manager,
+        role,
+        SCHOOL);
+    update(
+        "insert into identity.role_team_member(tenant_id,role_id,school_id,resource_kind,access_level,member_account_id) values (?,?,?,'CUSTOMER','READ',?)",
+        TENANT,
+        role,
+        SCHOOL,
+        B);
+
+    var customerPhone = uniquePhone();
+    var customer = created(B, input("团队可读客户", customerPhone));
+    var ownerFollowup =
+        as(
+            B,
+            () ->
+                followupCommands.create(
+                    customer.id(),
+                    new CustomerFollowupCommands.FollowupCreate(
+                        UUID.randomUUID(), "团队跟进内容", "2026-12-10", null)));
+
+    assertThat(as(manager, () -> queries.list(SCHOOL, 0, 100).items()))
+        .extracting(Customer::id)
+        .contains(customer.id());
+    assertThat(as(manager, () -> commands.revealPhone(customer.id())).phone())
+        .isEqualTo(customerPhone);
+    assertThat(as(manager, () -> followupQueries.list(customer.id(), 0, 20).items()))
+        .containsExactly(ownerFollowup);
+    assertThatThrownBy(
+            () ->
+                as(
+                    manager,
+                    () ->
+                        followupCommands.create(
+                            customer.id(),
+                            new CustomerFollowupCommands.FollowupCreate(
+                                UUID.randomUUID(), "越权写入", "2026-12-10", null))))
+        .isInstanceOf(org.springframework.security.access.AccessDeniedException.class);
+    assertThatThrownBy(() -> as(manager, () -> queries.list(OTHER, 0, 20)))
+        .isInstanceOf(org.springframework.security.access.AccessDeniedException.class);
+
+    update(
+        "insert into identity.role_team_member(tenant_id,role_id,school_id,resource_kind,access_level,member_account_id) values (?,?,?,'CUSTOMER','READ',?)",
+        TENANT,
+        role,
+        SCHOOL,
+        A);
+    var linkedCustomer = created(A, input("团队可读转化关联", uniquePhone()));
+    var conversion =
+        as(
+                A,
+                () ->
+                    conversions.convert(
+                        linkedCustomer.id(),
+                        new ConvertCustomerToStudent(
+                            UUID.randomUUID(),
+                            linkedCustomer.version(),
+                            null,
+                            "团队关联学员",
+                            null,
+                            "UNKNOWN",
+                            null,
+                            null,
+                            null,
+                            null,
+                            null,
+                            "GUARDIAN",
+                            false)))
+            .conversion();
+    assertThat(as(manager, () -> conversions.link(linkedCustomer.id()))).isEqualTo(conversion);
+    assertThatThrownBy(() -> as(LIMITED, () -> conversions.link(linkedCustomer.id())))
+        .isInstanceOf(org.springframework.security.access.AccessDeniedException.class);
+
+    update(
+        "insert into identity.role_action(tenant_id,role_id,action,effect) values (?,?,'CUSTOMER_MAINTAIN','ALLOW')",
+        TENANT,
+        role);
+    update(
+        "insert into identity.role_team_member(tenant_id,role_id,school_id,resource_kind,access_level,member_account_id) values (?,?,?,'CUSTOMER','MAINTAIN',?)",
+        TENANT,
+        role,
+        SCHOOL,
+        B);
+    var teamFollowup =
+        as(
+            manager,
+            () ->
+                followupCommands.create(
+                    customer.id(),
+                    new CustomerFollowupCommands.FollowupCreate(
+                        UUID.randomUUID(), "团队维护内容", "2026-12-10", null)));
+    assertThat(as(manager, () -> followupQueries.list(customer.id(), 0, 20).items()))
+        .contains(teamFollowup, ownerFollowup);
+  }
+
+  @Test
+  void customerDepartmentScopeFiltersOwnersByRoleAndBlocksOutOfScopeWrites() throws Exception {
+    var manager = UUID.randomUUID();
+    var crossRoleManager = UUID.randomUUID();
+    var outsideOwner = UUID.randomUUID();
+    var parentDepartment = UUID.randomUUID();
+    var childDepartment = UUID.randomUUID();
+    var outsideDepartment = UUID.randomUUID();
+    update(
+        "insert into identity.account(id,tenant_id,login,password_hash) values"
+            + " (?,?,?,?),(?,?,?,?),(?,?,?,?)",
+        manager,
+        TENANT,
+        "customer-department-manager-" + manager,
+        "unused",
+        crossRoleManager,
+        TENANT,
+        "customer-cross-role-manager-" + crossRoleManager,
+        "unused",
+        outsideOwner,
+        TENANT,
+        "customer-department-outside-" + outsideOwner,
+        "unused");
+    for (var action : List.of("CUSTOMER_READ", "CUSTOMER_MAINTAIN", "CUSTOMER_PHONE_READ"))
+      grant(outsideOwner, SCHOOL, action);
+    update(
+        "insert into organization.unit(id,tenant_id,school_id,kind,name) values"
+            + " (?,?,?,'DEPARTMENT','客户范围父部门'),(?,?,?,'DEPARTMENT','客户范围外部门')",
+        parentDepartment,
+        TENANT,
+        SCHOOL,
+        outsideDepartment,
+        TENANT,
+        SCHOOL);
+    update(
+        "insert into organization.unit(id,tenant_id,school_id,kind,name,parent_id,parent_kind)"
+            + " values (?,?,?,'DEPARTMENT','客户范围子部门',?,'DEPARTMENT')",
+        childDepartment,
+        TENANT,
+        SCHOOL,
+        parentDepartment);
+    update(
+        "insert into organization.employee(id,tenant_id,school_id,department_id,name,account_id)"
+            + " values (?,?,?,?,'客户父部门负责人',?),(?,?,?,?,'客户子部门负责人',?),"
+            + " (?,?,?,?,'客户范围外负责人',?),(?,?,?,?,'客户范围管理员',?)",
+        UUID.randomUUID(),
+        TENANT,
+        SCHOOL,
+        parentDepartment,
+        A,
+        UUID.randomUUID(),
+        TENANT,
+        SCHOOL,
+        childDepartment,
+        B,
+        UUID.randomUUID(),
+        TENANT,
+        SCHOOL,
+        outsideDepartment,
+        outsideOwner,
+        UUID.randomUUID(),
+        TENANT,
+        SCHOOL,
+        childDepartment,
+        manager);
+    var parentCustomer = created(A, input("客户部门-父", uniquePhone()));
+    var childCustomer = created(B, input("客户部门-子", uniquePhone()));
+    created(outsideOwner, input("客户部门-外", uniquePhone()));
+
+    var role = UUID.randomUUID();
+    update(
+        "insert into identity.permission_role(id,tenant_id,code,name) values (?,?,?,?)",
+        role,
+        TENANT,
+        "CUSTOMER_DEPARTMENT_" + role.toString().replace("-", "").substring(0, 12),
+        "客户负责人部门范围");
+    for (var action : List.of("CUSTOMER_READ", "CUSTOMER_MAINTAIN", "CUSTOMER_PHONE_READ"))
+      update(
+          "insert into identity.role_action(tenant_id,role_id,action,effect) values (?,?,?,'ALLOW')",
+          TENANT,
+          role,
+          action);
+    update(
+        "insert into identity.account_role(tenant_id,account_id,role_id,school_id) values (?,?,?,?)",
+        TENANT,
+        manager,
+        role,
+        SCHOOL);
+    update(
+        "insert into identity.role_department_scope(tenant_id,role_id,school_id,resource_kind,access_level,scope_mode)"
+            + " values (?,?,?,'CUSTOMER','READ','SELECTED'),"
+            + " (?,?,?,'CUSTOMER','MAINTAIN','SELECTED')",
+        TENANT,
+        role,
+        SCHOOL,
+        TENANT,
+        role,
+        SCHOOL);
+    update(
+        "insert into identity.role_department_member(tenant_id,role_id,school_id,resource_kind,access_level,department_id,include_subdepartments)"
+            + " values (?,?,?,'CUSTOMER','READ',?,true),(?,?,?,'CUSTOMER','MAINTAIN',?,false)",
+        TENANT,
+        role,
+        SCHOOL,
+        parentDepartment,
+        TENANT,
+        role,
+        SCHOOL,
+        childDepartment);
+
+    assertThat(
+            as(manager, () -> queries.list(SCHOOL, 0, 100).items()).stream()
+                .map(Customer::name)
+                .filter(name -> name.startsWith("客户部门-"))
+                .toList())
+        .containsExactlyInAnyOrder("客户部门-父", "客户部门-子");
+    var followup =
+        as(
+            manager,
+            () ->
+                followupCommands.create(
+                    childCustomer.id(),
+                    new CustomerFollowupCommands.FollowupCreate(
+                        UUID.randomUUID(), "部门范围内跟进", "2026-12-10", null)));
+    assertThat(as(manager, () -> followupQueries.list(childCustomer.id(), 0, 20).items()))
+        .containsExactly(followup);
+    assertThatThrownBy(
+            () ->
+                as(
+                    manager,
+                    () ->
+                        followupCommands.create(
+                            parentCustomer.id(),
+                            new CustomerFollowupCommands.FollowupCreate(
+                                UUID.randomUUID(), "部门范围外写入", "2026-12-10", null))))
+        .isInstanceOf(org.springframework.security.access.AccessDeniedException.class);
+    var createdByScopedOwner = created(manager, input("客户部门-本人新建", uniquePhone()));
+    assertThat(as(manager, () -> queries.list(SCHOOL, 0, 100).items()))
+        .extracting(Customer::id)
+        .contains(createdByScopedOwner.id());
+
+    var firstCrossRole = UUID.randomUUID();
+    var secondCrossRole = UUID.randomUUID();
+    for (var crossRole : List.of(firstCrossRole, secondCrossRole))
+      update(
+          "insert into identity.permission_role(id,tenant_id,code,name) values (?,?,?,?)",
+          crossRole,
+          TENANT,
+          "CUSTOMER_CROSS_" + crossRole.toString().replace("-", "").substring(0, 12),
+          "客户跨角色交叉范围");
+    for (var crossRole : List.of(firstCrossRole, secondCrossRole)) {
+      update(
+          "insert into identity.role_action(tenant_id,role_id,action,effect) values (?,?,'CUSTOMER_READ','ALLOW')",
+          TENANT,
+          crossRole);
+      update(
+          "insert into identity.account_role(tenant_id,account_id,role_id,school_id) values (?,?,?,?)",
+          TENANT,
+          crossRoleManager,
+          crossRole,
+          SCHOOL);
+      update(
+          "insert into identity.role_team_scope(tenant_id,role_id,school_id,resource_kind,access_level) values (?,?,?,'CUSTOMER','READ')",
+          TENANT,
+          crossRole,
+          SCHOOL);
+      update(
+          "insert into identity.role_department_scope(tenant_id,role_id,school_id,resource_kind,access_level,scope_mode) values (?,?,?,'CUSTOMER','READ','SELECTED')",
+          TENANT,
+          crossRole,
+          SCHOOL);
+    }
+    update(
+        "insert into identity.role_team_member(tenant_id,role_id,school_id,resource_kind,access_level,member_account_id)"
+            + " values (?,?,?,'CUSTOMER','READ',?),(?,?,?,'CUSTOMER','READ',?)",
+        TENANT,
+        firstCrossRole,
+        SCHOOL,
+        A,
+        TENANT,
+        secondCrossRole,
+        SCHOOL,
+        B);
+    update(
+        "insert into identity.role_department_member(tenant_id,role_id,school_id,resource_kind,access_level,department_id,include_subdepartments)"
+            + " values (?,?,?,'CUSTOMER','READ',?,false),(?,?,?,'CUSTOMER','READ',?,false)",
+        TENANT,
+        firstCrossRole,
+        SCHOOL,
+        childDepartment,
+        TENANT,
+        secondCrossRole,
+        SCHOOL,
+        parentDepartment);
+    assertThat(as(crossRoleManager, () -> queries.list(SCHOOL, 0, 100).items())).isEmpty();
+  }
+
+  @Test
   void otherTenantCannotAccessCustomer() throws Exception {
     var tenant = UUID.randomUUID();
     var school = UUID.randomUUID();
@@ -761,13 +1534,13 @@ class CustomerTest {
   }
 
   @Test
-  void duplicateDetectionIncludesReadableSchoolsOnly() {
+  void duplicateDetectionDoesNotLinkCustomersAcrossSchools() {
     var original =
         new CustomerCommands.CustomerCreate(
             UUID.randomUUID(), OTHER, "跨校本人", "13800001005", null, null);
     created(A, original);
-    assertThat(as(A, () -> commands.create(input("重复", "13800001005"))).status())
-        .isEqualTo("DUPLICATE_CONFIRMATION_REQUIRED");
+    assertThat(as(A, () -> commands.create(input("跨校新客户", "13800001005"))).status())
+        .isEqualTo("CREATED");
   }
 
   @Test
@@ -775,7 +1548,7 @@ class CustomerTest {
       throws Exception {
     var original =
         new CustomerCommands.CustomerCreate(
-            UUID.randomUUID(), OTHER, "跨校原客户", "13800001031", null, null);
+            UUID.randomUUID(), SCHOOL, "同校原客户", "13800001031", null, null);
     created(A, original);
     var request = input("新校重复", "13800001031");
     var challenge = as(A, () -> commands.create(request));
@@ -1061,6 +1834,226 @@ class CustomerTest {
   }
 
   @Test
+  void poolClaimPolicyEnforcesRolesCapsAndApprovalSeparation() throws Exception {
+    var claimSchool = UUID.randomUUID();
+    update(
+        "insert into organization.unit(id,tenant_id,school_id,kind,name) values (?,?,?,'SCHOOL','认领规则测试学校')",
+        claimSchool,
+        TENANT,
+        claimSchool);
+    for (var action :
+        List.of(
+            "CUSTOMER_READ",
+            "CUSTOMER_MAINTAIN",
+            "CUSTOMER_PHONE_READ",
+            "CUSTOMER_RECYCLE_POLICY_MANAGE",
+            "CUSTOMER_POOL_MANAGE",
+            "CUSTOMER_POOL_READ",
+            "CHANNEL_READ",
+            "CHANNEL_MAINTAIN")) grant(A, claimSchool, action);
+    var claimant = UUID.randomUUID();
+    update(
+        "insert into identity.account(id,tenant_id,login,password_hash) values (?,?,?,?)",
+        claimant,
+        TENANT,
+        "customer-claim-" + claimant,
+        "unused");
+    for (var action : List.of("CUSTOMER_READ", "CUSTOMER_MAINTAIN", "CUSTOMER_POOL_READ"))
+      grant(claimant, claimSchool, action);
+    var eligibleRole = UUID.randomUUID();
+    update(
+        "insert into identity.permission_role(id,tenant_id,code,name) values (?,?,?,?)",
+        eligibleRole,
+        TENANT,
+        "CUSTOMER_CLAIM_" + eligibleRole,
+        "招生顾问");
+    update(
+        "insert into identity.account_role(tenant_id,account_id,role_id,school_id) values (?,?,?,?)",
+        TENANT,
+        claimant,
+        eligibleRole,
+        claimSchool);
+
+    var initial = as(A, () -> queries.claimPolicy(claimSchool));
+    assertThat(initial.mode()).isEqualTo("DIRECT");
+    var configured =
+        as(
+            A,
+            () ->
+                commands.updateClaimPolicy(
+                    claimSchool,
+                    new UpdateCustomerClaimPolicy(
+                        UUID.randomUUID(),
+                        initial.version(),
+                        "DIRECT",
+                        List.of(eligibleRole),
+                        0,
+                        1,
+                        "按招生顾问岗位限制每日认领")));
+
+    var first = created(A, input(claimSchool, "认领上限客户一", "13900002101"));
+    var firstPool = as(A, () -> commands.releaseToPool(first.id(), first.version()));
+    var claimed =
+        as(
+            claimant,
+            () ->
+                commands.claim(
+                    first.id(),
+                    new CustomerCommands.CustomerClaim(UUID.randomUUID(), firstPool.version())));
+    assertThat(claimed.status()).isEqualTo("CLAIMED");
+    assertThat(claimed.customer().id()).isEqualTo(first.id());
+
+    var second = created(A, input(claimSchool, "认领上限客户二", "13900002102"));
+    var secondPool = as(A, () -> commands.releaseToPool(second.id(), second.version()));
+    assertThatThrownBy(
+            () ->
+                as(
+                    claimant,
+                    () ->
+                        commands.claim(
+                            second.id(),
+                            new CustomerCommands.CustomerClaim(
+                                UUID.randomUUID(), secondPool.version()))))
+        .isInstanceOf(CustomerConflict.class)
+        .hasMessage("CUSTOMER_DAILY_CLAIM_LIMIT");
+
+    var holdings =
+        as(
+            A,
+            () ->
+                commands.updateClaimPolicy(
+                    claimSchool,
+                    new UpdateCustomerClaimPolicy(
+                        UUID.randomUUID(),
+                        configured.version(),
+                        "DIRECT",
+                        List.of(eligibleRole),
+                        1,
+                        0,
+                        "设置负责人持有上限")));
+    assertThatThrownBy(
+            () ->
+                as(
+                    claimant,
+                    () ->
+                        commands.claim(
+                            second.id(),
+                            new CustomerCommands.CustomerClaim(
+                                UUID.randomUUID(), secondPool.version()))))
+        .isInstanceOf(CustomerConflict.class)
+        .hasMessage("CUSTOMER_HOLDING_LIMIT");
+
+    var approval =
+        as(
+            A,
+            () ->
+                commands.updateClaimPolicy(
+                    claimSchool,
+                    new UpdateCustomerClaimPolicy(
+                        UUID.randomUUID(),
+                        holdings.version(),
+                        "APPROVAL",
+                        List.of(eligibleRole),
+                        0,
+                        0,
+                        "高峰期改为主管审批")));
+    var third = created(A, input(claimSchool, "审批认领客户", "13900002103"));
+    var thirdPool = as(A, () -> commands.releaseToPool(third.id(), third.version()));
+    var pending =
+        as(
+            claimant,
+            () ->
+                commands.claim(
+                    third.id(),
+                    new CustomerCommands.CustomerClaim(UUID.randomUUID(), thirdPool.version())));
+    assertThat(pending.status()).isEqualTo("PENDING");
+    assertThat(pending.customer()).isNull();
+    assertThat(as(A, () -> queries.pendingClaims(claimSchool, 0, 20).items()))
+        .extracting(CustomerClaimRequest::id)
+        .contains(pending.claimRequestId());
+    assertThat(
+            as(
+                    A,
+                    () ->
+                        commands.decideClaim(
+                            pending.claimRequestId(),
+                            new CustomerCommands.CustomerClaimDecision(0, true, "确认分配给顾问")))
+                .status())
+        .isEqualTo("APPROVED");
+    assertThat(as(claimant, () -> queries.list(claimSchool, 0, 100).items()))
+        .anyMatch(row -> row.id().equals(third.id()));
+  }
+
+  @Test
+  void batchOwnerAssignmentIsAtomicVersionedIdempotentAndPreservesHistory() throws Exception {
+    grant(A, SCHOOL, "CUSTOMER_ASSIGN");
+    var assignee = UUID.randomUUID();
+    update(
+        "insert into identity.account(id,tenant_id,login,password_hash) values (?,?,?,?)",
+        assignee,
+        TENANT,
+        "customer-batch-" + assignee,
+        "unused");
+    grant(assignee, SCHOOL, "CUSTOMER_READ");
+    grant(assignee, SCHOOL, "CUSTOMER_MAINTAIN");
+    grant(assignee, SCHOOL, "CUSTOMER_PHONE_READ");
+    update(
+        "insert into organization.employee(id,tenant_id,school_id,name,account_id) values (?,?,?,?,?)",
+        UUID.randomUUID(),
+        TENANT,
+        SCHOOL,
+        "批量分配负责人",
+        assignee);
+    var first = created(A, input("批量转派客户一", "13900002111"));
+    var second = created(A, input("批量转派客户二", "13900002112"));
+    var firstHistory =
+        as(
+            A,
+            () ->
+                followupCommands.create(
+                    first.id(),
+                    new CustomerFollowupCommands.FollowupCreate(
+                        UUID.randomUUID(), "转派前历史", "2026-12-08", null)));
+    var requestId = UUID.randomUUID();
+    var request =
+        new CustomerCommands.CustomerBatchAssign(
+            requestId,
+            SCHOOL,
+            assignee,
+            List.of(
+                new CustomerCommands.CustomerVersion(first.id(), first.version()),
+                new CustomerCommands.CustomerVersion(second.id(), second.version())),
+            "按校区运营安排批量转派");
+    var assigned = as(A, () -> commands.assignOwners(request));
+    assertThat(assigned.assignedCount()).isEqualTo(2);
+    assertThat(as(A, () -> commands.assignOwners(request))).isEqualTo(assigned);
+    assertThat(as(assignee, () -> followupQueries.list(first.id(), 0, 20).items()))
+        .contains(firstHistory);
+    assertThat(
+            count(
+                "select count(*) from audit.customer_event where tenant_id=? and request_id=? and action='BATCH_OWNER_ASSIGNED'",
+                TENANT,
+                requestId))
+        .isEqualTo(2);
+
+    var third = created(A, input("批量冲突客户", "13900002113"));
+    var conflict =
+        new CustomerCommands.CustomerBatchAssign(
+            UUID.randomUUID(),
+            SCHOOL,
+            assignee,
+            List.of(
+                new CustomerCommands.CustomerVersion(third.id(), third.version()),
+                new CustomerCommands.CustomerVersion(first.id(), first.version())),
+            "验证版本冲突不会部分改派");
+    assertThatThrownBy(() -> as(A, () -> commands.assignOwners(conflict)))
+        .isInstanceOf(CustomerConflict.class)
+        .hasMessage("VERSION_CONFLICT");
+    assertThat(as(A, () -> queries.list(SCHOOL, 0, 100).items()))
+        .anyMatch(row -> row.id().equals(third.id()));
+  }
+
+  @Test
   void automaticRecycleReturnsOnlyStaleUnconvertedCustomersAndAuditsSystemActor() throws Exception {
     grant(A, SCHOOL, "CUSTOMER_RECYCLE_POLICY_MANAGE");
     var policy = as(A, () -> queries.recyclePolicy(SCHOOL));
@@ -1081,9 +2074,50 @@ class CustomerTest {
                     "自动回收集成用例")));
     var stale = created(A, input("超期未跟进客户", "13900001772"));
     var fresh = created(A, input("新分配客户", "13900001773"));
+    var contacted = created(A, input("已有效联系客户", "13900001774"));
+    var reminderDue = created(A, input("即将回收提醒客户", "13900001775"));
     update(
         "update admissions.customer set owner_assigned_at=CURRENT_TIMESTAMP-interval '8 days' where id=?",
         stale.id());
+    update(
+        "update admissions.customer set owner_assigned_at=CURRENT_TIMESTAMP-interval '8 days' where id=?",
+        contacted.id());
+    update(
+        "update admissions.customer set owner_assigned_at=CURRENT_TIMESTAMP-interval '5 days' where id=?",
+        reminderDue.id());
+    var today = java.time.LocalDate.now(java.time.ZoneId.of("Asia/Shanghai")).toString();
+    as(
+        A,
+        () ->
+            followupCommands.create(
+                stale.id(),
+                new CustomerFollowupCommands.FollowupCreate(
+                    UUID.randomUUID(), "仅补充备注，不重置时限", today, null, "NOTE_ONLY")));
+    as(
+        A,
+        () ->
+            followupCommands.create(
+                contacted.id(),
+                new CustomerFollowupCommands.FollowupCreate(
+                    UUID.randomUUID(), "已联系并确认结果", today, null, "CONTACTED")));
+    var preview =
+        as(
+            A,
+            () ->
+                queries.previewRecyclePolicy(
+                    SCHOOL,
+                    new CustomerQueries.RecyclePolicyPreviewCommand(
+                        true, 7, false, 15, false, "23:59")));
+    assertThat(preview.affectedCount()).isGreaterThan(0);
+    assertThat(preview.examples())
+        .anyMatch(example -> example.id().equals(stale.id()))
+        .noneMatch(example -> example.id().equals(contacted.id()));
+    assertThat(
+            count(
+                "select count(*) from admissions.customer where tenant_id=? and id=? and not in_pool",
+                TENANT,
+                stale.id()))
+        .isEqualTo(1);
 
     var workers = Executors.newFixedThreadPool(2);
     try {
@@ -1106,12 +2140,47 @@ class CustomerTest {
                 fresh.id()))
         .isEqualTo(1);
     assertThat(
+            count(
+                "select count(*) from admissions.customer where tenant_id=? and id=? and not in_pool",
+                TENANT,
+                contacted.id()))
+        .isEqualTo(1);
+    assertThat(
+            count(
+                "select count(*) from teaching.notification where tenant_id=? and kind='CUSTOMER_RECYCLE_REMINDER' and ref_id=?",
+                TENANT,
+                reminderDue.id()))
+        .isEqualTo(1);
+    assertThat(
+            count(
+                "select count(*) from audit.business_notification_event where tenant_id=? and kind='CUSTOMER_RECYCLE_REMINDER' and ref_id=? and actor_id is null",
+                TENANT,
+                reminderDue.id()))
+        .isEqualTo(1);
+    assertThat(
             scalar(
                 "select actor_type||':'||detail from audit.customer_event where tenant_id=? and customer_id=? and action='AUTO_RECYCLED'",
                 TENANT,
                 stale.id()))
         .isEqualTo("SYSTEM:INACTIVITY");
     assertThat(autoRecycle.sweepTenant(TENANT)).isZero();
+    var saved = as(A, () -> queries.recyclePolicy(SCHOOL));
+    as(
+        A,
+        () ->
+            commands.updateRecyclePolicy(
+                SCHOOL,
+                new UpdateCustomerRecyclePolicy(
+                    UUID.randomUUID(),
+                    saved.version(),
+                    false,
+                    7,
+                    false,
+                    15,
+                    false,
+                    "23:59",
+                    2,
+                    "关闭自动回收集成用例")));
   }
 
   @Test
@@ -1119,6 +2188,7 @@ class CustomerTest {
     var initial = as(A, () -> queries.recyclePolicy(OTHER));
     assertThat(initial.enabled()).isFalse();
     assertThat(initial.version()).isZero();
+    assertThat(initial.reminderDays()).isEqualTo(2);
     var requestId = UUID.randomUUID();
     var command =
         new UpdateCustomerRecyclePolicy(
@@ -1140,6 +2210,7 @@ class CustomerTest {
         .satisfies(school -> assertThat(school.canManageRecyclePolicy()).isTrue());
     var updated = as(A, () -> commands.updateRecyclePolicy(OTHER, command));
     assertThat(updated.version()).isEqualTo(1);
+    assertThat(updated.reminderDays()).isEqualTo(2);
     assertThat(as(A, () -> commands.updateRecyclePolicy(OTHER, command))).isEqualTo(updated);
     assertThatThrownBy(
             () ->

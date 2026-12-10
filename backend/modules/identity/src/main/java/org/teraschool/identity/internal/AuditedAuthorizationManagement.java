@@ -34,8 +34,24 @@ public class AuditedAuthorizationManagement
     return target.accounts(search);
   }
 
+  public List<Option> accountsByIds(List<UUID> accountIds) {
+    return target.accountsByIds(accountIds);
+  }
+
   public List<Option> schools(String search) {
     return target.schools(search);
+  }
+
+  public List<Option> schoolsByIds(List<UUID> schoolIds) {
+    return target.schoolsByIds(schoolIds);
+  }
+
+  public List<AuthorizationCampusOption> campuses(List<UUID> schoolIds) {
+    return target.campuses(schoolIds);
+  }
+
+  public List<AuthorizationDepartmentOption> departments(List<UUID> schoolIds) {
+    return target.departments(schoolIds);
   }
 
   public List<RoleOption> roles(String search) {
@@ -44,6 +60,10 @@ public class AuditedAuthorizationManagement
 
   public AccountAuthorization get(UUID account) {
     return target.get(account);
+  }
+
+  public AuthorizationImpactPreview preview(UUID account, Replacement input) {
+    return target.preview(account, input);
   }
 
   private AuditSubject subject() {
@@ -81,6 +101,15 @@ public class AuditedAuthorizationManagement
         FailureAudit.Action.AUTHORIZATION_REPLACE, account, () -> target.replace(account, input));
   }
 
+  public RoleAssignmentImpact previewRoleAssignments(RoleAssignmentPreviewRequest input) {
+    return target.previewRoleAssignments(input);
+  }
+
+  public RoleAssignmentBatchResult batchRoleAssignments(RoleAssignmentBatchRequest input) {
+    return invoke(
+        FailureAudit.Action.AUTHORIZATION_REPLACE, null, () -> target.batchRoleAssignments(input));
+  }
+
   public List<RoleTemplateManagement.RoleSummary> listRoles(
       String search, boolean includeInactive) {
     return templates.listRoles(search, includeInactive);
@@ -97,6 +126,11 @@ public class AuditedAuthorizationManagement
 
   public List<RoleTemplateManagement.StartingTemplate> startingTemplates() {
     return templates.startingTemplates();
+  }
+
+  public RoleTemplateManagement.RoleImpactPreview previewRoleChange(
+      UUID id, RoleTemplateManagement.RoleChange input) {
+    return templates.previewRoleChange(id, input);
   }
 
   public RoleTemplateManagement.RoleTemplate generateFromTemplate(
@@ -121,9 +155,30 @@ public class AuditedAuthorizationManagement
     return invoke(FailureAudit.Action.ACCOUNT_CREATE, null, () -> lifecycle.createAccount(input));
   }
 
+  public AccountLifecycle.AccountView createTemporaryAccount(AccountLifecycle.CreateAccount input) {
+    return invoke(
+        FailureAudit.Action.ACCOUNT_CREATE, null, () -> lifecycle.createTemporaryAccount(input));
+  }
+
   public AccountLifecycle.AccountView changeStatus(
       UUID id, AccountLifecycle.ChangeAccountStatus input) {
     return invoke(FailureAudit.Action.ACCOUNT_STATUS, id, () -> lifecycle.changeStatus(id, input));
+  }
+
+  public AccountLifecycle.AccountStatusPreview previewStatuses(
+      AccountLifecycle.PreviewAccountStatuses input) {
+    return lifecycle.previewStatuses(input);
+  }
+
+  public AccountLifecycle.AccountStatusBatchResult changeStatuses(
+      AccountLifecycle.ChangeAccountStatuses input) {
+    return invoke(FailureAudit.Action.ACCOUNT_STATUS, null, () -> lifecycle.changeStatuses(input));
+  }
+
+  public AccountLifecycle.AccountView renameLogin(
+      UUID id, AccountLifecycle.RenameAccountLogin input) {
+    return invoke(
+        FailureAudit.Action.ACCOUNT_LOGIN_RENAME, id, () -> lifecycle.renameLogin(id, input));
   }
 
   public AccountLifecycle.AccountView resetPassword(

@@ -12,6 +12,8 @@ public record StudentCapabilities(
     boolean canMaintain,
     boolean canReadSensitive,
     boolean canAssign,
+    boolean canManageFormPolicy,
+    boolean canManageTenantFormPolicy,
     List<StudentSchoolOption> maintainableSchools,
     boolean canExport,
     List<StudentSchoolOption> exportableSchools,

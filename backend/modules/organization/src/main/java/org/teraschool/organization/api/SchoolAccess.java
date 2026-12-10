@@ -2,6 +2,7 @@ package org.teraschool.organization.api;
 
 import java.util.Collection;
 import java.util.Map;
+import java.util.Set;
 import java.util.UUID;
 
 /**
@@ -24,4 +25,7 @@ public interface SchoolAccess {
 
   /** 列表展示用的学校名称，只返回当前租户可见的学校。 */
   Map<UUID, String> names(Collection<UUID> schoolIds);
+
+  /** 当前租户事务中列出全部学校，供需要完整租户范围的配置写入核验。 */
+  Set<UUID> allSchoolIds();
 }

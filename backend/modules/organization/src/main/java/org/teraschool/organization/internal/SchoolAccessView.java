@@ -3,6 +3,7 @@ package org.teraschool.organization.internal;
 import java.util.Collection;
 import java.util.HashMap;
 import java.util.Map;
+import java.util.Set;
 import java.util.UUID;
 import org.jooq.DSLContext;
 import org.springframework.security.access.AccessDeniedException;
@@ -59,5 +60,12 @@ public class SchoolAccessView implements SchoolAccess {
             schoolIds.toArray()))
       result.put(row.get("id", UUID.class), row.get("name", String.class));
     return result;
+  }
+
+  @Override
+  public Set<UUID> allSchoolIds() {
+    return Set.copyOf(
+        sql.fetch("select id from organization.unit where kind='SCHOOL'")
+            .getValues("id", UUID.class));
   }
 }

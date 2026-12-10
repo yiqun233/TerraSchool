@@ -11,4 +11,5 @@ public record CustomerRecyclePolicy(
     int assignmentAgeDays,
     boolean firstDayNoContactEnabled,
     String firstDayCutoff,
+    int reminderDays,
     long version) {}

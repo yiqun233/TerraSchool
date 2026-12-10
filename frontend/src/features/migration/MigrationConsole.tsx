@@ -17,7 +17,7 @@ import { Page, PageHeader, PageState, Toolbar } from "../../shared/ui/Page";
 
 type MigrationReport = components["schemas"]["MigrationReport"];
 type MigrationIssue = components["schemas"]["MigrationIssue"];
-type OpeningReport = components["schemas"]["Report"];
+type OpeningReport = components["schemas"]["OpeningImportHttpResponse"];
 type Reconciliation = components["schemas"]["OpeningReconciliation"];
 
 const STUDENT_HELP =

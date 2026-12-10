@@ -114,7 +114,9 @@ export function ChannelWorkspace({
     },
   });
   const canEdit = editable && !rows.error;
-  const canReadContact = !schools.error && !rows.error &&
+  const canReadContact =
+    !schools.error &&
+    !rows.error &&
     !!visibleSchools.find((school) => school.id === current)?.canReadContact;
   async function create() {
     if (guard.current || !current) return;
@@ -355,7 +357,10 @@ export function ChannelWorkspace({
                       地址
                     </Button>
                     {canEdit || canReadContact ? (
-                      <Button disabled={busy || !!pending} onClick={() => setContactChannel(row)}>
+                      <Button
+                        disabled={busy || !!pending}
+                        onClick={() => setContactChannel(row)}
+                      >
                         联系人
                       </Button>
                     ) : null}

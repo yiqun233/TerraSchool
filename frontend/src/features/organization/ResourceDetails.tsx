@@ -8,6 +8,13 @@ import styles from "./ResourceDetails.module.css";
 type Resource = components["schemas"]["ResourceView"];
 type Personnel = components["schemas"]["PersonnelData"];
 type External = components["schemas"]["ExternalIdentifiers"];
+type QualificationPreview = components["schemas"]["QualificationPreview"];
+type QualificationValues = Personnel &
+  External & {
+    qualification?: string;
+    curriculumIds?: string[];
+    accountId?: string;
+  };
 type Mode = "qualification" | "account-link" | "personnel" | "external";
 const externalFields: { key: keyof External; label: string }[] = [
   { key: "alternateName", label: "其他名称" },
@@ -109,6 +116,10 @@ export function ResourceDetails({
     [busy, setBusy] = useState(false),
     [blocked, setBlocked] = useState(false),
     [error, setError] = useState("");
+  const [qualificationPreview, setQualificationPreview] =
+    useState<QualificationPreview>();
+  const [pendingQualificationValues, setPendingQualificationValues] =
+    useState<QualificationValues>();
   const [search, setSearch] = useState("");
   const sending = useRef(false);
   const id = row.id!;
@@ -172,6 +183,8 @@ export function ResourceDetails({
       setOpen(false);
       setBlocked(false);
       setError("");
+      setQualificationPreview(undefined);
+      setPendingQualificationValues(undefined);
       setSearch("");
       queryClient.removeQueries({
         queryKey: ["resource-detail", mode, id],
@@ -179,14 +192,7 @@ export function ResourceDetails({
       });
     }
   }
-  async function save(
-    values: Personnel &
-      External & {
-        qualification?: string;
-        curriculumIds?: string[];
-        accountId?: string;
-      },
-  ) {
+  async function save(values: QualificationValues) {
     if (sending.current || blocked || !details.data) return;
     sending.current = true;
     setBusy(true);
@@ -194,12 +200,55 @@ export function ResourceDetails({
     let sent = false;
     try {
       const token = await csrf();
-      sent = true;
       const headers = { [token.headerName!]: token.token! };
       const version = details.data.version!;
+      if (
+        mode === "qualification" &&
+        !pendingQualificationValues &&
+        JSON.stringify([...(values.curriculumIds ?? [])].sort()) !==
+          JSON.stringify(
+            [
+              ...("curriculumIds" in details.data
+                ? (details.data.curriculumIds ?? [])
+                : []),
+            ].sort(),
+          )
+      ) {
+        const previewResult = await api.POST(
+          "/api/organization/teachers/{id}/qualification/preview",
+          {
+            params: { path: { id } },
+            headers,
+            body: {
+              expectedVersion: version,
+              curriculumIds: values.curriculumIds ?? [],
+            },
+          },
+        );
+        if (!previewResult.response.ok || !previewResult.data) {
+          const code = (previewResult.error as { code?: string } | undefined)
+            ?.code;
+          if (previewResult.response.status === 409) setBlocked(true);
+          setError(
+            code === "VERSION_CONFLICT"
+              ? "教师资质已被修改，请关闭后重新读取。"
+              : previewResult.response.status === 403
+                ? "当前权限不足或教师所属学校已停用。"
+                : "无法完成未来课次影响预览，请重试。",
+          );
+          return;
+        }
+        if (previewResult.data.hasAffectedLessons) {
+          setQualificationPreview(previewResult.data);
+          setPendingQualificationValues(values);
+          return;
+        }
+      }
+      sent = true;
       let response: Response;
+      let failureCode: string | undefined;
       if (mode === "qualification") {
-        ({ response } = await api.POST(
+        const result = await api.POST(
           "/api/organization/teachers/{id}/qualification",
           {
             params: { path: { id } },
@@ -210,7 +259,9 @@ export function ResourceDetails({
               curriculumIds: values.curriculumIds,
             },
           },
-        ));
+        );
+        response = result.response;
+        failureCode = (result.error as { code?: string } | undefined)?.code;
       } else if (mode === "account-link") {
         ({ response } = await api.POST(
           "/api/organization/employees/{id}/account-link",
@@ -251,13 +302,15 @@ export function ResourceDetails({
         )
           setBlocked(true);
         setError(
-          response.status === 409
-            ? "资料版本或账号绑定已变化，请关闭后重新读取。"
-            : response.status === 403
-              ? "当前权限不足或学校已停用。"
-              : response.status >= 500
-                ? "保存结果尚未确认，请关闭后重新核对。"
-                : "保存失败，请核对字段及日期。",
+          failureCode === "TEACHER_COURSE_HAS_FUTURE_LESSONS"
+            ? "资质校验开启时，移除可授课程会影响未来课次；请先调整课次后重新读取。"
+            : response.status === 409
+              ? "资料版本或账号绑定已变化，请关闭后重新读取。"
+              : response.status === 403
+                ? "当前权限不足或学校已停用。"
+                : response.status >= 500
+                  ? "保存结果尚未确认，请关闭后重新核对。"
+                  : "保存失败，请核对字段及日期。",
         );
         return;
       }
@@ -300,6 +353,8 @@ export function ResourceDetails({
           setOpen(true);
           setBlocked(false);
           setError("");
+          setQualificationPreview(undefined);
+          setPendingQualificationValues(undefined);
           void details.refetch();
         }}
       >
@@ -328,9 +383,15 @@ export function ResourceDetails({
                 htmlType="submit"
                 form={formId}
                 loading={busy}
-                disabled={blocked || details.isFetching}
+                disabled={
+                  blocked ||
+                  details.isFetching ||
+                  (!!pendingQualificationValues &&
+                    !!qualificationPreview?.courseCheck &&
+                    qualificationPreview.hasAffectedLessons)
+                }
               >
-                保存
+                {pendingQualificationValues ? "确认保存" : "保存"}
               </Button>
             ) : null}
           </>
@@ -344,6 +405,49 @@ export function ResourceDetails({
           <Alert type="error" title={details.error.message} />
         ) : info ? (
           <>
+            {mode === "personnel" && "legacyReviewStatus" in info ? (
+              <Alert
+                type="info"
+                showIcon
+                title={`旧系统员工审核状态：${
+                  info.legacyReviewStatus == null
+                    ? "未迁入或未知"
+                    : info.legacyReviewStatus
+                      ? "已审核"
+                      : "未审核"
+                }。该历史状态只作保留，不代表当前员工启停状态。`}
+              />
+            ) : null}
+            {qualificationPreview?.hasAffectedLessons ? (
+              <Alert
+                type={qualificationPreview.courseCheck ? "warning" : "info"}
+                showIcon
+                title={
+                  qualificationPreview.affectedLessonCount == null
+                    ? qualificationPreview.courseCheck
+                      ? "移除课程会影响未来课次。资质校验已开启，先调整课次后再保存。"
+                      : "移除课程会影响未来课次；当前学校资质校验未开启，确认后可继续保存。"
+                    : `移除课程会影响 ${qualificationPreview.affectedLessonCount} 个未来课次。${qualificationPreview.courseCheck ? "资质校验已开启，须先调整课次。" : "当前校验未开启，请核对影响后确认保存。"}`
+                }
+                description={
+                  qualificationPreview.detailsVisible ? (
+                    <ul>
+                      {(qualificationPreview.lessons ?? []).map((lesson) => (
+                        <li key={lesson.lessonId}>
+                          {lesson.lessonDate} {lesson.startsAt}–{lesson.endsAt}
+                          ，{lesson.className} / {lesson.curriculumName}
+                        </li>
+                      ))}
+                      {qualificationPreview.truncated ? (
+                        <li>其余课次已省略。</li>
+                      ) : null}
+                    </ul>
+                  ) : (
+                    "当前账号没有教务读取范围，课次明细已隐藏。"
+                  )
+                }
+              />
+            ) : null}
             {accounts.error ? (
               <Alert type="warning" title={(accounts.error as Error).message} />
             ) : null}
@@ -355,7 +459,7 @@ export function ResourceDetails({
               initialValues={initial}
               onFinish={save}
               scrollToFirstError={{ focus: true }}
-              disabled={busy || blocked}
+              disabled={busy || blocked || !!pendingQualificationValues}
             >
               {mode === "qualification" ? (
                 <>
@@ -366,7 +470,7 @@ export function ResourceDetails({
                       extra={
                         info.courseCheck
                           ? "本学校已启用排课资质校验。"
-                          : "首次保存可授课程后，本学校排课和换教师会校验资质。"
+                          : "本学校排课资质校验当前未开启；维护可授课程不会自动启用。"
                       }
                     >
                       <Select

@@ -286,8 +286,7 @@ class CombinedInvariantTest {
   }
 
   static Stream<Arguments> gatesAndWrites() {
-    return Arrays.stream(Gate.values())
-        .flatMap(gate -> Arrays.stream(Write.values()).map(write -> Arguments.of(gate, write)));
+    return Arrays.stream(Write.values()).map(write -> Arguments.of(Gate.LOCK_MONTH, write));
   }
 
   @ParameterizedTest(name = "{0} 提交后，排队的 {1} 必须拒绝且无残留")

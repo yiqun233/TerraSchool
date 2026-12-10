@@ -20,6 +20,7 @@ import { FormalReceiptDialog } from "./FormalReceiptDialog";
 import { ServiceFeeRefundDialog } from "./ServiceFeeRefundDialog";
 import { businessError } from "../shared/commercial";
 import { newRequestId } from "../../shared/ids";
+import { BusinessAttachmentButton } from "../shared/BusinessAttachmentPanel";
 
 type CashRefundView = components["schemas"]["CashRefundView"];
 type StudentBalance = components["schemas"]["StudentBalance"];
@@ -101,6 +102,21 @@ export function RefundPanel({
         throw new Error("登录已失效，请重新登录");
       }
       if (!response.ok || !data) throw new Error("无法读取服务费项目");
+      return data;
+    },
+  });
+  const serviceFeeRefunds = useQuery({
+    queryKey: ["service-fee-refunds", enrollmentId],
+    queryFn: async ({ signal }) => {
+      const { data, response } = await api.GET(
+        "/api/funds/enrollments/{id}/service-fee-refunds",
+        { params: { path: { id: enrollmentId } }, signal },
+      );
+      if (response.status === 401) {
+        onUnauthorized();
+        throw new Error("登录已失效，请重新登录");
+      }
+      if (!response.ok || !data) throw new Error("无法读取服务费退费记录");
       return data;
     },
   });
@@ -225,29 +241,82 @@ export function RefundPanel({
           {
             title: "操作",
             key: "actions",
-            render: (_: unknown, refund: CashRefundView) =>
-              refund.status === "PREPARED" ? (
-                <Space>
-                  <Button size="small" onClick={() => setPaying(refund)}>
-                    确认已付
+            render: (_: unknown, refund: CashRefundView) => (
+              <Space wrap>
+                {refund.status === "PREPARED" ? (
+                  <>
+                    <Button size="small" onClick={() => setPaying(refund)}>
+                      确认已付
+                    </Button>
+                    <Button
+                      size="small"
+                      danger
+                      onClick={() => void cancelRefund(refund)}
+                    >
+                      取消
+                    </Button>
+                  </>
+                ) : refund.status === "PAID" && refund.id ? (
+                  <Button size="small" onClick={() => setDocumentId(refund.id)}>
+                    退款凭证
                   </Button>
-                  <Button
-                    size="small"
-                    danger
-                    onClick={() => void cancelRefund(refund)}
-                  >
-                    取消
-                  </Button>
-                </Space>
-              ) : refund.status === "PAID" && refund.id ? (
-                <Button size="small" onClick={() => setDocumentId(refund.id)}>
-                  退款凭证
-                </Button>
-              ) : null,
+                ) : null}
+                {refund.id ? (
+                  <BusinessAttachmentButton
+                    kind="CASH_REFUND"
+                    ownerId={refund.id}
+                    onUnauthorized={onUnauthorized}
+                  />
+                ) : null}
+              </Space>
+            ),
           },
         ]}
         locale={{ emptyText: "还没有现金退款单" }}
       />
+      {serviceFeeRefunds.data?.length ? (
+        <Table
+          rowKey="id"
+          size="small"
+          style={{ marginTop: 12 }}
+          dataSource={serviceFeeRefunds.data}
+          pagination={false}
+          title={() => "服务费退费记录"}
+          columns={[
+            { title: "金额", dataIndex: "amount" },
+            {
+              title: "原因",
+              dataIndex: "reason",
+              render: (value?: string) => value || "—",
+            },
+            {
+              title: "状态",
+              dataIndex: "reversed",
+              render: (reversed: boolean) =>
+                reversed ? <Tag>已冲正</Tag> : <Tag color="green">有效</Tag>,
+            },
+            {
+              title: "时间",
+              dataIndex: "occurredAt",
+              render: (value: string) => new Date(value).toLocaleString(),
+            },
+            {
+              title: "附件",
+              render: (
+                _: unknown,
+                refund: components["schemas"]["ServiceFeeRefundView"],
+              ) =>
+                refund.id ? (
+                  <BusinessAttachmentButton
+                    kind="SERVICE_FEE_REFUND"
+                    ownerId={refund.id}
+                    onUnauthorized={onUnauthorized}
+                  />
+                ) : null,
+            },
+          ]}
+        />
+      ) : null}
       {cancelling ? (
         <CancelHoursModal
           enrollmentId={enrollmentId}

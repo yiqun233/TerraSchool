@@ -1,6 +1,6 @@
 package org.teraschool.organization.api;
 
-public interface OrganizationQueries extends AreaGroups.Queries {
+public interface OrganizationQueries {
   record EmployeeAssignmentOption(java.util.UUID accountId, String name) {}
 
   OrganizationPage list(int page, int size);
@@ -12,6 +12,30 @@ public interface OrganizationQueries extends AreaGroups.Queries {
    */
   OrganizationOverview overview();
 
+  /**
+   * 组织目录检索：只在当前账号可读学校内按名称、学校、组织类型和启停状态筛选。
+   *
+   * <p>{@code total} 与 {@code items} 使用同一授权条件和筛选条件，在服务器一次事务内计算； 调用方不能拿未授权学校的 id
+   * 作为筛选条件探测其存在。命中校区或部门时同时返回所属学校名称， 供结果列表定位父级。校区/部门的细粒度数据范围按 A11-03 在后续批次接入。
+   */
+  OrganizationDirectory directory(
+      String search, java.util.UUID schoolId, String kind, Boolean active, int page, int size);
+
+  /** 目录检索命中的单个组织；schoolName 是命中节点所属学校，学校节点自身也返回自己。 */
+  record DirectoryHit(
+      java.util.UUID id,
+      java.util.UUID schoolId,
+      String schoolName,
+      String kind,
+      String name,
+      boolean active,
+      long version,
+      String code) {}
+
+  /** 目录检索结果；total 为当前授权与筛选条件下的命中总数，由服务端计算。 */
+  record OrganizationDirectory(
+      java.util.List<DirectoryHit> items, int page, int size, long total) {}
+
   record SchoolOverview(
       java.util.UUID id,
       String name,
@@ -21,9 +45,38 @@ public interface OrganizationQueries extends AreaGroups.Queries {
       java.util.List<OrganizationUnit> departments,
       long employees,
       long teachers,
-      long rooms) {}
+      long rooms,
+      String code,
+      String shortName,
+      java.util.List<CampusGroups.CampusGroupView> campusGroups) {
+    public SchoolOverview {
+      campusGroups =
+          java.util.List.copyOf(campusGroups == null ? java.util.List.of() : campusGroups);
+    }
+  }
 
   record OrganizationOverview(java.util.List<SchoolOverview> schools) {}
+
+  /**
+   * 部门查询：按学校授权范围、名称或编码、上级和启停状态筛选。
+   *
+   * <p>总数与条目在同一事务、同一条件下计算；{@code parentId} 与 {@code rootOnly} 不能同时指定。结果按上级、名称和 id
+   * 稳定排序，页面可据此建树。更完整的部门档案（备注、负责人、旧库映射）由 {@link DepartmentView} 返回。
+   */
+  DepartmentPage departments(
+      java.util.UUID schoolId,
+      String search,
+      java.util.UUID parentId,
+      boolean rootOnly,
+      Boolean active,
+      int page,
+      int size);
+
+  record DepartmentPage(java.util.List<DepartmentView> items, int page, int size, long total) {
+    public DepartmentPage {
+      items = java.util.List.copyOf(items == null ? java.util.List.of() : items);
+    }
+  }
 
   java.util.List<OrganizationUnit> schoolOptions(String search);
 

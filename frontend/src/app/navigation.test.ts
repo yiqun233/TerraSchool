@@ -26,7 +26,9 @@ it("菜单只显示功能已开启的入口，不把无权限页面伪装成可�
   expect(paths).toContain("/customers");
   // 没有 CHANNEL_READ 时不显示招生渠道，避免点进去直接 403。
   expect(paths).not.toContain("/channels");
+  expect(paths).not.toContain("/admission-sources");
   expect(paths).toContain("/permissions");
+  expect(paths).toContain("/business-numbers");
 });
 
 it("租户管理员与品牌写入分别控制品牌入口", () => {

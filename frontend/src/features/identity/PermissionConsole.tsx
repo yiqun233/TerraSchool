@@ -23,6 +23,7 @@ import {
 } from "../../shared/ui/Page";
 import { AuthorizationManager } from "./AuthorizationManager";
 import { RoleTemplateManager } from "./RoleTemplateManager";
+import { RoleAssignmentBatchDialog } from "./RoleAssignmentBatchDialog";
 import { AccountLifecycleManager } from "./AccountLifecycleManager";
 import styles from "./permissions.module.css";
 
@@ -310,6 +311,7 @@ function ManageTab({
       </p>
       <Space wrap>
         <AuthorizationManager onChanged={refresh} />
+        <RoleAssignmentBatchDialog onChanged={refresh} />
         <RoleTemplateManager onClosed={refresh} />
         <AccountLifecycleManager onClosed={refresh} />
       </Space>

@@ -1,4 +1,5 @@
-import { Alert, Button, Card, Space, Table } from "antd";
+import { Alert, Button, Card, Input, Modal, Space, Table } from "antd";
+import { useState } from "react";
 import type { components } from "../../shared/generated/api";
 import { SimplePager } from "../../shared/ui/Page";
 
@@ -6,6 +7,15 @@ type Customer = components["schemas"]["Customer"];
 type CustomerReminder = NonNullable<
   NonNullable<components["schemas"]["ReminderPage"]["items"]>[number]
 >;
+type CustomerClaimRequest = {
+  id?: string;
+  customerId?: string;
+  customerName?: string;
+  maskedPhone?: string;
+  claimantLogin?: string;
+  createdAt?: string;
+  version?: number;
+};
 
 /**
  * 待回访提醒（本人客户）。
@@ -109,6 +119,11 @@ export function CustomerPoolCard({
           { title: "客户姓名", dataIndex: "name" },
           { title: "联系电话", dataIndex: "maskedPhone" },
           {
+            title: "来源",
+            dataIndex: "sourceCategoryName",
+            render: (value: string | null | undefined) => value ?? "未填写",
+          },
+          {
             title: "操作",
             render: (_, row) =>
               row.id ? (
@@ -132,5 +147,111 @@ export function CustomerPoolCard({
         />
       </Space>
     </Card>
+  );
+}
+
+export function CustomerClaimRequestsCard({
+  items,
+  error,
+  fetching,
+  busy,
+  onRefresh,
+  onDecide,
+}: {
+  items: CustomerClaimRequest[];
+  error: Error | null;
+  fetching: boolean;
+  busy: boolean;
+  onRefresh: () => void;
+  onDecide: (
+    request: CustomerClaimRequest,
+    approve: boolean,
+    reason: string,
+  ) => void;
+}) {
+  const [target, setTarget] = useState<CustomerClaimRequest | null>(null);
+  const [approve, setApprove] = useState(true);
+  const [reason, setReason] = useState("");
+  return (
+    <>
+      <Card
+        title="待审批的公海认领"
+        size="small"
+        style={{ marginTop: 12 }}
+        extra={
+          <Button size="small" onClick={onRefresh} loading={fetching}>
+            刷新
+          </Button>
+        }
+      >
+        {error ? <Alert type="error" title={error.message} showIcon /> : null}
+        <Table<CustomerClaimRequest>
+          rowKey={(row) => row.id!}
+          size="small"
+          loading={fetching}
+          dataSource={items}
+          pagination={false}
+          locale={{ emptyText: "当前没有待审批申请" }}
+          columns={[
+            { title: "客户", dataIndex: "customerName" },
+            { title: "联系电话", dataIndex: "maskedPhone" },
+            { title: "申请人", dataIndex: "claimantLogin" },
+            { title: "申请时间", dataIndex: "createdAt" },
+            {
+              title: "操作",
+              render: (_, row) => (
+                <Space>
+                  <Button
+                    size="small"
+                    disabled={busy}
+                    onClick={() => {
+                      setTarget(row);
+                      setApprove(true);
+                      setReason("");
+                    }}
+                  >
+                    批准
+                  </Button>
+                  <Button
+                    size="small"
+                    danger
+                    disabled={busy}
+                    onClick={() => {
+                      setTarget(row);
+                      setApprove(false);
+                      setReason("");
+                    }}
+                  >
+                    驳回
+                  </Button>
+                </Space>
+              ),
+            },
+          ]}
+        />
+      </Card>
+      <Modal
+        title={approve ? "批准认领申请" : "驳回认领申请"}
+        open={!!target}
+        okText={approve ? "确认批准" : "确认驳回"}
+        cancelText="取消"
+        confirmLoading={busy}
+        okButtonProps={{ disabled: !approve && !reason.trim() }}
+        onCancel={() => setTarget(null)}
+        onOk={() => {
+          if (!target) return;
+          onDecide(target, approve, reason.trim());
+          setTarget(null);
+        }}
+      >
+        <Input.TextArea
+          aria-label="审批原因"
+          maxLength={240}
+          placeholder={approve ? "审批说明（可选）" : "请填写驳回原因"}
+          value={reason}
+          onChange={(event) => setReason(event.target.value)}
+        />
+      </Modal>
+    </>
   );
 }

@@ -26,6 +26,87 @@
   color: var(--ts-ink-3);
 }
 
+.steps {
+  display: grid;
+  gap: var(--ts-space-2);
+  margin: 0 0 var(--ts-space-2);
+  padding: 0;
+  list-style: none;
+}
+
+.step {
+  display: flex;
+  gap: var(--ts-space-2);
+  padding: var(--ts-space-2) var(--ts-space-3);
+  border: 1px solid var(--ts-line);
+  border-radius: 8px;
+  background: var(--ts-surface);
+}
+
+.stepDone {
+  border-color: var(--ts-brand);
+}
+
+.stepCurrent {
+  border-color: var(--ts-brand);
+  box-shadow: inset 3px 0 0 var(--ts-brand);
+}
+
+.stepPending {
+  color: var(--ts-ink-3);
+}
+
+.stepUnknown,
+.stepBlocked {
+  border-style: dashed;
+  border-color: var(--ts-ink-3);
+}
+
+.stepIndex {
+  display: grid;
+  flex: none;
+  place-items: center;
+  width: 24px;
+  height: 24px;
+  border-radius: 50%;
+  background: var(--ts-soft);
+  color: var(--ts-ink-2);
+  font-size: 12px;
+}
+
+.stepDone .stepIndex {
+  background: var(--ts-brand);
+  color: var(--ts-on-brand);
+}
+
+.stepBody {
+  min-width: 0;
+}
+
+.stepHead {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: var(--ts-space-2);
+}
+
+.stepState {
+  color: var(--ts-ink-3);
+  font-size: 12px;
+}
+
+.stepDetail {
+  margin-top: 2px;
+  color: var(--ts-ink-2);
+  overflow-wrap: anywhere;
+}
+
+.roles {
+  margin: var(--ts-space-1) 0 0;
+  padding-left: var(--ts-space-4);
+  color: var(--ts-ink-2);
+}
+
 @media (max-width: 560px) {
   .grid {
     grid-template-columns: minmax(0, 1fr);

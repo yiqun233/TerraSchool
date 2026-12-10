@@ -8,9 +8,14 @@ import java.security.MessageDigest;
 import java.security.NoSuchAlgorithmException;
 import java.time.LocalDate;
 import java.util.ArrayList;
+import java.util.HashSet;
 import java.util.HexFormat;
 import java.util.List;
+import java.util.Map;
+import java.util.Set;
 import java.util.UUID;
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
 import org.jooq.DSLContext;
 import org.jooq.Record;
 import org.springframework.security.access.AccessDeniedException;
@@ -21,6 +26,7 @@ import org.teraschool.enrollment.api.EnrollmentConflict;
 import org.teraschool.enrollment.api.EnrollmentContracts;
 import org.teraschool.identity.api.Actor;
 import org.teraschool.identity.api.CurrentActor;
+import org.teraschool.organization.api.BusinessNumbering;
 import org.teraschool.organization.api.SchoolAccess;
 import org.teraschool.platform.api.BusinessDocumentFiles;
 import org.teraschool.platform.api.BusinessPdf;
@@ -29,7 +35,20 @@ import org.teraschool.platform.api.TenantTransactions;
 @Service
 class ContractService implements EnrollmentContracts {
   private static final String READ = "ENROLLMENT_READ";
-  private static final String MAINTAIN = "ENROLLMENT_MAINTAIN";
+  private static final String TEMPLATE_EDIT = "CONTRACT_TEMPLATE_EDIT";
+  private static final String TEMPLATE_PREVIEW = "CONTRACT_TEMPLATE_PREVIEW";
+  private static final String TEMPLATE_PUBLISH = "CONTRACT_TEMPLATE_PUBLISH";
+  private static final String CONTRACT_USE = "CONTRACT_USE";
+  private static final Pattern TEMPLATE_VARIABLE = Pattern.compile("\\{\\{([^{}]+)}}");
+  private static final Set<String> TEMPLATE_VARIABLES =
+      Set.of(
+          "contract.number",
+          "contract.date",
+          "school.name",
+          "campus.name",
+          "signingParty",
+          "student.name",
+          "enrollment.items");
   private final DSLContext sql;
   private final TenantTransactions tx;
   private final CurrentActor actors;
@@ -37,6 +56,7 @@ class ContractService implements EnrollmentContracts {
   private final EnrollmentAccess enrollments;
   private final StudentAccess students;
   private final BusinessDocumentFiles documents;
+  private final BusinessNumbering businessNumbering;
   private final BusinessPdf printer;
 
   ContractService(
@@ -47,6 +67,7 @@ class ContractService implements EnrollmentContracts {
       EnrollmentAccess enrollments,
       StudentAccess students,
       BusinessDocumentFiles documents,
+      BusinessNumbering businessNumbering,
       BusinessPdf printer) {
     this.sql = sql;
     this.tx = tx;
@@ -55,46 +76,365 @@ class ContractService implements EnrollmentContracts {
     this.enrollments = enrollments;
     this.students = students;
     this.documents = documents;
+    this.businessNumbering = businessNumbering;
     this.printer = printer;
   }
 
   @Override
-  public ContractTemplate template(UUID schoolId) {
-    var actor = actors.requireAction(MANAGE);
+  public ContractTemplateCatalog templateCatalog(UUID schoolId) {
+    var actor = requireTemplateCatalogActor(schoolId);
     return tx.execute(
         actor.tenantId(),
         () -> {
-          requireScope(actors.requireActionInTransaction(MANAGE), schoolId);
-          return currentTemplate(schoolId);
+          var canEdit = hasActionInTransaction(TEMPLATE_EDIT, schoolId);
+          var canPreview = hasActionInTransaction(TEMPLATE_PREVIEW, schoolId);
+          var canPublish = hasActionInTransaction(TEMPLATE_PUBLISH, schoolId);
+          var templates =
+              sql.fetch(
+                      "select c.id,c.tenant_id,c.school_id,c.name,c.active,v.revision,v.title,v.terms,v.all_campuses,v.all_products,v.status"
+                          + " from enrollment.contract_template_catalog c"
+                          + " join lateral (select * from enrollment.contract_template_version v"
+                          + " where v.tenant_id=c.tenant_id and v.template_id=c.id"
+                          + " order by (v.status='DRAFT') desc,v.revision desc limit 1) v on true"
+                          + " where c.school_id=? order by c.name,c.id limit 100",
+                      schoolId)
+                  .map(this::templateVersionView);
+          var campuses =
+              sql.fetch(
+                      "select id,name from organization.unit"
+                          + " where school_id=? and kind='CAMPUS' and active order by name,id limit 500",
+                      schoolId)
+                  .map(
+                      row ->
+                          new ContractCampusOption(
+                              row.get("id", UUID.class), row.get("name", String.class)));
+          var products =
+              sql.fetch(
+                      "select id,name from product.product"
+                          + " where school_id=? and active order by name,id limit 500",
+                      schoolId)
+                  .map(
+                      row ->
+                          new ContractProductOption(
+                              row.get("id", UUID.class), row.get("name", String.class)));
+          return new ContractTemplateCatalog(
+              templates,
+              campuses,
+              products,
+              signingPartyOptions(schoolId),
+              canEdit,
+              canPreview,
+              canPublish);
         });
   }
 
   @Override
-  public ContractTemplate publish(UUID schoolId, PublishContractTemplate input) {
-    if (input == null || input.expectedRevision() == null)
-      throw new IllegalArgumentException("需要模板版本");
+  public ContractTemplateVersion saveTemplateDraft(UUID schoolId, SaveContractTemplateDraft input) {
+    if (input == null || input.templateId() == null || input.expectedRevision() == null)
+      throw new IllegalArgumentException("需要模板身份和版本");
+    var name = text(input.name(), 100);
     var title = text(input.title(), 120);
     var terms = text(input.terms(), 16000);
-    var actor = actors.requireAction(MANAGE);
+    validateTemplateScope(
+        input.allCampuses(), input.campusIds(), input.allProducts(), input.productIds());
+    validateTemplateVariables(terms);
+    var campuses = distinctIds(input.campusIds(), "适用校区");
+    var products = distinctIds(input.productIds(), "适用产品");
+    var actor = actors.requireAction(TEMPLATE_EDIT);
     return tx.execute(
         actor.tenantId(),
         () -> {
-          var verified = lockAndAuthorize(actor, MANAGE, schoolId);
-          var current = currentTemplate(schoolId);
-          if (current.revision() != input.expectedRevision())
+          var verified = lockAndAuthorize(actor, TEMPLATE_EDIT, schoolId);
+          validateScopeIds(schoolId, campuses, products);
+          var catalog =
+              sql.fetchOne(
+                  "select id,name from enrollment.contract_template_catalog"
+                      + " where id=? and school_id=? for update",
+                  input.templateId(),
+                  schoolId);
+          long currentRevision;
+          Record draft = null;
+          if (catalog == null) {
+            if (input.expectedRevision() != 0) throw new EnrollmentConflict("VERSION_CONFLICT");
+            sql.execute(
+                "insert into enrollment.contract_template_catalog(id,tenant_id,school_id,name,created_by)"
+                    + " values (?,?,?,?,?)",
+                input.templateId(),
+                verified.tenantId(),
+                schoolId,
+                name,
+                verified.accountId());
+            currentRevision = 0;
+          } else {
+            draft =
+                sql.fetchOne(
+                    "select revision,title,terms,all_campuses,all_products from enrollment.contract_template_version"
+                        + " where template_id=? and status='DRAFT' for update",
+                    input.templateId());
+            var latest =
+                sql.fetchOne(
+                    "select coalesce(max(revision),0) as revision from enrollment.contract_template_version"
+                        + " where template_id=?",
+                    input.templateId());
+            currentRevision =
+                draft == null
+                    ? latest.get("revision", Long.class)
+                    : draft.get("revision", Long.class);
+            if (!input.expectedRevision().equals(currentRevision)) {
+              if (input.expectedRevision() == 0
+                  && currentRevision == 1
+                  && draft != null
+                  && name.equals(catalog.get("name", String.class))
+                  && title.equals(draft.get("title", String.class))
+                  && terms.equals(draft.get("terms", String.class))
+                  && input.allCampuses() == draft.get("all_campuses", Boolean.class)
+                  && input.allProducts() == draft.get("all_products", Boolean.class)
+                  && sameScopeIds(input.templateId(), currentRevision, campuses, products))
+                return templateVersion(input.templateId(), currentRevision);
+              throw new EnrollmentConflict("VERSION_CONFLICT");
+            }
+            sql.execute(
+                "update enrollment.contract_template_catalog set name=?,version=version+1 where id=?",
+                name,
+                input.templateId());
+          }
+
+          long revision;
+          if (draft == null) {
+            revision = currentRevision + 1;
+            sql.execute(
+                "insert into enrollment.contract_template_version"
+                    + " (tenant_id,school_id,template_id,revision,title,terms,all_campuses,all_products,status,created_by)"
+                    + " values (?,?,?,?,?,?,?,?,'DRAFT',?)",
+                verified.tenantId(),
+                schoolId,
+                input.templateId(),
+                revision,
+                title,
+                terms,
+                input.allCampuses(),
+                input.allProducts(),
+                verified.accountId());
+          } else {
+            revision = currentRevision + 1;
+            sql.execute(
+                "delete from enrollment.contract_template_campus_scope where template_id=? and revision=?",
+                input.templateId(),
+                currentRevision);
+            sql.execute(
+                "delete from enrollment.contract_template_product_scope where template_id=? and revision=?",
+                input.templateId(),
+                currentRevision);
+            sql.execute(
+                "update enrollment.contract_template_version set revision=?,title=?,terms=?,all_campuses=?,all_products=?"
+                    + " where template_id=? and revision=? and status='DRAFT'",
+                revision,
+                title,
+                terms,
+                input.allCampuses(),
+                input.allProducts(),
+                input.templateId(),
+                currentRevision);
+          }
+          insertTemplateScopes(
+              verified.tenantId(), schoolId, input.templateId(), revision, campuses, products);
+          audit(
+              verified,
+              schoolId,
+              input.templateId(),
+              "CONTRACT_TEMPLATE_DRAFT_SAVED",
+              "revision=" + revision);
+          return templateVersion(input.templateId(), revision);
+        });
+  }
+
+  @Override
+  public ContractTemplateVersion publishTemplate(
+      UUID schoolId, UUID templateId, PublishContractTemplateVersion input) {
+    if (templateId == null || input == null || input.expectedRevision() == null)
+      throw new IllegalArgumentException("需要待发布模板版本");
+    var actor = actors.requireAction(TEMPLATE_PUBLISH);
+    return tx.execute(
+        actor.tenantId(),
+        () -> {
+          var verified = lockAndAuthorize(actor, TEMPLATE_PUBLISH, schoolId);
+          var draft =
+              sql.fetchOne(
+                  "select c.id,c.tenant_id,c.school_id,c.name,c.active,v.revision,v.title,v.terms,"
+                      + " v.all_campuses,v.all_products,v.status"
+                      + " from enrollment.contract_template_version v"
+                      + " join enrollment.contract_template_catalog c"
+                      + " on c.tenant_id=v.tenant_id and c.id=v.template_id"
+                      + " where c.school_id=? and c.id=? and v.status='DRAFT' for update of v",
+                  schoolId,
+                  templateId);
+          if (draft == null) {
+            var published =
+                sql.fetchOne(
+                    "select revision from enrollment.contract_template_version"
+                        + " where template_id=? and revision=? and status='PUBLISHED'",
+                    templateId,
+                    input.expectedRevision());
+            if (published != null) return templateVersion(templateId, input.expectedRevision());
             throw new EnrollmentConflict("VERSION_CONFLICT");
-          var next = current.revision() + 1;
+          }
+          if (!input.expectedRevision().equals(draft.get("revision", Long.class)))
+            throw new EnrollmentConflict("VERSION_CONFLICT");
+          var scopes = templateVersionView(draft);
+          validateScopeIds(schoolId, scopes.campusIds(), scopes.productIds());
+          validateTemplateScope(
+              scopes.allCampuses(), scopes.campusIds(), scopes.allProducts(), scopes.productIds());
+          validateTemplateVariables(scopes.terms());
           sql.execute(
-              "insert into enrollment.contract_template(tenant_id,school_id,revision,title,terms,created_by)"
-                  + " values (?,?,?,?,?,?)",
+              "update enrollment.contract_template_version"
+                  + " set status='PUBLISHED',published_by=?,published_at=CURRENT_TIMESTAMP"
+                  + " where template_id=? and revision=? and status='DRAFT'",
+              verified.accountId(),
+              templateId,
+              scopes.revision());
+          sql.execute(
+              "update enrollment.contract_template_catalog set version=version+1"
+                  + " where id=? and school_id=?",
+              templateId,
+              schoolId);
+          audit(
+              verified,
+              schoolId,
+              templateId,
+              "CONTRACT_TEMPLATE_PUBLISHED",
+              "revision=" + scopes.revision());
+          return templateVersion(templateId, scopes.revision());
+        });
+  }
+
+  @Override
+  public ContractSigningParty updateSigningParty(
+      UUID schoolId, UUID unitId, SaveContractSigningParty input) {
+    if (unitId == null
+        || input == null
+        || input.expectedVersion() == null
+        || input.expectedVersion() < 0) throw new IllegalArgumentException("需要签约主体和版本");
+    var actor = actors.requireAction(TEMPLATE_EDIT);
+    var displayName = input.inheritSchool() ? null : text(input.displayName(), 160);
+    return tx.execute(
+        actor.tenantId(),
+        () -> {
+          var verified = lockAndAuthorize(actor, TEMPLATE_EDIT, schoolId);
+          var unit =
+              sql.fetchOne(
+                  "select id,kind,name from organization.unit where id=? and school_id=? and active",
+                  unitId,
+                  schoolId);
+          if (unit == null) throw new AccessDeniedException("学校或校区不存在、已停用或不可访问");
+          boolean isSchool = "SCHOOL".equals(unit.get("kind", String.class));
+          if (!isSchool && !"CAMPUS".equals(unit.get("kind", String.class)))
+            throw new IllegalArgumentException("签约主体只能设置在学校或校区");
+          if (isSchool != unitId.equals(schoolId))
+            throw new IllegalArgumentException("签约主体层级与目标不匹配");
+          if (isSchool && input.inheritSchool()) throw new IllegalArgumentException("学校默认签约主体不能为空");
+          var current =
+              sql.fetchOne(
+                  "select display_name,version from enrollment.contract_signing_party"
+                      + " where unit_id=? for update",
+                  unitId);
+          var version = current == null ? 0L : current.get("version", Long.class);
+          if (!input.expectedVersion().equals(version))
+            throw new EnrollmentConflict("VERSION_CONFLICT");
+          if (displayName == null) {
+            if (current != null)
+              sql.execute("delete from enrollment.contract_signing_party where unit_id=?", unitId);
+          } else if (current == null) {
+            sql.execute(
+                "insert into enrollment.contract_signing_party"
+                    + " (tenant_id,school_id,unit_id,unit_kind,display_name,updated_by)"
+                    + " values (?,?,?,?,?,?)",
+                verified.tenantId(),
+                schoolId,
+                unitId,
+                unit.get("kind", String.class),
+                displayName,
+                verified.accountId());
+          } else {
+            sql.execute(
+                "update enrollment.contract_signing_party set display_name=?,version=version+1,"
+                    + "updated_by=?,updated_at=CURRENT_TIMESTAMP where unit_id=? and version=?",
+                displayName,
+                verified.accountId(),
+                unitId,
+                version);
+          }
+          audit(
+              verified,
+              schoolId,
+              unitId,
+              "CONTRACT_SIGNING_PARTY_UPDATED",
+              isSchool
+                  ? "school-default"
+                  : displayName == null ? "inherit-school" : "campus-override");
+          return signingPartyView(schoolId, unitId, unit.get("name", String.class));
+        });
+  }
+
+  @Override
+  public String effectiveSigningPartyForReceipt(UUID schoolId, UUID campusId) {
+    Actor actor;
+    try {
+      actor = actors.requireAction("FUNDS_RECEIPT");
+    } catch (AccessDeniedException denied) {
+      actor = actors.requireAction("ADMISSION_POLICY_MANAGE");
+    }
+    requireScope(actor, schoolId);
+    return signingParty(schoolId, campusId);
+  }
+
+  @Override
+  public ContractOriginal previewTemplate(UUID schoolId, ContractTemplatePreviewRequest input) {
+    if (input == null
+        || input.templateId() == null
+        || input.revision() <= 0
+        || input.enrollmentId() == null
+        || input.enrollmentIds().isEmpty()
+        || input.enrollmentIds().size() > 30
+        || !input.enrollmentIds().contains(input.enrollmentId()))
+      throw new IllegalArgumentException("需要模板版本及同一学员的报名");
+    var ids = distinctIds(input.enrollmentIds(), "合同报名");
+    var actor = actors.requireAction(TEMPLATE_PREVIEW);
+    actors.requireAction(READ);
+    return tx.execute(
+        actor.tenantId(),
+        () -> {
+          var verified = actors.requireActionInTransaction(TEMPLATE_PREVIEW);
+          requireScope(verified, schoolId);
+          requireScope(actors.requireActionInTransaction(READ), schoolId);
+          var template = templateVersion(input.templateId(), input.revision());
+          var enrollment = enrollments.require(input.enrollmentId());
+          if (!enrollment.schoolId().equals(schoolId)) throw new AccessDeniedException("报名不属于模板学校");
+          var covered = new ArrayList<ContractEnrollmentOption>();
+          for (var id : ids) {
+            var item = enrollments.require(id);
+            if (!item.schoolId().equals(schoolId)
+                || !item.studentId().equals(enrollment.studentId()))
+              throw new AccessDeniedException("预览报名须属于同校同一学员");
+            covered.add(option(id));
+          }
+          requireTemplateApplies(template, covered);
+          requireConsistentSigningParty(schoolId, enrollment.campusId(), covered);
+          var preview =
+              printer.render(
+                  template.title(),
+                  "预览合同编号",
+                  contractFields(schoolId, enrollment, covered, "预览合同编号"),
+                  contractRows(covered),
+                  renderTemplateVariables(
+                      template.terms(), schoolId, enrollment, covered, "预览合同编号"));
+          documents.audit(
               verified.tenantId(),
               schoolId,
-              next,
-              title,
-              terms,
-              verified.accountId());
-          audit(verified, schoolId, schoolId, "CONTRACT_TEMPLATE_PUBLISHED", "revision=" + next);
-          return new ContractTemplate(next, title, terms);
+              verified.accountId(),
+              input.templateId(),
+              "CONTRACT_TEMPLATE_PREVIEWED",
+              "revision=" + input.revision() + ",enrollments=" + ids.size());
+          return new ContractOriginal("合同预览.pdf", preview);
         });
   }
 
@@ -107,7 +447,7 @@ class ContractService implements EnrollmentContracts {
           var enrollment = enrollments.require(enrollmentId);
           var school = enrollment.schoolId();
           requireScope(actors.requireActionInTransaction(READ), school);
-          var canWrite = canMaintain(school);
+          var canUse = canUseContracts(school);
           var options =
               sql.fetch(
                       "select id from enrollment.enrollment"
@@ -122,18 +462,26 @@ class ContractService implements EnrollmentContracts {
                           + " where i.enrollment_id=? order by c.created_at desc,c.id",
                       enrollmentId)
                   .map(this::view);
-          return new ContractContext(canWrite, currentTemplate(school).revision(), options, result);
+          return new ContractContext(
+              canUse,
+              options,
+              result,
+              canUse ? applicableTemplates(school, enrollmentId) : List.of(),
+              school);
         });
   }
 
   @Override
   public ContractSummary generate(UUID enrollmentId, CreateContract input) {
-    if (input == null || input.templateRevision() == null || input.templateRevision() <= 0)
-      throw new IllegalArgumentException("需要已发布的合同模板");
+    if (input == null
+        || input.templateId() == null
+        || input.templateRevision() == null
+        || input.templateRevision() <= 0) throw new IllegalArgumentException("需要已发布的合同模板");
     return create(
         enrollmentId,
         input.requestId(),
         input.enrollmentIds(),
+        input.templateId(),
         input.templateRevision(),
         null,
         null,
@@ -153,6 +501,7 @@ class ContractService implements EnrollmentContracts {
         requestId,
         enrollmentIds,
         null,
+        null,
         signedDate(signedOn),
         text(externalNumber, 120),
         pdf);
@@ -162,6 +511,7 @@ class ContractService implements EnrollmentContracts {
       UUID enrollmentId,
       UUID requestId,
       List<UUID> selected,
+      UUID templateId,
       Long revision,
       LocalDate signedOn,
       String externalNumber,
@@ -173,17 +523,21 @@ class ContractService implements EnrollmentContracts {
         || selected.stream().anyMatch(java.util.Objects::isNull)
         || !selected.contains(enrollmentId)) throw new IllegalArgumentException("需要本条报名及合同覆盖的报名");
     var ids = selected.stream().distinct().sorted().toList();
-    var actor = actors.requireAction(MAINTAIN);
+    var actor = actors.requireAction(READ);
+    actors.requireAction(CONTRACT_USE);
     return tx.execute(
         actor.tenantId(),
         () -> {
           var enrollment = enrollments.require(enrollmentId);
           var school = enrollment.schoolId();
-          var verified = lockAndAuthorize(actor, MAINTAIN, school);
+          var verified = lockAndAuthorize(actor, READ, school);
+          requireScope(actors.requireActionInTransaction(CONTRACT_USE), school);
           var signatureHash = signedPdf == null ? null : hash(signedPdf);
           var requestHash =
               hash(
                   (ids
+                          + "|"
+                          + templateId
                           + "|"
                           + revision
                           + "|"
@@ -208,41 +562,55 @@ class ContractService implements EnrollmentContracts {
               throw new AccessDeniedException("合同覆盖的报名须属于同校同一学员");
             covered.add(option(id));
           }
-          var number = documents.number(verified.tenantId(), "HT", LocalDate.now());
+          var id = UUID.randomUUID();
+          var number =
+              businessNumbering.next(
+                  id,
+                  "CONTRACT",
+                  school,
+                  enrollment.campusId(),
+                  signedOn == null ? LocalDate.now() : signedOn);
           String generatedKey = null;
           String signedKey = null;
+          ContractTemplateVersion selectedTemplate = null;
           if (revision != null) {
-            var template = currentTemplate(school);
-            if (template.revision() != revision) throw new EnrollmentConflict("VERSION_CONFLICT");
-            var fields =
-                List.of(
-                    List.of("培训机构", schools.require(school).name()),
-                    List.of("学员", students.require(enrollment.studentId()).name()),
-                    List.of("生成日期", LocalDate.now().toString()));
-            var rows = new ArrayList<List<String>>();
-            rows.add(List.of("报名项目", "报名日期", "合同应收（元）"));
-            for (var item : covered)
-              rows.add(List.of(item.productName(), item.enrollmentDate(), item.amount()));
+            selectedTemplate = templateVersion(templateId, revision);
+            if (!"PUBLISHED".equals(selectedTemplate.status()))
+              throw new EnrollmentConflict("TEMPLATE_NOT_PUBLISHED");
+            requireTemplateApplies(selectedTemplate, covered);
+            requireConsistentSigningParty(school, enrollment.campusId(), covered);
+            var fields = contractFields(school, enrollment, covered, number);
             generatedKey =
                 documents.storePdf(
                     verified.tenantId(),
                     "contracts",
-                    printer.render(template.title(), number, fields, rows, template.terms()));
+                    printer.render(
+                        selectedTemplate.title(),
+                        number,
+                        fields,
+                        contractRows(covered),
+                        renderTemplateVariables(
+                            selectedTemplate.terms(), school, enrollment, covered, number)));
           } else {
             signedKey = documents.storePdf(verified.tenantId(), "signed-contracts", signedPdf);
           }
-          var id = UUID.randomUUID();
           sql.execute(
               "insert into enrollment.contract"
-                  + " (id,tenant_id,school_id,student_id,number,template_revision,generated_key,signed_key,signed_hash,"
+                  + " (id,tenant_id,school_id,student_id,number,template_id,template_revision,campus_id,"
+                  + " campus_name_snapshot,signing_party_snapshot,student_name_snapshot,generated_key,signed_key,signed_hash,"
                   + " signed_on,external_number,request_id,request_hash,created_by,signed_by)"
-                  + " values (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
+                  + " values (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
               id,
               verified.tenantId(),
               school,
               enrollment.studentId(),
               number,
+              templateId,
               revision,
+              enrollment.campusId(),
+              campusName(enrollment.campusId()),
+              signingParty(school, enrollment.campusId()),
+              students.require(enrollment.studentId()).name(),
               generatedKey,
               signedKey,
               signatureHash,
@@ -255,12 +623,17 @@ class ContractService implements EnrollmentContracts {
           for (var item : covered) {
             sql.execute(
                 "insert into enrollment.contract_item"
-                    + " (tenant_id,contract_id,enrollment_id,product_label,amount) values (?,?,?,?,?)",
+                    + " (tenant_id,contract_id,enrollment_id,product_label,amount,enrollment_date,"
+                    + " product_id,campus_id,campus_name_snapshot) values (?,?,?,?,?,?,?,?,?)",
                 verified.tenantId(),
                 id,
                 item.id(),
                 item.productName(),
-                new BigDecimal(item.amount()));
+                new BigDecimal(item.amount()),
+                LocalDate.parse(item.enrollmentDate()),
+                item.productId(),
+                item.campusId(),
+                item.campusName());
           }
           audit(
               verified,
@@ -277,13 +650,14 @@ class ContractService implements EnrollmentContracts {
     var signedDate = signedDate(signedOn);
     if (pdf == null) throw new IllegalArgumentException("需要签署后的合同 PDF");
     var digest = hash(pdf);
-    var actor = actors.requireAction(MAINTAIN);
+    var actor = actors.requireAction(READ);
     return tx.execute(
         actor.tenantId(),
         () -> {
           var first = requireContract(contractId);
           var school = first.get("school_id", UUID.class);
-          var verified = lockAndAuthorize(actor, MAINTAIN, school);
+          var verified = lockAndAuthorize(actor, READ, school);
+          requireScope(actors.requireActionInTransaction(CONTRACT_USE), school);
           var row = requireContract(contractId);
           var existing = row.get("signed_on", LocalDate.class);
           if (existing != null) {
@@ -315,6 +689,7 @@ class ContractService implements EnrollmentContracts {
           var school = row.get("school_id", UUID.class);
           var verified = actors.requireActionInTransaction(READ);
           requireScope(verified, school);
+          requireScope(actors.requireActionInTransaction(CONTRACT_USE), school);
           var key = row.get(signed ? "signed_key" : "generated_key", String.class);
           if (key == null) throw new EnrollmentConflict("CONTRACT_ORIGINAL_UNAVAILABLE");
           var number = row.get("number", String.class);
@@ -337,12 +712,367 @@ class ContractService implements EnrollmentContracts {
     return verified;
   }
 
-  private boolean canMaintain(UUID school) {
+  private Actor requireTemplateCatalogActor(UUID school) {
+    for (var action : List.of(TEMPLATE_EDIT, TEMPLATE_PREVIEW, TEMPLATE_PUBLISH)) {
+      try {
+        var actor = actors.requireAction(action);
+        if (actor.schools().contains(school)) return actor;
+      } catch (AccessDeniedException ignored) {
+        // The catalog is read-only and may be opened with any one of its separately granted
+        // actions.
+      }
+    }
+    throw new AccessDeniedException("没有学校合同模板权限");
+  }
+
+  private boolean hasActionInTransaction(String action, UUID school) {
     try {
-      return actors.requireActionInTransaction(MAINTAIN).schools().contains(school);
+      return actors.requireActionInTransaction(action).schools().contains(school);
+    } catch (AccessDeniedException ignored) {
+      return false;
+    }
+  }
+
+  private boolean canUseContracts(UUID school) {
+    try {
+      return actors.requireActionInTransaction(CONTRACT_USE).schools().contains(school);
     } catch (AccessDeniedException denied) {
       return false;
     }
+  }
+
+  private List<ContractTemplateOption> applicableTemplates(UUID school, UUID enrollmentId) {
+    var enrollment = enrollments.require(enrollmentId);
+    var productId =
+        sql.fetchOne("select product_id from enrollment.enrollment where id=?", enrollmentId)
+            .get("product_id", UUID.class);
+    return sql
+        .fetch(
+            "select c.id,c.tenant_id,c.school_id,c.name,c.active,v.revision,v.title,v.terms,"
+                + " v.all_campuses,v.all_products,v.status"
+                + " from enrollment.contract_template_catalog c"
+                + " join lateral (select * from enrollment.contract_template_version v"
+                + " where v.tenant_id=c.tenant_id and v.template_id=c.id and v.status='PUBLISHED'"
+                + " order by v.revision desc limit 1) v on true"
+                + " where c.school_id=? and c.active order by c.name,c.id limit 100",
+            school)
+        .map(this::templateVersionView)
+        .stream()
+        .filter(template -> templateApplies(template, enrollment.campusId(), productId))
+        .map(
+            template ->
+                new ContractTemplateOption(
+                    template.templateId(), template.name(), template.revision()))
+        .toList();
+  }
+
+  private ContractTemplateVersion templateVersion(UUID templateId, long revision) {
+    var row =
+        sql.fetchOne(
+            "select c.id,c.tenant_id,c.school_id,c.name,c.active,v.revision,v.title,v.terms,"
+                + " v.all_campuses,v.all_products,v.status"
+                + " from enrollment.contract_template_catalog c"
+                + " join enrollment.contract_template_version v"
+                + " on v.tenant_id=c.tenant_id and v.template_id=c.id"
+                + " where c.id=? and v.revision=?",
+            templateId,
+            revision);
+    if (row == null) throw new AccessDeniedException("合同模板不存在或不可访问");
+    return templateVersionView(row);
+  }
+
+  private ContractTemplateVersion templateVersionView(Record row) {
+    var templateId = row.get("id", UUID.class);
+    var revision = row.get("revision", Long.class);
+    var campusIds =
+        sql.fetch(
+                "select campus_id from enrollment.contract_template_campus_scope"
+                    + " where template_id=? and revision=? order by campus_id",
+                templateId,
+                revision)
+            .getValues("campus_id", UUID.class);
+    var productIds =
+        sql.fetch(
+                "select product_id from enrollment.contract_template_product_scope"
+                    + " where template_id=? and revision=? order by product_id",
+                templateId,
+                revision)
+            .getValues("product_id", UUID.class);
+    return new ContractTemplateVersion(
+        templateId,
+        row.get("school_id", UUID.class),
+        row.get("name", String.class),
+        revision,
+        row.get("title", String.class),
+        row.get("terms", String.class),
+        row.get("all_campuses", Boolean.class),
+        campusIds,
+        row.get("all_products", Boolean.class),
+        productIds,
+        row.get("status", String.class),
+        row.get("active", Boolean.class));
+  }
+
+  private void insertTemplateScopes(
+      UUID tenant,
+      UUID school,
+      UUID templateId,
+      long revision,
+      List<UUID> campusIds,
+      List<UUID> productIds) {
+    if (!campusIds.isEmpty()) {
+      var batch =
+          sql.batch(
+              "insert into enrollment.contract_template_campus_scope"
+                  + " (tenant_id,school_id,template_id,revision,campus_id) values (?,?,?,?,?)");
+      campusIds.forEach(id -> batch.bind(tenant, school, templateId, revision, id));
+      batch.execute();
+    }
+    if (!productIds.isEmpty()) {
+      var batch =
+          sql.batch(
+              "insert into enrollment.contract_template_product_scope"
+                  + " (tenant_id,template_id,revision,product_id) values (?,?,?,?)");
+      productIds.forEach(id -> batch.bind(tenant, templateId, revision, id));
+      batch.execute();
+    }
+  }
+
+  private boolean sameScopeIds(
+      UUID templateId, long revision, List<UUID> campusIds, List<UUID> productIds) {
+    var existingCampuses =
+        sql.fetch(
+                "select campus_id from enrollment.contract_template_campus_scope"
+                    + " where template_id=? and revision=? order by campus_id",
+                templateId,
+                revision)
+            .getValues("campus_id", UUID.class);
+    var existingProducts =
+        sql.fetch(
+                "select product_id from enrollment.contract_template_product_scope"
+                    + " where template_id=? and revision=? order by product_id",
+                templateId,
+                revision)
+            .getValues("product_id", UUID.class);
+    return existingCampuses.equals(campusIds.stream().sorted().toList())
+        && existingProducts.equals(productIds.stream().sorted().toList());
+  }
+
+  private void validateScopeIds(UUID school, List<UUID> campusIds, List<UUID> productIds) {
+    requireIdsInSchool(
+        "select id from organization.unit where school_id=? and kind='CAMPUS' and active and id in (%s)",
+        school, campusIds, "适用校区必须属于本校且处于启用状态");
+    requireIdsInSchool(
+        "select id from product.product where school_id=? and active and id in (%s)",
+        school, productIds, "适用产品必须属于本校且处于启用状态");
+  }
+
+  private void requireIdsInSchool(String sqlTemplate, UUID school, List<UUID> ids, String message) {
+    if (ids.isEmpty()) return;
+    var placeholders = String.join(",", java.util.Collections.nCopies(ids.size(), "?"));
+    var bindings = new ArrayList<Object>();
+    bindings.add(school);
+    bindings.addAll(ids);
+    var rows = sql.fetch(sqlTemplate.formatted(placeholders), bindings.toArray());
+    if (rows.size() != ids.size()) throw new IllegalArgumentException(message);
+  }
+
+  private static List<UUID> distinctIds(List<UUID> ids, String label) {
+    if (ids == null || ids.stream().anyMatch(java.util.Objects::isNull) || ids.size() > 500)
+      throw new IllegalArgumentException(label + "数量无效");
+    var unique = new HashSet<>(ids);
+    if (unique.size() != ids.size()) throw new IllegalArgumentException(label + "不能重复");
+    return List.copyOf(ids);
+  }
+
+  private static void validateTemplateScope(
+      boolean allCampuses, List<UUID> campusIds, boolean allProducts, List<UUID> productIds) {
+    if (allCampuses == !campusIds.isEmpty())
+      throw new IllegalArgumentException("校区范围须选择全部校区或至少一个校区");
+    if (allProducts == !productIds.isEmpty())
+      throw new IllegalArgumentException("产品范围须选择全部产品或至少一个产品");
+  }
+
+  private void requireTemplateApplies(
+      ContractTemplateVersion template, List<ContractEnrollmentOption> covered) {
+    if (!template.active()
+        || !template.schoolId().equals(enrollments.require(covered.getFirst().id()).schoolId()))
+      throw new AccessDeniedException("合同模板不适用于报名学校");
+    for (var item : covered) {
+      if (!template.allProducts() && !template.productIds().contains(item.productId()))
+        throw new EnrollmentConflict("TEMPLATE_PRODUCT_NOT_APPLICABLE");
+      if (!template.allCampuses()
+          && (item.campusId() == null || !template.campusIds().contains(item.campusId())))
+        throw new EnrollmentConflict("TEMPLATE_CAMPUS_NOT_APPLICABLE");
+    }
+  }
+
+  private static boolean templateApplies(
+      ContractTemplateVersion template, UUID campusId, UUID productId) {
+    return template.active()
+        && "PUBLISHED".equals(template.status())
+        && (template.allProducts() || template.productIds().contains(productId))
+        && (template.allCampuses() || campusId != null && template.campusIds().contains(campusId));
+  }
+
+  private void requireConsistentSigningParty(
+      UUID school, UUID primaryCampus, List<ContractEnrollmentOption> covered) {
+    var expected = signingParty(school, primaryCampus);
+    for (var item : covered)
+      if (!expected.equals(signingParty(school, item.campusId())))
+        throw new EnrollmentConflict("CONTRACT_SIGNING_PARTY_MISMATCH");
+  }
+
+  private static List<List<String>> contractRows(List<ContractEnrollmentOption> covered) {
+    var rows = new ArrayList<List<String>>();
+    rows.add(List.of("报名项目", "报名日期", "校区", "合同应收（元）"));
+    for (var item : covered)
+      rows.add(
+          List.of(
+              item.productName(),
+              item.enrollmentDate(),
+              java.util.Objects.toString(item.campusName(), ""),
+              item.amount()));
+    return rows;
+  }
+
+  private List<List<String>> contractFields(
+      UUID school,
+      EnrollmentAccess.EnrollmentRef enrollment,
+      List<ContractEnrollmentOption> covered,
+      String number) {
+    var campusName = campusName(enrollment.campusId());
+    return List.of(
+        List.of("合同编号", number),
+        List.of("培训机构", schools.require(school).name()),
+        List.of("签约主体", signingParty(school, enrollment.campusId())),
+        List.of("校区", campusName == null ? "" : campusName),
+        List.of("学员", students.require(enrollment.studentId()).name()),
+        List.of("生成日期", LocalDate.now().toString()),
+        List.of("报名数量", Integer.toString(covered.size())));
+  }
+
+  private String renderTemplateVariables(
+      String terms,
+      UUID school,
+      EnrollmentAccess.EnrollmentRef enrollment,
+      List<ContractEnrollmentOption> covered,
+      String number) {
+    var values =
+        Map.of(
+            "contract.number", number,
+            "contract.date", LocalDate.now().toString(),
+            "school.name", schools.require(school).name(),
+            "campus.name", java.util.Objects.toString(campusName(enrollment.campusId()), ""),
+            "signingParty", signingParty(school, enrollment.campusId()),
+            "student.name", students.require(enrollment.studentId()).name(),
+            "enrollment.items",
+                covered.stream()
+                    .map(item -> item.productName() + "（" + item.amount() + "元）")
+                    .collect(java.util.stream.Collectors.joining("；")));
+    var matcher = TEMPLATE_VARIABLE.matcher(terms);
+    var rendered = new StringBuffer();
+    while (matcher.find()) {
+      var value = values.get(matcher.group(1));
+      if (value == null) throw new IllegalArgumentException("合同模板包含未支持的变量：" + matcher.group(1));
+      matcher.appendReplacement(rendered, Matcher.quoteReplacement(value));
+    }
+    matcher.appendTail(rendered);
+    return rendered.toString();
+  }
+
+  private static void validateTemplateVariables(String terms) {
+    var matcher = TEMPLATE_VARIABLE.matcher(terms);
+    while (matcher.find())
+      if (!TEMPLATE_VARIABLES.contains(matcher.group(1)))
+        throw new IllegalArgumentException("合同模板包含未支持的变量：" + matcher.group(1));
+  }
+
+  private String campusName(UUID campusId) {
+    if (campusId == null) return null;
+    var row =
+        sql.fetchOne("select name from organization.unit where id=? and kind='CAMPUS'", campusId);
+    return row == null ? null : row.get("name", String.class);
+  }
+
+  private String signingParty(UUID schoolId, UUID campusId) {
+    if (campusId != null) {
+      var campus =
+          sql.fetchOne(
+              "select display_name from enrollment.contract_signing_party"
+                  + " where school_id=? and unit_id=?",
+              schoolId,
+              campusId);
+      if (campus != null) return campus.get("display_name", String.class);
+    }
+    var school =
+        sql.fetchOne(
+            "select display_name from enrollment.contract_signing_party"
+                + " where school_id=? and unit_id=?",
+            schoolId,
+            schoolId);
+    return school == null
+        ? schools.require(schoolId).name()
+        : school.get("display_name", String.class);
+  }
+
+  private List<ContractSigningParty> signingPartyOptions(UUID schoolId) {
+    var schoolName = schools.require(schoolId).name();
+    return sql.fetch(
+            "select u.id,u.name,u.kind,own.display_name as own_name,own.version as own_version,"
+                + " school.display_name as school_name"
+                + " from organization.unit u"
+                + " left join enrollment.contract_signing_party own"
+                + " on own.tenant_id=u.tenant_id and own.unit_id=u.id"
+                + " left join enrollment.contract_signing_party school"
+                + " on school.tenant_id=u.tenant_id and school.unit_id=u.school_id"
+                + " where u.id=? or (u.school_id=? and u.kind='CAMPUS' and u.active)"
+                + " order by case when u.kind='SCHOOL' then 0 else 1 end,u.name,u.id",
+            schoolId,
+            schoolId)
+        .map(
+            row -> {
+              var unitId = row.get("id", UUID.class);
+              var unitName = row.get("name", String.class);
+              boolean campus = "CAMPUS".equals(row.get("kind", String.class));
+              var ownName = row.get("own_name", String.class);
+              var inheritedName = row.get("school_name", String.class);
+              var effectiveName =
+                  ownName != null
+                      ? ownName
+                      : campus && inheritedName != null ? inheritedName : unitName;
+              var version = row.get("own_version", Long.class);
+              return new ContractSigningParty(
+                  unitId,
+                  unitName,
+                  effectiveName,
+                  campus && ownName == null,
+                  version == null ? 0 : version);
+            });
+  }
+
+  private ContractSigningParty signingPartyView(UUID schoolId, UUID unitId, String unitName) {
+    var row =
+        sql.fetchOne(
+            "select u.kind,own.display_name as own_name,own.version as own_version,"
+                + " school.display_name as school_name"
+                + " from organization.unit u"
+                + " left join enrollment.contract_signing_party own"
+                + " on own.tenant_id=u.tenant_id and own.unit_id=u.id"
+                + " left join enrollment.contract_signing_party school"
+                + " on school.tenant_id=u.tenant_id and school.unit_id=u.school_id"
+                + " where u.id=? and u.school_id=?",
+            unitId,
+            schoolId);
+    if (row == null) throw new AccessDeniedException("签约主体不存在或不可访问");
+    boolean campus = "CAMPUS".equals(row.get("kind", String.class));
+    var ownName = row.get("own_name", String.class);
+    var inheritedName = row.get("school_name", String.class);
+    var effectiveName =
+        ownName != null ? ownName : campus && inheritedName != null ? inheritedName : unitName;
+    var version = row.get("own_version", Long.class);
+    return new ContractSigningParty(
+        unitId, unitName, effectiveName, campus && ownName == null, version == null ? 0 : version);
   }
 
   private Record requireContract(UUID id) {
@@ -351,30 +1081,21 @@ class ContractService implements EnrollmentContracts {
     return row;
   }
 
-  private ContractTemplate currentTemplate(UUID school) {
-    var row =
-        sql.fetchOne(
-            "select revision,title,terms from enrollment.contract_template"
-                + " where school_id=? order by revision desc limit 1",
-            school);
-    return row == null
-        ? new ContractTemplate(0, "", "")
-        : new ContractTemplate(
-            row.get("revision", Long.class),
-            row.get("title", String.class),
-            row.get("terms", String.class));
-  }
-
   private ContractEnrollmentOption option(UUID id) {
     var row =
         sql.fetchOne(
-            "select product_name,created_at::date as enrolled_date from enrollment.enrollment where id=?",
+            "select e.product_id,e.campus_id,e.product_name,e.created_at::date as enrolled_date,c.name as campus_name"
+                + " from enrollment.enrollment e left join organization.unit c"
+                + " on c.tenant_id=e.tenant_id and c.id=e.campus_id where e.id=?",
             id);
     return new ContractEnrollmentOption(
         id,
         row.get("product_name", String.class),
         row.get("enrolled_date", LocalDate.class).toString(),
-        enrollments.require(id).netAmount().toPlainString());
+        enrollments.require(id).netAmount().toPlainString(),
+        row.get("product_id", UUID.class),
+        row.get("campus_id", UUID.class),
+        row.get("campus_name", String.class));
   }
 
   private ContractSummary view(Record row) {
@@ -382,18 +1103,22 @@ class ContractService implements EnrollmentContracts {
     var signedOn = row.get("signed_on", LocalDate.class);
     var covered =
         sql.fetch(
-                "select i.enrollment_id,i.product_label,i.amount,e.created_at::date as enrolled_date"
+                "select i.enrollment_id,i.product_label,i.amount,i.enrollment_date,i.product_id,"
+                    + " i.campus_id,i.campus_name_snapshot"
                     + " from enrollment.contract_item i join enrollment.enrollment e"
                     + " on e.tenant_id=i.tenant_id and e.id=i.enrollment_id where i.contract_id=?"
-                    + " order by e.created_at,i.enrollment_id",
+                    + " order by i.enrollment_date,i.enrollment_id",
                 id)
             .map(
                 item ->
                     new ContractEnrollmentOption(
                         item.get("enrollment_id", UUID.class),
                         item.get("product_label", String.class),
-                        item.get("enrolled_date", LocalDate.class).toString(),
-                        item.get("amount", BigDecimal.class).toPlainString()));
+                        item.get("enrollment_date", LocalDate.class).toString(),
+                        item.get("amount", BigDecimal.class).toPlainString(),
+                        item.get("product_id", UUID.class),
+                        item.get("campus_id", UUID.class),
+                        item.get("campus_name_snapshot", String.class)));
     return new ContractSummary(
         id,
         row.get("number", String.class),

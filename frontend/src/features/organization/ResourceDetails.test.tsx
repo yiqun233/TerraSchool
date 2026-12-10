@@ -55,6 +55,39 @@ it("教师资质使用读取版本提交并在权限拒绝后阻止覆盖", asyn
   });
 });
 
+it("学校资质校验未开启时明确提示维护课程不会自动启用", async () => {
+  vi.clearAllMocks();
+  get.mockResolvedValue({
+    response: { ok: true },
+    data: {
+      teacherId: "t",
+      schoolId: "s",
+      qualification: "",
+      version: 0,
+      curriculumIds: [],
+      courses: [{ id: "c", name: "数学", active: true }],
+      courseCheck: false,
+    },
+  });
+  const user = userEvent.setup();
+  render(
+    <QueryClientProvider client={new QueryClient()}>
+      <ResourceDetails
+        row={{ id: "t", schoolId: "s", kind: "TEACHER", name: "教师" }}
+        mode="qualification"
+        onSaved={vi.fn()}
+      />
+    </QueryClientProvider>,
+  );
+
+  await user.click(screen.getByRole("button", { name: "教师资质与可授课程" }));
+  expect(
+    await screen.findByText(
+      "本学校排课资质校验当前未开启；维护可授课程不会自动启用。",
+    ),
+  ).toBeTruthy();
+});
+
 it("通讯资料使用独立接口和读取版本保存", async () => {
   vi.clearAllMocks();
   get.mockResolvedValue({
@@ -109,6 +142,7 @@ it("人事档案从弹窗底部保存各分区字段和日期", async () => {
     response: { ok: true },
     data: {
       version: 5,
+      legacyReviewStatus: false,
       data: { employeeNumber: "E01", entryDate: "2025-03-10", memo: "原备注" },
     },
   });
@@ -125,6 +159,11 @@ it("人事档案从弹窗底部保存各分区字段和日期", async () => {
     </QueryClientProvider>,
   );
   await user.click(screen.getByRole("button", { name: "人事档案" }));
+  expect(
+    await screen.findByText(
+      "旧系统员工审核状态：未审核。该历史状态只作保留，不代表当前员工启停状态。",
+    ),
+  ).toBeTruthy();
   const date = await screen.findByLabelText<HTMLInputElement>("入职日期");
   expect(date.value).toBe("2025-03-10");
   fireEvent.change(date, { target: { value: "2025-04-01" } });

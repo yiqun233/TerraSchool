@@ -1,6 +1,6 @@
 import { useRef, useState } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { Alert, Button, Input, Modal, Space, Typography } from "antd";
+import { Alert, Button, Input, Modal, Select, Space, Typography } from "antd";
 import { csrf } from "../../shared/http";
 import { newRequestId } from "../../shared/ids";
 import { digestText } from "../../shared/digest";
@@ -8,6 +8,7 @@ import { digestText } from "../../shared/digest";
 type Followup = {
   id: string;
   content: string;
+  contactOutcome: "CONTACTED" | "NO_ANSWER" | "NOTE_ONLY";
   occurredOn: string;
   nextContactOn: string | null;
 };
@@ -48,6 +49,7 @@ export function CustomerFollowups({
   const key = `teraschool.customer-followup.${accountKey}.${customerId}`;
   const [pending, setPending] = useState(() => readPending(key));
   const [content, setContent] = useState("");
+  const [contactOutcome, setContactOutcome] = useState("NOTE_ONLY");
   const [occurredOn, setOccurredOn] = useState("");
   const [nextContactOn, setNextContactOn] = useState("");
   const [page, setPage] = useState(0);
@@ -85,6 +87,7 @@ export function CustomerFollowups({
       const fingerprint = await digest(requestId, [
         customerId,
         clean,
+        contactOutcome,
         occurredOn,
         nextContactOn,
       ]);
@@ -108,6 +111,7 @@ export function CustomerFollowups({
         body: JSON.stringify({
           requestId,
           content: clean,
+          contactOutcome,
           occurredOn,
           nextContactOn: nextContactOn || null,
         }),
@@ -127,6 +131,7 @@ export function CustomerFollowups({
       localStorage.removeItem(key);
       setPending(null);
       setContent("");
+      setContactOutcome("NOTE_ONLY");
       setOccurredOn("");
       setNextContactOn("");
       setPage(0);
@@ -168,6 +173,23 @@ export function CustomerFollowups({
       {notice ? <Alert type="info" title={notice} showIcon /> : null}
       {canEdit ? (
         <Space orientation="vertical" style={{ width: "100%", marginTop: 12 }}>
+          <label>
+            跟进结果{" "}
+            <Select
+              aria-label="跟进结果"
+              style={{ width: "100%" }}
+              value={contactOutcome}
+              onChange={setContactOutcome}
+              options={[
+                { value: "CONTACTED", label: "已联系并记录明确结果" },
+                { value: "NO_ANSWER", label: "未接通" },
+                { value: "NOTE_ONLY", label: "仅备注" },
+              ]}
+            />
+          </label>
+          <Typography.Text type="secondary">
+            只有“已联系并记录明确结果”会重置自动回收计时；未接通和仅备注不会。
+          </Typography.Text>
           <Input.TextArea
             aria-label="跟进内容"
             placeholder="跟进内容"
@@ -216,6 +238,12 @@ export function CustomerFollowups({
           >
             <Typography.Text strong>{row.occurredOn}</Typography.Text>
             <Typography.Paragraph style={{ whiteSpace: "pre-wrap" }}>
+              {row.contactOutcome === "CONTACTED"
+                ? "已联系并记录明确结果"
+                : row.contactOutcome === "NO_ANSWER"
+                  ? "未接通"
+                  : "仅备注"}
+              <br />
               {row.content}
             </Typography.Paragraph>
             {row.nextContactOn ? (

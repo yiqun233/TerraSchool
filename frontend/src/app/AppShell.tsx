@@ -3,6 +3,7 @@ import { App as AntApp, Avatar, Button, Dropdown, Modal, Tooltip } from "antd";
 import { NavLink, Outlet, useLocation, useNavigate } from "react-router-dom";
 import { useQueryClient } from "@tanstack/react-query";
 import { ChangePasswordGate } from "../features/identity/ChangePasswordGate";
+import { NotificationCenter } from "../features/notifications/NotificationCenter";
 import { useTenantBranding } from "../shared/theme/TenantBrandingProvider";
 import { LoadingBlock } from "../shared/ui/Page";
 import { findNav, TENANT_GROUPS, visibleNavigation } from "./navigation";
@@ -276,16 +277,7 @@ export function AppShell() {
                 帮助
               </Button>
             </Tooltip>
-            <Tooltip title="通知将在后续版本开放">
-              <Button
-                className={styles.futureAction}
-                type="text"
-                size="small"
-                disabled
-              >
-                通知
-              </Button>
-            </Tooltip>
+            <NotificationCenter permissions={permissions} />
             <Tooltip title="AI 助手将在后续版本开放">
               <Button
                 className={styles.futureAction}

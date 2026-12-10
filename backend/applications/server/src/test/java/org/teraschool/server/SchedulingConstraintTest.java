@@ -399,7 +399,13 @@ class SchedulingConstraintTest {
   @Test
   void policyCanDowngradeUnavailableToWarning() {
     var classId = newClass();
-    asActor(OPS, () -> scheduling.savePolicy(SCHOOL, new SchedulePolicy(false, true, 0, 0L)));
+    var current = asActor(OPS, () -> scheduling.policyOf(SCHOOL));
+    asActor(
+        OPS,
+        () ->
+            scheduling.savePolicy(
+                SCHOOL,
+                new SchedulePolicy(false, true, 0, current.version(), current.minutesPerHour())));
     asActor(
         OPS,
         () ->
@@ -414,6 +420,91 @@ class SchedulingConstraintTest {
     assertThat(slot.reason()).isEqualTo("TEACHER_UNAVAILABLE");
     assertThat(slot.severity()).isEqualTo("WARN");
     assertThat(slot.available()).isTrue();
+  }
+
+  @Test
+  void lessonHoursUseCurrentSchoolConversionAndExistingLessonsKeepTheirSnapshot() {
+    var classId = newClass();
+    var initial = asActor(OPS, () -> scheduling.policyOf(SCHOOL));
+    var day = LocalDate.now(java.time.ZoneId.of("Asia/Shanghai")).plusDays(70);
+    try {
+      asActor(
+          OPS,
+          () -> {
+            scheduling.savePolicy(
+                SCHOOL,
+                new SchedulePolicy(
+                    initial.blockTeacherUnavailable(),
+                    initial.blockRoomUnavailable(),
+                    initial.minGapMinutes(),
+                    initial.version(),
+                    45,
+                    initial.requireCampusDistance()));
+            var first =
+                teaching.createLesson(
+                    new CreateLesson(
+                        UUID.randomUUID(),
+                        classId,
+                        day.toString(),
+                        "08:00",
+                        "09:30",
+                        null,
+                        null,
+                        "按 45 分钟折算",
+                        null,
+                        null,
+                        null));
+            assertThat(first.hours()).isEqualTo("2.00");
+
+            var current = scheduling.policyOf(SCHOOL);
+            scheduling.savePolicy(
+                SCHOOL,
+                new SchedulePolicy(
+                    current.blockTeacherUnavailable(),
+                    current.blockRoomUnavailable(),
+                    current.minGapMinutes(),
+                    current.version(),
+                    60,
+                    current.requireCampusDistance()));
+            var second =
+                teaching.createLesson(
+                    new CreateLesson(
+                        UUID.randomUUID(),
+                        classId,
+                        day.toString(),
+                        "10:00",
+                        "11:30",
+                        null,
+                        null,
+                        "按 60 分钟折算",
+                        null,
+                        null,
+                        null));
+            assertThat(second.hours()).isEqualTo("1.50");
+            assertThat(teachingQueries.lessons(classId))
+                .filteredOn(lesson -> lesson.id().equals(first.id()))
+                .singleElement()
+                .extracting(LessonView::hours)
+                .isEqualTo("2.00");
+            return null;
+          });
+    } finally {
+      asActor(
+          OPS,
+          () -> {
+            var current = scheduling.policyOf(SCHOOL);
+            scheduling.savePolicy(
+                SCHOOL,
+                new SchedulePolicy(
+                    initial.blockTeacherUnavailable(),
+                    initial.blockRoomUnavailable(),
+                    initial.minGapMinutes(),
+                    current.version(),
+                    initial.minutesPerHour(),
+                    initial.requireCampusDistance()));
+            return null;
+          });
+    }
   }
 
   @Test

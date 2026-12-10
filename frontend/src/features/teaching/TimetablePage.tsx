@@ -4,12 +4,9 @@ import { useQueries, useQuery } from "@tanstack/react-query";
 import {
   Alert,
   App as AntApp,
-  Badge,
   Button,
   Checkbox,
-  Drawer,
   Input,
-  List,
   Modal,
   Popconfirm,
   Radio,
@@ -19,7 +16,7 @@ import {
   Tag,
   Typography,
 } from "antd";
-import { api, csrf } from "../../shared/http";
+import { api } from "../../shared/http";
 import {
   LoadingBlock,
   Page,
@@ -121,89 +118,6 @@ const STATUS_COLOR: Record<string, string> = {
   CLOSED: "#8c8c8c",
 };
 
-/** 顶栏通知：站内信首版学校级，调课/改派成功后自动落一条。 */
-function NotificationBell({ schoolId }: { schoolId?: string }) {
-  const [open, setOpen] = useState(false);
-  const [readError, setReadError] = useState("");
-  const list = useQuery({
-    queryKey: ["teaching-notifications", schoolId],
-    enabled: Boolean(schoolId),
-    queryFn: async ({ signal }) => {
-      const { data, response } = await api.GET("/api/teaching/notifications", {
-        params: { query: { schoolId: schoolId!, unreadOnly: false } },
-        signal,
-      });
-      if (!response.ok || !data) throw new Error("无法读取通知");
-      return data;
-    },
-  });
-  const rows = list.data ?? [];
-  const unread = rows.filter((row) => !row.read).length;
-  return (
-    <>
-      <Badge count={unread} size="small">
-        <Button onClick={() => setOpen(true)}>通知</Button>
-      </Badge>
-      <Drawer
-        open={open}
-        onClose={() => setOpen(false)}
-        title="课次通知"
-        width={420}
-        destroyOnHidden
-      >
-        {readError || list.error ? (
-          <Alert type="error" title={readError || list.error?.message} />
-        ) : null}
-        {list.isLoading ? (
-          <Typography.Text type="secondary">正在读取通知…</Typography.Text>
-        ) : list.error ? null : rows.length === 0 ? (
-          <Typography.Text type="secondary">暂无通知</Typography.Text>
-        ) : (
-          <List
-            dataSource={rows}
-            renderItem={(item) => (
-              <List.Item
-                style={{ cursor: item.read ? "default" : "pointer" }}
-                onClick={async () => {
-                  if (item.read || !item.id) return;
-                  setReadError("");
-                  try {
-                    const token = await csrf();
-                    const { response } = await api.POST("/api/teaching/notifications/{id}/read", {
-                      params: { path: { id: item.id } },
-                      headers: { [token.headerName!]: token.token! },
-                    });
-                    if (!response.ok) throw new Error("无法标记通知为已读");
-                    void list.refetch();
-                  } catch {
-                    setReadError("无法标记通知为已读，请刷新后重试。");
-                  }
-                }}
-              >
-                <List.Item.Meta
-                  title={
-                    <Space>
-                      <Typography.Text strong={!item.read}>{item.title}</Typography.Text>
-                      {!item.read && <Tag color="red">未读</Tag>}
-                    </Space>
-                  }
-                  description={
-                    <>
-                      {item.body}
-                      <br />
-                      <Typography.Text type="secondary">{item.createdAt}</Typography.Text>
-                    </>
-                  }
-                />
-              </List.Item>
-            )}
-          />
-        )}
-      </Drawer>
-    </>
-  );
-}
-
 /** 教师模式批量改派：把某教师一周内的课次整体交给另一位教师。 */
 function TeacherReassignBar({
   schoolId,
@@ -224,10 +138,13 @@ function TeacherReassignBar({
     queryKey: ["teaching-teachers", schoolId],
     enabled: Boolean(schoolId),
     queryFn: async ({ signal }) => {
-      const { data, response } = await api.GET("/api/teaching/schools/{schoolId}/teachers", {
-        params: { path: { schoolId: schoolId! } },
-        signal,
-      });
+      const { data, response } = await api.GET(
+        "/api/teaching/schools/{schoolId}/teachers",
+        {
+          params: { path: { schoolId: schoolId! } },
+          signal,
+        },
+      );
       if (!response.ok || !data) throw new Error("无法读取教师");
       return data;
     },
@@ -247,7 +164,12 @@ function TeacherReassignBar({
         "/api/teaching/teachers/{teacherId}/lessons/reassign",
         {
           params: { path: { teacherId: source } },
-          body: { requestId: crypto.randomUUID(), from, to, newTeacherId: target },
+          body: {
+            requestId: crypto.randomUUID(),
+            from,
+            to,
+            newTeacherId: target,
+          },
         },
       );
       if (!response.ok || !data) throw new Error("改派失败");
@@ -309,9 +231,14 @@ function SlotChip({
   const missingRoom = !slot.roomName;
   const storedClash = storedClashNotes(slot.clashFlags);
   const hasConflicts = Boolean(conflicts?.length) || storedClash.length > 0;
-  const clashing = storedClash.length > 0 || (conflicts?.some((item) => !item.warning) ?? false);
+  const clashing =
+    storedClash.length > 0 ||
+    (conflicts?.some((item) => !item.warning) ?? false);
   const conflictColor = clashing ? "#cf1322" : "#ad6800";
-  const notes = [...storedClash, ...(conflicts?.map((item) => item.message) ?? [])];
+  const notes = [
+    ...storedClash,
+    ...(conflicts?.map((item) => item.message) ?? []),
+  ];
   return (
     <button
       type="button"
@@ -332,7 +259,9 @@ function SlotChip({
         opacity: dragging ? 0.35 : 1,
         border: hasConflicts ? `1px solid ${conflictColor}` : "none",
         borderLeft: `3px solid ${
-          hasConflicts ? conflictColor : (STATUS_COLOR[slot.status ?? ""] ?? "#d9d9d9")
+          hasConflicts
+            ? conflictColor
+            : (STATUS_COLOR[slot.status ?? ""] ?? "#d9d9d9")
         }`,
         background: clashing ? "#fff1f0" : hasConflicts ? "#fffbe6" : "#fafafa",
         borderRadius: 4,
@@ -372,7 +301,10 @@ function SlotChip({
 function failure(error: unknown, fallback: string) {
   if (error && typeof error === "object") {
     const value = error as { title?: string; code?: string; detail?: string };
-    return businessError(value, value.detail || value.title || value.code || fallback);
+    return businessError(
+      value,
+      value.detail || value.title || value.code || fallback,
+    );
   }
   return fallback;
 }
@@ -493,7 +425,13 @@ function LessonResourceDialog({
   });
 
   const rooms = useQuery({
-    queryKey: ["timetable-rooms", classId, slot.lessonDate, slot.startsAt, slot.endsAt],
+    queryKey: [
+      "timetable-rooms",
+      classId,
+      slot.lessonDate,
+      slot.startsAt,
+      slot.endsAt,
+    ],
     enabled: !!lesson,
     queryFn: async ({ signal }): Promise<RoomOption[]> => {
       const { data, response } = await api.GET(
@@ -680,22 +618,25 @@ function LessonResourceDialog({
     try {
       const start = new Date(`${slot.lessonDate}T12:00:00`);
       const endText = isoDate(addDays(start, schemeDays - 1));
-      const { data, response, error: failed } = await api.POST(
-        "/api/teaching/lessons/{id}/swap-schemes",
-        {
-          params: { path: { id: lesson.id } },
-          body: { startDate: slot.lessonDate, endDate: endText },
-        },
-      );
+      const {
+        data,
+        response,
+        error: failed,
+      } = await api.POST("/api/teaching/lessons/{id}/swap-schemes", {
+        params: { path: { id: lesson.id } },
+        body: { startDate: slot.lessonDate, endDate: endText },
+      });
       if (response.status === 401) {
         onUnauthorized();
         return;
       }
-      if (!response.ok || !data) throw new Error(failure(failed, "搜索调课方案失败"));
+      if (!response.ok || !data)
+        throw new Error(failure(failed, "搜索调课方案失败"));
       setSchemes(data);
       setSchemeIndex(0);
       setSchemeOpen(true);
-      if (data.length === 0) message.info("所选日期范围内没有找到可行的调课方案");
+      if (data.length === 0)
+        message.info("所选日期范围内没有找到可行的调课方案");
     } catch (problem) {
       setSchemeError((problem as Error).message);
     } finally {
@@ -774,7 +715,9 @@ function LessonResourceDialog({
         return;
       }
       if (!response.ok) throw new Error(failure(failed, "执行调课方案失败"));
-      message.success(`已按${plan.code ?? ""}完成 ${plan.moves?.length ?? 0} 步调课`);
+      message.success(
+        `已按${plan.code ?? ""}完成 ${plan.moves?.length ?? 0} 步调课`,
+      );
       setSchemeOpen(false);
       onSaved();
       onClose();
@@ -840,7 +783,11 @@ function LessonResourceDialog({
     >
       {lessons.isLoading ? <LoadingBlock>正在读取课次…</LoadingBlock> : null}
       {lessons.error ? (
-        <Alert type="error" showIcon message={(lessons.error as Error).message} />
+        <Alert
+          type="error"
+          showIcon
+          message={(lessons.error as Error).message}
+        />
       ) : null}
       {lesson && locked ? (
         <Alert
@@ -851,11 +798,18 @@ function LessonResourceDialog({
         />
       ) : null}
       {error ? (
-        <Alert type="error" showIcon message={error} style={{ marginBottom: 12 }} />
+        <Alert
+          type="error"
+          showIcon
+          message={error}
+          style={{ marginBottom: 12 }}
+        />
       ) : null}
       {conflicts.data?.length ? (
         <Alert
-          type={conflicts.data.some((item) => !item.warning) ? "error" : "warning"}
+          type={
+            conflicts.data.some((item) => !item.warning) ? "error" : "warning"
+          }
           showIcon
           message={`检测到 ${conflicts.data.length} 处冲突或提示`}
           description={
@@ -917,7 +871,7 @@ function LessonResourceDialog({
             options={(rooms.data ?? []).map((item) => ({
               value: item.id!,
               disabled: !item.available,
-              label: `${item.name}${item.campusName ? ` · ${item.campusName}` : ""}${
+              label: `${item.name}${item.code ? ` · ${item.code}` : ""}${item.campusName ? ` · ${item.campusName}` : ""}${
                 item.capacity ? ` · ${item.capacity} 座` : ""
               }${item.reason ? `（${item.reason}）` : ""}`,
             }))}
@@ -1024,7 +978,10 @@ function LessonResourceDialog({
             value={schemeDays}
             onChange={setSchemeDays}
             disabled={schemeLoading}
-            options={[3, 7, 14].map((days) => ({ value: days, label: `${days} 天` }))}
+            options={[3, 7, 14].map((days) => ({
+              value: days,
+              label: `${days} 天`,
+            }))}
           />
           <Button
             block
@@ -1034,7 +991,9 @@ function LessonResourceDialog({
           >
             搜索调课方案（链式，最多 5 步）
           </Button>
-          {!schemeOpen && schemeError ? <Alert type="warning" title={schemeError} /> : null}
+          {!schemeOpen && schemeError ? (
+            <Alert type="warning" title={schemeError} />
+          ) : null}
           <Typography.Text type="secondary" style={{ fontSize: 12 }}>
             优先把课次挪到空闲时段；目标被占时，会先把挡路的课次挪走再挪本课次。
           </Typography.Text>
@@ -1060,7 +1019,12 @@ function LessonResourceDialog({
         ]}
       >
         {schemeError ? (
-          <Alert type="error" showIcon message={schemeError} style={{ marginBottom: 12 }} />
+          <Alert
+            type="error"
+            showIcon
+            message={schemeError}
+            style={{ marginBottom: 12 }}
+          />
         ) : null}
         {schemes.length ? (
           <Space direction="vertical" style={{ width: "100%" }}>
@@ -1079,9 +1043,9 @@ function LessonResourceDialog({
                     <div style={{ fontSize: 12, color: "#8c8c8c" }}>
                       {(plan.moves ?? []).map((move, step) => (
                         <div key={`${move.lessonId}-${step}`}>
-                          {step + 1}. {move.className} {move.lessonDate} {move.startsAt}–
-                          {move.endsAt} → {move.newLessonDate} {move.newStartsAt}–
-                          {move.newEndsAt}
+                          {step + 1}. {move.className} {move.lessonDate}{" "}
+                          {move.startsAt}–{move.endsAt} → {move.newLessonDate}{" "}
+                          {move.newStartsAt}–{move.newEndsAt}
                         </div>
                       ))}
                     </div>
@@ -1114,10 +1078,17 @@ function LessonResourceDialog({
  * 时段来自学校级模板（旧系统 H_School_Minute_Space 的口径），班级不单独配模板；
  * 落在模板之外的课次归到该班的“其他时段”行，保证不丢课。
  */
-export function TimetablePage({ onUnauthorized }: { onUnauthorized: () => void }) {
+export function TimetablePage({
+  onUnauthorized,
+}: {
+  onUnauthorized: () => void;
+}) {
   const [schoolId, setSchoolId] = useState<string>();
   const [weekOffset, setWeekOffset] = useState(0);
-  const [classFilter, setClassFilter] = useState<{ schoolId?: string; classId: string }>();
+  const [classFilter, setClassFilter] = useState<{
+    schoolId?: string;
+    classId: string;
+  }>();
   const [onlyWithLessons, setOnlyWithLessons] = useState(false);
   const [editing, setEditing] = useState<{ slot: Slot; classId: string }>();
   const [batchOpen, setBatchOpen] = useState(false);
@@ -1125,13 +1096,11 @@ export function TimetablePage({ onUnauthorized }: { onUnauthorized: () => void }
   const [attendanceOpen, setAttendanceOpen] = useState(false);
   const [view, setView] = useState<
     "class" | "teacher" | "student" | "month" | "list"
-  >(
-    "class",
-  );
+  >("class");
   const [monthOffset, setMonthOffset] = useState(0);
-  const [conflictMap, setConflictMap] = useState<Record<string, LessonConflict[]>>(
-    {},
-  );
+  const [conflictMap, setConflictMap] = useState<
+    Record<string, LessonConflict[]>
+  >({});
   const [scanning, setScanning] = useState(false);
   const { message } = AntApp.useApp();
   const [drag, setDrag] = useState<{ slot: Slot; classId: string }>();
@@ -1154,7 +1123,9 @@ export function TimetablePage({ onUnauthorized }: { onUnauthorized: () => void }
   });
 
   const current = schoolId ?? capabilities.data?.schools?.[0]?.id;
-  const school = capabilities.data?.schools?.find((item) => item.id === current);
+  const school = capabilities.data?.schools?.find(
+    (item) => item.id === current,
+  );
 
   const classes = useQuery({
     queryKey: ["timetable-classes", current],
@@ -1191,13 +1162,20 @@ export function TimetablePage({ onUnauthorized }: { onUnauthorized: () => void }
     },
   });
 
-  const selectedClass = view === "class" && classFilter?.schoolId === current
-    ? classes.data?.find((row) => row.id === classFilter?.classId)
-    : undefined;
-  const periodStart = selectedClass?.classType !== "ONE_ON_ONE" ? selectedClass?.beginsOn : undefined;
+  const selectedClass =
+    view === "class" && classFilter?.schoolId === current
+      ? classes.data?.find((row) => row.id === classFilter?.classId)
+      : undefined;
+  const periodStart =
+    selectedClass?.classType !== "ONE_ON_ONE"
+      ? selectedClass?.beginsOn
+      : undefined;
   const periodEnd = periodStart ? selectedClass?.endsOn : undefined;
   const start = useMemo(
-    () => periodStart ? weekStartOf(new Date(`${periodStart}T12:00:00`), weekOffset) : weekStart(weekOffset),
+    () =>
+      periodStart
+        ? weekStartOf(new Date(`${periodStart}T12:00:00`), weekOffset)
+        : weekStart(weekOffset),
     [periodStart, weekOffset],
   );
   const days = useMemo(
@@ -1206,7 +1184,9 @@ export function TimetablePage({ onUnauthorized }: { onUnauthorized: () => void }
   );
   const visibleDays = days.map((day) => {
     const text = isoDate(day);
-    return (!periodStart || text >= periodStart) && (!periodEnd || text <= periodEnd);
+    return (
+      (!periodStart || text >= periodStart) && (!periodEnd || text <= periodEnd)
+    );
   });
 
   const dayResults = useQueries({
@@ -1363,7 +1343,8 @@ export function TimetablePage({ onUnauthorized }: { onUnauthorized: () => void }
       title: "日期",
       dataIndex: "lessonDate",
       width: 110,
-      render: (value: string) => `${value} ${WEEKDAYS[(new Date(`${value}T12:00:00`).getDay() + 6) % 7]}`,
+      render: (value: string) =>
+        `${value} ${WEEKDAYS[(new Date(`${value}T12:00:00`).getDay() + 6) % 7]}`,
     },
     {
       title: "时间",
@@ -1535,10 +1516,13 @@ export function TimetablePage({ onUnauthorized }: { onUnauthorized: () => void }
       if (Number.isNaN(minute)) return false;
       if (!space) {
         return !template.some(
-          (item) => minute >= (item.beginMinute ?? 0) && minute < (item.endMinute ?? 0),
+          (item) =>
+            minute >= (item.beginMinute ?? 0) && minute < (item.endMinute ?? 0),
         );
       }
-      return minute >= (space.beginMinute ?? 0) && minute < (space.endMinute ?? 0);
+      return (
+        minute >= (space.beginMinute ?? 0) && minute < (space.endMinute ?? 0)
+      );
     });
   }
 
@@ -1558,7 +1542,11 @@ export function TimetablePage({ onUnauthorized }: { onUnauthorized: () => void }
     }));
     const hasOther = days.some((day) => cellSlots(cls, day, null).length > 0);
     if (hasOther)
-      base.push({ key: `${cls.id}:other`, cls, space: null as MinuteSpace | null });
+      base.push({
+        key: `${cls.id}:other`,
+        cls,
+        space: null as MinuteSpace | null,
+      });
     const visible = onlyWithLessons
       ? base.filter((row) =>
           days.some((day) => cellSlots(cls, day, row.space).length > 0),
@@ -1611,13 +1599,14 @@ export function TimetablePage({ onUnauthorized }: { onUnauthorized: () => void }
     setDrag({ slot, classId });
     setMoveScheme(undefined);
     try {
-      const { data, response, error: failed } = await api.POST(
-        "/api/teaching/lessons/{id}/move-scheme",
-        {
-          params: { path: { id: slot.lessonId! } },
-          body: { startDate: isoDate(days[0]), endDate: isoDate(days[6]) },
-        },
-      );
+      const {
+        data,
+        response,
+        error: failed,
+      } = await api.POST("/api/teaching/lessons/{id}/move-scheme", {
+        params: { path: { id: slot.lessonId! } },
+        body: { startDate: isoDate(days[0]), endDate: isoDate(days[6]) },
+      });
       if (response.status === 401) {
         onUnauthorized();
         return;
@@ -1802,7 +1791,8 @@ export function TimetablePage({ onUnauthorized }: { onUnauthorized: () => void }
         const list = cellSlots(row.cls, day, row.space);
         const cell = schemeCell(row, day);
         const droppable =
-          !!cell && (cell.status === "FREE" || cell.status === "CLASS_OCCUPIED");
+          !!cell &&
+          (cell.status === "FREE" || cell.status === "CLASS_OCCUPIED");
         return (
           <div
             onDragOver={(event) => {
@@ -1920,7 +1910,9 @@ export function TimetablePage({ onUnauthorized }: { onUnauthorized: () => void }
                 {isoDate(days[0])} 至 {isoDate(days[6])}
               </Typography.Text>
               {periodStart && periodEnd ? (
-                <Typography.Text type="secondary">班级计划 {periodStart} 至 {periodEnd}</Typography.Text>
+                <Typography.Text type="secondary">
+                  班级计划 {periodStart} 至 {periodEnd}
+                </Typography.Text>
               ) : null}
             </>
           )}
@@ -1952,9 +1944,14 @@ export function TimetablePage({ onUnauthorized }: { onUnauthorized: () => void }
               allowClear
               style={{ minWidth: 160 }}
               value={selectedClass?.id}
-              options={classRows.map((row) => ({ value: row.id, label: row.name }))}
+              options={classRows.map((row) => ({
+                value: row.id,
+                label: row.name,
+              }))}
               onChange={(id) => {
-                setClassFilter(id ? { schoolId: current, classId: id } : undefined);
+                setClassFilter(
+                  id ? { schoolId: current, classId: id } : undefined,
+                );
                 setWeekOffset(0);
               }}
             />
@@ -1962,14 +1959,16 @@ export function TimetablePage({ onUnauthorized }: { onUnauthorized: () => void }
           <Button onClick={refresh} loading={loading}>
             刷新
           </Button>
-          <NotificationBell schoolId={current} />
           <Button onClick={() => setBatchOpen(true)} disabled={!classCount}>
             添加课次
           </Button>
           <Button onClick={() => setBulkOpen(true)} disabled={!classCount}>
             批量操作
           </Button>
-          <Button onClick={() => setAttendanceOpen(true)} disabled={!classCount}>
+          <Button
+            onClick={() => setAttendanceOpen(true)}
+            disabled={!classCount}
+          >
             录考勤
           </Button>
           <Button
@@ -2029,11 +2028,15 @@ export function TimetablePage({ onUnauthorized }: { onUnauthorized: () => void }
             <StateBlock
               title="角色课表没有读取成功"
               hint={(grouped.error as Error).message}
-              action={<Button onClick={() => void grouped.refetch()}>重试</Button>}
+              action={
+                <Button onClick={() => void grouped.refetch()}>重试</Button>
+              }
             />
           ) : groupRows.length === 0 ? (
             <StateBlock
-              title={view === "teacher" ? "这一周没有教师排课" : "这一周没有学员上课"}
+              title={
+                view === "teacher" ? "这一周没有教师排课" : "这一周没有学员上课"
+              }
               hint="只有已排教师/已进班的课次会出现在这里；先在学校范围内排课或进班。"
             />
           ) : (
@@ -2209,54 +2212,56 @@ export function TimetablePage({ onUnauthorized }: { onUnauthorized: () => void }
       ) : null}
 
       {view === "class" ? (
-      <Panel ariaLabel="按周课表">
-        {classes.isLoading ? (
-          <LoadingBlock>正在读取班级…</LoadingBlock>
-        ) : classes.error ? (
-          <StateBlock
-            title="班级列表没有读取成功"
-            hint={(classes.error as Error).message}
-            action={<Button onClick={() => void classes.refetch()}>重试</Button>}
-          />
-        ) : classCount === 0 ? (
-          <StateBlock
-            title="这所学校还没有班级"
-            hint="排课以班级为单位；先在「教务与考勤」建班并导入学员，再回到这里看周课表。"
-          />
-        ) : (
-          <>
-            {!spaces.data?.length ? (
-              <Alert
-                type="info"
-                showIcon
-                message="这所学校还没有配置时段模板"
-                description="当前按演示用的三段时段兜底显示；在「教务与考勤」配置学校时段后，行会按模板切分。"
-                style={{ marginBottom: 12 }}
-              />
-            ) : null}
-            {!loading && slots.length === 0 ? (
-              <Alert
-                type="info"
-                showIcon
-                message="这一周没有排课"
-                description="切换到本周或下一周；需要排课时请到「教务与考勤」的班级行使用自动排课。"
-                style={{ marginBottom: 12 }}
-              />
-            ) : null}
-            <Table
-              rowKey="key"
-              size="small"
-              bordered
-              loading={loading}
-              dataSource={rows}
-              columns={columns}
-              pagination={false}
-              scroll={{ x: 1200 }}
-              locale={{ emptyText: "没有符合条件的班级" }}
+        <Panel ariaLabel="按周课表">
+          {classes.isLoading ? (
+            <LoadingBlock>正在读取班级…</LoadingBlock>
+          ) : classes.error ? (
+            <StateBlock
+              title="班级列表没有读取成功"
+              hint={(classes.error as Error).message}
+              action={
+                <Button onClick={() => void classes.refetch()}>重试</Button>
+              }
             />
-          </>
-        )}
-      </Panel>
+          ) : classCount === 0 ? (
+            <StateBlock
+              title="这所学校还没有班级"
+              hint="排课以班级为单位；先在「教务与考勤」建班并导入学员，再回到这里看周课表。"
+            />
+          ) : (
+            <>
+              {!spaces.data?.length ? (
+                <Alert
+                  type="info"
+                  showIcon
+                  message="这所学校还没有配置时段模板"
+                  description="当前按演示用的三段时段兜底显示；在「教务与考勤」配置学校时段后，行会按模板切分。"
+                  style={{ marginBottom: 12 }}
+                />
+              ) : null}
+              {!loading && slots.length === 0 ? (
+                <Alert
+                  type="info"
+                  showIcon
+                  message="这一周没有排课"
+                  description="切换到本周或下一周；需要排课时请到「教务与考勤」的班级行使用自动排课。"
+                  style={{ marginBottom: 12 }}
+                />
+              ) : null}
+              <Table
+                rowKey="key"
+                size="small"
+                bordered
+                loading={loading}
+                dataSource={rows}
+                columns={columns}
+                pagination={false}
+                scroll={{ x: 1200 }}
+                locale={{ emptyText: "没有符合条件的班级" }}
+              />
+            </>
+          )}
+        </Panel>
       ) : null}
 
       {editing ? (
@@ -2280,9 +2285,13 @@ export function TimetablePage({ onUnauthorized }: { onUnauthorized: () => void }
 
       <BatchAttendanceDialog
         open={attendanceOpen}
+        schoolId={current ?? ""}
         classes={classRows
           .filter((item) => item.id && item.name)
-          .map((item) => ({ id: item.id as string, name: item.name as string }))}
+          .map((item) => ({
+            id: item.id as string,
+            name: item.name as string,
+          }))}
         weekStart={isoDate(days[0])}
         weekEnd={isoDate(days[6])}
         onClose={() => setAttendanceOpen(false)}
@@ -2294,7 +2303,10 @@ export function TimetablePage({ onUnauthorized }: { onUnauthorized: () => void }
         open={bulkOpen}
         classes={classRows
           .filter((item) => item.id && item.name)
-          .map((item) => ({ id: item.id as string, name: item.name as string }))}
+          .map((item) => ({
+            id: item.id as string,
+            name: item.name as string,
+          }))}
         weekStart={isoDate(days[0])}
         weekEnd={isoDate(days[6])}
         onClose={() => setBulkOpen(false)}

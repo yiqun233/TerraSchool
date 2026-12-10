@@ -39,6 +39,7 @@ class FinancePeriodTest {
   @LocalServerPort int port;
   @Autowired PeriodCommands periodCommands;
   @Autowired PeriodQueries periodQueries;
+  @Autowired PeriodLockPreviewQueries periodPreviews;
   @Autowired FinancialReportQueries financialReports;
   @Autowired EnrollmentCommands enrollments;
   @Autowired EnrollmentQueries enrollmentQueries;
@@ -298,10 +299,10 @@ class FinancePeriodTest {
         "FEMALE",
         reportSchool);
     update(
-        "insert into funds.receipt(id,tenant_id,school_id,student_id,amount,method,occurred_on,status)"
-            + " values (?,?,?,?,100.00,'CASH','2026-04-12','CONFIRMED'),"
-            + "(?,?,?,?,50.00,'CASH','2026-04-12','CONFIRMED'),"
-            + "(?,?,?,?,40.00,'BANK','2026-04-13','VOIDED')",
+        "insert into funds.receipt(id,tenant_id,school_id,student_id,amount,method,occurred_on,status,purpose,method_label_snapshot,purpose_label_snapshot)"
+            + " values (?,?,?,?,100.00,'CASH','2026-04-12','CONFIRMED','DEPOSIT','现金','定金'),"
+            + "(?,?,?,?,50.00,'CASH','2026-04-12','CONFIRMED','TUITION','现金','学费'),"
+            + "(?,?,?,?,40.00,'BANK','2026-04-13','VOIDED','UNSPECIFIED','银行转账','预收或历史收款')",
         UUID.randomUUID(),
         TENANT,
         reportSchool,
@@ -321,8 +322,9 @@ class FinancePeriodTest {
             () -> financialReports.receiptDailyTotals(reportSchool, "2026-04-12", "2026-04-13"));
     assertThat(totals)
         .containsExactly(
-            new ReceiptDailyTotal("2026-04-12", "CASH", "CONFIRMED", 2, "150.00"),
-            new ReceiptDailyTotal("2026-04-13", "BANK", "VOIDED", 1, "40.00"));
+            new ReceiptDailyTotal("2026-04-12", "CASH", "DEPOSIT", "CONFIRMED", 1, "100.00"),
+            new ReceiptDailyTotal("2026-04-12", "CASH", "TUITION", "CONFIRMED", 1, "50.00"),
+            new ReceiptDailyTotal("2026-04-13", "BANK", "UNSPECIFIED", "VOIDED", 1, "40.00"));
     assertThatThrownBy(
             () ->
                 asActor(
@@ -358,8 +360,8 @@ class FinancePeriodTest {
           return null;
         });
     update(
-        "insert into funds.receipt(id,tenant_id,school_id,student_id,amount,method,occurred_on,status)"
-            + " values (?,?,?,?,'80.00','BANK',?,'VOIDED')",
+        "insert into funds.receipt(id,tenant_id,school_id,student_id,amount,method,occurred_on,status,purpose,method_label_snapshot,purpose_label_snapshot)"
+            + " values (?,?,?,?,'80.00','BANK',?,'VOIDED','UNSPECIFIED','银行转账','预收或历史收款')",
         UUID.randomUUID(),
         TENANT,
         SCHOOL,
@@ -749,6 +751,11 @@ class FinancePeriodTest {
 
   @Test
   void approvedClassWithdrawalEndsMembershipWithoutRewritingEnrollmentFunds() throws Exception {
+    update(
+        "insert into organization.dictionary_item(tenant_id,school_id,dictionary_code,item_code,label)"
+            + " values (?,?,'ENROLLMENT_REASON','FAMILY_REASON','家庭原因')",
+        TENANT,
+        SCHOOL);
     var enrollment = activeEnrollment(freshStudent());
     var classView =
         asActor(
@@ -771,7 +778,8 @@ class FinancePeriodTest {
                     new CreateApprovalRequest(
                         UUID.randomUUID(), enrollment.id(), "ENROLLMENT_WITHDRAWAL", "0", "申请退班")));
     var pendingCommand =
-        new WithdrawClassMember(UUID.randomUUID(), classView.id(), approval.id(), "家庭原因退班");
+        new WithdrawClassMember(
+            UUID.randomUUID(), classView.id(), approval.id(), null, "FAMILY_REASON");
     assertThatThrownBy(
             () -> asActor(OPS, () -> teaching.withdrawMember(enrollment.id(), pendingCommand)))
         .isInstanceOf(ApprovalConflict.class)
@@ -796,7 +804,7 @@ class FinancePeriodTest {
                     approval.id(), new DecideApproval(approval.version(), "APPROVED", "同意退班")));
     var approvedCommand =
         new WithdrawClassMember(
-            pendingCommand.requestId(), classView.id(), approved.id(), "家庭原因退班");
+            pendingCommand.requestId(), classView.id(), approved.id(), null, "FAMILY_REASON");
     var result = asActor(OPS, () -> teaching.withdrawMember(enrollment.id(), approvedCommand));
     assertThat(result.id()).isEqualTo(classView.id());
     assertThat(asActor(OPS, () -> teachingQueries.members(classView.id()).getFirst().status()))
@@ -826,14 +834,93 @@ class FinancePeriodTest {
                             enrollment.id())
                         .get(0, Long.class)))
         .isEqualTo(1);
+    var withdrawal =
+        tx.execute(
+            TENANT,
+            () ->
+                sql.fetchOne(
+                    "select reason,reason_code from teaching.class_withdrawal where enrollment_id=?",
+                    enrollment.id()));
+    assertThat(withdrawal.get("reason", String.class)).isEqualTo("家庭原因");
+    assertThat(withdrawal.get("reason_code", String.class)).isEqualTo("FAMILY_REASON");
+    update(
+        "update organization.dictionary_item set label='搬家安排',active=false "
+            + "where tenant_id=? and school_id=? and dictionary_code='ENROLLMENT_REASON' "
+            + "and item_code='FAMILY_REASON'",
+        TENANT,
+        SCHOOL);
+    assertThat(
+            tx.execute(
+                TENANT,
+                () ->
+                    sql.fetchOne(
+                            "select reason from teaching.class_withdrawal where enrollment_id=?",
+                            enrollment.id())
+                        .get("reason", String.class)))
+        .isEqualTo("家庭原因");
+    assertThatThrownBy(
+            () ->
+                asActor(
+                    OPS,
+                    () ->
+                        teaching.withdrawMember(
+                            enrollment.id(),
+                            new WithdrawClassMember(
+                                UUID.randomUUID(),
+                                classView.id(),
+                                approved.id(),
+                                null,
+                                "FAMILY_REASON"))))
+        .isInstanceOf(IllegalArgumentException.class)
+        .hasMessage("退班原因已停用或不存在，请重新选择");
     var afterWithdrawal = asActor(OPS, () -> enrollmentQueries.detail(enrollment.id()));
     assertThat(afterWithdrawal.price()).isEqualTo("1000.00");
     assertThat(afterWithdrawal.hours()).isEqualTo("10.00");
   }
 
   @Test
+  void lockedReceiptMonthBlocksAllocationAndReleaseUsingTheReceiptDate() {
+    var student = freshStudent();
+    var enrollment = activeEnrollment(student);
+    var allocationReceipt = receipt(student, "2026-09-10");
+    var september = lock("2026-09");
+    assertThatThrownBy(
+            () ->
+                asActor(
+                    OPS,
+                    () ->
+                        funds.allocate(
+                            new AllocateReceipt(allocationReceipt.id(), enrollment.id(), "100"))))
+        .isInstanceOf(PeriodConflict.class)
+        .hasMessage("PERIOD_LOCKED");
+
+    var releaseReceipt = receipt(student, "2026-10-10");
+    var allocation =
+        asActor(
+            OPS,
+            () -> funds.allocate(new AllocateReceipt(releaseReceipt.id(), enrollment.id(), "100")));
+    var october = lock("2026-10");
+    assertThatThrownBy(() -> asActor(OPS, () -> funds.releaseAllocation(allocation.id())))
+        .isInstanceOf(PeriodConflict.class)
+        .hasMessage("PERIOD_LOCKED");
+
+    unlock("2026-09", september.version());
+    unlock("2026-10", october.version());
+  }
+
+  @Test
   void lockedMonthBlocksReceiptButKeepsOtherMonthsOpen() {
+    receipt(freshStudent(), "2026-03-10");
+    var receiptReportBefore =
+        asActor(OPS, () -> financialReports.receiptDailyTotals(SCHOOL, "2026-03-01", "2026-03-31"));
+    var reconciliationBefore = asActor(OPS, () -> financialReports.fundsReconciliation(SCHOOL));
     lock("2026-03");
+    assertThat(
+            asActor(
+                OPS, () -> financialReports.receiptDailyTotals(SCHOOL, "2026-03-01", "2026-03-31")))
+        .isEqualTo(receiptReportBefore);
+    assertThat(asActor(OPS, () -> financialReports.fundsReconciliation(SCHOOL)))
+        .isEqualTo(reconciliationBefore);
     assertThatThrownBy(() -> receipt(freshStudent(), "2026-03-10"))
         .isInstanceOf(PeriodConflict.class)
         .hasMessage("PERIOD_LOCKED");
@@ -965,6 +1052,96 @@ class FinancePeriodTest {
         .filteredOn(item -> item.period().equals("2026-09"))
         .extracting(PeriodView::status)
         .containsExactly("OPEN");
+  }
+
+  @Test
+  void lockPreviewShowsPendingReceiptAllocationAndOpenLessonByBusinessMonth() {
+    var student = freshStudent();
+    receipt(student, "2031-04-08");
+    var classView =
+        asActor(
+            OPS,
+            () ->
+                teaching.createClass(
+                    new CreateClass(
+                        UUID.randomUUID(), SCHOOL, CURRICULUM, "待办班" + UUID.randomUUID())));
+    asActor(
+        OPS,
+        () ->
+            teaching.createLesson(
+                new CreateLesson(
+                    UUID.randomUUID(),
+                    classView.id(),
+                    "2031-04-08",
+                    "09:00",
+                    "10:00",
+                    null,
+                    null,
+                    "待关课",
+                    "1.00")));
+
+    var preview = asActor(OPS, () -> periodPreviews.preview(SCHOOL, "2031-04"));
+
+    assertThat(preview.period().status()).isEqualTo("OPEN");
+    assertThat(preview.pendingWork())
+        .filteredOn(item -> item.code().equals("UNALLOCATED_RECEIPTS"))
+        .extracting(PeriodWorkItem::count)
+        .containsExactly(1L);
+    assertThat(preview.pendingWork())
+        .filteredOn(item -> item.code().equals("UNSETTLED_LESSONS"))
+        .extracting(PeriodWorkItem::count)
+        .containsExactly(1L);
+    var batchPreview =
+        asActor(
+            OPS,
+            () ->
+                periodPreviews.preview(
+                    new PeriodBatchPreviewRequest(List.of(SCHOOL), List.of("2031-04", "2031-05"))));
+    assertThat(batchPreview).hasSize(2);
+    assertThat(batchPreview.getFirst().pendingWork())
+        .filteredOn(item -> item.code().equals("UNSETTLED_LESSONS"))
+        .extracting(PeriodWorkItem::count)
+        .containsExactly(1L);
+    assertThat(asActor(READER, () -> periodPreviews.preview(SCHOOL, "2031-04")).pendingWork())
+        .isEmpty();
+  }
+
+  @Test
+  void batchPeriodChangesReturnOneResultPerSchoolAndMonth() {
+    var outsideSchool = UUID.randomUUID();
+    var locked =
+        asActor(
+            LOCKER,
+            () ->
+                periodCommands.batchLock(
+                    new PeriodBatchRequest(
+                        "批量结账",
+                        List.of(
+                            new PeriodTarget(SCHOOL, "2031-10", null),
+                            new PeriodTarget(outsideSchool, "2031-10", null)))));
+
+    assertThat(locked.succeeded()).isEqualTo(1);
+    assertThat(locked.failed()).isEqualTo(1);
+    assertThat(locked.items())
+        .filteredOn(PeriodBatchItem::success)
+        .singleElement()
+        .satisfies(item -> assertThat(item.result().status()).isEqualTo("LOCKED"));
+    assertThat(locked.items())
+        .filteredOn(item -> !item.success())
+        .singleElement()
+        .satisfies(item -> assertThat(item.code()).isEqualTo("FORBIDDEN"));
+
+    var current = locked.items().getFirst().result();
+    var unlocked =
+        asActor(
+            OPS,
+            () ->
+                periodCommands.batchUnlock(
+                    new PeriodBatchRequest(
+                        "批量核对完成",
+                        List.of(new PeriodTarget(SCHOOL, "2031-10", current.version())))));
+    assertThat(unlocked.succeeded()).isEqualTo(1);
+    assertThat(unlocked.items().getFirst().result().status()).isEqualTo("OPEN");
   }
 
   @Test

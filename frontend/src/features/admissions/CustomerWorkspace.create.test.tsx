@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
-import { cleanup, screen } from "@testing-library/react";
+import { cleanup, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import {
   fakeDigest,
@@ -139,20 +139,125 @@ it("重复提示先锁定输入，确认时使用服务端凭证并保留同一�
   fillText(await screen.findByLabelText("客户姓名"), "测试客户");
   fillText(screen.getByLabelText("客户电话"), "13800001001");
   await user.click(screen.getByRole("button", { name: "录入客户" }));
-  await screen.findByText(/发现相同号码/);
+  await screen.findByText(/具备例外权限的人员填写原因/);
   expect((screen.getByLabelText("客户姓名") as HTMLInputElement).disabled).toBe(
     true,
   );
   expect(
     localStorage.getItem("teraschool.customer-create.tenant:user"),
   ).not.toContain("13800001001");
-  await user.click(screen.getByRole("button", { name: "确认重复仍录入" }));
+  fillText(screen.getByLabelText("重复客户例外原因"), "已核验为不同家庭");
+  await user.click(screen.getByRole("button", { name: "填写原因并继续" }));
   await screen.findByText("客户已录入，当前负责人可查看。");
   expect(post.mock.calls[0][1].body.requestId).toBe(
     post.mock.calls[1][1].body.requestId,
   );
   expect(post.mock.calls[1][1].body.confirmationToken).toBe("server-token");
+  expect(post.mock.calls[1][1].body.duplicateOverrideReason).toBe(
+    "已核验为不同家庭",
+  );
   expect(localStorage.length).toBe(0);
+});
+
+it("可只选来源不选渠道，并在重试时保留来源和请求身份", async () => {
+  post
+    .mockRejectedValueOnce(new Error("network"))
+    .mockResolvedValueOnce(
+      response({ status: "CREATED", customer: { id: "source-customer" } }),
+    );
+  const user = userEvent.setup();
+  const first = renderWorkspace();
+  fillText(await screen.findByLabelText("客户姓名"), "来源客户");
+  fillText(screen.getByLabelText("客户电话"), "13800001009");
+  await user.click(await screen.findByLabelText("客户来源"));
+  await user.click(await screen.findByText("转介绍（REFERRAL）"));
+  await user.click(screen.getByRole("button", { name: "录入客户" }));
+  await screen.findByText(/请求结果未确认/);
+  expect(
+    JSON.parse(localStorage.getItem("teraschool.customer-create.tenant:user")!),
+  ).toMatchObject({
+    sourceCategoryId: "source-referral",
+  });
+  expect(
+    localStorage.getItem("teraschool.customer-create.tenant:user"),
+  ).not.toContain("13800001009");
+
+  first.unmount();
+  renderWorkspace();
+  fillText(await screen.findByLabelText("客户姓名"), "来源客户");
+  fillText(screen.getByLabelText("客户电话"), "13800001009");
+  await user.click(screen.getByRole("button", { name: "重试录入" }));
+  await screen.findByText("客户已录入，当前负责人可查看。");
+  expect(post.mock.calls[0][1].body.channelId).toBeUndefined();
+  expect(post.mock.calls[0][1].body.sourceCategoryId).toBe("source-referral");
+  expect(post.mock.calls[0][1].body.requestId).toBe(
+    post.mock.calls[1][1].body.requestId,
+  );
+  expect(post.mock.calls[0][1].body.sourceCategoryId).toBe(
+    post.mock.calls[1][1].body.sourceCategoryId,
+  );
+});
+
+it("组合筛选渠道和来源并同时刷新本人列表与公海", async () => {
+  get.mockImplementation(async (path: string) => {
+    if (path.endsWith("/capabilities"))
+      return response({
+        schools: [
+          {
+            id: "s1",
+            name: "学校一",
+            maintainable: true,
+            phoneReadable: true,
+            poolReadable: true,
+          },
+        ],
+      });
+    if (path.endsWith("/channels"))
+      return response({
+        items: [{ id: "c1", name: "原渠道", active: true }],
+        hasMore: false,
+      });
+    if (path.endsWith("/sources/customer-options"))
+      return response([
+        {
+          id: "source-referral",
+          parentId: null,
+          level: 1,
+          code: "REFERRAL",
+          name: "转介绍",
+        },
+      ]);
+    if (path.endsWith("/reminders"))
+      return response({ items: [], hasMore: false });
+    return response({ items: [], hasMore: false });
+  });
+  const user = userEvent.setup();
+  renderWorkspace();
+  await user.click(await screen.findByLabelText("客户列表渠道筛选"));
+  await user.click(await screen.findByText("原渠道"));
+  await user.click(await screen.findByLabelText("客户列表来源筛选"));
+  await user.click(await screen.findByText("转介绍（REFERRAL）"));
+  await screen.findByRole("button", { name: "清除筛选" });
+
+  await waitFor(() => {
+    const matches = get.mock.calls.filter(([path, request]) => {
+      if (
+        path !== "/api/admissions/customers" &&
+        path !== "/api/admissions/customers/pool"
+      )
+        return false;
+      const query = request.params.query;
+      return (
+        query.channelId === "c1" && query.sourceCategoryId === "source-referral"
+      );
+    });
+    expect(matches.map(([path]) => path)).toEqual(
+      expect.arrayContaining([
+        "/api/admissions/customers",
+        "/api/admissions/customers/pool",
+      ]),
+    );
+  });
 });
 
 it("初次结果不确定后重挂载，原内容重试会重新取得重复确认", async () => {
@@ -178,8 +283,9 @@ it("初次结果不确定后重挂载，原内容重试会重新取得重复确�
   fillText(await screen.findByLabelText("客户姓名"), "恢复客户");
   fillText(screen.getByLabelText("客户电话"), "13800001002");
   await user.click(screen.getByRole("button", { name: "重试录入" }));
-  await screen.findByText(/发现相同号码/);
-  await user.click(screen.getByRole("button", { name: "确认重复仍录入" }));
+  await screen.findByText(/具备例外权限的人员填写原因/);
+  fillText(screen.getByLabelText("重复客户例外原因"), "经复核允许建档");
+  await user.click(screen.getByRole("button", { name: "填写原因并继续" }));
   await screen.findByText("客户已录入，当前负责人可查看。");
   expect(post.mock.calls.map((call) => call[1].body.requestId)).toEqual([
     "request-1",

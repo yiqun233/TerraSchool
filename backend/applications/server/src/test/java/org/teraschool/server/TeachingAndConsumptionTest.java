@@ -20,6 +20,7 @@ import org.springframework.test.context.DynamicPropertySource;
 import org.teraschool.finance.api.LockPeriod;
 import org.teraschool.finance.api.PeriodCommands;
 import org.teraschool.finance.api.PeriodConflict;
+import org.teraschool.finance.api.PeriodLockPreviewQueries;
 import org.teraschool.platform.api.TenantTransactions;
 import org.teraschool.teaching.api.*;
 import org.teraschool.teaching.api.LessonCorrections.*;
@@ -44,7 +45,8 @@ class TeachingAndConsumptionTest {
       PERSONAL_TEACHER = UUID.randomUUID(),
       PERSONAL_TEACHER_RESOURCE = UUID.randomUUID(),
       ASSISTANT = UUID.randomUUID(),
-      READER = UUID.randomUUID();
+      READER = UUID.randomUUID(),
+      NOTIFICATION_MANAGER = UUID.randomUUID();
   static final String PASSWORD = UUID.randomUUID().toString();
 
   @LocalServerPort int port;
@@ -53,6 +55,8 @@ class TeachingAndConsumptionTest {
   @Autowired LessonExceptionOperations exceptions;
   @Autowired LessonCorrections corrections;
   @Autowired PeriodCommands periodCommands;
+  @Autowired PeriodLockPreviewQueries periodPreviews;
+  @Autowired NotificationSettings notificationSettings;
   @Autowired org.jooq.DSLContext sql;
   @Autowired TenantTransactions tx;
 
@@ -114,7 +118,9 @@ class TeachingAndConsumptionTest {
                 ASSISTANT,
                 "teaching-assistant",
                 READER,
-                "teaching-reader")
+                "teaching-reader",
+                NOTIFICATION_MANAGER,
+                "notification-manager")
             .entrySet())
       update(
           "insert into identity.account(id,tenant_id,login,password_hash) values (?,?,?,?)",
@@ -174,9 +180,21 @@ class TeachingAndConsumptionTest {
           action);
     update(
         "insert into identity.account_permission(tenant_id,account_id,school_id,action,effect)"
+            + " values (?,?,?,'PERIOD_READ','ALLOW')",
+        TENANT,
+        ASSISTANT,
+        SCHOOL);
+    update(
+        "insert into identity.account_permission(tenant_id,account_id,school_id,action,effect)"
             + " values (?,?,?,'TEACHING_READ','ALLOW')",
         TENANT,
         READER,
+        SCHOOL);
+    update(
+        "insert into identity.account_permission(tenant_id,account_id,school_id,action,effect)"
+            + " values (?,?,?,'ORGANIZATION_MAINTAIN','ALLOW')",
+        TENANT,
+        NOTIFICATION_MANAGER,
         SCHOOL);
   }
 
@@ -275,6 +293,66 @@ class TeachingAndConsumptionTest {
   }
 
   @Test
+  void attendanceReasonUsesActiveDictionaryAndKeepsItsHistoricalLabel() throws Exception {
+    update(
+        "insert into organization.dictionary_item(tenant_id,school_id,dictionary_code,item_code,label)"
+            + " values (?,?, 'ATTENDANCE_REASON','FAMILY_REQUEST','家长请假')",
+        TENANT,
+        SCHOOL);
+    var classView = classWithMember("字典原因考勤班");
+    var enrollment = membershipOf(classView.id());
+    var lesson = published(classView.id(), "2026-02-24");
+
+    asActor(
+        TEACHER,
+        () ->
+            commands.saveAttendance(
+                lesson.id(),
+                new SaveAttendance(
+                    UUID.randomUUID(),
+                    List.of(new AttendanceInput(enrollment, "LEAVE", null, "FAMILY_REQUEST")))));
+    assertThat(asActor(TEACHER, () -> queries.attendance(lesson.id())))
+        .containsExactly(new AttendanceView(enrollment, "LEAVE", null, "FAMILY_REQUEST", "家长请假"));
+    assertThat(
+            asActor(
+                    TEACHER,
+                    () ->
+                        queries.attendanceReport(
+                            SCHOOL, "2026-02-24", "2026-02-24", "FAMILY_REQUEST"))
+                .lessons())
+        .singleElement()
+        .satisfies(item -> assertThat(item.reasonSummary()).isEqualTo("家长请假（1）"));
+
+    update(
+        "update organization.dictionary_item set label='家庭事务' where tenant_id=? and school_id=? "
+            + "and dictionary_code='ATTENDANCE_REASON' and item_code='FAMILY_REQUEST'",
+        TENANT,
+        SCHOOL);
+    assertThat(asActor(TEACHER, () -> queries.attendance(lesson.id())))
+        .containsExactly(new AttendanceView(enrollment, "LEAVE", null, "FAMILY_REQUEST", "家长请假"));
+
+    update(
+        "update organization.dictionary_item set active=false where tenant_id=? and school_id=? "
+            + "and dictionary_code='ATTENDANCE_REASON' and item_code='FAMILY_REQUEST'",
+        TENANT,
+        SCHOOL);
+    assertThatThrownBy(
+            () ->
+                asActor(
+                    TEACHER,
+                    () ->
+                        commands.saveAttendance(
+                            lesson.id(),
+                            new SaveAttendance(
+                                UUID.randomUUID(),
+                                List.of(
+                                    new AttendanceInput(
+                                        enrollment, "LEAVE", null, "FAMILY_REQUEST"))))))
+        .isInstanceOf(IllegalArgumentException.class)
+        .hasMessage("考勤原因已停用或不存在，请重新选择");
+  }
+
+  @Test
   void batchAttendanceRejectsAChangedDraftUntilItIsPreviewedAgain() {
     var classView = classWithMember("批量预览班");
     var enrollment = membershipOf(classView.id());
@@ -330,7 +408,7 @@ class TeachingAndConsumptionTest {
         SCHOOL);
     var classView = classWithMember("更正课次班");
     var enrollment = membershipOf(classView.id());
-    var day = "2026-02-24";
+    var day = "2026-02-28";
     var lesson = published(classView.id(), day);
     var attended =
         asActor(
@@ -354,12 +432,17 @@ class TeachingAndConsumptionTest {
     var requested = asActor(TEACHER, () -> corrections.request(settled.id(), request));
     assertThat(asActor(TEACHER, () -> corrections.request(settled.id(), request)).id())
         .isEqualTo(requested.id());
+    var period = "2026-02";
+    var lockPreview = asActor(ASSISTANT, () -> periodPreviews.preview(SCHOOL, period));
+    assertThat(lockPreview.pendingWork())
+        .filteredOn(item -> item.code().equals("PENDING_LESSON_CORRECTIONS"))
+        .extracting(org.teraschool.finance.api.PeriodWorkItem::count)
+        .containsExactly(1L);
     var decision = new ReviewLessonCorrection(ReviewAction.APPROVE, "已核对原考勤");
     assertThatThrownBy(
             () ->
                 asActor(TEACHER, () -> corrections.review(settled.id(), requested.id(), decision)))
         .isInstanceOf(org.springframework.security.access.AccessDeniedException.class);
-    var period = "2026-02";
     var locked =
         asActor(
             ASSISTANT,
@@ -388,7 +471,7 @@ class TeachingAndConsumptionTest {
                 .id())
         .isEqualTo(result.id());
     assertThat(asActor(TEACHER, () -> queries.attendance(settled.id())))
-        .containsExactly(new AttendanceInput(enrollment, "LEAVE"));
+        .containsExactly(new AttendanceView(enrollment, "LEAVE", null, null, null));
     var reconciliation = asActor(TEACHER, () -> queries.reconciliation(enrollment));
     assertThat(reconciliation.consumedHours()).isEqualTo("0.00");
     assertThat(reconciliation.consumedAmount()).isEqualTo("0.00");
@@ -396,6 +479,20 @@ class TeachingAndConsumptionTest {
         .extracting(ConsumptionView::source)
         .containsExactly("LESSON", "CORRECTION");
     assertThat(asActor(ASSISTANT, () -> corrections.pending(SCHOOL))).isEmpty();
+    var relocked =
+        asActor(
+            ASSISTANT,
+            () -> periodCommands.lock(SCHOOL, new LockPeriod(SCHOOL, period, "复核完成后重新结账", null)));
+    assertThat(relocked.status()).isEqualTo("LOCKED");
+    assertThat(asActor(TEACHER, () -> queries.attendance(settled.id())))
+        .containsExactly(new AttendanceView(enrollment, "LEAVE", null, null, null));
+    assertThat(asActor(TEACHER, () -> queries.reconciliation(enrollment).consumedHours()))
+        .isEqualTo("0.00");
+    asActor(
+        TEACHER,
+        () ->
+            periodCommands.unlock(
+                SCHOOL, new LockPeriod(SCHOOL, period, "验证完成恢复期间", relocked.version())));
   }
 
   @Test
@@ -562,6 +659,126 @@ class TeachingAndConsumptionTest {
                             lesson.id())
                         .get(0, Long.class)))
         .isEqualTo(1L);
+    assertThat(
+            tx.execute(
+                TENANT,
+                () ->
+                    sql.fetchOne(
+                            "select count(*) from teaching.notification where tenant_id=?"
+                                + " and recipient_account_id=? and event_key=?",
+                            TENANT,
+                            TEACHER,
+                            "teaching:LESSON_RESCHEDULED:"
+                                + TEACHER
+                                + ":"
+                                + lesson.id()
+                                + ":"
+                                + requestId)
+                        .get(0, Long.class)))
+        .isEqualTo(1L);
+  }
+
+  @Test
+  void notificationSettingsUseOrganizationPermissionAndRouteRenderedMessages() {
+    assertThatThrownBy(
+            () -> asActor(READER, () -> notificationSettings.get(SCHOOL, "LESSON_RESCHEDULED")))
+        .isInstanceOf(org.springframework.security.access.AccessDeniedException.class);
+
+    var defaults =
+        asActor(NOTIFICATION_MANAGER, () -> notificationSettings.get(SCHOOL, "LESSON_RESCHEDULED"));
+    assertThat(defaults.variables()).containsExactly("title", "summary");
+    var saved =
+        asActor(
+            NOTIFICATION_MANAGER,
+            () ->
+                notificationSettings.saveTemplate(
+                    new NotificationSettings.TemplateCommand(
+                        SCHOOL, "LESSON_RESCHEDULED", "调整：{{title}}", "{{summary}}", 0)));
+    assertThat(saved.version()).isEqualTo(1);
+    asActor(
+        NOTIFICATION_MANAGER,
+        () ->
+            notificationSettings.addRecipient(
+                new NotificationSettings.RecipientCommand(
+                    SCHOOL, "LESSON_RESCHEDULED", "ACCOUNT", READER)));
+    assertThatThrownBy(
+            () ->
+                asActor(
+                    NOTIFICATION_MANAGER,
+                    () ->
+                        notificationSettings.saveTemplate(
+                            new NotificationSettings.TemplateCommand(
+                                SCHOOL,
+                                "LESSON_RESCHEDULED",
+                                "回访：{{customer}}",
+                                "{{summary}}",
+                                1))))
+        .isInstanceOf(IllegalArgumentException.class);
+    assertThatThrownBy(
+            () ->
+                asActor(
+                    NOTIFICATION_MANAGER,
+                    () ->
+                        notificationSettings.saveTemplate(
+                            new NotificationSettings.TemplateCommand(
+                                SCHOOL, "LESSON_RESCHEDULED", "调整：{{title}", "{{summary}}", 1))))
+        .isInstanceOf(IllegalArgumentException.class)
+        .hasMessage("模板变量格式无效");
+
+    var classView = newClass("通知模板配置");
+    var draft = newLesson(classView.id(), "2031-07-17");
+    var published =
+        asActor(TEACHER, () -> commands.publishLesson(draft.id(), new LessonVersion(0L)));
+    asActor(
+        TEACHER,
+        () ->
+            commands.rescheduleLesson(
+                draft.id(),
+                new RescheduleLesson(
+                    UUID.randomUUID(),
+                    published.version(),
+                    "2031-07-18",
+                    "11:00",
+                    "12:00",
+                    "通知模板验证")));
+    var notice =
+        tx.execute(
+            TENANT,
+            () ->
+                sql.fetchOne(
+                    "select title,body from teaching.notification where tenant_id=? and school_id=?"
+                        + " and recipient_account_id=? and ref_type='LESSON' and ref_id=?"
+                        + " and kind='LESSON_RESCHEDULED'",
+                    TENANT,
+                    SCHOOL,
+                    READER,
+                    draft.id()));
+    assertThat(notice.get("title", String.class)).isEqualTo("调整：课次调课");
+    assertThat(notice.get("body", String.class)).contains("已调整到 2031-07-18 11:00");
+
+    var reassignmentClass = newClass("教师改派通知");
+    var reassignmentDraft = newLesson(reassignmentClass.id(), "2031-07-19");
+    asActor(TEACHER, () -> commands.publishLesson(reassignmentDraft.id(), new LessonVersion(0L)));
+    var reassignment =
+        asActor(
+            TEACHER,
+            () ->
+                commands.reassignTeacher(
+                    TEACHER_RESOURCE,
+                    new ReassignTeacher(
+                        UUID.randomUUID(), "2031-07-19", "2031-07-19", PERSONAL_TEACHER_RESOURCE)));
+    assertThat(reassignment.done()).isEqualTo(1);
+    assertThat(
+            tx.execute(
+                TENANT,
+                () ->
+                    sql.fetch(
+                            "select recipient_account_id from teaching.notification where tenant_id=?"
+                                + " and ref_id=? and kind='TEACHER_REASSIGNED'",
+                            TENANT,
+                            reassignmentDraft.id())
+                        .map(row -> row.get("recipient_account_id", UUID.class))))
+        .contains(TEACHER, PERSONAL_TEACHER);
   }
 
   @Test
@@ -610,7 +827,7 @@ class TeachingAndConsumptionTest {
     var member = membershipOf(classView.id());
     var otherEnrollment = activeEnrollment();
     asActor(TEACHER, () -> commands.addMember(classView.id(), new AddClassMember(otherEnrollment)));
-    var source = published(classView.id(), "2026-02-05");
+    var source = published(classView.id(), "2026-02-01");
     var confirmed =
         asActor(
             TEACHER,
@@ -627,11 +844,11 @@ class TeachingAndConsumptionTest {
             TEACHER,
             () -> commands.closeLesson(confirmed.id(), new LessonVersion(confirmed.version())));
     var command =
-        new CreateMakeupLesson(UUID.randomUUID(), "2026-02-12", "11:00", "12:00", "学员病假补课");
+        new CreateMakeupLesson(UUID.randomUUID(), "2026-02-04", "11:00", "12:00", "学员病假补课");
 
     var makeup = asActor(TEACHER, () -> commands.createMakeupLesson(closed.id(), command));
     assertThat(makeup.status()).isEqualTo("DRAFT");
-    assertThat(makeup.lessonDate()).isEqualTo("2026-02-12");
+    assertThat(makeup.lessonDate()).isEqualTo("2026-02-04");
     assertThat(makeup.hours()).isEqualTo(closed.hours());
     assertThat(makeup.makeupSourceLessonId()).isEqualTo(closed.id());
     assertThat(makeup.makeupEnrollmentIds()).containsExactly(member);
@@ -645,7 +862,7 @@ class TeachingAndConsumptionTest {
                         commands.createMakeupLesson(
                             closed.id(),
                             new CreateMakeupLesson(
-                                command.requestId(), "2026-02-13", "11:00", "12:00", "改参数重放"))))
+                                command.requestId(), "2026-02-05", "11:00", "12:00", "改参数重放"))))
         .isInstanceOf(TeachingConflict.class)
         .hasMessage("IDEMPOTENCY_MISMATCH");
     var publishedMakeup =
@@ -696,6 +913,59 @@ class TeachingAndConsumptionTest {
                             closed.id())
                         .get(0, Long.class)))
         .isEqualTo(1L);
+  }
+
+  @Test
+  void makeupPersistsSoftRoomUnavailableWarning() throws Exception {
+    var classView = classWithMember("补课软冲突班");
+    var member = membershipOf(classView.id());
+    var source = published(classView.id(), "2026-02-05");
+    var confirmed =
+        asActor(
+            TEACHER,
+            () ->
+                commands.confirmAttendance(
+                    source.id(),
+                    new ConfirmAttendance(
+                        source.version(), List.of(new AttendanceInput(member, "ABSENT")))));
+    var closed =
+        asActor(
+            TEACHER,
+            () -> commands.closeLesson(confirmed.id(), new LessonVersion(confirmed.version())));
+    var room = UUID.randomUUID();
+    update(
+        "insert into organization.room(id,tenant_id,school_id,name) values (?,?,?,'补课软冲突教室')",
+        room,
+        TENANT,
+        SCHOOL);
+    update("update teaching.lesson set room_id=? where id=?", room, closed.id());
+    update(
+        "insert into teaching.resource_block(tenant_id,school_id,room_id,block_date,starts_at,ends_at,reason)"
+            + " values (?,?,?,'2026-02-12','11:00','12:00','补课冲突预订')",
+        TENANT,
+        SCHOOL,
+        room);
+    try {
+      update(
+          "insert into teaching.schedule_policy(tenant_id,school_id,block_teacher_unavailable,"
+              + "block_room_unavailable,min_gap_minutes,minutes_per_hour)"
+              + " values (?,?,true,false,0,60)"
+              + " on conflict (tenant_id,school_id) do update set block_room_unavailable=false",
+          TENANT,
+          SCHOOL);
+      var makeup =
+          asActor(
+              TEACHER,
+              () ->
+                  commands.createMakeupLesson(
+                      closed.id(),
+                      new CreateMakeupLesson(
+                          UUID.randomUUID(), "2026-02-12", "11:00", "12:00", "软冲突补课")));
+      assertThat(makeup.clashFlags()).contains("ROOM_UNAVAILABLE");
+    } finally {
+      update("delete from teaching.resource_block where room_id=?", room);
+      update("delete from teaching.schedule_policy where school_id=?", SCHOOL);
+    }
   }
 
   @Test
@@ -781,7 +1051,9 @@ class TeachingAndConsumptionTest {
     assertThat(
             asActor(PERSONAL_TEACHER, () -> commands.saveAttendance(lesson.id(), draft)).status())
         .isEqualTo("PUBLISHED");
-    assertThat(asActor(PERSONAL_TEACHER, () -> queries.attendance(lesson.id()))).isEqualTo(records);
+    assertThat(asActor(PERSONAL_TEACHER, () -> queries.attendance(lesson.id())))
+        .containsExactly(
+            new AttendanceView(records.getFirst().enrollmentId(), "ABSENT", null, null, null));
     assertThatThrownBy(() -> asActor(PERSONAL_TEACHER, () -> queries.attendance(otherLesson.id())))
         .isInstanceOf(org.springframework.security.access.AccessDeniedException.class);
     assertThatThrownBy(
@@ -1333,7 +1605,7 @@ class TeachingAndConsumptionTest {
     assertThat(confirmed.status()).isEqualTo("CONFIRMED");
     assertThat(confirmed.attendanceCount()).isEqualTo(1);
     assertThat(asActor(READER, () -> queries.attendance(confirmed.id())))
-        .extracting(AttendanceInput::status)
+        .extracting(AttendanceView::status)
         .containsExactly("PRESENT");
   }
 

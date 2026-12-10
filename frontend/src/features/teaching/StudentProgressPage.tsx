@@ -83,7 +83,10 @@ export function StudentProgressPage({
   if (capabilities.error)
     return (
       <Page>
-        <PageHeader title="学员进度" description="按报名 × 课程查看课时与课节进度。" />
+        <PageHeader
+          title="学员进度"
+          description="按报名 × 课程查看课时与课节进度。"
+        />
         <Panel>
           <StateBlock
             title="无法读取教务权限"
@@ -98,7 +101,10 @@ export function StudentProgressPage({
   if (schools.length === 0)
     return (
       <Page>
-        <PageHeader title="学员进度" description="按报名 × 课程查看课时与课节进度。" />
+        <PageHeader
+          title="学员进度"
+          description="按报名 × 课程查看课时与课节进度。"
+        />
         <Panel>
           <StateBlock
             title="当前范围内没有学校"

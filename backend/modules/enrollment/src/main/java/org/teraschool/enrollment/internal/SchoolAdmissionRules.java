@@ -3,6 +3,7 @@ package org.teraschool.enrollment.internal;
 import java.math.BigDecimal;
 import java.time.LocalDate;
 import java.time.format.DateTimeParseException;
+import java.util.ArrayList;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Set;
@@ -13,6 +14,7 @@ import org.springframework.security.access.AccessDeniedException;
 import org.springframework.stereotype.Service;
 import org.teraschool.enrollment.api.AdmissionGate;
 import org.teraschool.enrollment.api.AdmissionPolicy;
+import org.teraschool.enrollment.api.AdmissionPolicy.AdmissionPolicyVersion;
 import org.teraschool.enrollment.api.EnrollmentAccess;
 import org.teraschool.enrollment.api.EnrollmentAccess.EnrollmentRef;
 import org.teraschool.enrollment.api.EnrollmentConflict;
@@ -22,6 +24,7 @@ import org.teraschool.identity.api.CurrentActor;
 import org.teraschool.organization.api.SchoolAccess;
 import org.teraschool.platform.api.BusinessDocumentFiles;
 import org.teraschool.platform.api.TenantTransactions;
+import tools.jackson.databind.json.JsonMapper;
 
 @Service
 class SchoolAdmissionRules implements AdmissionGate, AdmissionPolicy {
@@ -36,6 +39,7 @@ class SchoolAdmissionRules implements AdmissionGate, AdmissionPolicy {
   private final EnrollmentAccess enrollments;
   private final EnrollmentPaymentEvidence payments;
   private final BusinessDocumentFiles documents;
+  private final JsonMapper json = JsonMapper.builder().build();
 
   SchoolAdmissionRules(
       DSLContext sql,
@@ -60,8 +64,21 @@ class SchoolAdmissionRules implements AdmissionGate, AdmissionPolicy {
     return tx.execute(
         actor.tenantId(),
         () -> {
-          requireScope(actors.requireActionInTransaction("ENROLLMENT_READ"), schoolId);
-          return view(schoolId);
+          var verified = actors.requireActionInTransaction("ENROLLMENT_READ");
+          requireScope(verified, schoolId);
+          return view(verified.tenantId(), schoolId, false);
+        });
+  }
+
+  @Override
+  public AdmissionPolicyView tenantDefaults() {
+    var actor = actors.requireAction(MANAGE);
+    return tx.execute(
+        actor.tenantId(),
+        () -> {
+          var verified = actors.requireActionInTransaction(MANAGE);
+          requireTenantScope(verified);
+          return view(verified.tenantId(), null, true);
         });
   }
 
@@ -94,11 +111,12 @@ class SchoolAdmissionRules implements AdmissionGate, AdmissionPolicy {
           if (input.expectedVersion() != version) throw new EnrollmentConflict("VERSION_CONFLICT");
           sql.execute(
               "insert into enrollment.admission_policy"
-                  + " (tenant_id,school_id,deposit_before_sign,tuition_requires_signed,receipt_requires_review)"
-                  + " values (?,?,?,?,?) on conflict (tenant_id,school_id) do update set"
+                  + " (tenant_id,school_id,deposit_before_sign,tuition_requires_signed,receipt_requires_review,inherit_tenant_default)"
+                  + " values (?,?,?,?,?,false) on conflict (tenant_id,school_id) do update set"
                   + " deposit_before_sign=excluded.deposit_before_sign,"
                   + " tuition_requires_signed=excluded.tuition_requires_signed,"
                   + " receipt_requires_review=excluded.receipt_requires_review,"
+                  + " inherit_tenant_default=false,"
                   + " version=enrollment.admission_policy.version+1",
               verified.tenantId(),
               schoolId,
@@ -107,7 +125,8 @@ class SchoolAdmissionRules implements AdmissionGate, AdmissionPolicy {
               input.receiptRequiresReview());
           if (input.blockConsumedServiceFeeRefund() != null)
             sql.execute(
-                "update organization.unit set block_consumed_service_fee_refund=? where id=?",
+                "update organization.unit set block_consumed_service_fee_refund=?,"
+                    + "block_consumed_service_fee_refund_override=true where id=?",
                 input.blockConsumedServiceFeeRefund(),
                 schoolId);
           sql.execute("delete from enrollment.payment_gate where school_id=?", schoolId);
@@ -123,6 +142,15 @@ class SchoolAdmissionRules implements AdmissionGate, AdmissionPolicy {
                 gate.mode(),
                 minimum(gate));
           }
+          saveHistory(
+              verified.tenantId(),
+              "SCHOOL",
+              schoolId,
+              version + 1,
+              "SAVE",
+              schoolSnapshot(schoolId),
+              verified.accountId(),
+              null);
           documents.audit(
               verified.tenantId(),
               schoolId,
@@ -130,7 +158,336 @@ class SchoolAdmissionRules implements AdmissionGate, AdmissionPolicy {
               schoolId,
               "ADMISSION_POLICY_SAVED",
               "version=" + (version + 1));
-          return view(schoolId);
+          return view(verified.tenantId(), schoolId, false);
+        });
+  }
+
+  @Override
+  public AdmissionPolicyView updateTenantDefaults(AdmissionPolicyUpdate input) {
+    validate(input);
+    var actor = actors.requireAction(MANAGE);
+    return tx.execute(
+        actor.tenantId(),
+        () -> {
+          schools.lockTenant(actor.tenantId());
+          var verified = actors.requireActionInTransaction(MANAGE);
+          requireTenantScope(verified);
+          var current = tenantRules(verified.tenantId());
+          var version = current == null ? 0L : current.get("version", Long.class);
+          if (!input.expectedVersion().equals(version))
+            throw new EnrollmentConflict("VERSION_CONFLICT");
+          var blockFee =
+              input.blockConsumedServiceFeeRefund() != null
+                  ? input.blockConsumedServiceFeeRefund()
+                  : current != null
+                      && current.get("block_consumed_service_fee_refund", Boolean.class);
+          sql.execute(
+              "insert into enrollment.tenant_admission_policy"
+                  + " (tenant_id,deposit_before_sign,tuition_requires_signed,receipt_requires_review,"
+                  + "block_consumed_service_fee_refund,version) values (?,?,?,?,?,1)"
+                  + " on conflict (tenant_id) do update set"
+                  + " deposit_before_sign=excluded.deposit_before_sign,"
+                  + " tuition_requires_signed=excluded.tuition_requires_signed,"
+                  + " receipt_requires_review=excluded.receipt_requires_review,"
+                  + " block_consumed_service_fee_refund=excluded.block_consumed_service_fee_refund,"
+                  + " version=enrollment.tenant_admission_policy.version+1,"
+                  + " updated_at=CURRENT_TIMESTAMP",
+              verified.tenantId(),
+              input.depositBeforeSign(),
+              input.tuitionRequiresSigned(),
+              input.receiptRequiresReview(),
+              blockFee);
+          sql.execute(
+              "delete from enrollment.tenant_payment_gate where tenant_id=?", verified.tenantId());
+          for (var gate : validatedGates(input)) {
+            if ("NONE".equals(gate.mode())) continue;
+            sql.execute(
+                "insert into enrollment.tenant_payment_gate"
+                    + " (tenant_id,class_kind,checkpoint,mode,minimum) values (?,?,?,?,?)",
+                verified.tenantId(),
+                gate.classKind(),
+                gate.checkpoint().name(),
+                gate.mode(),
+                minimum(gate));
+          }
+          sql.execute(
+              "insert into audit.tenant_admission_event(id,tenant_id,actor_id,action,detail)"
+                  + " values (?,?,?,'TENANT_ADMISSION_DEFAULTS_SAVED',?)",
+              UUID.randomUUID(),
+              verified.tenantId(),
+              verified.accountId(),
+              "version=" + (version + 1));
+          saveHistory(
+              verified.tenantId(),
+              "TENANT",
+              verified.tenantId(),
+              version + 1,
+              "SAVE",
+              tenantSnapshot(verified.tenantId()),
+              verified.accountId(),
+              null);
+          return view(verified.tenantId(), null, true);
+        });
+  }
+
+  @Override
+  public AdmissionPolicyView inheritTenantDefaults(UUID schoolId, Long expectedVersion) {
+    if (expectedVersion == null) throw new IllegalArgumentException("需要学校规则版本");
+    var actor = actors.requireAction(MANAGE);
+    return tx.execute(
+        actor.tenantId(),
+        () -> {
+          schools.lockTenant(actor.tenantId());
+          var verified = actors.requireActionInTransaction(MANAGE);
+          requireWrite(verified, schoolId);
+          var current = rules(schoolId);
+          var version = current == null ? 0L : current.get("version", Long.class);
+          if (!expectedVersion.equals(version)) throw new EnrollmentConflict("VERSION_CONFLICT");
+          sql.execute(
+              "insert into enrollment.admission_policy"
+                  + " (tenant_id,school_id,deposit_before_sign,tuition_requires_signed,"
+                  + "receipt_requires_review,inherit_tenant_default) values (?,?,true,false,false,true)"
+                  + " on conflict (tenant_id,school_id) do update set inherit_tenant_default=true,"
+                  + "version=enrollment.admission_policy.version+1",
+              verified.tenantId(),
+              schoolId);
+          sql.execute(
+              "update organization.unit set block_consumed_service_fee_refund_override=false"
+                  + " where id=? and kind='SCHOOL'",
+              schoolId);
+          sql.execute("delete from enrollment.payment_gate where school_id=?", schoolId);
+          saveHistory(
+              verified.tenantId(),
+              "SCHOOL",
+              schoolId,
+              version + 1,
+              "INHERIT",
+              schoolSnapshot(schoolId),
+              verified.accountId(),
+              null);
+          documents.audit(
+              verified.tenantId(),
+              schoolId,
+              verified.accountId(),
+              schoolId,
+              "ADMISSION_POLICY_INHERITED",
+              "version=" + (version + 1));
+          return view(verified.tenantId(), schoolId, false);
+        });
+  }
+
+  @Override
+  public List<AdmissionPolicyVersion> history(UUID schoolId) {
+    var actor = actors.requireAction(MANAGE);
+    return tx.execute(
+        actor.tenantId(),
+        () -> {
+          var verified = actors.requireActionInTransaction(MANAGE);
+          requireScope(verified, schoolId);
+          return historyRows(verified.tenantId(), "SCHOOL", schoolId);
+        });
+  }
+
+  @Override
+  public List<AdmissionPolicyVersion> tenantHistory() {
+    var actor = actors.requireAction(MANAGE);
+    return tx.execute(
+        actor.tenantId(),
+        () -> {
+          var verified = actors.requireActionInTransaction(MANAGE);
+          requireTenantScope(verified);
+          return historyRows(verified.tenantId(), "TENANT", verified.tenantId());
+        });
+  }
+
+  @Override
+  public AdmissionPolicyView restore(UUID schoolId, UUID historyId, Long expectedVersion) {
+    if (historyId == null || expectedVersion == null)
+      throw new IllegalArgumentException("需要历史版本及当前版本");
+    var actor = actors.requireAction(MANAGE);
+    return tx.execute(
+        actor.tenantId(),
+        () -> {
+          schools.lockTenant(actor.tenantId());
+          var verified = actors.requireActionInTransaction(MANAGE);
+          requireWrite(verified, schoolId);
+          var current = rules(schoolId);
+          var version = current == null ? 0L : current.get("version", Long.class);
+          if (!expectedVersion.equals(version)) throw new EnrollmentConflict("VERSION_CONFLICT");
+          var saved =
+              sql.fetchOne(
+                  "select snapshot::text from enrollment.admission_policy_history"
+                      + " where id=? and tenant_id=? and scope_kind='SCHOOL' and scope_id=?",
+                  historyId,
+                  verified.tenantId(),
+                  schoolId);
+          if (saved == null) throw new IllegalArgumentException("历史版本不存在");
+          var snapshot = parseSnapshot(saved.get("snapshot", String.class));
+          sql.execute(
+              "insert into enrollment.admission_policy"
+                  + " (tenant_id,school_id,deposit_before_sign,tuition_requires_signed,"
+                  + "receipt_requires_review,inherit_tenant_default,version)"
+                  + " values (?,?,?,?,?,?,?) on conflict (tenant_id,school_id) do update set"
+                  + " deposit_before_sign=excluded.deposit_before_sign,"
+                  + " tuition_requires_signed=excluded.tuition_requires_signed,"
+                  + " receipt_requires_review=excluded.receipt_requires_review,"
+                  + " inherit_tenant_default=excluded.inherit_tenant_default,"
+                  + " version=enrollment.admission_policy.version+1",
+              verified.tenantId(),
+              schoolId,
+              snapshot.depositBeforeSign(),
+              snapshot.tuitionRequiresSigned(),
+              snapshot.receiptRequiresReview(),
+              snapshot.inheritTenantDefault(),
+              version + 1);
+          sql.execute(
+              "update organization.unit set block_consumed_service_fee_refund=?,"
+                  + "block_consumed_service_fee_refund_override=? where id=? and kind='SCHOOL'",
+              snapshot.blockConsumedServiceFeeRefund(),
+              snapshot.serviceFeeOverride(),
+              schoolId);
+          replaceSchoolGates(verified.tenantId(), schoolId, snapshot.gates());
+          saveHistory(
+              verified.tenantId(),
+              "SCHOOL",
+              schoolId,
+              version + 1,
+              "RESTORE",
+              schoolSnapshot(schoolId),
+              verified.accountId(),
+              historyId);
+          documents.audit(
+              verified.tenantId(),
+              schoolId,
+              verified.accountId(),
+              schoolId,
+              "ADMISSION_POLICY_RESTORED",
+              "source=" + historyId + ",version=" + (version + 1));
+          return view(verified.tenantId(), schoolId, false);
+        });
+  }
+
+  @Override
+  public AdmissionPolicyView restoreTenant(UUID historyId, Long expectedVersion) {
+    if (historyId == null || expectedVersion == null)
+      throw new IllegalArgumentException("需要历史版本及当前版本");
+    var actor = actors.requireAction(MANAGE);
+    return tx.execute(
+        actor.tenantId(),
+        () -> {
+          schools.lockTenant(actor.tenantId());
+          var verified = actors.requireActionInTransaction(MANAGE);
+          requireTenantScope(verified);
+          var current = tenantRules(verified.tenantId());
+          var version = current == null ? 0L : current.get("version", Long.class);
+          if (!expectedVersion.equals(version)) throw new EnrollmentConflict("VERSION_CONFLICT");
+          var saved =
+              sql.fetchOne(
+                  "select snapshot::text from enrollment.admission_policy_history"
+                      + " where id=? and tenant_id=? and scope_kind='TENANT' and scope_id=?",
+                  historyId,
+                  verified.tenantId(),
+                  verified.tenantId());
+          if (saved == null) throw new IllegalArgumentException("历史版本不存在");
+          var snapshot = parseSnapshot(saved.get("snapshot", String.class));
+          sql.execute(
+              "insert into enrollment.tenant_admission_policy"
+                  + " (tenant_id,deposit_before_sign,tuition_requires_signed,receipt_requires_review,"
+                  + "block_consumed_service_fee_refund,version) values (?,?,?,?,?,?)"
+                  + " on conflict (tenant_id) do update set"
+                  + " deposit_before_sign=excluded.deposit_before_sign,"
+                  + " tuition_requires_signed=excluded.tuition_requires_signed,"
+                  + " receipt_requires_review=excluded.receipt_requires_review,"
+                  + " block_consumed_service_fee_refund=excluded.block_consumed_service_fee_refund,"
+                  + " version=enrollment.tenant_admission_policy.version+1,"
+                  + " updated_at=CURRENT_TIMESTAMP",
+              verified.tenantId(),
+              snapshot.depositBeforeSign(),
+              snapshot.tuitionRequiresSigned(),
+              snapshot.receiptRequiresReview(),
+              snapshot.blockConsumedServiceFeeRefund(),
+              version + 1);
+          replaceTenantGates(verified.tenantId(), snapshot.gates());
+          saveHistory(
+              verified.tenantId(),
+              "TENANT",
+              verified.tenantId(),
+              version + 1,
+              "RESTORE",
+              tenantSnapshot(verified.tenantId()),
+              verified.accountId(),
+              historyId);
+          sql.execute(
+              "insert into audit.tenant_admission_event(id,tenant_id,actor_id,action,detail)"
+                  + " values (?,?,?,'TENANT_ADMISSION_DEFAULTS_RESTORED',?)",
+              UUID.randomUUID(),
+              verified.tenantId(),
+              verified.accountId(),
+              "source=" + historyId + ",version=" + (version + 1));
+          return view(verified.tenantId(), null, true);
+        });
+  }
+
+  @Override
+  public AdmissionPolicyImpact preview(UUID schoolId, AdmissionPolicyUpdate input) {
+    validate(input);
+    var actor = actors.requireAction(MANAGE);
+    return tx.execute(
+        actor.tenantId(),
+        () -> {
+          var verified = actors.requireActionInTransaction(MANAGE);
+          requireWrite(verified, schoolId);
+          var current = view(verified.tenantId(), schoolId, false);
+          var changed = changedSettings(current, input);
+          var row = rules(schoolId);
+          if (row == null || row.get("inherit_tenant_default", Boolean.class))
+            changed.add("签约与付款规则改为学校覆盖");
+          var fee = serviceFeeOverride(schoolId);
+          if (input.blockConsumedServiceFeeRefund() != null
+              && !fee.get("block_consumed_service_fee_refund_override", Boolean.class))
+            changed.add("消费服务费退款规则改为学校覆盖");
+          var affected =
+              changed.isEmpty()
+                  ? List.<SchoolImpact>of()
+                  : List.of(
+                      new SchoolImpact(schoolId, schools.names(Set.of(schoolId)).get(schoolId)));
+          return impact(affected, changed);
+        });
+  }
+
+  @Override
+  public AdmissionPolicyImpact previewTenantDefaults(AdmissionPolicyUpdate input) {
+    validate(input);
+    var actor = actors.requireAction(MANAGE);
+    return tx.execute(
+        actor.tenantId(),
+        () -> {
+          var verified = actors.requireActionInTransaction(MANAGE);
+          requireTenantScope(verified);
+          var current = view(verified.tenantId(), null, true);
+          var changed = changedSettings(current, input);
+          var serviceFeeChanged =
+              input.blockConsumedServiceFeeRefund() != null
+                  && input.blockConsumedServiceFeeRefund()
+                      != current.blockConsumedServiceFeeRefund();
+          var ruleChanged = changed.stream().anyMatch(name -> !"消费服务费退款".equals(name));
+          var affectedIds = new HashSet<UUID>();
+          if (ruleChanged || serviceFeeChanged) {
+            for (var schoolId : schools.allSchoolIds()) {
+              var schoolRules = rules(schoolId);
+              var inheritsRules =
+                  schoolRules == null || schoolRules.get("inherit_tenant_default", Boolean.class);
+              var service = serviceFeeOverride(schoolId);
+              var inheritsFee =
+                  !service.get("block_consumed_service_fee_refund_override", Boolean.class);
+              if (ruleChanged && inheritsRules || serviceFeeChanged && inheritsFee)
+                affectedIds.add(schoolId);
+            }
+          }
+          var names = schools.names(affectedIds);
+          var affected =
+              affectedIds.stream().sorted().map(id -> new SchoolImpact(id, names.get(id))).toList();
+          return impact(affected, changed);
         });
   }
 
@@ -240,7 +597,7 @@ class SchoolAdmissionRules implements AdmissionGate, AdmissionPolicy {
       if (!enrollment.schoolId().equals(schoolId) || !enrollment.studentId().equals(studentId))
         throw new AccessDeniedException("收款与报名需要同校且同一学员");
     }
-    var policy = rules(schoolId);
+    var policy = effectiveRules(schoolId);
     if (policy == null) return;
     var depositBeforeSign = policy.get("deposit_before_sign", Boolean.class);
     var tuitionRequiresSigned = policy.get("tuition_requires_signed", Boolean.class);
@@ -253,7 +610,7 @@ class SchoolAdmissionRules implements AdmissionGate, AdmissionPolicy {
 
   @Override
   public void verifyAllocation(EnrollmentRef enrollment) {
-    var policy = rules(enrollment.schoolId());
+    var policy = effectiveRules(enrollment.schoolId());
     if (policy != null
         && policy.get("tuition_requires_signed", Boolean.class)
         && !hasSigned(enrollment.id())) throw new EnrollmentConflict("SIGNED_CONTRACT_REQUIRED");
@@ -261,8 +618,17 @@ class SchoolAdmissionRules implements AdmissionGate, AdmissionPolicy {
 
   @Override
   public boolean receiptNeedsReview(UUID schoolId) {
-    var row = rules(schoolId);
+    var row = effectiveRules(schoolId);
     return row != null && row.get("receipt_requires_review", Boolean.class);
+  }
+
+  @Override
+  public boolean blocksConsumedServiceFeeRefund(UUID schoolId) {
+    var school = serviceFeeOverride(schoolId);
+    if (school.get("block_consumed_service_fee_refund_override", Boolean.class))
+      return school.get("block_consumed_service_fee_refund", Boolean.class);
+    var tenant = tenantRules(school.get("tenant_id", UUID.class));
+    return tenant != null && tenant.get("block_consumed_service_fee_refund", Boolean.class);
   }
 
   @Override
@@ -273,13 +639,24 @@ class SchoolAdmissionRules implements AdmissionGate, AdmissionPolicy {
       LocalDate on,
       UUID lessonId) {
     var kind = "ONE_ON_ONE".equals(classType) ? "ONE_ON_ONE" : "GROUP";
+    var schoolRules = rules(enrollment.schoolId());
+    var useSchoolRules =
+        schoolRules != null && !schoolRules.get("inherit_tenant_default", Boolean.class);
+    var school = serviceFeeOverride(enrollment.schoolId());
     var gate =
-        sql.fetchOne(
-            "select mode,minimum from enrollment.payment_gate"
-                + " where school_id=? and class_kind=? and checkpoint=?",
-            enrollment.schoolId(),
-            kind,
-            checkpoint.name());
+        useSchoolRules
+            ? sql.fetchOne(
+                "select mode,minimum from enrollment.payment_gate"
+                    + " where school_id=? and class_kind=? and checkpoint=?",
+                enrollment.schoolId(),
+                kind,
+                checkpoint.name())
+            : sql.fetchOne(
+                "select mode,minimum from enrollment.tenant_payment_gate"
+                    + " where tenant_id=? and class_kind=? and checkpoint=?",
+                school.get("tenant_id", UUID.class),
+                kind,
+                checkpoint.name());
     if (gate == null || enrollment.netAmount().signum() <= 0) return true;
     var paid = payments.allocated(enrollment.id());
     if (checkpoint == Checkpoint.HOLD)
@@ -323,43 +700,305 @@ class SchoolAdmissionRules implements AdmissionGate, AdmissionPolicy {
     return true;
   }
 
-  private AdmissionPolicyView view(UUID schoolId) {
-    var row = rules(schoolId);
-    var canManage = granted(MANAGE, schoolId);
+  private AdmissionPolicyView view(UUID tenantId, UUID schoolId, boolean tenantTarget) {
+    var tenant = tenantRules(tenantId);
+    var tenantVersion = tenant == null ? 0L : tenant.get("version", Long.class);
+    var schoolRules = tenantTarget ? null : rules(schoolId);
+    var useTenantRules =
+        tenantTarget
+            || schoolRules == null
+            || schoolRules.get("inherit_tenant_default", Boolean.class);
+    var effective = useTenantRules ? tenant : schoolRules;
+    var policySource = tenantTarget || useTenantRules ? (tenant == null ? "系统默认" : "租户默认") : "学校覆盖";
+    var gates = paymentGates(useTenantRules, tenantId, schoolId);
+    var serviceFee = tenantTarget ? null : serviceFeeOverride(schoolId);
+    var serviceFeeInherited =
+        tenantTarget
+            || !serviceFee.get("block_consumed_service_fee_refund_override", Boolean.class);
+    var serviceFeeSource =
+        tenantTarget || serviceFeeInherited ? (tenant == null ? "系统默认" : "租户默认") : "学校覆盖";
     var blockFeeRefund =
-        Boolean.TRUE.equals(
-            sql.fetchOne(
-                    "select block_consumed_service_fee_refund from organization.unit where id=?",
-                    schoolId)
-                .get(0, Boolean.class));
-    if (row == null)
-      return new AdmissionPolicyView(0, true, false, false, canManage, List.of(), blockFeeRefund);
-    var gates =
-        sql.fetch(
-                "select class_kind,checkpoint,mode,minimum from enrollment.payment_gate"
-                    + " where school_id=? order by class_kind,checkpoint",
-                schoolId)
-            .map(
-                gate -> {
-                  var floor = gate.get("minimum", BigDecimal.class);
-                  return new PaymentGateRule(
-                      gate.get("class_kind", String.class),
-                      Checkpoint.valueOf(gate.get("checkpoint", String.class)),
-                      gate.get("mode", String.class),
-                      floor == null ? null : floor.toPlainString());
-                });
+        serviceFeeInherited
+            ? tenant != null && tenant.get("block_consumed_service_fee_refund", Boolean.class)
+            : serviceFee.get("block_consumed_service_fee_refund", Boolean.class);
+    var canManage = tenantTarget ? canManageTenantDefaults() : granted(MANAGE, schoolId);
     return new AdmissionPolicyView(
-        row.get("version", Long.class),
-        row.get("deposit_before_sign", Boolean.class),
-        row.get("tuition_requires_signed", Boolean.class),
-        row.get("receipt_requires_review", Boolean.class),
+        tenantTarget
+            ? tenantVersion
+            : schoolRules == null ? 0L : schoolRules.get("version", Long.class),
+        effective == null || effective.get("deposit_before_sign", Boolean.class),
+        effective != null && effective.get("tuition_requires_signed", Boolean.class),
+        effective != null && effective.get("receipt_requires_review", Boolean.class),
         canManage,
         gates,
-        blockFeeRefund);
+        blockFeeRefund,
+        policySource,
+        policySource,
+        serviceFeeSource,
+        tenantVersion,
+        canManageTenantDefaults());
+  }
+
+  private List<PaymentGateRule> paymentGates(boolean tenantScope, UUID tenantId, UUID schoolId) {
+    var rows =
+        tenantScope
+            ? sql.fetch(
+                "select class_kind,checkpoint,mode,minimum from enrollment.tenant_payment_gate"
+                    + " where tenant_id=? order by class_kind,checkpoint",
+                tenantId)
+            : sql.fetch(
+                "select class_kind,checkpoint,mode,minimum from enrollment.payment_gate"
+                    + " where school_id=? order by class_kind,checkpoint",
+                schoolId);
+    return rows.map(
+        gate -> {
+          var floor = gate.get("minimum", BigDecimal.class);
+          return new PaymentGateRule(
+              gate.get("class_kind", String.class),
+              Checkpoint.valueOf(gate.get("checkpoint", String.class)),
+              gate.get("mode", String.class),
+              floor == null ? null : floor.toPlainString());
+        });
+  }
+
+  private Record effectiveRules(UUID schoolId) {
+    var school = rules(schoolId);
+    if (school != null && !school.get("inherit_tenant_default", Boolean.class)) return school;
+    return tenantRules(tenantIdForSchool(schoolId));
+  }
+
+  private Record tenantRules(UUID tenantId) {
+    return sql.fetchOne(
+        "select * from enrollment.tenant_admission_policy where tenant_id=?", tenantId);
+  }
+
+  private Record serviceFeeOverride(UUID schoolId) {
+    var row =
+        sql.fetchOne(
+            "select tenant_id,block_consumed_service_fee_refund,"
+                + "block_consumed_service_fee_refund_override from organization.unit"
+                + " where id=? and kind='SCHOOL'",
+            schoolId);
+    if (row == null) throw new AccessDeniedException("学校不可访问");
+    return row;
+  }
+
+  private UUID tenantIdForSchool(UUID schoolId) {
+    return serviceFeeOverride(schoolId).get("tenant_id", UUID.class);
+  }
+
+  private boolean canManageTenantDefaults() {
+    try {
+      var actor = actors.requireActionInTransaction(MANAGE);
+      return actor.schools().containsAll(schools.allSchoolIds());
+    } catch (AccessDeniedException denied) {
+      return false;
+    }
+  }
+
+  private void requireTenantScope(Actor actor) {
+    if (!actor.schools().containsAll(schools.allSchoolIds()))
+      throw new AccessDeniedException("维护租户默认规则需要覆盖租户内全部学校");
+  }
+
+  private static void validate(AdmissionPolicyUpdate input) {
+    if (input == null || input.expectedVersion() == null)
+      throw new IllegalArgumentException("需要规则及版本");
+    validatedGates(input);
+  }
+
+  private static List<PaymentGateRule> validatedGates(AdmissionPolicyUpdate input) {
+    var gates = input.gates() == null ? List.<PaymentGateRule>of() : input.gates();
+    var keys = new HashSet<String>();
+    for (var gate : gates) {
+      if (gate == null
+          || gate.classKind() == null
+          || !CLASS_KINDS.contains(gate.classKind())
+          || gate.checkpoint() == null
+          || gate.mode() == null
+          || !MODES.contains(gate.mode())
+          || !keys.add(gate.classKind() + ":" + gate.checkpoint()))
+        throw new IllegalArgumentException("付款门槛无效或重复");
+      minimum(gate);
+    }
+    return gates;
   }
 
   private Record rules(UUID schoolId) {
     return sql.fetchOne("select * from enrollment.admission_policy where school_id=?", schoolId);
+  }
+
+  private List<AdmissionPolicyVersion> historyRows(UUID tenantId, String scopeKind, UUID scopeId) {
+    return sql.fetch(
+            "select id,version,action,occurred_at::text as occurred_at,restored_from"
+                + " from enrollment.admission_policy_history"
+                + " where tenant_id=? and scope_kind=? and scope_id=? order by version desc",
+            tenantId,
+            scopeKind,
+            scopeId)
+        .map(
+            row ->
+                new AdmissionPolicyVersion(
+                    row.get("id", UUID.class),
+                    row.get("version", Long.class),
+                    row.get("action", String.class),
+                    row.get("occurred_at", String.class),
+                    row.get("restored_from", UUID.class)));
+  }
+
+  private static List<String> changedSettings(
+      AdmissionPolicyView current, AdmissionPolicyUpdate input) {
+    var changed = new ArrayList<String>();
+    if (current.depositBeforeSign() != input.depositBeforeSign()) changed.add("签约前收定金");
+    if (current.tuitionRequiresSigned() != input.tuitionRequiresSigned()) changed.add("学费签约要求");
+    if (current.receiptRequiresReview() != input.receiptRequiresReview()) changed.add("收据审核");
+    if (!normalizedGates(current.gates()).equals(normalizedGates(input.gates())))
+      changed.add("各阶段付款门槛");
+    if (input.blockConsumedServiceFeeRefund() != null
+        && current.blockConsumedServiceFeeRefund() != input.blockConsumedServiceFeeRefund())
+      changed.add("消费服务费退款");
+    return changed;
+  }
+
+  private static List<PaymentGateRule> normalizedGates(List<PaymentGateRule> gates) {
+    if (gates == null) return List.of();
+    return gates.stream()
+        .filter(gate -> gate != null && !"NONE".equals(gate.mode()))
+        .map(
+            gate ->
+                new PaymentGateRule(
+                    gate.classKind(),
+                    gate.checkpoint(),
+                    gate.mode(),
+                    gate.minimum() == null
+                        ? null
+                        : new BigDecimal(gate.minimum()).stripTrailingZeros().toPlainString()))
+        .sorted(
+            java.util.Comparator.comparing(PaymentGateRule::classKind)
+                .thenComparing(rule -> rule.checkpoint().name()))
+        .toList();
+  }
+
+  private static AdmissionPolicyImpact impact(List<SchoolImpact> affected, List<String> changed) {
+    return new AdmissionPolicyImpact(
+        affected,
+        List.copyOf(changed),
+        "规则从下一次相关业务校验开始生效；已生成的合同、收据、课时及资金记录保留原快照。" + "学校覆盖项不受租户默认修改影响。");
+  }
+
+  private PolicySnapshot schoolSnapshot(UUID schoolId) {
+    var row = rules(schoolId);
+    var service = serviceFeeOverride(schoolId);
+    if (row == null)
+      return new PolicySnapshot(
+          true,
+          true,
+          false,
+          false,
+          service.get("block_consumed_service_fee_refund", Boolean.class),
+          service.get("block_consumed_service_fee_refund_override", Boolean.class),
+          List.of());
+    return new PolicySnapshot(
+        row.get("inherit_tenant_default", Boolean.class),
+        row.get("deposit_before_sign", Boolean.class),
+        row.get("tuition_requires_signed", Boolean.class),
+        row.get("receipt_requires_review", Boolean.class),
+        service.get("block_consumed_service_fee_refund", Boolean.class),
+        service.get("block_consumed_service_fee_refund_override", Boolean.class),
+        paymentGates(false, null, schoolId));
+  }
+
+  private PolicySnapshot tenantSnapshot(UUID tenantId) {
+    var row = tenantRules(tenantId);
+    if (row == null) return new PolicySnapshot(true, true, false, false, false, false, List.of());
+    return new PolicySnapshot(
+        false,
+        row.get("deposit_before_sign", Boolean.class),
+        row.get("tuition_requires_signed", Boolean.class),
+        row.get("receipt_requires_review", Boolean.class),
+        row.get("block_consumed_service_fee_refund", Boolean.class),
+        false,
+        paymentGates(true, tenantId, null));
+  }
+
+  private void saveHistory(
+      UUID tenantId,
+      String scopeKind,
+      UUID scopeId,
+      long version,
+      String action,
+      PolicySnapshot snapshot,
+      UUID actorId,
+      UUID restoredFrom) {
+    try {
+      sql.execute(
+          "insert into enrollment.admission_policy_history"
+              + " (id,tenant_id,scope_kind,scope_id,version,action,snapshot,restored_from,actor_id)"
+              + " values (?,?,?,?,?,?,?::jsonb,?,?)",
+          UUID.randomUUID(),
+          tenantId,
+          scopeKind,
+          scopeId,
+          version,
+          action,
+          json.writeValueAsString(snapshot),
+          restoredFrom,
+          actorId);
+    } catch (Exception invalid) {
+      throw new IllegalStateException("签约与收费规则历史快照写入失败", invalid);
+    }
+  }
+
+  private PolicySnapshot parseSnapshot(String source) {
+    try {
+      return json.readValue(source, PolicySnapshot.class);
+    } catch (Exception invalid) {
+      throw new IllegalStateException("签约与收费规则历史快照无法解析", invalid);
+    }
+  }
+
+  private void replaceSchoolGates(UUID tenantId, UUID schoolId, List<PaymentGateRule> gates) {
+    sql.execute("delete from enrollment.payment_gate where school_id=?", schoolId);
+    for (var gate : gates) {
+      if ("NONE".equals(gate.mode())) continue;
+      sql.execute(
+          "insert into enrollment.payment_gate"
+              + " (tenant_id,school_id,class_kind,checkpoint,mode,minimum) values (?,?,?,?,?,?)",
+          tenantId,
+          schoolId,
+          gate.classKind(),
+          gate.checkpoint().name(),
+          gate.mode(),
+          minimum(gate));
+    }
+  }
+
+  private void replaceTenantGates(UUID tenantId, List<PaymentGateRule> gates) {
+    sql.execute("delete from enrollment.tenant_payment_gate where tenant_id=?", tenantId);
+    for (var gate : gates) {
+      if ("NONE".equals(gate.mode())) continue;
+      sql.execute(
+          "insert into enrollment.tenant_payment_gate"
+              + " (tenant_id,class_kind,checkpoint,mode,minimum) values (?,?,?,?,?)",
+          tenantId,
+          gate.classKind(),
+          gate.checkpoint().name(),
+          gate.mode(),
+          minimum(gate));
+    }
+  }
+
+  private record PolicySnapshot(
+      boolean inheritTenantDefault,
+      boolean depositBeforeSign,
+      boolean tuitionRequiresSigned,
+      boolean receiptRequiresReview,
+      boolean blockConsumedServiceFeeRefund,
+      boolean serviceFeeOverride,
+      List<PaymentGateRule> gates) {
+    private PolicySnapshot {
+      gates = gates == null ? List.of() : List.copyOf(gates);
+    }
   }
 
   private boolean hasSigned(UUID enrollmentId) {

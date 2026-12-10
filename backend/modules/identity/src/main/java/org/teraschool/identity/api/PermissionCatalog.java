@@ -298,6 +298,14 @@ public final class PermissionCatalog {
               List.of("本人客户"),
               Scope.SCHOOL,
               Risk.NORMAL),
+          new Action(
+              "CUSTOMER_DUPLICATE_OVERRIDE",
+              "招生",
+              "客户重复录入例外",
+              "允许在同校发现重复客户后填写原因继续录入",
+              List.of("本人客户"),
+              Scope.SCHOOL,
+              Risk.SENSITIVE),
           // 报名与收款
           new Action(
               "ENROLLMENT_READ",
@@ -328,6 +336,38 @@ public final class PermissionCatalog {
               "报名与收款",
               "报名优惠减免",
               "登记报名优惠与减款",
+              List.of("报名与收款"),
+              Scope.SCHOOL,
+              Risk.SENSITIVE),
+          new Action(
+              "CONTRACT_TEMPLATE_EDIT",
+              "报名与收款",
+              "合同模板编辑",
+              "编辑合同正文、变量和适用范围",
+              List.of("合同模板"),
+              Scope.SCHOOL,
+              Risk.SENSITIVE),
+          new Action(
+              "CONTRACT_TEMPLATE_PREVIEW",
+              "报名与收款",
+              "合同真实数据预览",
+              "使用真实报名数据生成仅供预览的合同样张",
+              List.of("合同模板"),
+              Scope.SCHOOL,
+              Risk.SENSITIVE),
+          new Action(
+              "CONTRACT_TEMPLATE_PUBLISH",
+              "报名与收款",
+              "合同模板发布",
+              "发布不可变合同模板版本",
+              List.of("合同模板"),
+              Scope.SCHOOL,
+              Risk.SENSITIVE),
+          new Action(
+              "CONTRACT_USE",
+              "报名与收款",
+              "生成与签署合同",
+              "按已发布模板生成、归档和查看合同原件",
               List.of("报名与收款"),
               Scope.SCHOOL,
               Risk.SENSITIVE),
@@ -546,6 +586,10 @@ public final class PermissionCatalog {
           "CUSTOMER_ASSIGN",
           "ENROLLMENT_READ",
           "ENROLLMENT_MAINTAIN",
+          "CONTRACT_TEMPLATE_EDIT",
+          "CONTRACT_TEMPLATE_PREVIEW",
+          "CONTRACT_TEMPLATE_PUBLISH",
+          "CONTRACT_USE",
           "ENROLLMENT_APPROVE",
           "ENROLLMENT_DISCOUNT",
           "FUNDS_READ",
@@ -571,5 +615,5 @@ public final class PermissionCatalog {
           "MIGRATION_MANAGE");
 
   /** 明确不随建校铺开的按学校动作；租户级动作不随学校生效，不在此列。 */
-  public static final Set<String> SCHOOL_PROVISION_EXCLUDED = Set.of();
+  public static final Set<String> SCHOOL_PROVISION_EXCLUDED = Set.of("CUSTOMER_DUPLICATE_OVERRIDE");
 }

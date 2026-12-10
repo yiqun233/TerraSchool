@@ -16,14 +16,20 @@ public class PersonnelExternalService {
   private final TenantTransactions tx;
   private final DSLContext sql;
   private final SchoolWriteGuard guard;
+  private final EmployeeDepartmentAccess employeeDepartmentAccess;
   private final JsonMapper json = JsonMapper.builder().build();
 
   public PersonnelExternalService(
-      CurrentActor actors, TenantTransactions tx, DSLContext sql, SchoolWriteGuard guard) {
+      CurrentActor actors,
+      TenantTransactions tx,
+      DSLContext sql,
+      SchoolWriteGuard guard,
+      EmployeeDepartmentAccess employeeDepartmentAccess) {
     this.actors = actors;
     this.tx = tx;
     this.sql = sql;
     this.guard = guard;
+    this.employeeDepartmentAccess = employeeDepartmentAccess;
   }
 
   private DSLContext privateSql() {
@@ -52,6 +58,7 @@ public class PersonnelExternalService {
           if (row == null) throw new AccessDeniedException("人员资料不可访问");
           UUID school = row.get("school_id", UUID.class);
           authorize(school, current, false);
+          employeeDepartmentAccess.requireInTransaction(id, false);
           var profile = row.get("profile", org.jooq.JSONB.class);
           return new ExternalProfileView(
               id,
@@ -89,6 +96,7 @@ public class PersonnelExternalService {
           if (row == null) throw new AccessDeniedException("人员资料不可访问");
           UUID school = row.get("school_id", UUID.class);
           authorize(school, current, true);
+          employeeDepartmentAccess.requireInTransaction(id, true);
           guard.requireActive(school);
           long version = row.get("version", Long.class);
           if (version != input.expectedVersion())

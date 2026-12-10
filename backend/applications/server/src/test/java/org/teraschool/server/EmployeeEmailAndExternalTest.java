@@ -2,6 +2,7 @@ package org.teraschool.server;
 
 import static org.assertj.core.api.Assertions.*;
 
+import java.time.LocalDate;
 import java.util.*;
 import java.util.concurrent.atomic.AtomicReference;
 import org.junit.jupiter.api.*;
@@ -49,7 +50,18 @@ class EmployeeEmailAndExternalTest {
         resources
             .create(
                 Kind.EMPLOYEE,
-                new CreateResource(UUID.randomUUID(), f.a, "邮箱员工", null, null, null, null, null, null, null))
+                new CreateResource(
+                    UUID.randomUUID(),
+                    f.a,
+                    "邮箱员工",
+                    null,
+                    null,
+                    null,
+                    null,
+                    null,
+                    null,
+                    "OFFICIAL",
+                    LocalDate.of(2026, 1, 1)))
             .id();
     links.changeLink(employee, new EmployeeAccountLinks.ChangeAccountLink(0L, f.root));
   }
@@ -188,8 +200,7 @@ class EmployeeEmailAndExternalTest {
                     employee))
         .isInstanceOf(Exception.class);
     var school = schools.getSchool(f.a);
-    schools.updateSchool(
-        f.a, new SchoolManagement.UpdateSchool(school.version(), school.name(), false));
+    schools.updateStatus(f.a, new SchoolManagement.UpdateSchoolStatus(school.version(), false));
     assertThat(email.getMyEmailConfiguration().hasCredential()).isTrue();
     assertThatThrownBy(
             () -> email.changeMyEmailConfiguration(change(saved.version(), "CLEAR", null)))

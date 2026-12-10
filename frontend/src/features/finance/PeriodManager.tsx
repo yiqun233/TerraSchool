@@ -16,9 +16,17 @@ import {
 } from "antd";
 import { api, csrf } from "../../shared/http";
 import type { components } from "../../shared/generated/api";
+import { PeriodBatchDialog } from "./PeriodBatchDialog";
+import { downloadFinanceReportCsv } from "./financeReportCsv";
 import { Page, PageHeader, PageState, Toolbar } from "../../shared/ui/Page";
+import {
+  AMOUNT_TYPES,
+  PAYMENT_METHODS,
+  useSchoolDictionaryLabels,
+} from "../shared/schoolDictionaryLabels";
 
 type PeriodView = components["schemas"]["PeriodView"];
+type PeriodLockPreview = components["schemas"]["PeriodLockPreview"];
 type FundsReconciliation = components["schemas"]["FundsReconciliation"];
 type ReceiptDailyTotal = components["schemas"]["ReceiptDailyTotal"];
 type DailyOverview = components["schemas"]["DailyOverview"];
@@ -46,6 +54,7 @@ export function PeriodManager({
     period: PeriodView;
     lock: boolean;
   } | null>(null);
+  const [batchOpen, setBatchOpen] = useState(false);
   const [error, setError] = useState("");
   const [overviewDay, setOverviewDay] = useState(localDay);
   const [receiptRange, setReceiptRange] = useState(() => {
@@ -73,6 +82,18 @@ export function PeriodManager({
   const current = schoolId ?? capabilities.data?.schools?.[0]?.id;
   const school = capabilities.data?.schools?.find(
     (item) => item.id === current,
+  );
+  const paymentMethods = useSchoolDictionaryLabels(
+    current ?? "",
+    "PAYMENT_METHOD",
+    PAYMENT_METHODS,
+    false,
+  );
+  const amountTypes = useSchoolDictionaryLabels(
+    current ?? "",
+    "AMOUNT_TYPE",
+    AMOUNT_TYPES,
+    false,
   );
   const periods = useQuery({
     queryKey: ["finance-periods", current, year],
@@ -233,12 +254,17 @@ export function PeriodManager({
         title="财务期间"
         description="按自然月锁定资金与消费事实。锁定后该月收款、分配、释放、退课时、现金退款与课次关闭都不可写入；解锁需重新确认。"
         actions={
-          <Button
-            onClick={() => void periods.refetch()}
-            loading={periods.isFetching}
-          >
-            刷新
-          </Button>
+          <Space>
+            <Button
+              onClick={() => void periods.refetch()}
+              loading={periods.isFetching}
+            >
+              刷新
+            </Button>
+            {schools.some((item) => item.canLock || item.canUnlock) ? (
+              <Button onClick={() => setBatchOpen(true)}>批量处理月份</Button>
+            ) : null}
+          </Space>
         }
       />
       <Toolbar>
@@ -285,6 +311,27 @@ export function PeriodManager({
           title="资金总账对账（累计）"
           size="small"
           loading={reconciliation.isFetching}
+          extra={
+            <Button
+              size="small"
+              onClick={() =>
+                downloadFinanceReportCsv(
+                  `资金总账对账-${current}.csv`,
+                  ["项目", "金额"],
+                  [
+                    ["期初余额", reconciliation.data!.openingAmount],
+                    ["净收款", reconciliation.data!.netReceiptAmount],
+                    ["现金退款", reconciliation.data!.cashRefundAmount],
+                    ["有效分配", reconciliation.data!.activeAllocatedAmount],
+                    ["学员账户余额", reconciliation.data!.accountBalanceAmount],
+                    ["对账差额", reconciliation.data!.differenceAmount],
+                  ],
+                )
+              }
+            >
+              下载 CSV
+            </Button>
+          }
           style={{ marginTop: 12 }}
         >
           <Descriptions size="small" column={{ xs: 1, sm: 2, lg: 3 }}>
@@ -324,6 +371,35 @@ export function PeriodManager({
         title="按日收款统计（单据原额）"
         size="small"
         loading={receiptTotals.isFetching}
+        extra={
+          <Button
+            size="small"
+            disabled={!receiptTotals.data}
+            onClick={() =>
+              downloadFinanceReportCsv(
+                `收款日报-${receiptRange.from}-${receiptRange.to}.csv`,
+                [
+                  "发生日",
+                  "方式",
+                  "金额类型",
+                  "单据状态",
+                  "单据数",
+                  "收款单原额",
+                ],
+                (receiptTotals.data ?? []).map((row) => [
+                  row.day,
+                  paymentMethods.label(row.method),
+                  amountTypes.label(row.purpose),
+                  row.status === "VOIDED" ? "已撤销" : "已确认",
+                  row.receiptCount,
+                  row.grossAmount,
+                ]),
+              )
+            }
+          >
+            下载 CSV
+          </Button>
+        }
         style={{ marginTop: 12 }}
       >
         <Space className="toolbar" wrap>
@@ -374,13 +450,34 @@ export function PeriodManager({
           <Table
             style={{ marginTop: 12 }}
             size="small"
-            rowKey={(row) => `${row.day}-${row.method}-${row.status}`}
+            rowKey={(row) =>
+              `${row.day}-${row.method}-${row.purpose}-${row.status}`
+            }
             pagination={false}
             dataSource={receiptTotals.data ?? []}
-            scroll={{ x: 520 }}
+            scroll={{ x: 720 }}
             columns={[
               { title: "发生日", dataIndex: "day" },
-              { title: "方式", dataIndex: "method" },
+              {
+                title: "方式",
+                dataIndex: "method",
+                filters: paymentMethods.allOptions.map((option) => ({
+                  text: option.label,
+                  value: option.value,
+                })),
+                onFilter: (value, row) => row.method === value,
+                render: (method: string) => paymentMethods.label(method),
+              },
+              {
+                title: "金额类型",
+                dataIndex: "purpose",
+                filters: amountTypes.allOptions.map((option) => ({
+                  text: option.label,
+                  value: option.value,
+                })),
+                onFilter: (value, row) => row.purpose === value,
+                render: (purpose: string) => amountTypes.label(purpose),
+              },
               {
                 title: "单据状态",
                 dataIndex: "status",
@@ -403,7 +500,7 @@ export function PeriodManager({
           />
         )}
         <Typography.Text type="secondary">
-          已撤销单据单独列示；统计金额为收款单原额，不含现金退款净额或财务确收口径。
+          按发生日、收款方式、金额类型和单据状态分组；已撤销单据单独列示。金额为收款单原额，不含现金退款净额或财务确收口径。
         </Typography.Text>
       </Card>
       <Card
@@ -474,6 +571,26 @@ export function PeriodManager({
         title="按班级课次消费对账（消费额，不是实收）"
         size="small"
         loading={classConsumption.isFetching}
+        extra={
+          <Button
+            size="small"
+            disabled={!classConsumption.data}
+            onClick={() =>
+              downloadFinanceReportCsv(
+                `班级课次消费-${receiptRange.from}-${receiptRange.to}.csv`,
+                ["班级", "已消费课次数", "已入账课时", "已入账消费金额"],
+                (classConsumption.data?.classes ?? []).map((row) => [
+                  row.className,
+                  row.lessonCount,
+                  row.consumedHours,
+                  row.consumedAmount,
+                ]),
+              )
+            }
+          >
+            下载 CSV
+          </Button>
+        }
         style={{ marginTop: 12 }}
       >
         {receiptRange.from > receiptRange.to ||
@@ -600,12 +717,22 @@ export function PeriodManager({
           schoolId={current}
           period={target.period}
           lock={target.lock}
+          onUnauthorized={onUnauthorized}
           onCancel={() => setTarget(null)}
           onDone={() => {
             setTarget(null);
             void periods.refetch();
           }}
           onError={setError}
+        />
+      ) : null}
+      {batchOpen ? (
+        <PeriodBatchDialog
+          schools={schools}
+          initialSchoolId={current}
+          onUnauthorized={onUnauthorized}
+          onClose={() => setBatchOpen(false)}
+          onDone={() => void periods.refetch()}
         />
       ) : null}
     </Page>
@@ -616,6 +743,7 @@ export function PeriodActionModal({
   schoolId,
   period,
   lock,
+  onUnauthorized,
   onCancel,
   onDone,
   onError,
@@ -623,12 +751,35 @@ export function PeriodActionModal({
   schoolId: string;
   period: PeriodView;
   lock: boolean;
+  onUnauthorized: () => void;
   onCancel: () => void;
   onDone: () => void;
   onError: (message: string) => void;
 }) {
   const [busy, setBusy] = useState(false);
   const [form] = Form.useForm();
+  const preview = useQuery<PeriodLockPreview>({
+    queryKey: ["finance-period-lock-preview", schoolId, period.period],
+    enabled: lock,
+    queryFn: async ({ signal }) => {
+      const { data, response } = await api.GET(
+        "/api/finance/periods/{period}/preview",
+        {
+          params: {
+            path: { period: period.period! },
+            query: { schoolId },
+          },
+          signal,
+        },
+      );
+      if (response.status === 401) {
+        onUnauthorized();
+        throw new Error("登录已失效，请重新登录");
+      }
+      if (!response.ok || !data) throw new Error("无法读取锁月前待办");
+      return data;
+    },
+  });
 
   async function save() {
     let values;
@@ -702,6 +853,48 @@ export function PeriodActionModal({
             : "请确认已核对账目；解锁操作会记录审计。"
         }
       />
+      {lock ? (
+        <Card
+          size="small"
+          title="锁定前待办预览"
+          loading={preview.isPending || preview.isFetching}
+          style={{ marginTop: 12 }}
+        >
+          {preview.error ? (
+            <Space direction="vertical">
+              <Alert
+                type="error"
+                showIcon
+                title="待办预览暂不可用，当前不能锁月"
+                description="请重新读取锁月前待办，确认预览成功后再提交。"
+              />
+              <Button
+                size="small"
+                onClick={() => void preview.refetch()}
+                loading={preview.isFetching}
+              >
+                重新读取待办
+              </Button>
+            </Space>
+          ) : (
+            <Descriptions size="small" column={1}>
+              {(preview.data?.pendingWork ?? []).map((item) => (
+                <Descriptions.Item key={item.code} label={item.label}>
+                  {item.count}
+                </Descriptions.Item>
+              ))}
+              {preview.data?.pendingWork?.length === 0 ? (
+                <Descriptions.Item label="待办">
+                  未发现当前账号可查看的待办
+                </Descriptions.Item>
+              ) : null}
+            </Descriptions>
+          )}
+          <Typography.Text type="secondary">
+            预览仅汇总当前账号有权读取的收款和教务事项；它们会保留，锁月也不会自动处理。
+          </Typography.Text>
+        </Card>
+      ) : null}
       <Form form={form} layout="vertical" style={{ marginTop: 12 }}>
         <Form.Item
           label="原因"
@@ -715,7 +908,10 @@ export function PeriodActionModal({
           danger={lock}
           onClick={() => void save()}
           loading={busy}
-          disabled={busy}
+          disabled={
+            busy ||
+            (lock && (!preview.data || preview.isFetching || preview.isError))
+          }
         >
           {lock ? "确认锁定" : "确认解锁"}
         </Button>

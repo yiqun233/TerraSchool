@@ -45,7 +45,8 @@ type Draft = {
   businessHours: string;
   district: string;
   contractTemplateType: string;
-  areaGroupId: string;
+  contactPhone: string;
+  managerEmployeeId?: string;
 };
 
 /** 旧系统内置的 9 个合同模板类型，不由客户维护，所以写死在这里。 */
@@ -100,6 +101,8 @@ function traceReference(response: Response) {
  *
  * <p>校区资料按旧系统校区编辑框分三组：基本信息、证照与资质、其他。
  * 新增时只建节点，资料在编辑里补，避免表单里填了却不落库。
+ * 负责人员工关联与负责人原姓名并存：关联员工时后端用员工姓名刷新快照，
+ * 没有员工读取权限或查不到人时仍可只保留原姓名。
  */
 export function OrganizationEditor({
   selected,
@@ -120,11 +123,8 @@ export function OrganizationEditor({
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const [schoolSearch, setSchoolSearch] = useState("");
+  const [managerSearch, setManagerSearch] = useState("");
   const [locked, setLocked] = useState(false);
-  const [groupOpen, setGroupOpen] = useState(false);
-  const [groupName, setGroupName] = useState("");
-  const [groupBusy, setGroupBusy] = useState(false);
-  const [groupError, setGroupError] = useState("");
   const [form] = Form.useForm<Draft>();
   const pending = useRef<Create | null>(null);
   const inFlight = useRef(false);
@@ -144,6 +144,36 @@ export function OrganizationEditor({
     },
   });
   const schools = grants.data?.editableSchoolIds ?? [];
+  const editorKind = selected?.kind ?? kind;
+  const editorSchoolId = selected?.schoolId ?? schoolId;
+  const managerOptions = useQuery({
+    queryKey: [
+      "campus-manager-options",
+      identityKey,
+      editorSchoolId,
+      managerSearch,
+    ],
+    enabled: open && editorKind === "CAMPUS" && !!editorSchoolId,
+    queryFn: async ({ signal }) => {
+      const { data, response } = await api.GET(
+        "/api/organization/resources/{kind}/options",
+        {
+          signal,
+          params: {
+            path: { kind: "EMPLOYEE" },
+            query: {
+              type: "EMPLOYEE",
+              schoolId: editorSchoolId,
+              search: managerSearch,
+            },
+          },
+        },
+      );
+      // 没有员工读取权限时仍允许保留/填写原负责人姓名，不因选项失败挡住校区资料。
+      if (!response.ok) return [];
+      return data ?? [];
+    },
+  });
   const schoolOptions = useQuery({
     queryKey: ["organization-school-options", identityKey, schoolSearch],
     enabled: open && !selected && !schoolId,
@@ -153,19 +183,6 @@ export function OrganizationEditor({
         { signal, params: { query: { search: schoolSearch } } },
       );
       if (!response.ok) throw new Error("无法读取学校选项");
-      return data;
-    },
-  });
-  const groupSchoolId = selected?.schoolId ?? schoolId;
-  const areaGroups = useQuery({
-    queryKey: ["organization-area-groups", identityKey, groupSchoolId],
-    enabled: open && selected?.kind === "CAMPUS" && Boolean(groupSchoolId),
-    queryFn: async ({ signal }) => {
-      const { data, response } = await api.GET(
-        "/api/organization/schools/{schoolId}/area-groups",
-        { signal, params: { path: { schoolId: groupSchoolId! } } },
-      );
-      if (!response.ok) throw new Error("无法读取校区大区分组");
       return data;
     },
   });
@@ -209,40 +226,10 @@ export function OrganizationEditor({
       businessHours: selected?.businessHours ?? "",
       district: selected?.district ?? "",
       contractTemplateType: selected?.contractTemplateType ?? "",
-      areaGroupId: selected?.areaGroupId ?? "",
+      contactPhone: selected?.contactPhone ?? "",
+      managerEmployeeId: selected?.managerEmployeeId,
     });
     setOpen(true);
-  }
-  async function createGroup() {
-    const name = groupName.trim();
-    if (!name) {
-      setGroupError("请输入分组名称");
-      return;
-    }
-    setGroupBusy(true);
-    setGroupError("");
-    try {
-      const token = await csrf();
-      const result = await api.POST("/api/organization/area-groups", {
-        headers: { [token.headerName!]: token.token! },
-        body: { requestId: newRequestId(), schoolId: groupSchoolId!, name },
-      });
-      if (!result.response.ok)
-        throw new Error(
-          result.response.status === 409
-            ? "这所学校已有同名分组"
-            : "新建分组被拒绝，请核对权限和输入",
-        );
-      setGroupOpen(false);
-      setGroupName("");
-      const refreshed = await areaGroups.refetch();
-      const created = refreshed.data?.find((item) => item.name === name);
-      if (created?.id) form.setFieldValue("areaGroupId", created.id);
-    } catch (e) {
-      setGroupError((e as Error).message);
-    } finally {
-      setGroupBusy(false);
-    }
   }
   async function save(values: Draft) {
     if (inFlight.current) return;
@@ -270,7 +257,6 @@ export function OrganizationEditor({
             name: values.name,
             ...(selected.kind === "CAMPUS"
               ? {
-                  code: values.code,
                   shortName: values.shortName,
                   address: values.address,
                   postalCode: values.postalCode,
@@ -279,6 +265,7 @@ export function OrganizationEditor({
                   longitude: values.longitude,
                   latitude: values.latitude,
                   schoolLicenseNumber: values.schoolLicenseNumber,
+                  code: values.code,
                   taxpayerName: values.taxpayerName,
                   approvalAuthority: values.approvalAuthority,
                   registrationAuthority: values.registrationAuthority,
@@ -293,7 +280,10 @@ export function OrganizationEditor({
                   businessHours: values.businessHours,
                   district: values.district,
                   contractTemplateType: values.contractTemplateType,
-                  areaGroupId: values.areaGroupId,
+                  contactPhone: values.contactPhone,
+                  managerEmployeeId: values.managerEmployeeId || undefined,
+                  clearManagerEmployee:
+                    !values.managerEmployeeId && !!selected.managerEmployeeId,
                 }
               : {}),
           },
@@ -459,7 +449,10 @@ export function OrganizationEditor({
                       },
                     ]}
                   >
-                    <Input maxLength={20} placeholder="可留空" />
+                    <Input
+                      maxLength={20}
+                      placeholder="同校校区内唯一，可后补"
+                    />
                   </Form.Item>
                 </Col>
                 <Col span={12}>
@@ -473,40 +466,35 @@ export function OrganizationEditor({
                 </Col>
                 <Col span={12}>
                   <Form.Item
-                    name="areaGroupId"
-                    label={
-                      <Space size={4}>
-                        校区分组
-                        <Button
-                          type="link"
-                          size="small"
-                          style={{ padding: 0, height: "auto" }}
-                          disabled={busy || locked || !groupSchoolId}
-                          onClick={() => {
-                            setGroupError("");
-                            setGroupOpen(true);
-                          }}
-                        >
-                          新建
-                        </Button>
-                      </Space>
-                    }
+                    name="managerEmployeeId"
+                    label="负责人员工关联"
                   >
                     <Select
                       allowClear
-                      placeholder="未分组"
-                      loading={areaGroups.isFetching}
-                      options={(areaGroups.data ?? []).map((group) => ({
-                        value: group.id,
-                        label: group.name,
+                      showSearch={{
+                        filterOption: false,
+                        onSearch: setManagerSearch,
+                      }}
+                      placeholder="选择同校在职员工；未匹配可只保留原姓名"
+                      loading={managerOptions.isFetching}
+                      options={(managerOptions.data ?? []).map((item) => ({
+                        value: item.id,
+                        label: item.name,
                       }))}
+                      onChange={(value) => {
+                        const employee = (managerOptions.data ?? []).find(
+                          (item) => item.id === value,
+                        );
+                        if (employee)
+                          form.setFieldValue("managerName", employee.name);
+                      }}
                     />
                   </Form.Item>
                 </Col>
                 <Col span={12}>
                   <Form.Item
                     name="managerName"
-                    label="负责人"
+                    label="负责人原姓名（未匹配时保留）"
                     rules={[{ max: 100 }]}
                   >
                     <Input maxLength={100} />
@@ -514,6 +502,15 @@ export function OrganizationEditor({
                 </Col>
                 <Col span={12}>
                   <Form.Item name="phone" label="电话" rules={[{ max: 50 }]}>
+                    <Input maxLength={50} />
+                  </Form.Item>
+                </Col>
+                <Col span={12}>
+                  <Form.Item
+                    name="contactPhone"
+                    label="联系电话"
+                    rules={[{ max: 50 }]}
+                  >
                     <Input maxLength={50} />
                   </Form.Item>
                 </Col>
@@ -686,34 +683,6 @@ export function OrganizationEditor({
             </>
           ) : null}
         </Form>
-      </Modal>
-      <Modal
-        title="新建校区分组"
-        open={groupOpen}
-        onCancel={() => {
-          if (!groupBusy) setGroupOpen(false);
-        }}
-        closable={!groupBusy}
-        mask={{ closable: false }}
-        footer={
-          <Space>
-            <Button disabled={groupBusy} onClick={() => setGroupOpen(false)}>
-              取消
-            </Button>
-            <Button type="primary" loading={groupBusy} onClick={createGroup}>
-              新建
-            </Button>
-          </Space>
-        }
-      >
-        {groupError ? <Alert title={groupError} type="error" showIcon /> : null}
-        <Input
-          value={groupName}
-          onChange={(event) => setGroupName(event.target.value)}
-          placeholder="分组名称，最多 20 字"
-          maxLength={20}
-          disabled={groupBusy}
-        />
       </Modal>
     </>
   );
