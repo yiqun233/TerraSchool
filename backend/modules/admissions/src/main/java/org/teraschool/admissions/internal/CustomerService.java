@@ -958,6 +958,22 @@ class CustomerService implements CustomerQueries, CustomerCommands {
     query.append(')');
   }
 
+  /** 公海客户可见范围与公海列表同一口径，供统计等只读汇总复用。 */
+  void appendPoolCustomerScope(
+      StringBuilder query,
+      List<Object> bindings,
+      String customerAlias,
+      ResourceScope scope,
+      String action) {
+    appendCustomerActionSourceScope(
+        query,
+        bindings,
+        customerAlias,
+        new CustomerActionScope(scope.tenantId(), scope.accountId(), scope.tenantAdmin()),
+        action,
+        false);
+  }
+
   private boolean customerActionSourceScopeAllows(
       CustomerActionScope scope,
       UUID schoolId,
