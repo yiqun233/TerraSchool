@@ -11,6 +11,11 @@ from urllib.parse import quote, unquote, urlencode, urlsplit
 from markdown_it import MarkdownIt
 
 
+# 99-归档 下的文档是历史快照，合并/移动后其相对链接不再指向现行文件；
+# 这些文档仍需打包阅读，但不做链接存在性校验，现行文档仍严格校验。
+LINK_CHECK_EXCLUDED = ("doc/99-归档/",)
+
+
 def document_hash(path: str, anchor: str = "") -> str:
     values = {"doc": path}
     if anchor:
@@ -49,7 +54,7 @@ def bundle_documents(root: Path, output: Path):
             if destination in keys:
                 return document_hash(keys[destination], unquote(parsed.fragment))
             # 非 Markdown 的仓库文件仍按真实路径访问，如既有 HTML 总览。
-            if not destination.exists() and destination != output:
+            if not destination.exists() and destination != output and not key.startswith(LINK_CHECK_EXCLUDED):
                 raise ValueError(f"文档链接不存在：{key} → {href}")
             relative = Path(os.path.relpath(destination, output.parent)).as_posix()
             return quote(relative, safe="/.-_") + ("#" + parsed.fragment if parsed.fragment else "")

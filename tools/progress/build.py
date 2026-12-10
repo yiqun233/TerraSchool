@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import argparse
+from collections import Counter
 import hashlib
 import json
 import os
@@ -19,20 +20,25 @@ DOC = ROOT / "doc"
 PLAN = DOC / "04-执行计划"
 OUTPUT = PLAN / "开发总览.html"
 SOURCES = {
-    "scope": DOC / "01-业务需求/业务功能清单.md",
-    "modules": PLAN / "系统功能拆分与完成情况.md",
-    "details": PLAN / "功能细项追踪.md",
+    "scope": DOC / "01-业务需求/业务范围与功能全集.md",
+    "ledger": PLAN / "功能台账.md",
     "route": PLAN / "后续开发执行路线.md",
-    "questions": DOC / "05-决策与问题/待确认问题登记.md",
-    "baseline": DOC / "05-决策与问题/待确认事项与技术选型议题.md",
-    "guide": PLAN / "开发总览使用与维护.md",
+    "questions": DOC / "05-决策与问题/未决事项登记.md",
+    "guide": DOC / "03-研发规范/文档管理规范.md",
     "archive": DOC / "99-归档/归档索引.md",
 }
+# 99-归档 是历史快照：旧版正文、批次流水按当时目录保存，验证记录/项目审阅等
+# 也大量引用合并前的文档路径。合并后这些相对链接必然失效，因此整个归档区只跳过
+# 链接存在性校验；现行 doc 与根目录文档仍严格校验，归档文档本身仍打包进总览。
+LINK_EXCLUDED = ("doc/99-归档/",)
 STATES = {"未开始", "进行中", "局部实现", "已实现", "暂缓"}
 VERIFY = {"未验证", "局部有证据", "已验证"}
 ACCEPTANCE = {"未提请", "待验收", "已验收"}
+COVERAGE = {"已覆盖", "部分覆盖", "缺失", "待核实", "本系统新增", "新增待做", "已确认不纳入"}
+PHASE = re.compile(r"P[0-3](?:/P[0-3])*")
+MATERIAL_STATES = {"待定位", "部分具备", "已齐备"}
 QUESTION_STATES = {"待确认", "部分已确认", "已确认"}
-# 分类与优先度口径见 doc/05-决策与问题/待确认问题登记.md；枚举不合法即拒绝生成。
+# 分类与优先度口径见 doc/05-决策与问题/未决事项登记.md；枚举不合法即拒绝生成。
 # 顺序即总览矩阵与筛选下拉的展示顺序；新增领域同时更新问题登记的领域表。
 CATEGORIES = ["金额与结算", "审批与期间", "教务与排课", "学员与招生", "旧库迁移", "报表与导出", "平台与租户", "交付与运维"]
 QUESTION_TYPES = {"规则口径", "证据缺失", "实现缺陷"}
@@ -60,113 +66,282 @@ def require(condition, message):
         raise ValueError(message)
 
 
-def build_data():
-    texts = {key: path.read_text(encoding="utf-8") for key, path in SOURCES.items()}
+def short_name(value: str) -> str:
+    """细项没有独立名称列；用首句作为展示名，避免把整段现状塞进标题。"""
+    for mark in ("：", "；", "（", "，"):
+        value = value.split(mark, 1)[0]
+    return value.strip() or "未命名细项"
+
+
+def parse_scope(text: str):
+    """读取 287 个功能点，并校验 §1 统计、§2 小节计数与行数据一致。"""
+    lines = text.splitlines()
+    declared = {}
+    for line in lines:
+        match = re.match(r"^### 2\.\d+ (.+)（(\d+) 条）$", line)
+        if match:
+            name = match.group(1)
+            require(name not in declared, f"范围小节重复：{name}")
+            declared[name] = int(match.group(2))
+    require(declared, "未读取到范围 §2 小节")
+
     scopes = {}
     section = ""
-    for line in texts["scope"].splitlines():
-        if line.startswith("### "):
-            section = line[4:]
-        if re.match(r"\| REQ-[A-P]\d+ \|", line):
-            row = cells(line)
-            require(row[0] not in scopes, f"重复范围编号：{row[0]}")
-            scopes[row[0]] = dict(id=row[0], name=row[1], legacy=row[2], phase=row[3], note=row[4], section=section)
+    section_rows = Counter()
+    for line in lines:
+        heading = re.match(r"^### 2\.\d+ (.+)（(\d+) 条）$", line)
+        if heading:
+            section = heading.group(1)
+            continue
+        if line.startswith("## ") or line.startswith("### "):
+            section = ""
+            continue
+        if not re.match(r"^\| [A-Z]{1,2}\d{2}-\d{2} \|", line):
+            continue
+        row = cells(line)
+        require(len(row) == 5, f"功能点列数错误：{row[0]}")
+        code, name, status, phase, note = row
+        require(code not in scopes, f"重复功能点编号：{code}")
+        require(section in declared, f"功能点不在 §2 业务模块表内：{code}")
+        require(status in COVERAGE, f"覆盖状态不合法：{code}/{status}")
+        require(PHASE.fullmatch(phase), f"功能点阶段不合法：{code}/{phase}")
+        require(note, f"功能点处置为空：{code}")
+        scopes[code] = dict(id=code, name=name, status=status, phase=phase, disposal=note, section=section)
+        section_rows[section] += 1
+    require(scopes, "未读取到功能点")
+    require(section_rows == declared, f"范围 §2 小节计数不一致：{dict(section_rows)} != {declared}")
 
+    status_table, phase_table, section_table = {}, {}, {}
+    total = None
+    for line in lines:
+        row = cells(line)
+        if len(row) != 2 or not row[1].strip("* ").isdigit():
+            continue
+        label = row[0].strip("* ").strip()
+        value = int(row[1].strip("* "))
+        if label == "合计":
+            total = value
+        elif label in COVERAGE:
+            status_table[label] = value
+        elif PHASE.fullmatch(label):
+            phase_table[label] = value
+        elif label in declared:
+            section_table[label] = value
+    require(total == len(scopes), f"范围合计与功能点数不一致：{total} != {len(scopes)}")
+    status_actual = Counter(scope["status"] for scope in scopes.values())
+    phase_actual = Counter(scope["phase"] for scope in scopes.values())
+    require(dict(status_actual) == status_table, f"范围覆盖状态统计不一致：{dict(status_actual)} != {status_table}")
+    require(dict(phase_actual) == phase_table, f"范围阶段统计不一致：{dict(phase_actual)} != {phase_table}")
+    require(section_rows == section_table, f"范围业务模块统计不一致：{dict(section_rows)} != {section_table}")
+    return scopes
+
+
+def parse_modules(text: str):
+    """严格读取 §2 四列模块行与 §4 三列后续范围行，缺列或编号重复即失败。"""
+    section = 0
     modules = []
-    for line in texts["modules"].splitlines():
-        if re.match(r"\| F\d{2} ", line):
-            row = cells(line)
-            code, title = row[0].split(" ", 1)
-            if len(row) == 5:
-                modules.append(dict(id=code, title=title, implemented=row[1], evidence=row[2], gap=row[3], tasks=row[4]))
-            else:
-                modules.append(dict(id=code, title=title, implemented=row[1], evidence="范围预留", gap=row[2], tasks="按依赖展开"))
-    module_ids = {m["id"] for m in modules}
-    require(scopes and modules, "未读取到功能范围或模块表")
-    require(len(modules) == len(module_ids), "模块编号重复")
+    seen = set()
+    for line in text.splitlines():
+        if re.match(r"^## 2\.", line):
+            section = 2
+        elif re.match(r"^## 4\.", line):
+            section = 4
+        elif line.startswith("## "):
+            section = 0
+        if not re.match(r"^\| F\d{2} ", line):
+            continue
+        row = cells(line)
+        require(section in (2, 4), f"模块行不在模块台账或后续范围表：{row[0]}")
+        if section == 2:
+            require(len(row) == 4, f"模块列数错误：{row[0]}")
+            head, implemented, gap, tasks = row
+            evidence = "模块台账"
+        else:
+            require(len(row) == 3, f"后续范围列数错误：{row[0]}")
+            head, implemented, gap = row
+            tasks = "按路线展开"
+            evidence = "后续范围"
+        match = re.fullmatch(r"(F\d{2}) (.+)", head)
+        require(match, f"模块行缺少 F 编号或标题：{head}")
+        code, title = match.group(1), match.group(2)
+        require(code not in seen, f"模块编号重复：{code}")
+        seen.add(code)
+        modules.append(dict(id=code, title=title, implemented=implemented, evidence=evidence, gap=gap, tasks=tasks))
+    require(modules, "未读取到模块台账")
+    return modules
+
+
+def function_points(value: str, code: str):
+    """功能点列可为“—”；否则必须是 A##-## 或带后缀细分。"""
+    if value == "—":
+        return []
+    tokens = [token.strip() for token in re.split(r"[、,，]", value) if token.strip()]
+    require(tokens, f"功能点格式为空：{code}")
+    for token in tokens:
+        require(re.fullmatch(r"[A-Z]{1,2}\d{2}-\d{2}(?:-\d{2})*", token), f"功能点编号格式错误：{code}/{token}")
+    return tokens
+
+
+def parse_questions(text: str):
+    """同一文件读取 Q/C 正文、问题状态索引、BQ/DATA/TECH 清单。"""
+    questions, decisions = {}, {}
+    materials, bq, tech = [], set(), set()
+    material_ids = set()
+    in_index = False
+    seen_index = False
+    for line in text.splitlines():
+        if line.startswith("## 问题状态索引"):
+            in_index = True
+            seen_index = True
+            continue
+        if in_index and line.startswith("## "):
+            in_index = False
+        row = cells(line)
+        if row and re.fullmatch(r"Q\d+|C[1-6]", row[0]):
+            if not seen_index:
+                require(len(row) in (4, 5), f"问题正文列数错误：{row[0]}")
+                require(row[0] not in questions, f"重复问题正文：{row[0]}")
+                questions[row[0]] = dict(id=row[0], title=row[1], current="；".join(row[2:-1]), impact=row[-1])
+            elif in_index:
+                require(len(row) == 9, f"问题状态列数错误：{row[0]}")
+                require(row[0] not in decisions, f"重复问题状态：{row[0]}")
+                require(row[1] in CATEGORIES, f"问题领域不合法：{row[0]}/{row[1]}")
+                require(row[2] in QUESTION_TYPES, f"问题类型不合法：{row[0]}/{row[2]}")
+                require(row[3] in IMPORTANCE, f"问题重要度不合法：{row[0]}/{row[3]}")
+                require(row[4] in URGENCY, f"问题紧急度不合法：{row[0]}/{row[4]}")
+                require(row[5] in QUESTION_STATES, f"问题状态不合法：{row[0]}")
+                decisions[row[0]] = dict(category=row[1], kind=row[2], importance=row[3], urgency=row[4],
+                                         priority=priority(row[3], row[4]),
+                                         state=row[5], owner=row[6], next=row[7], conclusion=row[8])
+        if row and re.fullmatch(r"BQ-\d+", row[0]):
+            require(len(row) == 3, f"BQ 列数错误：{row[0]}")
+            require(row[0] not in bq, f"重复 BQ：{row[0]}")
+            bq.add(row[0])
+        if row and re.fullmatch(r"DATA-\d+", row[0]):
+            require(len(row) == 6, f"DATA 列数错误：{row[0]}")
+            require(row[3] in MATERIAL_STATES, f"资料状态不合法：{row[0]}/{row[3]}")
+            require(row[0] not in material_ids, f"重复 DATA：{row[0]}")
+            material_ids.add(row[0])
+            materials.append(dict(id=row[0], title=row[1], purpose=row[2], state=row[3], gap=row[4], owner=row[5]))
+        if row and re.fullmatch(r"TECH-\d+", row[0]):
+            require(len(row) == 3, f"TECH 列数错误：{row[0]}")
+            require(row[0] not in tech, f"重复 TECH：{row[0]}")
+            tech.add(row[0])
+    require(questions, "未读取到问题正文")
+    require(decisions, "未读取到问题状态索引")
+    require(set(questions) == set(decisions), "问题状态索引与 Q/C 正文不一致")
+    known = set(questions) | bq | tech | material_ids
+    return questions, decisions, materials, known
+
+
+def build_data():
+    texts = {key: path.read_text(encoding="utf-8") for key, path in SOURCES.items()}
+    scopes = parse_scope(texts["scope"])
+    scope_bases = {code.split("-")[0] for code in scopes}
+    modules = parse_modules(texts["ledger"])
+    module_ids = {module["id"] for module in modules}
+    require(len(module_ids) == len(modules), "模块编号重复")
+
     details = []
-    for line in texts["details"].splitlines():
-        if re.match(r"\| (REQ-|SUP-|AI-)", line):
-            row = cells(line)
-            require(len(row) == 10, f"细项列数错误：{row[0]}")
-            code, parent, state, verification, acceptance, current, gap, questions, materials, evidence = row
-            require(parent in module_ids, f"未知父模块：{code}/{parent}")
-            require(state in STATES and verification in VERIFY and acceptance in ACCEPTANCE, f"状态不合法：{code}")
-            require(verification != "已验证" or evidence != "—", f"已验证缺证据：{code}")
-            require(acceptance != "已验收" or "验收" in evidence, f"已验收缺结论：{code}")
-            if code.startswith("REQ-"):
-                base_id = code.split(".")[0]
-                require(base_id in scopes and re.fullmatch(r"REQ-[A-P]\d+(?:\.\d+)*", code), f"范围中不存在：{code}")
-                scope = dict(scopes[base_id], id=code)
-                if "." in code:
-                    scope["name"] += " / " + current.split("：")[0]
+    for line in texts["ledger"].splitlines():
+        if not re.match(r"^\| (REQ-|SUP-|AI-)", line):
+            continue
+        row = cells(line)
+        require(len(row) == 11, f"细项列数错误：{row[0]}")
+        code, point, parent, state, verification, acceptance, current, gap, questions, materials, evidence = row
+        require(re.fullmatch(r"(?:REQ-[A-P]\d+(?:\.\d+)*|SUP-\d+|AI-\d+)", code), f"细项编号格式错误：{code}")
+        require(parent in module_ids, f"未知父模块：{code}/{parent}")
+        require(state in STATES and verification in VERIFY and acceptance in ACCEPTANCE, f"状态不合法：{code}")
+        require(verification != "已验证" or evidence != "—", f"已验证缺证据：{code}")
+        require(acceptance != "已验收" or "验收" in evidence, f"已验收缺结论：{code}")
+        tokens = function_points(point, code)
+        for token in tokens:
+            base = token.split("-")[0]
+            require(base in scope_bases, f"功能点所属范围不存在：{code}/{token}")
+
+        # 合并后《业务范围与功能全集》用 A##-## 功能点表取代旧 REQ 范围表；
+        # 39 个 REQ 范围没有功能点、26 个 EX 功能点没有 REQ，无法继续做
+        # set(范围)==一级 REQ 的一一映射。等价校验是：功能点表自洽（编号唯一、
+        # 列数、覆盖状态、阶段、处置、§1 合计、§2 小节计数），细项功能点列
+        # 引用的 range base 必须存在，模块与细项双向覆盖；不强制精确到功能点。
+        if code.startswith("REQ-"):
+            exact = next((scopes[token] for token in tokens if token in scopes), None)
+            if exact:
+                name = exact["name"]
+                phase = exact["phase"]
+                section = exact["section"]
+                note = exact["disposal"]
+                coverage = exact["status"]
             else:
-                scope = dict(id=code, name=current.split("：")[0], phase="支撑" if code.startswith("SUP-") else "未来", section="工程与交付" if code.startswith("SUP-") else "未来 AI", legacy="新工程", note="")
-            details.append(dict(**scope, parent=parent, state=state, verification=verification, acceptance=acceptance, current=current, gap=gap, questions=questions, materials=materials, evidence=evidence))
-    ids = [d["id"] for d in details]
+                name = short_name(current)
+                phase = "未标注"
+                section = "范围未收录具体功能点"
+                note = "细项台账"
+                coverage = ""
+            if "." in code:
+                name += " / " + short_name(current)
+        else:
+            name = short_name(current)
+            phase = "支撑" if code.startswith("SUP-") else "未来"
+            section = "工程与交付" if code.startswith("SUP-") else "未来 AI"
+            note = ""
+            coverage = ""
+        details.append(dict(id=code, name=name, phase=phase, section=section, note=note, coverage=coverage,
+                            function_point=point, parent=parent, state=state, verification=verification,
+                            acceptance=acceptance, current=current, gap=gap, questions=questions,
+                            materials=materials, evidence=evidence))
+    ids = [detail["id"] for detail in details]
     require(len(ids) == len(set(ids)), "细项编号重复")
-    require(set(scopes) == {i for i in ids if i.startswith("REQ-") and "." not in i}, "范围与细项未一一映射")
     by_id = {detail["id"]: detail for detail in details}
     for detail in details:
         if "." in detail["id"]:
             parent_id = detail["id"].rsplit(".", 1)[0]
             require(parent_id in by_id and by_id[parent_id]["parent"] == detail["parent"], f"子细项缺父项或跨模块：{detail['id']}")
-    require(module_ids == {d["parent"] for d in details}, "有模块尚未映射细项")
-    # 问题正文和状态分别读取；不能把“已实现”或句中的“确认”自动当作问题关闭。
-    questions, decisions, materials, tasks, gates = {}, {}, [], [], []
-    in_state_index = False
-    for line in texts["questions"].splitlines():
-        if line.startswith("## 问题状态索引"):
-            in_state_index = True
-        row = cells(line)
-        if not in_state_index and row and re.fullmatch(r"Q\d+|C[1-6]", row[0]) and len(row) in (4, 5):
-            require(row[0] not in questions, f"重复问题正文：{row[0]}")
-            questions[row[0]] = dict(id=row[0], title=row[1], current="；".join(row[2:-1]), impact=row[-1])
-        if in_state_index and row and re.fullmatch(r"Q\d+|C[1-6]", row[0]) and len(row) == 9:
-            require(row[0] not in decisions, f"重复问题状态：{row[0]}")
-            require(row[1] in CATEGORIES, f"问题领域不合法：{row[0]}/{row[1]}")
-            require(row[2] in QUESTION_TYPES, f"问题类型不合法：{row[0]}/{row[2]}")
-            require(row[3] in IMPORTANCE, f"问题重要度不合法：{row[0]}/{row[3]}")
-            require(row[4] in URGENCY, f"问题紧急度不合法：{row[0]}/{row[4]}")
-            require(row[5] in QUESTION_STATES, f"问题状态不合法：{row[0]}")
-            decisions[row[0]] = dict(category=row[1], kind=row[2], importance=row[3], urgency=row[4],
-                                     priority=priority(row[3], row[4]),
-                                     state=row[5], owner=row[6], next=row[7], conclusion=row[8])
-    require(set(questions) == set(decisions), "问题状态索引与 Q/C 正文不一致")
-    known = set(questions)
-    known.update(re.findall(r"\| (BQ-\d+|DATA-\d+) \|", texts["baseline"]))
+    parents = {detail["parent"] for detail in details}
+    require(module_ids == parents, f"模块与细项父模块不一致：模块多 {sorted(module_ids - parents)}，细项多 {sorted(parents - module_ids)}")
+
+    questions, decisions, materials, known = parse_questions(texts["questions"])
     for detail in details:
-        for ref in re.findall(r"(?:Q\d+|C[1-6]|BQ-\d+|DATA-\d+)", detail["questions"] + " " + detail["materials"]):
+        for ref in re.findall(r"(?:Q\d+|C[1-6]|BQ-\d+|DATA-\d+|TECH-\d+)", detail["questions"] + " " + detail["materials"]):
             require(ref in known, f"未知问题/材料：{detail['id']}/{ref}")
-    for line in texts["baseline"].splitlines():
-        row = cells(line)
-        if row and re.fullmatch(r"DATA-\d+", row[0]):
-            require(len(row) == 6 and row[3] in {"待定位", "部分具备", "已齐备"}, f"资料状态不合法：{row[0]}")
-            materials.append(dict(id=row[0], title=row[1], purpose=row[2], state=row[3], gap=row[4], owner=row[5]))
+
+    tasks, gates = [], []
     for line in texts["route"].splitlines():
         row = cells(line)
         if row and re.match(r"REV-\d+ /", row[0]):
-            tasks.append(dict(id=row[0].split(" / ")[0], gate=row[0].split(" / ")[1], scope=row[1], state=row[2], exit=row[3]))
-        elif row and re.match(r"G\d+ ", row[0]) and len(row) == 3:
+            require(len(row) == 4, f"路线任务列数错误：{row[0]}")
+            head, scope, state, exit_condition = row
+            parts = head.split(" / ")
+            require(len(parts) == 2, f"路线任务缺少关口：{head}")
+            tasks.append(dict(id=parts[0], gate=parts[1], scope=scope, state=state, exit=exit_condition))
+        elif row and re.match(r"G\d+ ", row[0]) and len(row) >= 2:
+            require(len(row) == 3, f"路线关口列数错误：{row[0]}")
             gates.append(dict(title=row[0], state=row[1], exit=row[2]))
-    # 文件链接必须真实存在且留在仓库内；忽略代码片段，避免把示例当作真实链接。
+
+    # 文件链接必须真实存在且留在仓库内；99-归档 是历史快照，只跳过存在性校验。
     for key, value in texts.items():
-        clean = re.sub(r"```.*?```", "", value, flags=re.S)
+        relative_source = SOURCES[key].relative_to(ROOT).as_posix()
+        if relative_source.startswith(LINK_EXCLUDED):
+            continue
+        clean = re.sub(r"\x60\x60\x60.*?\x60\x60\x60", "", value, flags=re.S)
         for target in re.findall(r"\[[^\]]*\]\(([^)]+)\)", clean):
             if target.startswith(("http:", "https:", "#", "mailto:")):
                 continue
             path = (SOURCES[key].parent / target.split("#")[0]).resolve()
             require(path.is_relative_to(ROOT) and (path.exists() or path == OUTPUT), f"失效链接：{SOURCES[key].name} → {target}")
+
     fingerprint = hashlib.sha256("".join(texts.values()).encode()).hexdigest()[:16]
     task_ids = [task["id"] for task in tasks]
     require(tasks and gates and len(task_ids) == len(set(task_ids)), "路线任务为空或编号重复")
-    require(len({g["title"].split()[0] for g in gates}) == len(gates), "路线关口编号重复")
+    require(len({gate["title"].split()[0] for gate in gates}) == len(gates), "路线关口编号重复")
     for module in modules:
         for task_id in re.findall(r"REV-\d+", module["tasks"]):
             require(task_id in task_ids, f"模块引用不存在的任务：{module['id']}/{task_id}")
-    updated = max(re.findall(r"\| 更新日期 \| (\d{4}-\d{2}-\d{2}) \|", "\n".join(texts.values())))
+    dates = re.findall(r"\| 更新日期 \| (\d{4}-\d{2}-\d{2}) \|", "\n".join(texts.values()))
+    require(dates, "未找到更新日期")
+    updated = max(dates)
     return dict(updated=updated, fingerprint=fingerprint, modules=modules, details=details,
-                questions=[dict(**q, **decisions[code]) for code, q in questions.items()],
+                questions=[dict(**question, **decisions[code]) for code, question in questions.items()],
                 categories=CATEGORIES, materials=materials, tasks=tasks, gates=gates,
                 sources={key: Path(os.path.relpath(path, PLAN)).as_posix() for key, path in SOURCES.items()})
 
