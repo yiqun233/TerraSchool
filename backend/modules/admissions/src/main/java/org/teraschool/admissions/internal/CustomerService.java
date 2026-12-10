@@ -1469,7 +1469,7 @@ class CustomerService implements CustomerQueries, CustomerCommands {
                     null,
                     null,
                     0,
-                    null,
+                    CustomerStudentStatuses.label(0),
                     null,
                     null,
                     0,
