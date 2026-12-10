@@ -84,6 +84,9 @@ public interface OrganizationQueries {
 
   boolean isActiveCustomerAssignee(java.util.UUID schoolId, java.util.UUID accountId);
 
+  /** 校验账号是否为该校在职员工并可承担客户；不要求调用方持有客户分派动作，供申请类流程校验目标人。 */
+  boolean isActiveCustomerOwner(java.util.UUID schoolId, java.util.UUID accountId);
+
   java.util.List<EmployeeAssignmentOption> studentAssignmentOptions(java.util.UUID schoolId);
 
   /** 某校区到同校其他校区的通勤分钟数；未配置的校区返回 0。 */

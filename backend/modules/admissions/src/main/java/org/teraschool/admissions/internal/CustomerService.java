@@ -861,12 +861,25 @@ class CustomerService implements CustomerQueries, CustomerCommands {
     bindings.add(schoolId);
     bindings.add(inPool);
     if (!inPool) {
-      if (ownerIds.isEmpty()) return List.of();
-      query.append(" and owner_id in (");
-      query.append(String.join(",", Collections.nCopies(ownerIds.size(), "?")));
-      query.append(')');
-      bindings.addAll(ownerIds);
-      appendCustomerDataScope(query, bindings, scope, false, "customer");
+      // 负责人可见范围与共享只读范围取并集：共享不改变负责人，只让被共享人能看到该客户。
+      var visible = new StringBuilder(" and (");
+      var visibleBindings = new ArrayList<Object>();
+      if (!ownerIds.isEmpty()) {
+        visible.append("owner_id in (");
+        visible.append(String.join(",", Collections.nCopies(ownerIds.size(), "?")));
+        visible.append(')');
+        visibleBindings.addAll(ownerIds);
+        appendCustomerDataScope(visible, visibleBindings, scope, false, "customer");
+        visible.append(" or ");
+      }
+      visible.append(
+          "exists(select 1 from admissions.customer_share share where share.tenant_id=?"
+              + " and share.customer_id=customer.id and share.employee_id=? and share.revoked_at is null)");
+      visibleBindings.add(scope.tenantId());
+      visibleBindings.add(scope.accountId());
+      visible.append(')');
+      query.append(visible);
+      bindings.addAll(visibleBindings);
     } else if (poolScope != null) {
       appendCustomerActionSourceScope(
           query, bindings, "customer", poolScope, "CUSTOMER_POOL_READ", false);
@@ -2505,8 +2518,11 @@ class CustomerService implements CustomerQueries, CustomerCommands {
     if (row == null) throw new AccessDeniedException("客户不存在或不可访问");
     var schoolId = row.get("school_id", UUID.class);
     if (!scope.readableSchoolIds().contains(schoolId)
-        || (maintenance && !scope.maintainableSchoolIds().contains(schoolId))
-        || !ownerAccounts(scope, schoolId, maintenance).contains(row.get("owner_id", UUID.class))
+        || (maintenance && !scope.maintainableSchoolIds().contains(schoolId)))
+      throw new AccessDeniedException("客户不存在或不可访问");
+    // 共享只授予查看：被共享人可读客户与跟进，但不能新增跟进或修改客户。
+    if (!maintenance && sharedWith(scope, id)) return row;
+    if (!ownerAccounts(scope, schoolId, maintenance).contains(row.get("owner_id", UUID.class))
         || !customerDataScopeAllows(
             scope,
             schoolId,
@@ -2515,6 +2531,17 @@ class CustomerService implements CustomerQueries, CustomerCommands {
             row.get("channel_id", UUID.class),
             maintenance)) throw new AccessDeniedException("客户不存在或不可访问");
     return row;
+  }
+
+  private boolean sharedWith(ResourceScope scope, UUID customerId) {
+    return sql.fetchExists(
+        sql.selectOne()
+            .from("admissions.customer_share")
+            .where(
+                "tenant_id=? and customer_id=? and employee_id=? and revoked_at is null",
+                scope.tenantId(),
+                customerId,
+                scope.accountId()));
   }
 
   private boolean customerDataScopeAllows(

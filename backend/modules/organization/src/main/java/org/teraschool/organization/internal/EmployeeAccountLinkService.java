@@ -103,6 +103,16 @@ public class EmployeeAccountLinkService {
         });
   }
 
+  public boolean isActiveCustomerOwner(UUID schoolId, UUID accountId) {
+    if (schoolId == null || accountId == null) return false;
+    var tenantId = actors.permissions().tenantId();
+    if (!sql.fetchExists(
+        sql.selectOne()
+            .from("organization.unit")
+            .where("tenant_id=? and id=? and active", tenantId, schoolId))) return false;
+    return isActiveEmployeeAccount(tenantId, schoolId, accountId);
+  }
+
   public boolean isActiveStudentAssignee(UUID schoolId, UUID accountId) {
     if (schoolId == null || accountId == null) return false;
     var actor = actors.requireActionInTransaction("STUDENT_ASSIGN");

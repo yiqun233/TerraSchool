@@ -306,6 +306,30 @@ public final class PermissionCatalog {
               List.of("本人客户"),
               Scope.SCHOOL,
               Risk.SENSITIVE),
+          new Action(
+              "CUSTOMER_TRANSFER_APPLY",
+              "招生",
+              "客户归属申请",
+              "提交公转私或转派申请，经主管审批后变更客户负责人",
+              List.of("本人客户"),
+              Scope.SCHOOL,
+              Risk.NORMAL),
+          new Action(
+              "CUSTOMER_SHARE_APPLY",
+              "招生",
+              "客户共享申请",
+              "把自己的客户共享给其他顾问查看，经主管审批后生效",
+              List.of("本人客户"),
+              Scope.SCHOOL,
+              Risk.NORMAL),
+          new Action(
+              "CUSTOMER_ACCESS_AUDIT",
+              "招生",
+              "客户申请审核",
+              "审批归属与共享申请，撤销生效中的共享",
+              List.of("本校客户"),
+              Scope.SCHOOL,
+              Risk.SENSITIVE),
           // 报名与收款
           new Action(
               "ENROLLMENT_READ",
@@ -584,6 +608,7 @@ public final class PermissionCatalog {
           "CUSTOMER_POOL_MANAGE",
           "CUSTOMER_RECYCLE_POLICY_MANAGE",
           "CUSTOMER_ASSIGN",
+          "CUSTOMER_ACCESS_AUDIT",
           "ENROLLMENT_READ",
           "ENROLLMENT_MAINTAIN",
           "CONTRACT_TEMPLATE_EDIT",
@@ -615,5 +640,6 @@ public final class PermissionCatalog {
           "MIGRATION_MANAGE");
 
   /** 明确不随建校铺开的按学校动作；租户级动作不随学校生效，不在此列。 */
-  public static final Set<String> SCHOOL_PROVISION_EXCLUDED = Set.of("CUSTOMER_DUPLICATE_OVERRIDE");
+  public static final Set<String> SCHOOL_PROVISION_EXCLUDED =
+      Set.of("CUSTOMER_DUPLICATE_OVERRIDE", "CUSTOMER_TRANSFER_APPLY", "CUSTOMER_SHARE_APPLY");
 }

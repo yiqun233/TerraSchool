@@ -418,6 +418,11 @@ public class OrganizationService implements OrganizationQueries {
   }
 
   @Override
+  public boolean isActiveCustomerOwner(java.util.UUID schoolId, java.util.UUID accountId) {
+    return employeeLinks.isActiveCustomerOwner(schoolId, accountId);
+  }
+
+  @Override
   public java.util.List<OrganizationQueries.EmployeeAssignmentOption> studentAssignmentOptions(
       java.util.UUID schoolId) {
     return employeeLinks.studentAssignmentOptions(schoolId);
