@@ -649,7 +649,6 @@ public final class PermissionCatalog {
 
   /** 明确不随建校铺开的按学校动作；租户级动作不随学校生效，不在此列。 */
   public static final Set<String> SCHOOL_PROVISION_EXCLUDED =
-  public static final Set<String> SCHOOL_PROVISION_EXCLUDED =
       Set.of(
           "CUSTOMER_DUPLICATE_OVERRIDE",
           "CUSTOMER_TRANSFER_APPLY",
