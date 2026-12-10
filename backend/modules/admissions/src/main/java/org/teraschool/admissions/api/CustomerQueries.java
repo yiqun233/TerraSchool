@@ -48,6 +48,9 @@ public interface CustomerQueries {
 
   CustomerRecyclePolicy recyclePolicy(UUID schoolId);
 
+  /** 学校级有效咨询阈值；未配置时返回 30 秒、版本 0。 */
+  CustomerConsultPolicy consultPolicy(UUID schoolId);
+
   CustomerRecyclePreview previewRecyclePolicy(UUID schoolId, RecyclePolicyPreviewCommand command);
 
   CustomerClaimPolicy claimPolicy(UUID schoolId);
@@ -55,10 +58,22 @@ public interface CustomerQueries {
   CustomerClaimRequest.Page pendingClaims(UUID schoolId, int page, int size);
 
   default CustomerPage list(UUID schoolId, int page, int size) {
-    return list(schoolId, page, size, null, null);
+    return list(schoolId, page, size, null, null, null);
   }
 
-  CustomerPage list(UUID schoolId, int page, int size, UUID channelId, UUID sourceCategoryId);
+  default CustomerPage list(
+      UUID schoolId, int page, int size, UUID channelId, UUID sourceCategoryId) {
+    return list(schoolId, page, size, channelId, sourceCategoryId, null);
+  }
+
+  /** effectiveConsult 为空表示不过滤；true 只看已产生有效咨询，false 只看尚未产生。 */
+  CustomerPage list(
+      UUID schoolId,
+      int page,
+      int size,
+      UUID channelId,
+      UUID sourceCategoryId,
+      Boolean effectiveConsult);
 
   /** 返回当前账号在该学校客户查看范围内可见的来源分类 ID。 */
   List<UUID> readableSourceCategoryIds(UUID schoolId, List<UUID> categoryIds);

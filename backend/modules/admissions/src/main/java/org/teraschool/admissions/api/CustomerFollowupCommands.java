@@ -4,9 +4,14 @@ import java.util.UUID;
 
 public interface CustomerFollowupCommands {
   record FollowupCreate(
-      UUID requestId, String content, String occurredOn, String nextContactOn, String contactOutcome) {
+      UUID requestId,
+      String content,
+      String occurredOn,
+      String nextContactOn,
+      String contactOutcome,
+      Integer durationSeconds) {
     public FollowupCreate(UUID requestId, String content, String occurredOn, String nextContactOn) {
-      this(requestId, content, occurredOn, nextContactOn, "NOTE_ONLY");
+      this(requestId, content, occurredOn, nextContactOn, "NOTE_ONLY", null);
     }
   }
 

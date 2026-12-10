@@ -97,6 +97,15 @@ class AuditedChannelCommands
   }
 
   @Override
+  public CustomerConsultPolicy updateConsultPolicy(
+      UUID schoolId, UpdateCustomerConsultPolicy command) {
+    return invoke(
+        FailureAudit.Action.CUSTOMER_CONSULT_POLICY_UPDATE,
+        schoolId,
+        () -> customers.updateConsultPolicy(schoolId, command));
+  }
+
+  @Override
   public CustomerQueries.StudentConversionPolicy updateStudentConversionPolicy(
       UUID schoolId, UpdateStudentConversionPolicy command) {
     return invoke(
@@ -113,8 +122,7 @@ class AuditedChannelCommands
 
   @Override
   public CustomerClaimResult claim(UUID id, CustomerClaim command) {
-    return invoke(
-        FailureAudit.Action.CUSTOMER_POOL_CLAIM, id, () -> customers.claim(id, command));
+    return invoke(FailureAudit.Action.CUSTOMER_POOL_CLAIM, id, () -> customers.claim(id, command));
   }
 
   @Override

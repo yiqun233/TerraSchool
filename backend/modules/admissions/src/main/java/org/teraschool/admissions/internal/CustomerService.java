@@ -461,6 +461,112 @@ class CustomerService implements CustomerQueries, CustomerCommands {
   }
 
   @Override
+  public CustomerConsultPolicy consultPolicy(UUID schoolId) {
+    if (schoolId == null) throw new IllegalArgumentException("需要学校");
+    var scope = actors.requireResourceScope("CUSTOMER");
+    if (!scope.readableSchoolIds().contains(schoolId))
+      throw new AccessDeniedException("无该学校客户查看权限");
+    return tx.execute(
+        scope.tenantId(),
+        () -> {
+          schools.lockTenant(scope.tenantId());
+          var verified = actors.requireResourceScopeInTransaction("CUSTOMER");
+          if (!verified.readableSchoolIds().contains(schoolId))
+            throw new AccessDeniedException("无该学校客户查看权限");
+          return loadConsultPolicy(schoolId);
+        });
+  }
+
+  @Override
+  public CustomerConsultPolicy updateConsultPolicy(
+      UUID schoolId, UpdateCustomerConsultPolicy command) {
+    if (schoolId == null || command == null || command.requestId() == null)
+      throw new IllegalArgumentException("需要学校和请求身份");
+    if (command.expectedVersion() < 0) throw new IllegalArgumentException("策略版本无效");
+    if (command.effectiveSeconds() < 5 || command.effectiveSeconds() > 3600)
+      throw new IllegalArgumentException("有效咨询通话时长须在 5 到 3600 秒之间");
+    var scope = actors.requireResourceScope("CUSTOMER");
+    if (!scope.maintainableSchoolIds().contains(schoolId))
+      throw new AccessDeniedException("无该学校客户维护权限");
+    return tx.execute(
+        scope.tenantId(),
+        () -> {
+          schools.lockTenant(scope.tenantId());
+          var verified = actors.requireResourceScopeInTransaction("CUSTOMER");
+          if (!verified.maintainableSchoolIds().contains(schoolId))
+            throw new AccessDeniedException("无该学校客户维护权限");
+          if (!actors
+              .requireActionInTransaction("CUSTOMER_RECYCLE_POLICY_MANAGE")
+              .schools()
+              .contains(schoolId)) throw new AccessDeniedException("无该学校有效咨询阈值维护权限");
+          if (!schools.require(schoolId).active())
+            throw new AccessDeniedException("学校已停用，不能修改有效咨询阈值");
+          var fingerprint =
+              fingerprint(
+                  "CONSULT_POLICY",
+                  schoolId.toString(),
+                  Long.toString(command.expectedVersion()),
+                  Integer.toString(command.effectiveSeconds()));
+          var previousRequest =
+              sql.fetchOne(
+                  "select fingerprint from admissions.customer_consult_policy_request"
+                      + " where tenant_id=? and actor_id=? and request_id=?",
+                  verified.tenantId(),
+                  verified.accountId(),
+                  command.requestId());
+          if (previousRequest != null) {
+            if (!fingerprint.equals(previousRequest.get("fingerprint", String.class)))
+              throw new CustomerConflict("IDEMPOTENCY_MISMATCH");
+            return loadConsultPolicy(schoolId);
+          }
+          var previous = loadConsultPolicy(schoolId);
+          if (previous.version() != command.expectedVersion())
+            throw new CustomerConflict("VERSION_CONFLICT");
+          sql.execute(
+              "insert into admissions.customer_consult_policy(tenant_id,school_id,effective_seconds,"
+                  + "version,updated_by,updated_at) values (?,?,?,1,?,CURRENT_TIMESTAMP)"
+                  + " on conflict(tenant_id,school_id) do update"
+                  + " set effective_seconds=excluded.effective_seconds,"
+                  + "version=admissions.customer_consult_policy.version+1,"
+                  + "updated_by=excluded.updated_by,updated_at=CURRENT_TIMESTAMP",
+              verified.tenantId(),
+              schoolId,
+              command.effectiveSeconds(),
+              verified.accountId());
+          sql.execute(
+              "insert into admissions.customer_consult_policy_request(tenant_id,actor_id,request_id,"
+                  + "school_id,fingerprint) values (?,?,?,?,?)",
+              verified.tenantId(),
+              verified.accountId(),
+              command.requestId(),
+              schoolId,
+              fingerprint);
+          sql.execute(
+              "insert into audit.customer_event(tenant_id,actor_id,school_id,request_id,action,detail,"
+                  + "trace_id) values (?,?,?,?,'CONSULT_POLICY_UPDATED',?,?)",
+              verified.tenantId(),
+              verified.accountId(),
+              schoolId,
+              command.requestId(),
+              "effective_seconds=" + command.effectiveSeconds(),
+              RequestTrace.id());
+          return loadConsultPolicy(schoolId);
+        });
+  }
+
+  private CustomerConsultPolicy loadConsultPolicy(UUID schoolId) {
+    var row =
+        sql.fetchOne(
+            "select effective_seconds,version from admissions.customer_consult_policy"
+                + " where school_id=?",
+            schoolId);
+    return row == null
+        ? new CustomerConsultPolicy(schoolId, 30, 0)
+        : new CustomerConsultPolicy(
+            schoolId, row.get("effective_seconds", Integer.class), row.get("version", Long.class));
+  }
+
+  @Override
   public CustomerClaimPolicy claimPolicy(UUID schoolId) {
     if (schoolId == null) throw new IllegalArgumentException("需要学校");
     var actor = actors.requireAction("CUSTOMER_RECYCLE_POLICY_MANAGE");
@@ -646,7 +752,12 @@ class CustomerService implements CustomerQueries, CustomerCommands {
 
   @Override
   public CustomerPage list(
-      UUID schoolId, int page, int size, UUID channelId, UUID sourceCategoryId) {
+      UUID schoolId,
+      int page,
+      int size,
+      UUID channelId,
+      UUID sourceCategoryId,
+      Boolean effectiveConsult) {
     if (schoolId == null || page < 0 || page > 100000 || size < 1 || size > 100)
       throw new IllegalArgumentException("学校或分页无效");
     var scope = actors.requireResourceScope("CUSTOMER");
@@ -664,7 +775,16 @@ class CustomerService implements CustomerQueries, CustomerCommands {
           var owners = ownerAccounts(verified, schoolId, false);
           var rows =
               customerRows(
-                  verified, schoolId, owners, false, channelId, sourceCategoryId, size, page, null);
+                  verified,
+                  schoolId,
+                  owners,
+                  false,
+                  channelId,
+                  sourceCategoryId,
+                  effectiveConsult,
+                  size,
+                  page,
+                  null);
           return new CustomerPage(
               rows.stream().limit(size).map(row -> view(row, showChannel)).toList(),
               page,
@@ -697,6 +817,7 @@ class CustomerService implements CustomerQueries, CustomerCommands {
                   true,
                   channelId,
                   sourceCategoryId,
+                  null,
                   size,
                   page,
                   new CustomerActionScope(
@@ -726,6 +847,7 @@ class CustomerService implements CustomerQueries, CustomerCommands {
       boolean inPool,
       UUID channelId,
       UUID sourceCategoryId,
+      Boolean effectiveConsult,
       int size,
       int page,
       CustomerActionScope poolScope) {
@@ -733,7 +855,8 @@ class CustomerService implements CustomerQueries, CustomerCommands {
         new StringBuilder(
             "select id,school_id,name,normalized_phone,channel_id,"
                 + sourceColumns("customer")
-                + ",version from admissions.customer customer where school_id=? and in_pool=? and merged_into_id is null");
+                + ",effective_consult_at,version from admissions.customer customer"
+                + " where school_id=? and in_pool=? and merged_into_id is null");
     var bindings = new ArrayList<Object>();
     bindings.add(schoolId);
     bindings.add(inPool);
@@ -755,6 +878,12 @@ class CustomerService implements CustomerQueries, CustomerCommands {
     if (sourceCategoryId != null) {
       query.append(" and source_category_id=?");
       bindings.add(sourceCategoryId);
+    }
+    if (effectiveConsult != null) {
+      query.append(
+          effectiveConsult
+              ? " and effective_consult_at is not null"
+              : " and effective_consult_at is null");
     }
     query.append(inPool ? " order by created_at,id" : " order by created_at desc,id");
     query.append(" limit ? offset ?");
@@ -1307,7 +1436,8 @@ class CustomerService implements CustomerQueries, CustomerCommands {
                     command.channelId(),
                     command.sourceCategoryId(),
                     sourceCategoryName,
-                    0),
+                    0,
+                    null),
                 null);
           });
     }
@@ -1412,7 +1542,7 @@ class CustomerService implements CustomerQueries, CustomerCommands {
               sql.fetchOne(
                   "select id,school_id,name,phone,normalized_phone,channel_id,"
                       + SOURCE_COLUMNS
-                      + ",owner_id,in_pool,version from admissions.customer where id=? for update",
+                      + ",owner_id,in_pool,effective_consult_at,version from admissions.customer where id=? for update",
                   id);
           if (row == null || !verified.schools().contains(row.get("school_id", UUID.class)))
             throw new AccessDeniedException("客户不存在或无公海管理权限");
@@ -1446,7 +1576,7 @@ class CustomerService implements CustomerQueries, CustomerCommands {
               sql.fetchOne(
                   "select id,school_id,name,phone,normalized_phone,channel_id,"
                       + SOURCE_COLUMNS
-                      + ",version from admissions.customer where id=?",
+                      + ",effective_consult_at,version from admissions.customer where id=?",
                   id),
               canReadChannel(schoolId));
         });
@@ -1555,7 +1685,7 @@ class CustomerService implements CustomerQueries, CustomerCommands {
                 sql.fetchOne(
                     "select id,school_id,name,phone,normalized_phone,channel_id,"
                         + SOURCE_COLUMNS
-                        + ",version from admissions.customer where id=?",
+                        + ",effective_consult_at,version from admissions.customer where id=?",
                     id);
             if (replay == null || !verified.schools().contains(replay.get("school_id", UUID.class)))
               throw new CustomerConflict("CUSTOMER_UNAVAILABLE");
@@ -1624,7 +1754,7 @@ class CustomerService implements CustomerQueries, CustomerCommands {
               sql.fetchOne(
                   "select id,school_id,name,phone,normalized_phone,channel_id,"
                       + SOURCE_COLUMNS
-                      + ",version from admissions.customer where id=?",
+                      + ",effective_consult_at,version from admissions.customer where id=?",
                   id),
               canReadChannel(schoolId));
         });
@@ -1817,7 +1947,7 @@ class CustomerService implements CustomerQueries, CustomerCommands {
                 sql.fetchOne(
                     "select id,school_id,name,phone,normalized_phone,channel_id,"
                         + SOURCE_COLUMNS
-                        + ",owner_id,version from admissions.customer where id=?",
+                        + ",owner_id,effective_consult_at,version from admissions.customer where id=?",
                     id);
             var resultCustomer =
                 current != null
@@ -1959,7 +2089,7 @@ class CustomerService implements CustomerQueries, CustomerCommands {
         sql.fetchOne(
             "select id,school_id,name,phone,normalized_phone,channel_id,"
                 + SOURCE_COLUMNS
-                + ",version from admissions.customer where id=?",
+                + ",effective_consult_at,version from admissions.customer where id=?",
             customerId);
     return new CustomerClaimResult(
         "CLAIMED", view(customer, canReadChannel(schoolId)), claimRequestId);
@@ -2370,7 +2500,7 @@ class CustomerService implements CustomerQueries, CustomerCommands {
         sql.fetchOne(
             "select id,school_id,owner_id,name,phone,normalized_phone,channel_id,"
                 + SOURCE_COLUMNS
-                + ",version from admissions.customer where id=? and in_pool=false and merged_into_id is null",
+                + ",effective_consult_at,version from admissions.customer where id=? and in_pool=false and merged_into_id is null",
             id);
     if (row == null) throw new AccessDeniedException("客户不存在或不可访问");
     var schoolId = row.get("school_id", UUID.class);
@@ -2614,6 +2744,7 @@ class CustomerService implements CustomerQueries, CustomerCommands {
   }
 
   private Customer view(Record row, boolean showChannel) {
+    var effectiveConsultAt = row.get("effective_consult_at", java.time.OffsetDateTime.class);
     return new Customer(
         row.get("id", UUID.class),
         row.get("school_id", UUID.class),
@@ -2626,7 +2757,8 @@ class CustomerService implements CustomerQueries, CustomerCommands {
             : null,
         row.get("source_category_id", UUID.class),
         row.get("source_category_name", String.class),
-        row.get("version", Long.class));
+        row.get("version", Long.class),
+        effectiveConsultAt == null ? null : effectiveConsultAt.toString());
   }
 
   private String requireAvailableSource(UUID schoolId, UUID sourceCategoryId) {

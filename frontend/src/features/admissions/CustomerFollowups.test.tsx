@@ -80,3 +80,34 @@ it("结果不确定后不保存正文，并以同一请求重试", async () => {
   ).toEqual(["request-1", "request-1"]);
   expect(localStorage.length).toBe(0);
 });
+
+it("已接通必须填写通话时长，填写后随跟进提交", async () => {
+  const fetchMock = vi.fn(async (_url: string, options?: RequestInit) => {
+    if (options?.method === "POST")
+      return { ok: true, status: 200, json: async () => ({}) };
+    return {
+      ok: true,
+      status: 200,
+      json: async () => ({ items: [], hasMore: false }),
+    };
+  });
+  vi.stubGlobal("fetch", fetchMock);
+  const user = userEvent.setup({ pointerEventsCheck: 0 });
+  setup();
+  await user.type(await screen.findByLabelText("跟进内容"), "电话沟通课程安排");
+  await user.type(screen.getByLabelText("跟进发生日期"), "2026-12-10");
+  await user.click(screen.getByRole("combobox", { name: "跟进结果" }));
+  await user.click(await screen.findByText("已联系并记录明确结果"));
+  await user.click(screen.getByRole("button", { name: "保存跟进" }));
+  expect(await screen.findByText(/已接通必须填写通话时长/)).toBeTruthy();
+  expect(
+    fetchMock.mock.calls.filter((call) => call[1]?.method === "POST"),
+  ).toHaveLength(0);
+  await user.type(screen.getByLabelText("通话时长"), "45");
+  await user.click(screen.getByRole("button", { name: "保存跟进" }));
+  await screen.findByText("跟进记录已保存。");
+  const posted = fetchMock.mock.calls.find(
+    (call) => call[1]?.method === "POST",
+  );
+  expect(JSON.parse(String(posted?.[1]?.body)).durationSeconds).toBe(45);
+});

@@ -51,6 +51,17 @@ class CustomerHttp {
     return noStore(commands.updateRecyclePolicy(schoolId, command));
   }
 
+  @GetMapping("/consult-policy")
+  ResponseEntity<CustomerConsultPolicy> consultPolicy(@RequestParam UUID schoolId) {
+    return noStore(queries.consultPolicy(schoolId));
+  }
+
+  @PutMapping(value = "/consult-policy", consumes = "application/json")
+  ResponseEntity<CustomerConsultPolicy> updateConsultPolicy(
+      @RequestParam UUID schoolId, @RequestBody UpdateCustomerConsultPolicy command) {
+    return noStore(commands.updateConsultPolicy(schoolId, command));
+  }
+
   @GetMapping("/claim-policy")
   ResponseEntity<CustomerClaimPolicy> claimPolicy(@RequestParam UUID schoolId) {
     return noStore(queries.claimPolicy(schoolId));
@@ -81,8 +92,10 @@ class CustomerHttp {
       @RequestParam(defaultValue = "0") int page,
       @RequestParam(defaultValue = "20") int size,
       @RequestParam(required = false) UUID channelId,
-      @RequestParam(required = false) UUID sourceCategoryId) {
-    return noStore(queries.list(schoolId, page, size, channelId, sourceCategoryId));
+      @RequestParam(required = false) UUID sourceCategoryId,
+      @RequestParam(required = false) Boolean effectiveConsult) {
+    return noStore(
+        queries.list(schoolId, page, size, channelId, sourceCategoryId, effectiveConsult));
   }
 
   @GetMapping("/pool")

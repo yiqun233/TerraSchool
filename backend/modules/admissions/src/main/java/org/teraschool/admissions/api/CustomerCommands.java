@@ -66,6 +66,8 @@ public interface CustomerCommands {
 
   CustomerRecyclePolicy updateRecyclePolicy(UUID schoolId, UpdateCustomerRecyclePolicy command);
 
+  CustomerConsultPolicy updateConsultPolicy(UUID schoolId, UpdateCustomerConsultPolicy command);
+
   CustomerClaimPolicy updateClaimPolicy(UUID schoolId, UpdateCustomerClaimPolicy command);
 
   CustomerClaimResult claim(UUID id, CustomerClaim command);
