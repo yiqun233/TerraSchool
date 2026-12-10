@@ -1,0 +1,36 @@
+package org.teraschool.admissions.api;
+
+import java.util.List;
+import java.util.UUID;
+
+/**
+ * 客户资源批量导入：预览只做逐行校验，提交按「账号+请求号」幂等落批。
+ *
+ * <p>归属顾问用 organization.employee.id 表达：导入方从本校可选员工里选择，服务端解析其绑定账号作为客户负责人。
+ */
+public interface CustomerImportCommands {
+  /** 一行导入原始值；note 只参与批次指纹，不单独落库。 */
+  record ImportRow(
+      String name,
+      String phone,
+      UUID channelId,
+      UUID sourceCategoryId,
+      UUID ownerEmployeeId,
+      String note) {}
+
+  record Preview(List<ImportRow> rows) {}
+
+  /** 预览行结论：CREATABLE 可创建、DUPLICATE 将跳过、INVALID 需修正。 */
+  record ImportPreviewRow(
+      int rowNo, String name, String phone, String outcome, String errorCode, String message) {}
+
+  record ImportPreview(
+      List<ImportPreviewRow> rows, int total, int creatable, int duplicate, int invalid) {}
+
+  /** 提交导入；requestId 是幂等键，file/remark 和行内容共同构成指纹。 */
+  record Commit(UUID requestId, String fileName, List<ImportRow> rows, String remark) {}
+
+  ImportPreview preview(Preview command, UUID schoolId);
+
+  CustomerImportQueries.ImportBatchView commit(Commit command, UUID schoolId);
+}
