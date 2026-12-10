@@ -140,13 +140,48 @@ const CustomersPage = lazy(async () => {
     await import("../features/admissions/CustomerWorkspace");
   return {
     default: function CustomersPage() {
-      const { session, onUnauthorized } = useSession();
+      const { session, permissions, onUnauthorized } = useSession();
       return (
         <CustomerWorkspace
           accountKey={`${session.tenantId}:${session.accountId}`}
+          accountId={session.accountId}
+          grantedActions={permissions?.grantedActions}
           onUnauthorized={onUnauthorized}
         />
       );
+    },
+  };
+});
+
+const CustomerImportPage = lazy(async () => {
+  const { CustomerImportWorkspace } =
+    await import("../features/admissions/CustomerImportWorkspace");
+  return {
+    default: function CustomerImportPage() {
+      const { onUnauthorized } = useSession();
+      return <CustomerImportWorkspace onUnauthorized={onUnauthorized} />;
+    },
+  };
+});
+
+const CustomerRequestsPage = lazy(async () => {
+  const { CustomerAccessRequestsWorkspace } =
+    await import("../features/admissions/CustomerAccessRequestsWorkspace");
+  return {
+    default: function CustomerRequestsPage() {
+      const { onUnauthorized } = useSession();
+      return <CustomerAccessRequestsWorkspace onUnauthorized={onUnauthorized} />;
+    },
+  };
+});
+
+const CustomerStatisticsPage = lazy(async () => {
+  const { CustomerStatisticsWorkspace } =
+    await import("../features/admissions/CustomerStatisticsWorkspace");
+  return {
+    default: function CustomerStatisticsPage() {
+      const { onUnauthorized } = useSession();
+      return <CustomerStatisticsWorkspace onUnauthorized={onUnauthorized} />;
     },
   };
 });
@@ -290,6 +325,9 @@ export const router = createBrowserRouter([
       { path: "channels", element: <ChannelsPage /> },
       { path: "admission-sources", element: <AdmissionSourcesPage /> },
       { path: "customers", element: <CustomersPage /> },
+      { path: "customers/import", element: <CustomerImportPage /> },
+      { path: "customers/requests", element: <CustomerRequestsPage /> },
+      { path: "customers/statistics", element: <CustomerStatisticsPage /> },
       { path: "students", element: <StudentsPage /> },
       { path: "products", element: <ProductsPage /> },
       { path: "enrollment", element: <EnrollmentPage /> },

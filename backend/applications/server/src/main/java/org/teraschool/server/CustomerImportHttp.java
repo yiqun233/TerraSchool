@@ -22,7 +22,7 @@ class CustomerImportHttp {
 
   @PostMapping(value = "/preview", consumes = "application/json")
   ResponseEntity<CustomerImportCommands.ImportPreview> preview(
-      @RequestParam UUID schoolId, @RequestBody CustomerImportCommands.Preview command) {
+      @RequestParam UUID schoolId, @RequestBody CustomerImportCommands.ImportPreviewRequest command) {
     return noStore(commands.preview(command, schoolId));
   }
 

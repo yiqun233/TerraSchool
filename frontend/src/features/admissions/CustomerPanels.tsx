@@ -94,6 +94,7 @@ export function CustomerPoolCard({
   onPrev,
   onNext,
   onClaim,
+  onTransfer,
 }: {
   items: Customer[];
   error: Error | null;
@@ -105,6 +106,8 @@ export function CustomerPoolCard({
   onPrev: () => void;
   onNext: () => void;
   onClaim: (customer: Customer) => void;
+  /** 公海客户申请归到本人名下；没有申请权限时不传，按钮不显示。 */
+  onTransfer?: (customer: Customer) => void;
 }) {
   return (
     <Card title="学校公海" size="small" style={{ marginTop: 20 }}>
@@ -127,12 +130,19 @@ export function CustomerPoolCard({
             title: "操作",
             render: (_, row) =>
               row.id ? (
-                <Button
-                  disabled={busy || !maintainable}
-                  onClick={() => onClaim(row)}
-                >
-                  认领
-                </Button>
+                <Space>
+                  <Button
+                    disabled={busy || !maintainable}
+                    onClick={() => onClaim(row)}
+                  >
+                    认领
+                  </Button>
+                  {onTransfer ? (
+                    <Button disabled={busy} onClick={() => onTransfer(row)}>
+                      申请公转私
+                    </Button>
+                  ) : null}
+                </Space>
               ) : null,
           },
         ]}

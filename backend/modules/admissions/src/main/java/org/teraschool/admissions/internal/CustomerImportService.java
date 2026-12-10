@@ -63,7 +63,7 @@ class CustomerImportService implements CustomerImportCommands, CustomerImportQue
   }
 
   @Override
-  public ImportPreview preview(Preview command, UUID schoolId) {
+  public ImportPreview preview(ImportPreviewRequest command, UUID schoolId) {
     var rows = importRows(command == null ? null : command.rows());
     if (schoolId == null) throw new IllegalArgumentException("需要学校");
     var scope = actors.requireAction("CUSTOMER_IMPORT");

@@ -33,6 +33,11 @@ import {
   type CustomerDraft,
 } from "./CustomerCreateFields";
 import { CustomerFollowups } from "./CustomerFollowups";
+import { CustomerProfileDialog } from "./CustomerProfileDialog";
+import {
+  ShareRequestDialog,
+  TransferRequestDialog,
+} from "./CustomerRequestDialogs";
 import { newRequestId } from "../../shared/ids";
 import { digestText } from "../../shared/digest";
 
@@ -92,9 +97,15 @@ function readPending(key: string): Pending | null {
 
 export function CustomerWorkspace({
   accountKey,
+  accountId,
+  grantedActions,
   onUnauthorized,
 }: {
   accountKey: string;
+  /** 当前登录账号；未传时从 accountKey（租户:账号）解析，供公转私申请指向本人。 */
+  accountId?: string;
+  /** 会话已授予的动作；未传时按无权限处理，只是不显示申请入口。 */
+  grantedActions?: string[];
   onUnauthorized: () => void;
 }) {
   const storageKey = `teraschool.customer-create.${accountKey}`;
@@ -153,6 +164,9 @@ export function CustomerWorkspace({
   const conversionGuard = useRef(false);
   const [mergePrimaryId, setMergePrimaryId] = useState<string>();
   const [mergeHistoryFor, setMergeHistoryFor] = useState<string | null>(null);
+  const [profileTarget, setProfileTarget] = useState<Customer | null>(null);
+  const [shareTarget, setShareTarget] = useState<Customer | null>(null);
+  const [transferTarget, setTransferTarget] = useState<Customer | null>(null);
   const [recyclePolicyOpen, setRecyclePolicyOpen] = useState(false);
   const [consultPolicyOpen, setConsultPolicyOpen] = useState(false);
   const [claimPolicyOpen, setClaimPolicyOpen] = useState(false);
@@ -374,9 +388,14 @@ export function CustomerWorkspace({
       return data;
     },
   });
+  const currentAccountId = accountId ?? accountKey.split(":")[1] ?? "";
+  const canShare = !!grantedActions?.includes("CUSTOMER_SHARE_APPLY");
+  const canTransfer = !!grantedActions?.includes("CUSTOMER_TRANSFER_APPLY");
+
   const assignees = useQuery({
     queryKey: ["customer-assignees", current],
-    enabled: !!current && !!currentSchool?.assignmentManageable,
+    enabled:
+      !!current && (!!currentSchool?.assignmentManageable || canShare),
     queryFn: async ({ signal }) => {
       const { data, response } = await api.GET(
         "/api/admissions/customers/assignable-employees",
@@ -1511,6 +1530,23 @@ export function CustomerWorkspace({
                           转派负责人
                         </Button>
                       ) : null}
+                      {currentSchool?.maintainable &&
+                      currentSchool.phoneReadable ? (
+                        <Button
+                          disabled={busy}
+                          onClick={() => setProfileTarget(row)}
+                        >
+                          签约与在读
+                        </Button>
+                      ) : null}
+                      {canShare ? (
+                        <Button
+                          disabled={busy}
+                          onClick={() => setShareTarget(row)}
+                        >
+                          申请共享
+                        </Button>
+                      ) : null}
                       {currentSchool?.maintainable ? (
                         <>
                           {currentSchool.phoneReadable ? (
@@ -1563,6 +1599,7 @@ export function CustomerWorkspace({
           onPrev={() => setPoolPage(poolPage - 1)}
           onNext={() => setPoolPage(poolPage + 1)}
           onClaim={(row) => void poolAction(row.id!, row.version ?? 0, "claim")}
+          onTransfer={canTransfer ? (row) => setTransferTarget(row) : undefined}
         />
       ) : null}
       {currentSchool?.poolReadable && currentSchool.poolManageable ? (
@@ -1629,6 +1666,49 @@ export function CustomerWorkspace({
           onUpdated={() => {
             setClaimPolicyOpen(false);
             setNotice("公海认领规则已保存。");
+          }}
+        />
+      ) : null}
+      {profileTarget && currentSchool?.id ? (
+        <CustomerProfileDialog
+          key={profileTarget.id}
+          customerId={profileTarget.id!}
+          customerName={profileTarget.name ?? ""}
+          schoolId={currentSchool.id}
+          onClose={() => setProfileTarget(null)}
+          onSaved={() => {
+            setProfileTarget(null);
+            setNotice("客户签约与在读状态已保存。");
+            void client.invalidateQueries({ queryKey: ["customers", current] });
+          }}
+        />
+      ) : null}
+      {shareTarget ? (
+        <ShareRequestDialog
+          key={shareTarget.id}
+          customerId={shareTarget.id!}
+          customerName={shareTarget.name ?? ""}
+          employees={(assignees.data ?? []).filter(
+            (employee) =>
+              !!employee.accountId && employee.accountId !== currentAccountId,
+          )}
+          onClose={() => setShareTarget(null)}
+          onCreated={() => {
+            setNotice("共享申请已提交，等待审批。");
+            void client.invalidateQueries({ queryKey: ["customer-requests"] });
+          }}
+        />
+      ) : null}
+      {transferTarget && currentSchool?.id ? (
+        <TransferRequestDialog
+          key={transferTarget.id}
+          customerId={transferTarget.id!}
+          customerName={transferTarget.name ?? ""}
+          applicantId={currentAccountId}
+          onClose={() => setTransferTarget(null)}
+          onCreated={() => {
+            setNotice("公转私申请已提交，等待审批。");
+            void client.invalidateQueries({ queryKey: ["customer-requests"] });
           }}
         />
       ) : null}

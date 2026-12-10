@@ -66,6 +66,33 @@ export const TENANT_NAV: NavItem[] = [
     visible: (permissions) => granted(permissions, "CUSTOMER_READ"),
   },
   {
+    path: "/customers/import",
+    label: "客户导入",
+    group: "招生",
+    enabled: true,
+    title: "客户导入",
+    visible: (permissions) => granted(permissions, "CUSTOMER_IMPORT"),
+  },
+  {
+    path: "/customers/requests",
+    label: "公转私与共享",
+    group: "招生",
+    enabled: true,
+    title: "公转私与共享申请",
+    visible: (permissions) =>
+      granted(permissions, "CUSTOMER_TRANSFER_APPLY") ||
+      granted(permissions, "CUSTOMER_SHARE_APPLY") ||
+      granted(permissions, "CUSTOMER_ACCESS_AUDIT"),
+  },
+  {
+    path: "/customers/statistics",
+    label: "转化统计",
+    group: "招生",
+    enabled: true,
+    title: "客户转化统计",
+    visible: (permissions) => granted(permissions, "CUSTOMER_READ"),
+  },
+  {
     path: "/students",
     label: "学员档案",
     group: "招生",

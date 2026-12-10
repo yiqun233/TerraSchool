@@ -18,7 +18,8 @@ public interface CustomerImportCommands {
       UUID ownerEmployeeId,
       String note) {}
 
-  record Preview(List<ImportRow> rows) {}
+  /** 预览入参；避免与组织模块的 Preview 同名，springdoc 按简单类名生成 schema，重名会互相覆盖。 */
+  record ImportPreviewRequest(List<ImportRow> rows) {}
 
   /** 预览行结论：CREATABLE 可创建、DUPLICATE 将跳过、INVALID 需修正。 */
   record ImportPreviewRow(
@@ -30,7 +31,7 @@ public interface CustomerImportCommands {
   /** 提交导入；requestId 是幂等键，file/remark 和行内容共同构成指纹。 */
   record Commit(UUID requestId, String fileName, List<ImportRow> rows, String remark) {}
 
-  ImportPreview preview(Preview command, UUID schoolId);
+  ImportPreview preview(ImportPreviewRequest command, UUID schoolId);
 
   CustomerImportQueries.ImportBatchView commit(Commit command, UUID schoolId);
 }

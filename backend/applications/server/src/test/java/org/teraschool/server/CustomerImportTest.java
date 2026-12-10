@@ -120,7 +120,7 @@ class CustomerImportTest {
             IMPORTER,
             () ->
                 imports.preview(
-                    new CustomerImportCommands.Preview(
+                    new CustomerImportCommands.ImportPreviewRequest(
                         List.of(
                             new CustomerImportCommands.ImportRow(
                                 "张三", first, null, null, OWNER_EMPLOYEE, "意向强"),
@@ -205,7 +205,7 @@ class CustomerImportTest {
             IMPORTER,
             () ->
                 imports.preview(
-                    new CustomerImportCommands.Preview(
+                    new CustomerImportCommands.ImportPreviewRequest(
                         List.of(row("重复客户", existing), row("新客户", fresh))),
                     SCHOOL));
     assertThat(preview.total()).isEqualTo(2);
@@ -319,7 +319,7 @@ class CustomerImportTest {
             () ->
                 as(
                     IMPORTER,
-                    () -> imports.preview(new CustomerImportCommands.Preview(rows), SCHOOL)))
+                    () -> imports.preview(new CustomerImportCommands.ImportPreviewRequest(rows), SCHOOL)))
         .isInstanceOf(IllegalArgumentException.class)
         .hasMessageContaining("1 到 500");
     assertThatThrownBy(
@@ -340,7 +340,7 @@ class CustomerImportTest {
                     OWNER,
                     () ->
                         imports.preview(
-                            new CustomerImportCommands.Preview(List.of(row("无权", phone))), SCHOOL)))
+                            new CustomerImportCommands.ImportPreviewRequest(List.of(row("无权", phone))), SCHOOL)))
         .isInstanceOf(org.springframework.security.access.AccessDeniedException.class);
     assertThatThrownBy(
             () ->
