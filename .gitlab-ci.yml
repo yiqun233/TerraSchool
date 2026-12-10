@@ -94,6 +94,7 @@ documentation:
   image: python:3.13
   script:
     - python -m pip install -r tools/progress/requirements.txt
+    - python -X utf8 tools/progress/index_docs.py --check
     - python -X utf8 tools/progress/build.py --check
 
 frontend:

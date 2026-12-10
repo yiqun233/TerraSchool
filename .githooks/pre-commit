@@ -29,6 +29,17 @@ if [ -z "$py" ]; then
 fi
 
 # 生成失败（缺依赖、编号/链接校验不通过）时直接阻断提交，把问题留在本地。
+"$py" -X utf8 tools/progress/index_docs.py
+
+# 目录生成物随本次提交一起入库，避免导航与实际文档漂移。
+for generated in "doc/文档导航.md" "doc/99-归档/归档索引.md"; do
+  if git diff --quiet -- "$generated"; then
+    continue
+  fi
+  git add -- "$generated"
+  echo "pre-commit: 已重新生成并暂存 $generated"
+done
+
 "$py" -X utf8 tools/progress/build.py
 
 overview="doc/04-执行计划/开发总览.html"
