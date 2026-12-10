@@ -20,6 +20,7 @@ import {
   StateBlock,
 } from "../../shared/ui/Page";
 import { CustomerRecyclePolicyEditor } from "./CustomerRecyclePolicyEditor";
+import { CustomerConsultPolicyEditor } from "./CustomerConsultPolicyEditor";
 import { CustomerClaimPolicyEditor } from "./CustomerClaimPolicyEditor";
 import { StudentConversionPolicyEditor } from "./StudentConversionPolicyEditor";
 import {
@@ -108,6 +109,8 @@ export function CustomerWorkspace({
   const [filterChannelId, setFilterChannelId] = useState<string>();
   const [filterSourceCategoryId, setFilterSourceCategoryId] =
     useState<string>();
+  const [filterEffectiveConsult, setFilterEffectiveConsult] =
+    useState<boolean>();
   const [channelId, setChannelId] = useState<string | undefined>(
     () => pending?.channelId ?? undefined,
   );
@@ -151,6 +154,7 @@ export function CustomerWorkspace({
   const [mergePrimaryId, setMergePrimaryId] = useState<string>();
   const [mergeHistoryFor, setMergeHistoryFor] = useState<string | null>(null);
   const [recyclePolicyOpen, setRecyclePolicyOpen] = useState(false);
+  const [consultPolicyOpen, setConsultPolicyOpen] = useState(false);
   const [claimPolicyOpen, setClaimPolicyOpen] = useState(false);
   const claimRequestIds = useRef(new Map<string, string>());
   const guard = useRef(false);
@@ -212,6 +216,7 @@ export function CustomerWorkspace({
       page,
       filterChannelId,
       filterSourceCategoryId,
+      filterEffectiveConsult,
     ],
     enabled: !!current,
     queryFn: async ({ signal }) => {
@@ -225,6 +230,9 @@ export function CustomerWorkspace({
             ...(filterSourceCategoryId
               ? { sourceCategoryId: filterSourceCategoryId }
               : {}),
+            ...(filterEffectiveConsult === undefined
+              ? {}
+              : { effectiveConsult: filterEffectiveConsult }),
           },
         },
         signal,
@@ -1056,6 +1064,9 @@ export function CustomerWorkspace({
                 <Button onClick={() => setRecyclePolicyOpen(true)}>
                   自动回收规则
                 </Button>
+                <Button onClick={() => setConsultPolicyOpen(true)}>
+                  有效咨询阈值
+                </Button>
               </Space>
             ) : null}
             <Button
@@ -1318,6 +1329,22 @@ export function CustomerWorkspace({
             }}
           />
         ) : null}
+        <Select
+          aria-label="客户列表有效咨询筛选"
+          allowClear
+          placeholder="有效咨询：全部"
+          value={filterEffectiveConsult}
+          style={{ width: 180 }}
+          options={[
+            { value: true, label: "已产生有效咨询" },
+            { value: false, label: "尚未有效咨询" },
+          ]}
+          onChange={(value) => {
+            setFilterEffectiveConsult(value);
+            setPage(0);
+            setSelectedCustomers(new Map());
+          }}
+        />
         {!sourceOptions.error ? (
           <Select
             aria-label="客户列表来源筛选"
@@ -1356,11 +1383,14 @@ export function CustomerWorkspace({
             </Button>
           </Space>
         ) : null}
-        {filterChannelId || filterSourceCategoryId ? (
+        {filterChannelId ||
+        filterSourceCategoryId ||
+        filterEffectiveConsult !== undefined ? (
           <Button
             onClick={() => {
               setFilterChannelId(undefined);
               setFilterSourceCategoryId(undefined);
+              setFilterEffectiveConsult(undefined);
               setPage(0);
               setPoolPage(0);
               setSelectedCustomers(new Map());
@@ -1426,6 +1456,12 @@ export function CustomerWorkspace({
                 title: "来源",
                 dataIndex: "sourceCategoryName",
                 render: (value: string | null | undefined) => value ?? "未填写",
+              },
+              {
+                title: "有效咨询",
+                dataIndex: "effectiveConsultAt",
+                render: (value: string | null | undefined) =>
+                  value ? value.slice(0, 10) : "—",
               },
               {
                 title: "操作",
@@ -1571,6 +1607,18 @@ export function CustomerWorkspace({
           }}
         />
       ) : null}
+      {consultPolicyOpen && currentSchool?.canManageRecyclePolicy ? (
+        <CustomerConsultPolicyEditor
+          key={currentSchool.id}
+          schoolId={currentSchool.id!}
+          onClose={() => setConsultPolicyOpen(false)}
+          onUnauthorized={onUnauthorized}
+          onUpdated={() => {
+            setConsultPolicyOpen(false);
+            setNotice("有效咨询阈值已保存，新阈值只影响之后提交的跟进。");
+          }}
+        />
+      ) : null}{" "}
       {claimPolicyOpen && currentSchool?.canManageRecyclePolicy ? (
         <CustomerClaimPolicyEditor
           schoolId={currentSchool.id!}

@@ -21,6 +21,7 @@ class CustomerTest {
   static final UUID TENANT = UUID.randomUUID(),
       SCHOOL = UUID.randomUUID(),
       OTHER = UUID.randomUUID(),
+      CONSULT = UUID.randomUUID(),
       A = UUID.randomUUID(),
       B = UUID.randomUUID(),
       LIMITED = UUID.randomUUID();
@@ -45,7 +46,7 @@ class CustomerTest {
   @BeforeAll
   static void seed() throws Exception {
     update("insert into identity.tenant(id,name) values (?,'客户机构')", TENANT);
-    for (var school : List.of(SCHOOL, OTHER))
+    for (var school : List.of(SCHOOL, OTHER, CONSULT))
       update(
           "insert into organization.unit(id,tenant_id,school_id,kind,name) values (?,?,?,'SCHOOL','客户学校')",
           school,
@@ -68,6 +69,10 @@ class CustomerTest {
     for (var action : List.of("CUSTOMER_READ", "CUSTOMER_MAINTAIN", "CUSTOMER_PHONE_READ"))
       grant(A, OTHER, action);
     grant(B, SCHOOL, "CUSTOMER_PHONE_READ");
+    grant(A, CONSULT, "CHANNEL_READ");
+    grant(A, CONSULT, "CHANNEL_MAINTAIN");
+    for (var action : List.of("CUSTOMER_READ", "CUSTOMER_MAINTAIN", "CUSTOMER_PHONE_READ"))
+      grant(A, CONSULT, action);
   }
 
   static void grant(UUID user, UUID school, String action) throws Exception {
@@ -716,7 +721,8 @@ class CustomerTest {
       throws Exception {
     var employee = UUID.randomUUID();
     update(
-        "insert into organization.employee(id,tenant_id,school_id,name,account_id) values (?,?,?,?,?)",
+        "insert into organization.employee(id,tenant_id,school_id,name,account_id) values (?,?,?,?,?)"
+            + " on conflict (tenant_id,account_id) do nothing",
         employee,
         TENANT,
         SCHOOL,
@@ -777,7 +783,11 @@ class CustomerTest {
                           List.of(),
                           false)));
       assertThat(manuallyCreated.profile().ownerAccountId()).isNull();
-      update("update organization.employee set active=false where id=?", employee);
+      update(
+          "update organization.employee set active=false where tenant_id=? and account_id=? and school_id=?",
+          TENANT,
+          A,
+          SCHOOL);
       var withoutEmployee = created(A, input("无有效员工归属家长", "13900001854"));
       var second =
           new ConvertCustomerToStudent(
@@ -814,6 +824,11 @@ class CustomerTest {
       update(
           "delete from identity.account_permission where account_id=? and action='STUDENT_ASSIGN'",
           B);
+      update(
+          "update organization.employee set active=true where tenant_id=? and account_id=? and school_id=?",
+          TENANT,
+          A,
+          SCHOOL);
     }
   }
 
@@ -1349,7 +1364,9 @@ class CustomerTest {
     update(
         "insert into organization.employee(id,tenant_id,school_id,department_id,name,account_id)"
             + " values (?,?,?,?,'客户父部门负责人',?),(?,?,?,?,'客户子部门负责人',?),"
-            + " (?,?,?,?,'客户范围外负责人',?),(?,?,?,?,'客户范围管理员',?)",
+            + " (?,?,?,?,'客户范围外负责人',?),(?,?,?,?,'客户范围管理员',?)"
+            + " on conflict (tenant_id,account_id) do update set department_id=excluded.department_id,"
+            + "name=excluded.name",
         UUID.randomUUID(),
         TENANT,
         SCHOOL,
@@ -1777,7 +1794,8 @@ class CustomerTest {
     grant(A, SCHOOL, "CUSTOMER_ASSIGN");
     var employee = UUID.randomUUID();
     update(
-        "insert into organization.employee(id,tenant_id,school_id,name,account_id) values (?,?,?,?,?)",
+        "insert into organization.employee(id,tenant_id,school_id,name,account_id) values (?,?,?,?,?)"
+            + " on conflict (tenant_id,account_id) do nothing",
         employee,
         TENANT,
         SCHOOL,
@@ -2092,14 +2110,14 @@ class CustomerTest {
             followupCommands.create(
                 stale.id(),
                 new CustomerFollowupCommands.FollowupCreate(
-                    UUID.randomUUID(), "仅补充备注，不重置时限", today, null, "NOTE_ONLY")));
+                    UUID.randomUUID(), "仅补充备注，不重置时限", today, null, "NOTE_ONLY", null)));
     as(
         A,
         () ->
             followupCommands.create(
                 contacted.id(),
                 new CustomerFollowupCommands.FollowupCreate(
-                    UUID.randomUUID(), "已联系并确认结果", today, null, "CONTACTED")));
+                    UUID.randomUUID(), "已联系并确认结果", today, null, "CONTACTED", 20)));
     var preview =
         as(
             A,
@@ -2123,7 +2141,9 @@ class CustomerTest {
     try {
       var first = workers.submit(() -> autoRecycle.sweepTenant(TENANT));
       var second = workers.submit(() -> autoRecycle.sweepTenant(TENANT));
-      assertThat(first.get() + second.get()).isEqualTo(1);
+      // 共享测试库中其他用例遗留的过期客户也可能被本轮回收，这里只要求确有回收发生；
+      // stale 的"只被回收一次"由下方 version 与再次 sweep 为 0 保证。
+      assertThat(first.get() + second.get()).isGreaterThanOrEqualTo(1);
     } finally {
       workers.shutdownNow();
     }
@@ -2239,6 +2259,147 @@ class CustomerTest {
                 TENANT,
                 OTHER))
         .isEqualTo(1);
+  }
+
+  @Test
+  void consultPolicyIsSchoolScopedVersionedIdempotentAndAudited() throws Exception {
+    var initial = as(A, () -> queries.consultPolicy(CONSULT));
+    assertThat(initial.schoolId()).isEqualTo(CONSULT);
+    assertThat(initial.effectiveSeconds()).isEqualTo(30);
+    assertThat(initial.version()).isZero();
+    var requestId = UUID.randomUUID();
+    var command = new UpdateCustomerConsultPolicy(requestId, 0, 45);
+    assertThatThrownBy(() -> as(A, () -> commands.updateConsultPolicy(CONSULT, command)))
+        .isInstanceOf(org.springframework.security.access.AccessDeniedException.class);
+    grant(A, CONSULT, "CUSTOMER_RECYCLE_POLICY_MANAGE");
+    var updated = as(A, () -> commands.updateConsultPolicy(CONSULT, command));
+    assertThat(updated.schoolId()).isEqualTo(CONSULT);
+    assertThat(updated.effectiveSeconds()).isEqualTo(45);
+    assertThat(updated.version()).isEqualTo(1);
+    assertThat(as(A, () -> commands.updateConsultPolicy(CONSULT, command))).isEqualTo(updated);
+    assertThat(as(A, () -> queries.consultPolicy(CONSULT))).isEqualTo(updated);
+    assertThatThrownBy(
+            () ->
+                as(
+                    A,
+                    () ->
+                        commands.updateConsultPolicy(
+                            CONSULT, new UpdateCustomerConsultPolicy(requestId, 0, 60))))
+        .isInstanceOf(CustomerConflict.class)
+        .hasMessage("IDEMPOTENCY_MISMATCH");
+    assertThatThrownBy(
+            () ->
+                as(
+                    A,
+                    () ->
+                        commands.updateConsultPolicy(
+                            CONSULT, new UpdateCustomerConsultPolicy(UUID.randomUUID(), 0, 60))))
+        .isInstanceOf(CustomerConflict.class)
+        .hasMessage("VERSION_CONFLICT");
+    assertThatThrownBy(
+            () ->
+                as(
+                    A,
+                    () ->
+                        commands.updateConsultPolicy(
+                            CONSULT, new UpdateCustomerConsultPolicy(UUID.randomUUID(), 1, 4))))
+        .isInstanceOf(IllegalArgumentException.class);
+    assertThat(
+            count(
+                "select count(*) from audit.customer_event where tenant_id=? and school_id=? and action='CONSULT_POLICY_UPDATED'",
+                TENANT,
+                CONSULT))
+        .isEqualTo(1);
+  }
+
+  @Test
+  void effectiveConsultNeedsDurationAndKeepsFirstReachedTime() throws Exception {
+    var customer = created(A, input("有效咨询测试", uniquePhone()));
+    assertThat(
+            as(A, () -> followupCommands.create(customer.id(), contacted("首次短通话", 10)))
+                .durationSeconds())
+        .isEqualTo(10);
+    assertThat(
+            scalar(
+                "select effective_consult_at::text from admissions.customer where id=?",
+                customer.id()))
+        .isNull();
+    as(A, () -> followupCommands.create(customer.id(), contacted("达标通话", 40)));
+    var reached =
+        scalar(
+            "select effective_consult_at::text from admissions.customer where id=?", customer.id());
+    assertThat(reached).isNotNull();
+    update(
+        "update admissions.customer set effective_consult_at='2026-01-01T00:00:00Z' where id=?",
+        customer.id());
+    as(A, () -> followupCommands.create(customer.id(), contacted("更长的后续通话", 300)));
+    assertThat(
+            scalar(
+                "select effective_consult_at::text from admissions.customer where id=?",
+                customer.id()))
+        .startsWith("2026-01-01");
+    assertThat(
+            as(A, () -> queries.list(SCHOOL, 0, 100, null, null, true).items()).stream()
+                .map(Customer::id))
+        .contains(customer.id());
+    assertThat(as(A, () -> queries.list(SCHOOL, 0, 100, null, null, true).items()))
+        .allSatisfy(item -> assertThat(item.effectiveConsultAt()).isNotNull());
+    assertThat(
+            as(A, () -> queries.list(SCHOOL, 0, 100, null, null, false).items()).stream()
+                .map(Customer::id))
+        .doesNotContain(customer.id());
+    assertThatThrownBy(
+            () ->
+                as(
+                    A,
+                    () ->
+                        followupCommands.create(
+                            customer.id(),
+                            new CustomerFollowupCommands.FollowupCreate(
+                                UUID.randomUUID(),
+                                "已接通未填时长",
+                                "2026-11-02",
+                                null,
+                                "CONTACTED",
+                                null))))
+        .isInstanceOf(IllegalArgumentException.class);
+    assertThatThrownBy(
+            () ->
+                as(
+                    A,
+                    () ->
+                        followupCommands.create(
+                            customer.id(),
+                            new CustomerFollowupCommands.FollowupCreate(
+                                UUID.randomUUID(),
+                                "未接通却填时长",
+                                "2026-11-02",
+                                null,
+                                "NO_ANSWER",
+                                20))))
+        .isInstanceOf(IllegalArgumentException.class);
+  }
+
+  @Test
+  void effectiveConsultFollowsConfiguredSchoolThreshold() throws Exception {
+    update(
+        "insert into admissions.customer_consult_policy(tenant_id,school_id,effective_seconds)"
+            + " values (?,?,6)"
+            + " on conflict (tenant_id,school_id) do update set effective_seconds=excluded.effective_seconds",
+        TENANT,
+        OTHER);
+    var customer = created(A, input(OTHER, "阈值放宽客户", uniquePhone()));
+    as(A, () -> followupCommands.create(customer.id(), contacted("短通话也达标", 8)));
+    assertThat(
+            scalar(
+                "select effective_consult_at::text from admissions.customer where id=?",
+                customer.id()))
+        .isNotNull();
+  }
+
+  private CustomerFollowupCommands.FollowupCreate contacted(String content, int seconds) {
+    return new CustomerFollowupCommands.FollowupCreate(
+        UUID.randomUUID(), content, "2026-11-02", null, "CONTACTED", seconds);
   }
 
   private long count(String query, Object... args) throws Exception {

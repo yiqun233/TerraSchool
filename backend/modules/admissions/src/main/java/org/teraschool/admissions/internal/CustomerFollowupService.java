@@ -79,7 +79,7 @@ class CustomerFollowupService implements CustomerFollowupQueries {
               RequestTrace.id());
           var rows =
               sql.fetch(
-                  "select id,customer_id,content,contact_outcome,occurred_on,next_contact_on,created_at from admissions.customer_followup"
+                  "select id,customer_id,content,contact_outcome,duration_seconds,occurred_on,next_contact_on,created_at from admissions.customer_followup"
                       + " where customer_id=? or customer_id in (select id from admissions.customer where merged_into_id=?)"
                       + " order by created_at desc,id desc limit ? offset ?",
                   customerId,
@@ -168,13 +168,22 @@ class CustomerFollowupService implements CustomerFollowupQueries {
     var outcome = Objects.toString(command.contactOutcome(), "NOTE_ONLY").strip();
     if (!List.of("CONTACTED", "NO_ANSWER", "NOTE_ONLY").contains(outcome))
       throw new IllegalArgumentException("跟进结果无效");
+    var duration = command.durationSeconds();
+    if ("CONTACTED".equals(outcome)) {
+      if (duration == null) throw new IllegalArgumentException("已接通必须填写通话时长");
+      if (duration < 0 || duration > 86399)
+        throw new IllegalArgumentException("通话时长须在 0 到 86399 秒之间");
+    } else if (duration != null) {
+      throw new IllegalArgumentException("只有已接通的跟进可以记录通话时长");
+    }
     var fingerprint =
         CustomerService.fingerprint(
             customerId.toString(),
             content,
             outcome,
             occurred.toString(),
-            Objects.toString(next, ""));
+            Objects.toString(next, ""),
+            Objects.toString(duration, ""));
     var scope = actors.requireResourceScope("CUSTOMER");
     return tx.execute(
         scope.tenantId(),
@@ -193,14 +202,18 @@ class CustomerFollowupService implements CustomerFollowupQueries {
               throw new CustomerConflict("IDEMPOTENCY_MISMATCH");
             return view(
                 sql.fetchOne(
-                    "select id,customer_id,content,contact_outcome,occurred_on,next_contact_on,created_at from admissions.customer_followup where id=? and author_id=?",
+                    "select id,customer_id,content,contact_outcome,duration_seconds,occurred_on,next_contact_on,created_at from admissions.customer_followup where id=? and author_id=?",
                     previous.get("followup_id", UUID.class),
                     verified.accountId()));
           }
           var id = UUID.randomUUID();
           var row =
               sql.fetchOne(
-                  "insert into admissions.customer_followup(id,tenant_id,school_id,customer_id,author_id,content,contact_outcome,occurred_on,next_contact_on) values (?,?,?,?,?,?,?,?,?) returning id,customer_id,content,contact_outcome,occurred_on,next_contact_on,created_at",
+                  "insert into admissions.customer_followup(id,tenant_id,school_id,customer_id,author_id,"
+                      + "content,contact_outcome,duration_seconds,occurred_on,next_contact_on)"
+                      + " values (?,?,?,?,?,?,?,?,?,?)"
+                      + " returning id,customer_id,content,contact_outcome,duration_seconds,occurred_on,"
+                      + "next_contact_on,created_at",
                   id,
                   verified.tenantId(),
                   school,
@@ -208,8 +221,26 @@ class CustomerFollowupService implements CustomerFollowupQueries {
                   verified.accountId(),
                   content,
                   outcome,
+                  duration,
                   occurred,
                   next);
+          // 有效咨询只记录首次达成时间：coalesce 保证后续更长的通话不会覆盖已有时间。
+          if ("CONTACTED".equals(outcome)) {
+            var policy =
+                sql.fetchOne(
+                    "select effective_seconds from admissions.customer_consult_policy"
+                        + " where tenant_id=? and school_id=?",
+                    verified.tenantId(),
+                    school);
+            var threshold = policy == null ? 30 : policy.get("effective_seconds", Integer.class);
+            if (duration >= threshold)
+              sql.execute(
+                  "update admissions.customer set"
+                      + " effective_consult_at=coalesce(effective_consult_at,CURRENT_TIMESTAMP)"
+                      + " where id=? and school_id=?",
+                  customerId,
+                  school);
+          }
           sql.execute(
               "insert into admissions.customer_followup_request(tenant_id,actor_id,request_id,customer_id,followup_id,fingerprint) values (?,?,?,?,?,?)",
               verified.tenantId(),
@@ -287,6 +318,7 @@ class CustomerFollowupService implements CustomerFollowupQueries {
         row.get("customer_id", UUID.class),
         row.get("content", String.class),
         row.get("contact_outcome", String.class),
+        row.get("duration_seconds", Integer.class),
         row.get("occurred_on", LocalDate.class).toString(),
         next == null ? null : next.toString(),
         row.get("created_at").toString());

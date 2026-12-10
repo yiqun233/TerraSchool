@@ -4,11 +4,13 @@ import java.util.List;
 import java.util.UUID;
 
 public interface CustomerFollowupQueries {
+  /** durationSeconds 只有已接通时才有值。 */
   record Followup(
       UUID id,
       UUID customerId,
       String content,
       String contactOutcome,
+      Integer durationSeconds,
       String occurredOn,
       String nextContactOn,
       String recordedAt) {}

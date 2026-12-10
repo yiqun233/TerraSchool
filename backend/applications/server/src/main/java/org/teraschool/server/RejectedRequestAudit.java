@@ -20,7 +20,8 @@ class RejectedRequestAudit {
   void record(HttpServletRequest request, String code) {
     if (!request.getMethod().equals("POST")
         && !(request.getMethod().equals("PUT")
-            && request.getServletPath().equals("/api/admissions/customers/recycle-policy"))
+            && (request.getServletPath().equals("/api/admissions/customers/recycle-policy")
+                || request.getServletPath().equals("/api/admissions/customers/consult-policy")))
         && !(request.getMethod().equals("DELETE")
             && request.getServletPath().matches("/api/teaching/resource-blocks/[^/]+"))
         && !(request.getMethod().equals("GET")
@@ -101,6 +102,8 @@ class RejectedRequestAudit {
       action = FailureAudit.Action.CUSTOMER_CANCEL;
     else if (path.equals("/api/admissions/customers/recycle-policy"))
       action = FailureAudit.Action.CUSTOMER_RECYCLE_POLICY_UPDATE;
+    else if (path.equals("/api/admissions/customers/consult-policy"))
+      action = FailureAudit.Action.CUSTOMER_CONSULT_POLICY_UPDATE;
     else if (path.equals("/api/admissions/customers/conversion-policy"))
       action = FailureAudit.Action.CUSTOMER_CONVERSION_POLICY_UPDATE;
     else if (path.matches("/api/admissions/customers/[^/]+/release-to-pool")) {

@@ -9,9 +9,16 @@ type Followup = {
   id: string;
   content: string;
   contactOutcome: "CONTACTED" | "NO_ANSWER" | "NOTE_ONLY";
+  durationSeconds: number | null;
   occurredOn: string;
   nextContactOn: string | null;
 };
+function durationText(seconds: number) {
+  const minutes = Math.floor(seconds / 60);
+  return minutes > 0
+    ? `通话 ${minutes} 分 ${seconds % 60} 秒`
+    : `通话 ${seconds} 秒`;
+}
 type Pending = { requestId: string; fingerprint: string };
 function readPending(key: string): Pending | null {
   try {
@@ -50,6 +57,7 @@ export function CustomerFollowups({
   const [pending, setPending] = useState(() => readPending(key));
   const [content, setContent] = useState("");
   const [contactOutcome, setContactOutcome] = useState("NOTE_ONLY");
+  const [durationSeconds, setDurationSeconds] = useState("");
   const [occurredOn, setOccurredOn] = useState("");
   const [nextContactOn, setNextContactOn] = useState("");
   const [page, setPage] = useState(0);
@@ -78,6 +86,16 @@ export function CustomerFollowups({
       setNotice("请填写跟进内容和发生日期。");
       return;
     }
+    if (contactOutcome === "CONTACTED" && !/^\d{1,5}$/.test(durationSeconds)) {
+      setNotice("已接通必须填写通话时长（秒，0 到 86399）。");
+      return;
+    }
+    const duration =
+      contactOutcome === "CONTACTED" ? Number(durationSeconds) : null;
+    if (duration !== null && (duration < 0 || duration > 86399)) {
+      setNotice("通话时长须在 0 到 86399 秒之间。");
+      return;
+    }
     guard.current = true;
     setBusy(true);
     setNotice("");
@@ -90,6 +108,7 @@ export function CustomerFollowups({
         contactOutcome,
         occurredOn,
         nextContactOn,
+        duration === null ? "" : String(duration),
       ]);
       if (pending && fingerprint !== pending.fingerprint) {
         setNotice("输入与待确认请求不一致，请重新填写原内容及日期。");
@@ -112,6 +131,7 @@ export function CustomerFollowups({
           requestId,
           content: clean,
           contactOutcome,
+          durationSeconds: duration,
           occurredOn,
           nextContactOn: nextContactOn || null,
         }),
@@ -132,6 +152,7 @@ export function CustomerFollowups({
       setPending(null);
       setContent("");
       setContactOutcome("NOTE_ONLY");
+      setDurationSeconds("");
       setOccurredOn("");
       setNextContactOn("");
       setPage(0);
@@ -190,6 +211,19 @@ export function CustomerFollowups({
           <Typography.Text type="secondary">
             只有“已联系并记录明确结果”会重置自动回收计时；未接通和仅备注不会。
           </Typography.Text>
+          {contactOutcome === "CONTACTED" ? (
+            <label>
+              通话时长（秒）{" "}
+              <Input
+                aria-label="通话时长"
+                inputMode="numeric"
+                value={durationSeconds}
+                onChange={(event) =>
+                  setDurationSeconds(event.target.value.replace(/[^0-9]/g, ""))
+                }
+              />
+            </label>
+          ) : null}
           <Input.TextArea
             aria-label="跟进内容"
             placeholder="跟进内容"
@@ -243,6 +277,13 @@ export function CustomerFollowups({
                 : row.contactOutcome === "NO_ANSWER"
                   ? "未接通"
                   : "仅备注"}
+              {row.contactOutcome === "CONTACTED" &&
+              row.durationSeconds !== null ? (
+                <Typography.Text type="secondary">
+                  {" "}
+                  {durationText(row.durationSeconds)}
+                </Typography.Text>
+              ) : null}
               <br />
               {row.content}
             </Typography.Paragraph>

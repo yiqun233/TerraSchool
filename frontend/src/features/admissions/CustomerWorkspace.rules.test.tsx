@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
-import { cleanup, screen, waitFor } from "@testing-library/react";
+import { cleanup, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import {
   fillText,
@@ -160,4 +160,60 @@ it("渠道查询失败时不再展示旧选项，也不允许使用旧选择录�
     (screen.getByRole("button", { name: "录入客户" }) as HTMLButtonElement)
       .disabled,
   ).toBe(false);
+});
+
+it("有效咨询筛选把布尔条件传给客户列表查询", async () => {
+  const user = userEvent.setup({ pointerEventsCheck: 0 });
+  renderWorkspace();
+  await screen.findByText("本人客户");
+  await user.click(
+    screen.getByRole("combobox", { name: "客户列表有效咨询筛选" }),
+  );
+  await user.click(await screen.findByText("已产生有效咨询"));
+  await waitFor(() =>
+    expect(
+      get.mock.calls.some(
+        ([path, options]) =>
+          path === "/api/admissions/customers" &&
+          options?.params?.query?.effectiveConsult === true,
+      ),
+    ).toBe(true),
+  );
+});
+
+it("具备回收管理权限时可保存学校级有效咨询阈值", async () => {
+  const user = userEvent.setup({ pointerEventsCheck: 0 });
+  get.mockImplementation(async (path: string) => {
+    if (path.endsWith("/capabilities"))
+      return response({
+        schools: [
+          {
+            id: "s1",
+            name: "学校一",
+            maintainable: true,
+            canManageRecyclePolicy: true,
+          },
+        ],
+      });
+    if (path.endsWith("/consult-policy"))
+      return response({ schoolId: "s1", effectiveSeconds: 30, version: 0 });
+    return response({ items: [], hasMore: false });
+  });
+  put.mockResolvedValue(
+    response({ schoolId: "s1", effectiveSeconds: 60, version: 1 }),
+  );
+  renderWorkspace();
+  await user.click(await screen.findByRole("button", { name: "有效咨询阈值" }));
+  const dialog = await screen.findByRole("dialog");
+  fillText(within(dialog).getByRole("spinbutton"), "60");
+  await user.click(within(dialog).getByRole("button", { name: /保\s*存/ }));
+  await waitFor(() => expect(put).toHaveBeenCalledTimes(1));
+  expect(put.mock.calls[0]?.[0]).toBe(
+    "/api/admissions/customers/consult-policy",
+  );
+  expect(put.mock.calls[0]?.[1].body).toMatchObject({
+    expectedVersion: 0,
+    effectiveSeconds: 60,
+  });
+  expect(await screen.findByText(/有效咨询阈值已保存/)).toBeTruthy();
 });
