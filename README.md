@@ -17,6 +17,29 @@
 
 在 Windows 项目目录的 PowerShell 运行 `.\start-local.ps1`。前后端自动选择空闲端口，实际地址显示在启动窗口。退出使用 `.\stop-local.ps1` 或在启动窗口按 Ctrl+C。后端与前端日志实时打印在启动窗口，同一份写入 `.local\dev\`。当前默认 WSL PostgreSQL，本地查看的详细地址、工具、秘密位置与重启操作见[本地启动与演示验收](doc/03-研发规范/开发环境/本地启动与演示验收.md)。默认不停止共享 PostgreSQL，不重置手工数据。
 
+### WSL 本地启动
+
+在 WSL 的仓库目录运行 `bash ./start-local.sh`（默认 `start`）；也可显式执行 `start`、`prepare`、`status`、`stop`、`check`。随机端口、日志、Ctrl+C 和只停止本项目前后端的行为与 Windows 入口一致，不停止共享 PostgreSQL。
+
+```bash
+bash ./start-local.sh
+bash ./start-local.sh status
+bash ./start-local.sh stop
+bash ./start-local.sh check
+```
+
+WSL 侧使用 Linux JDK 25（依次优先显式 `JAVA_HOME`、项目内 `.local/tools/jdk-25`、PATH 中的 `java`）和 Linux Node 24/Corepack（读取 `frontend/package.json` 固定的 `packageManager`）。不会使用 Windows AppData 中的 pnpm 代理。首次下载 Maven Wrapper 的 ZIP 发行包时，WSL 需有 `unzip`。
+
+若 5432 的 `teraschool_dev` 已由原 Windows 工作区运行过，而当前 WSL 检出没有 `.local/dev` 状态，首次启动需显式导入原受限状态以复用同一数据库；导入只复制环境标识、登录/角色秘密和已知本地文件，不复制日志、缓存或构建产物，也不会修改源目录：
+
+```bash
+bash ./start-local.sh --import-state /mnt/d/TeraSchool/.local/dev
+# 等价写法
+bash ./start-local.sh start --import-state /mnt/d/TeraSchool/.local/dev
+```
+
+该导入仅用于已有数据库；全新数据库可直接使用默认新状态流程。`.local/dev` 仍为忽略目录，不应提交。
+
 完整工程验证入口：
 
 ```powershell
