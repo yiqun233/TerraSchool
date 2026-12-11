@@ -444,6 +444,31 @@ public class TeachingService implements TeachingQueries, TeachingCommands, Consu
               eligibility.requiredTeachers(
                   schoolId,
                   curriculumId == null ? classRow.get("curriculum_id", UUID.class) : curriculumId);
+          // 教师可授时段只作候选提示：有模板但都不覆盖该时段时给出警告，不改 available 与否。
+          var weekday = day.getDayOfWeek().getValue();
+          var withTemplate =
+              sql.fetch(
+                      "select distinct teacher_id from teaching.teacher_availability"
+                          + " where school_id=? and weekday=? and revoked_at is null"
+                          + " and effective_from<=? and (effective_to is null or effective_to>=?)",
+                      schoolId,
+                      weekday,
+                      day,
+                      day)
+                  .intoSet(row -> row.get("teacher_id", UUID.class));
+          var covered =
+              sql.fetch(
+                      "select distinct teacher_id from teaching.teacher_availability"
+                          + " where school_id=? and weekday=? and revoked_at is null"
+                          + " and effective_from<=? and (effective_to is null or effective_to>=?)"
+                          + " and starts_at<=? and ends_at>=?",
+                      schoolId,
+                      weekday,
+                      day,
+                      day,
+                      startsAt,
+                      endsAt)
+                  .intoSet(row -> row.get("teacher_id", UUID.class));
           var rows =
               sql.fetch(
                   "select id,name from organization.teacher where school_id=? and active"
@@ -454,7 +479,12 @@ public class TeachingService implements TeachingQueries, TeachingCommands, Consu
             var id = row.get("id", UUID.class);
             if (eligible != null && !eligible.contains(id)) continue;
             boolean unavailable = busy.contains(id) || blocked.contains(id);
-            var reason = busy.contains(id) ? "该时段已有课" : blocked.contains(id) ? "该时段不可用" : "";
+            var reason =
+                busy.contains(id)
+                    ? "该时段已有课"
+                    : blocked.contains(id)
+                        ? "该时段不可用"
+                        : withTemplate.contains(id) && !covered.contains(id) ? "不在教师可授时段" : "";
             options.add(
                 new TeacherOption(
                     id,
@@ -2158,6 +2188,8 @@ public class TeachingService implements TeachingQueries, TeachingCommands, Consu
       case "ROOM_UNAVAILABLE" -> "教室该时段不可用";
       case "ROOM_OUTSIDE_EFFECTIVE_PERIOD" -> "教室不在有效期内";
       case "RESOURCE_INACTIVE" -> "教室已停用";
+      case "CLASS_REST_DAY_CONFLICT" -> "班级休息日";
+      case "TEACHER_AVAILABILITY" -> "不在教师可授时段";
       default -> "时段冲突";
     };
   }
@@ -2263,6 +2295,11 @@ public class TeachingService implements TeachingQueries, TeachingCommands, Consu
           }
           if (lookups.schoolClosed(schoolId, date))
             out.add(new LessonConflict("SCHOOL_CLOSED", "该日期学校已停课", null, null, null, null));
+          // 已排课次不自动删除：休息日只作为提示标注出来。
+          if (lookups.classRestDay(classId, date))
+            out.add(
+                new LessonConflict(
+                    "CLASS_REST_DAY_CONFLICT", "该日期班级休息", null, null, null, null, true));
           var issue =
               schedulingConstraints
                   .load(classId, date, date)
@@ -2326,6 +2363,10 @@ public class TeachingService implements TeachingQueries, TeachingCommands, Consu
                     null,
                     null,
                     policy != null && !policy.get("block_teacher_unavailable", Boolean.class)));
+          if (teacherId != null && !teacherAvailabilityAllows(teacherId, date, startsAt, endsAt))
+            out.add(
+                new LessonConflict(
+                    "TEACHER_AVAILABILITY", "不在教师可授时段", null, null, null, null, true));
           if (roomId != null
               && sql.fetchOne(
                       "select 1 from teaching.resource_block where room_id=? and block_date=?"
@@ -2346,6 +2387,25 @@ public class TeachingService implements TeachingQueries, TeachingCommands, Consu
                     policy != null && !policy.get("block_room_unavailable", Boolean.class)));
           return out;
         });
+  }
+
+  /** 教师可授时段只作候选提示：有模板但都不完整覆盖该时段时返回 false；没有模板时视为不约束。 */
+  private boolean teacherAvailabilityAllows(
+      UUID teacherId, LocalDate date, LocalTime startsAt, LocalTime endsAt) {
+    var rows =
+        sql.fetch(
+            "select starts_at,ends_at from teaching.teacher_availability"
+                + " where teacher_id=? and weekday=? and revoked_at is null"
+                + " and effective_from<=? and (effective_to is null or effective_to>=?)",
+            teacherId,
+            date.getDayOfWeek().getValue(),
+            date,
+            date);
+    if (rows.isEmpty()) return true;
+    for (var row : rows)
+      if (!row.get("starts_at", LocalTime.class).isAfter(startsAt)
+          && !row.get("ends_at", LocalTime.class).isBefore(endsAt)) return true;
+    return false;
   }
 
   private static LessonConflict conflict(String type, String message, Record other) {
@@ -4081,6 +4141,8 @@ public class TeachingService implements TeachingQueries, TeachingCommands, Consu
     if (campus != null && campus.get("campus_id", UUID.class) != null)
       schools.requireCampus(schoolId, campus.get("campus_id", UUID.class));
     if (lookups.schoolClosed(schoolId, date)) throw new TeachingConflict("SCHOOL_CLOSED");
+    // 班级休息日与学校停课叠加：单班休息日同样拒绝新增、调课、换资源和补课写入。
+    if (lookups.classRestDay(classId, date)) throw new TeachingConflict("CLASS_REST_DAY_CONFLICT");
     var self =
         excludeLessonId == null
             ? UUID.fromString("00000000-0000-0000-0000-000000000000")

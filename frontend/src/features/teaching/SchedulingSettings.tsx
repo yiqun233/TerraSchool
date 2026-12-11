@@ -23,6 +23,7 @@ import { api, csrf } from "../../shared/http";
 import { newRequestId } from "../../shared/ids";
 import type { components } from "../../shared/generated/api";
 import { RoomAdjustmentsTab } from "./RoomAdjustmentsTab";
+import { TeacherAvailabilityTab } from "./TeacherAvailabilityTab";
 
 type ResourceBlockView = components["schemas"]["ResourceBlockView"];
 type ResourceBlockPreview = components["schemas"]["ResourceBlockPreview"];
@@ -308,6 +309,20 @@ export function SchedulingSettings({
                 canMaintain={canMaintain}
                 onError={setError}
                 onMessage={setMessage}
+              />
+            ),
+          },
+          {
+            key: "availability",
+            label: "教师可授时段",
+            children: (
+              <TeacherAvailabilityTab
+                key={schoolId}
+                schoolId={schoolId}
+                canMaintain={canMaintain}
+                onError={setError}
+                onMessage={setMessage}
+                onUnauthorized={onUnauthorized}
               />
             ),
           },

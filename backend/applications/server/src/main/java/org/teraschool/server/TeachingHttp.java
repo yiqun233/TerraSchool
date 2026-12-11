@@ -21,6 +21,7 @@ class TeachingHttp {
   private final TeachingCommands commands;
   private final NotificationSettings notificationSettings;
   private final org.teraschool.teaching.api.RoomAdjustmentOperations adjustments;
+  private final org.teraschool.teaching.api.SchedulingSettingsOperations schedulingSettings;
   private final AsyncTaskExecutor swapSearchExecutor;
 
   TeachingHttp(
@@ -29,12 +30,14 @@ class TeachingHttp {
       NotificationSettings notificationSettings,
       org.teraschool.teaching.api.SchedulingOperations scheduling,
       org.teraschool.teaching.api.RoomAdjustmentOperations adjustments,
+      org.teraschool.teaching.api.SchedulingSettingsOperations schedulingSettings,
       @Qualifier("swapSearchExecutor") AsyncTaskExecutor swapSearchExecutor) {
     this.queries = queries;
     this.commands = commands;
     this.notificationSettings = notificationSettings;
     this.scheduling = scheduling;
     this.adjustments = adjustments;
+    this.schedulingSettings = schedulingSettings;
     this.swapSearchExecutor = swapSearchExecutor;
   }
 
@@ -471,6 +474,77 @@ class TeachingHttp {
   @PostMapping(value = "/api/teaching/school-closures/{id}/cancel", consumes = "application/json")
   SchoolClosureView cancelSchoolClosure(@PathVariable UUID id, @RequestBody LessonVersion command) {
     return scheduling.cancelSchoolClosure(id, command.expectedVersion());
+  }
+
+  /** 班级休息日：单班指定日期不排课，与学校整日停课叠加生效。 */
+  @GetMapping("/api/teaching/classes/{id}/rest-days")
+  List<SchedulingSettingsOperations.ClassRestDayView> classRestDays(@PathVariable UUID id) {
+    return schedulingSettings.classRestDays(id);
+  }
+
+  @PostMapping(value = "/api/teaching/classes/{id}/rest-days", consumes = "application/json")
+  @ResponseStatus(org.springframework.http.HttpStatus.CREATED)
+  SchedulingSettingsOperations.ClassRestDayView addClassRestDay(
+      @PathVariable UUID id, @RequestBody SchedulingSettingsOperations.CreateClassRestDay command) {
+    return schedulingSettings.addClassRestDay(id, command);
+  }
+
+  @DeleteMapping("/api/teaching/classes/{id}/rest-days/{restDayId}")
+  @ResponseStatus(org.springframework.http.HttpStatus.NO_CONTENT)
+  void removeClassRestDay(@PathVariable UUID id, @PathVariable UUID restDayId) {
+    schedulingSettings.removeClassRestDay(id, restDayId);
+  }
+
+  /** 教师可授时段模板：只作排课候选提示，不硬阻断排课。 */
+  @GetMapping("/api/teaching/teacher-availability")
+  List<SchedulingSettingsOperations.TeacherAvailabilityView> teacherAvailabilities(
+      @RequestParam UUID teacherId, @RequestParam(required = false) Integer weekday) {
+    return schedulingSettings.teacherAvailabilities(teacherId, weekday);
+  }
+
+  @PostMapping(value = "/api/teaching/teacher-availability", consumes = "application/json")
+  @ResponseStatus(org.springframework.http.HttpStatus.CREATED)
+  SchedulingSettingsOperations.TeacherAvailabilityView addTeacherAvailability(
+      @RequestBody SchedulingSettingsOperations.CreateTeacherAvailability command) {
+    return schedulingSettings.addTeacherAvailability(command);
+  }
+
+  @PostMapping(value = "/api/teaching/teacher-availability/batch", consumes = "application/json")
+  @ResponseStatus(org.springframework.http.HttpStatus.CREATED)
+  List<SchedulingSettingsOperations.TeacherAvailabilityView> addTeacherAvailabilities(
+      @RequestBody SchedulingSettingsOperations.BatchTeacherAvailability command) {
+    return schedulingSettings.addTeacherAvailabilities(command);
+  }
+
+  @DeleteMapping("/api/teaching/teacher-availability/{id}")
+  @ResponseStatus(org.springframework.http.HttpStatus.NO_CONTENT)
+  void revokeTeacherAvailability(@PathVariable UUID id) {
+    schedulingSettings.revokeTeacherAvailability(id);
+  }
+
+  @PostMapping(value = "/api/teaching/teacher-availability/copy", consumes = "application/json")
+  @ResponseStatus(org.springframework.http.HttpStatus.CREATED)
+  List<SchedulingSettingsOperations.TeacherAvailabilityView> copyTeacherAvailabilities(
+      @RequestBody SchedulingSettingsOperations.CopyTeacherAvailability command) {
+    return schedulingSettings.copyTeacherAvailabilities(command);
+  }
+
+  /** 教师/教室空闲时段反查：按日期返回合并后的连续可用区间。 */
+  @GetMapping("/api/teaching/free-slots")
+  List<SchedulingSettingsOperations.FreeSlotDay> freeSlots(
+      @RequestParam String kind,
+      @RequestParam(required = false) UUID campusId,
+      @RequestParam String from,
+      @RequestParam String to,
+      @RequestParam(required = false) Integer weekday,
+      @RequestParam(defaultValue = "08:00") String fromTime,
+      @RequestParam(defaultValue = "21:00") String toTime,
+      @RequestParam(defaultValue = "60") int durationMinutes,
+      @RequestParam(required = false) UUID teacherId) {
+    return schedulingSettings.freeSlots(
+        kind,
+        new SchedulingSettingsOperations.FreeSlotQuery(
+            campusId, from, to, weekday, fromTime, toTime, durationMinutes, teacherId));
   }
 
   /** 教师下拉：教师模式筛选与改派用。 */
