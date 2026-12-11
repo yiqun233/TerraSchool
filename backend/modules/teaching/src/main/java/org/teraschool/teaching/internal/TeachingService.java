@@ -713,6 +713,656 @@ public class TeachingService implements TeachingQueries, TeachingCommands, Consu
   }
 
   @Override
+  public PreassignmentPage preassignments(
+      UUID classId, UUID enrollmentId, String status, int page, int size) {
+    if (status != null && !Set.of("PENDING", "CONFIRMED", "CANCELED").contains(status))
+      throw new IllegalArgumentException("无效的预进班状态");
+    var scope = actors.requireResourceScope("TEACHING");
+    var readable = new ArrayList<>(scope.readableSchoolIds());
+    if (readable.isEmpty()) throw new AccessDeniedException("无教务读取权限");
+    var pageNo = Math.max(page, 0);
+    var pageSize = Math.min(Math.max(size, 1), 200);
+    return tx.execute(
+        scope.tenantId(),
+        () -> {
+          var args = new ArrayList<Object>();
+          var where = new StringBuilder(" where p.tenant_id=?");
+          args.add(scope.tenantId());
+          if (classId != null) {
+            requireClass(scope, classId);
+            where.append(" and p.class_id=?");
+            args.add(classId);
+          }
+          if (enrollmentId != null) {
+            var enrollment = enrollments.require(enrollmentId);
+            if (!readable.contains(enrollment.schoolId()))
+              throw new AccessDeniedException("无该报名的教务读取权限");
+            where.append(" and p.enrollment_id=?");
+            args.add(enrollmentId);
+          }
+          if (status != null) {
+            where.append(" and p.status=?");
+            args.add(status);
+          }
+          where.append(" and p.school_id in (").append(placeholders(readable.size())).append(")");
+          args.addAll(readable);
+          var total =
+              sql.fetchOne(
+                      "select count(*) as total from teaching.class_preassignment p" + where,
+                      args.toArray())
+                  .get("total", Long.class);
+          var listArgs = new ArrayList<>(args);
+          listArgs.add(pageSize);
+          listArgs.add(pageNo * pageSize);
+          var items =
+              sql.fetch(
+                      "select p.id,p.enrollment_id,s.name as student_name,p.class_id,c.name as class_name,"
+                          + "p.note,p.status,p.version,p.created_at,p.confirmed_at,p.canceled_at"
+                          + " from teaching.class_preassignment p"
+                          + " join teaching.class c on c.id=p.class_id and c.tenant_id=p.tenant_id"
+                          + " join enrollment.enrollment e on e.id=p.enrollment_id and e.tenant_id=p.tenant_id"
+                          + " left join archive.student s on s.id=e.student_id and s.tenant_id=e.tenant_id"
+                          + where
+                          + " order by p.created_at desc,p.id desc limit ? offset ?",
+                      listArgs.toArray())
+                  .map(this::preassignmentView);
+          return new PreassignmentPage(items, pageNo, pageSize, total == null ? 0 : total);
+        });
+  }
+
+  @Override
+  public ClassMergePreview mergePreview(UUID sourceClassId, UUID targetClassId) {
+    var scope = actors.requireResourceScope("TEACHING");
+    if (targetClassId == null) throw new IllegalArgumentException("目标班级必填");
+    return tx.execute(
+        scope.tenantId(),
+        () -> {
+          var source = requireClass(scope, sourceClassId);
+          var target =
+              sourceClassId.equals(targetClassId) ? source : requireClass(scope, targetClassId);
+          return buildMergePreview(source, target, targetClassId);
+        });
+  }
+
+  @Override
+  public UnassignedEnrollmentPage unassignedEnrollments(
+      UUID schoolId,
+      String from,
+      String to,
+      String paymentStatus,
+      String classHint,
+      int page,
+      int size) {
+    var teaching = actors.requireResourceScope("TEACHING");
+    var enrollmentActor = actors.requireAction("ENROLLMENT_READ");
+    if (!teaching.readableSchoolIds().contains(schoolId))
+      throw new AccessDeniedException("无该学校的教务读取权限");
+    if (!enrollmentActor.schools().contains(schoolId))
+      throw new AccessDeniedException("无该学校的报名读取权限");
+    var start =
+        from == null || from.isBlank() ? LocalDate.now().minusDays(30) : businessDate(from, "开始日期");
+    var end = to == null || to.isBlank() ? LocalDate.now() : businessDate(to, "结束日期");
+    if (end.isBefore(start)) throw new IllegalArgumentException("结束日期不能早于开始日期");
+    var payment =
+        paymentStatus == null || paymentStatus.isBlank()
+            ? null
+            : paymentStatus.strip().toUpperCase(Locale.ROOT);
+    if (payment != null && !Set.of("PAID", "UNPAID", "PARTIAL").contains(payment))
+      throw new IllegalArgumentException("无效的付款状态");
+    var pageNo = Math.max(page, 0);
+    var pageSize = Math.min(Math.max(size, 1), 100);
+    return tx.execute(
+        teaching.tenantId(),
+        () -> {
+          var verifiedTeaching = actors.requireResourceScopeInTransaction("TEACHING");
+          var verifiedEnrollment = actors.requireActionInTransaction("ENROLLMENT_READ");
+          if (!verifiedTeaching.readableSchoolIds().contains(schoolId)
+              || !verifiedEnrollment.schools().contains(schoolId))
+            throw new AccessDeniedException("无该学校的未进班监控权限");
+          var args = new ArrayList<Object>();
+          var base =
+              new StringBuilder(
+                  "with base as (select e.id,e.enrollment_no,e.student_id,s.name as student_name,"
+                      + "e.created_at::date as enrollment_date,e.one_on_one,"
+                      + "coalesce((select sum(ch.amount) from enrollment.charge ch where ch.enrollment_id=e.id),0) as due,"
+                      + "coalesce((select sum(a.amount) from funds.allocation a"
+                      + " join funds.receipt r on r.id=a.receipt_id and r.tenant_id=a.tenant_id"
+                      + " where a.enrollment_id=e.id and a.status='ACTIVE' and r.status='CONFIRMED'),0) as received"
+                      + " from enrollment.enrollment e"
+                      + " join archive.student s on s.id=e.student_id and s.tenant_id=e.tenant_id"
+                      + " where e.tenant_id=? and e.school_id=? and e.status='ACTIVE'"
+                      + " and e.created_at::date between ? and ?"
+                      + " and not exists (select 1 from teaching.enrollment_class ec"
+                      + " where ec.enrollment_id=e.id and ec.active)) select * from base where 1=1");
+          args.add(teaching.tenantId());
+          args.add(schoolId);
+          args.add(start);
+          args.add(end);
+          if (payment != null) {
+            base.append(
+                switch (payment) {
+                  case "PAID" -> " and received >= due";
+                  case "UNPAID" -> " and received = 0";
+                  default -> " and received > 0 and received < due";
+                });
+          }
+          if (classHint != null && !classHint.isBlank()) {
+            base.append(
+                " and exists (select 1 from teaching.class hint"
+                    + " where hint.school_id=? and hint.status not in ('CLOSED','CANCELLED')"
+                    + " and hint.name ilike ? and exists (select 1 from enrollment.enrollment_course hc"
+                    + " where hc.enrollment_id=base.id and hc.curriculum_id=hint.curriculum_id))");
+            args.add(schoolId);
+            args.add("%" + classHint.strip() + "%");
+          }
+          var countRow =
+              sql.fetchOne(
+                  "select count(*) as total,"
+                      + " count(*) filter (where received >= due) as paid,"
+                      + " count(*) filter (where received = 0) as unpaid from ("
+                      + base
+                      + ") summary",
+                  args.toArray());
+          var summary =
+              new UnassignedSummary(
+                  countRow.get("total", Long.class),
+                  countRow.get("paid", Long.class),
+                  countRow.get("unpaid", Long.class));
+          var listArgs = new ArrayList<>(args);
+          listArgs.add(pageSize);
+          listArgs.add(pageNo * pageSize);
+          var items =
+              sql.fetch(
+                      "select id,enrollment_no,student_id,student_name,enrollment_date,due,received,one_on_one"
+                          + " from ("
+                          + base
+                          + ") rows order by enrollment_date desc,id desc limit ? offset ?",
+                      listArgs.toArray())
+                  .map(
+                      row -> {
+                        var enrollmentId = row.get("id", UUID.class);
+                        var campus = enrollments.require(enrollmentId).campusId();
+                        var suggested =
+                            sql.fetch(
+                                    "select c.id,c.name,"
+                                        + " case when c.capacity is null then null else c.capacity -"
+                                        + " (select count(*) from teaching.enrollment_class m where m.class_id=c.id and m.active) end as remaining"
+                                        + " from teaching.class c"
+                                        + " where c.tenant_id=? and c.school_id=? and c.status not in ('CLOSED','CANCELLED')"
+                                        + " and c.campus_id is not distinct from ?::uuid"
+                                        + " and exists (select 1 from enrollment.enrollment_course ec"
+                                        + " where ec.enrollment_id=? and ec.curriculum_id=c.curriculum_id)"
+                                        + " order by remaining desc nulls last,c.name,c.id limit 3",
+                                    teaching.tenantId(),
+                                    schoolId,
+                                    campus,
+                                    enrollmentId)
+                                .map(
+                                    item ->
+                                        new SuggestedClassView(
+                                            item.get("id", UUID.class),
+                                            item.get("name", String.class),
+                                            item.get("remaining", Integer.class)));
+                        var due =
+                            row.get("due", BigDecimal.class).setScale(2, RoundingMode.HALF_UP);
+                        var received =
+                            row.get("received", BigDecimal.class).setScale(2, RoundingMode.HALF_UP);
+                        return new UnassignedEnrollmentRow(
+                            enrollmentId,
+                            row.get("enrollment_no", String.class),
+                            row.get("student_id", UUID.class),
+                            row.get("student_name", String.class),
+                            date(row.get("enrollment_date", LocalDate.class)),
+                            due,
+                            received,
+                            due.subtract(received),
+                            row.get("one_on_one", Boolean.class) ? "ONE_ON_ONE" : "REGULAR",
+                            suggested);
+                      });
+          return new UnassignedEnrollmentPage(summary, items, pageNo, pageSize, summary.total());
+        });
+  }
+
+  @Override
+  public PreassignmentView createPreassignment(CreatePreassignment command) {
+    try (var trace = RequestTrace.open(RequestTrace.Source.APPLICATION)) {
+      if (command.requestId() == null) throw new IllegalArgumentException("缺少请求标识");
+      if (command.enrollmentId() == null) throw new IllegalArgumentException("报名必填");
+      if (command.classId() == null) throw new IllegalArgumentException("班级必填");
+      var actor = actors.requireAction("CLASS_PREASSIGN");
+      var teaching = actors.requireResourceScope("TEACHING");
+      if (!actor.tenantId().equals(teaching.tenantId())
+          || !actor.accountId().equals(teaching.accountId()))
+        throw new AccessDeniedException("无预进班维护权限");
+      var note = text(command.note(), 200, "备注");
+      var requestFingerprint =
+          fingerprint(
+              "CLASS_PREASSIGNMENT",
+              command.enrollmentId().toString(),
+              command.classId().toString(),
+              note == null ? "" : note);
+      return tx.execute(
+          actor.tenantId(),
+          () -> {
+            schools.lockTenant(actor.tenantId());
+            var verified = actors.requireActionInTransaction("CLASS_PREASSIGN");
+            var verifiedTeaching = actors.requireResourceScopeInTransaction("TEACHING");
+            if (!verified.tenantId().equals(verifiedTeaching.tenantId())
+                || !verified.accountId().equals(verifiedTeaching.accountId()))
+              throw new AccessDeniedException("无预进班维护权限");
+            var previous =
+                previousRequest(
+                    verifiedTeaching,
+                    command.requestId(),
+                    "CLASS_PREASSIGNMENT",
+                    requestFingerprint);
+            if (previous != null) return preassignmentView(previous, verified.tenantId());
+            var enrollment = enrollments.require(command.enrollmentId());
+            if (!"ACTIVE".equals(enrollment.status()))
+              throw new TeachingConflict("ENROLLMENT_NOT_ACTIVE");
+            if (enrollment.courses().isEmpty())
+              throw new TeachingConflict("ENROLLMENT_HAS_NO_COURSE");
+            if (!verified.schools().contains(enrollment.schoolId()))
+              throw new AccessDeniedException("无该校区的预进班维护权限");
+            var school = schools.require(enrollment.schoolId());
+            if (!school.active()) throw new AccessDeniedException("学校已停用，不能登记预进班");
+            var target = requireClass(verifiedTeaching, command.classId());
+            var classSchool = target.get("school_id", UUID.class);
+            if (!classSchool.equals(enrollment.schoolId()))
+              throw new AccessDeniedException("报名与目标班级须属于同一学校");
+            if (!Set.of("ACTIVE", "STARTED").contains(target.get("status", String.class)))
+              throw new TeachingConflict("CLASS_NOT_ACTIVE");
+            if (enrollment.campusId() != null
+                && target.get("campus_id", UUID.class) != null
+                && !enrollment.campusId().equals(target.get("campus_id", UUID.class)))
+              throw new TeachingConflict("CAMPUS_MISMATCH");
+            if (enrollment.courses().stream()
+                .noneMatch(
+                    course ->
+                        course.curriculumId().equals(target.get("curriculum_id", UUID.class))))
+              throw new TeachingConflict("ENROLLMENT_COURSE_MISMATCH");
+            if (sql.fetchOne(
+                    "select 1 from teaching.enrollment_class where enrollment_id=? and class_id=? and active",
+                    command.enrollmentId(),
+                    command.classId())
+                != null) throw new ClassOperationConflict("PREASSIGNMENT_ALREADY_ENROLLED");
+            if (sql.fetchOne(
+                    "select 1 from teaching.class_preassignment"
+                        + " where tenant_id=? and enrollment_id=? and status='PENDING'",
+                    actor.tenantId(),
+                    command.enrollmentId())
+                != null) throw new ClassOperationConflict("PREASSIGNMENT_ALREADY_PENDING");
+            UUID id;
+            try {
+              id =
+                  sql.fetchOne(
+                          "insert into teaching.class_preassignment(tenant_id,school_id,enrollment_id,class_id,note,status,"
+                              + "request_id,fingerprint,version,created_by)"
+                              + " values (?,?,?,?,?,'PENDING',?,?,0,?) returning id",
+                          actor.tenantId(),
+                          enrollment.schoolId(),
+                          command.enrollmentId(),
+                          command.classId(),
+                          note,
+                          command.requestId(),
+                          requestFingerprint,
+                          actor.accountId())
+                      .get("id", UUID.class);
+            } catch (RuntimeException conflict) {
+              if (uniqueViolation(conflict))
+                throw new ClassOperationConflict("PREASSIGNMENT_ALREADY_PENDING");
+              throw conflict;
+            }
+            rememberRequest(
+                verifiedTeaching,
+                command.requestId(),
+                "CLASS_PREASSIGNMENT",
+                id,
+                requestFingerprint);
+            audit(
+                verified,
+                "PREASSIGNED",
+                id,
+                enrollment.schoolId(),
+                "enrollment=" + command.enrollmentId() + ";class=" + command.classId());
+            return preassignmentView(id, verified.tenantId());
+          });
+    }
+  }
+
+  @Override
+  public PreassignmentView cancelPreassignment(UUID id, CancelPreassignment command) {
+    try (var trace = RequestTrace.open(RequestTrace.Source.APPLICATION)) {
+      if (command.requestId() == null) throw new IllegalArgumentException("缺少请求标识");
+      var expected = expectedVersion(command.expectedVersion());
+      var actor = actors.requireAction("CLASS_PREASSIGN");
+      var teaching = actors.requireResourceScope("TEACHING");
+      if (!actor.tenantId().equals(teaching.tenantId())
+          || !actor.accountId().equals(teaching.accountId()))
+        throw new AccessDeniedException("无预进班维护权限");
+      var requestFingerprint =
+          fingerprint("CLASS_PREASSIGNMENT_CANCEL", id.toString(), Long.toString(expected));
+      return tx.execute(
+          actor.tenantId(),
+          () -> {
+            schools.lockTenant(actor.tenantId());
+            var verified = actors.requireActionInTransaction("CLASS_PREASSIGN");
+            var verifiedTeaching = actors.requireResourceScopeInTransaction("TEACHING");
+            if (!verified.tenantId().equals(verifiedTeaching.tenantId())
+                || !verified.accountId().equals(verifiedTeaching.accountId()))
+              throw new AccessDeniedException("无预进班维护权限");
+            var previous =
+                previousRequest(
+                    verifiedTeaching,
+                    command.requestId(),
+                    "CLASS_PREASSIGNMENT_CANCEL",
+                    requestFingerprint);
+            if (previous != null) return preassignmentView(previous, verified.tenantId());
+            var row = preassignmentRowForUpdate(id, verified.tenantId());
+            var schoolId = row.get("school_id", UUID.class);
+            if (!verified.schools().contains(schoolId))
+              throw new AccessDeniedException("无该校区的预进班维护权限");
+            var status = row.get("status", String.class);
+            if ("CANCELED".equals(status)) {
+              rememberRequest(
+                  verifiedTeaching,
+                  command.requestId(),
+                  "CLASS_PREASSIGNMENT_CANCEL",
+                  id,
+                  requestFingerprint);
+              return preassignmentView(id, verified.tenantId());
+            }
+            if (!"PENDING".equals(status))
+              throw new ClassOperationConflict("PREASSIGNMENT_NOT_PENDING");
+            if (row.get("version", Long.class) != expected)
+              throw new TeachingConflict("VERSION_CONFLICT");
+            var updated =
+                sql.execute(
+                    "update teaching.class_preassignment set status='CANCELED',canceled_at=CURRENT_TIMESTAMP,"
+                        + "version=version+1 where id=? and version=? and status='PENDING'",
+                    id,
+                    expected);
+            if (updated != 1) throw new TeachingConflict("VERSION_CONFLICT");
+            rememberRequest(
+                verifiedTeaching,
+                command.requestId(),
+                "CLASS_PREASSIGNMENT_CANCEL",
+                id,
+                requestFingerprint);
+            audit(
+                verified,
+                "PREASSIGNMENT_CANCELED",
+                id,
+                schoolId,
+                "enrollment="
+                    + row.get("enrollment_id", UUID.class)
+                    + ";class="
+                    + row.get("class_id", UUID.class));
+            return preassignmentView(id, verified.tenantId());
+          });
+    }
+  }
+
+  @Override
+  public PreassignmentView confirmPreassignment(UUID id, ConfirmPreassignment command) {
+    try (var trace = RequestTrace.open(RequestTrace.Source.APPLICATION)) {
+      if (command.requestId() == null) throw new IllegalArgumentException("缺少请求标识");
+      var expected = expectedVersion(command.expectedVersion());
+      var actor = actors.requireAction("CLASS_PREASSIGN");
+      var teaching = actors.requireResourceScope("TEACHING");
+      if (!actor.tenantId().equals(teaching.tenantId())
+          || !actor.accountId().equals(teaching.accountId()))
+        throw new AccessDeniedException("无预进班维护权限");
+      var requestFingerprint =
+          fingerprint("CLASS_PREASSIGNMENT_CONFIRM", id.toString(), Long.toString(expected));
+      return tx.execute(
+          actor.tenantId(),
+          () -> {
+            schools.lockTenant(actor.tenantId());
+            var verified = actors.requireActionInTransaction("CLASS_PREASSIGN");
+            var verifiedTeaching = actors.requireResourceScopeInTransaction("TEACHING");
+            if (!verified.tenantId().equals(verifiedTeaching.tenantId())
+                || !verified.accountId().equals(verifiedTeaching.accountId()))
+              throw new AccessDeniedException("无预进班维护权限");
+            var previous =
+                previousRequest(
+                    verifiedTeaching,
+                    command.requestId(),
+                    "CLASS_PREASSIGNMENT_CONFIRM",
+                    requestFingerprint);
+            if (previous != null) return preassignmentView(previous, verified.tenantId());
+            var row = preassignmentRowForUpdate(id, verified.tenantId());
+            var schoolId = row.get("school_id", UUID.class);
+            if (!verified.schools().contains(schoolId))
+              throw new AccessDeniedException("无该校区的预进班维护权限");
+            var status = row.get("status", String.class);
+            if ("CONFIRMED".equals(status)) {
+              rememberRequest(
+                  verifiedTeaching,
+                  command.requestId(),
+                  "CLASS_PREASSIGNMENT_CONFIRM",
+                  id,
+                  requestFingerprint);
+              return preassignmentView(id, verified.tenantId());
+            }
+            if (!"PENDING".equals(status))
+              throw new ClassOperationConflict("PREASSIGNMENT_NOT_PENDING");
+            if (row.get("version", Long.class) != expected)
+              throw new TeachingConflict("VERSION_CONFLICT");
+            var classId = row.get("class_id", UUID.class);
+            var enrollmentId = row.get("enrollment_id", UUID.class);
+            var target = requireClassForMaintenance(verifiedTeaching, classId);
+            if (!target.get("school_id", UUID.class).equals(schoolId))
+              throw new AccessDeniedException("预进班与目标班级须属于同一学校");
+            if (!Set.of("ACTIVE", "STARTED").contains(target.get("status", String.class)))
+              throw new TeachingConflict("CLASS_NOT_ACTIVE");
+            var enrollment = enrollments.require(enrollmentId);
+            if (!"ACTIVE".equals(enrollment.status()))
+              throw new TeachingConflict("ENROLLMENT_NOT_ACTIVE");
+            if (enrollment.courses().isEmpty())
+              throw new TeachingConflict("ENROLLMENT_HAS_NO_COURSE");
+            if (enrollment.campusId() != null
+                && target.get("campus_id", UUID.class) != null
+                && !enrollment.campusId().equals(target.get("campus_id", UUID.class)))
+              throw new TeachingConflict("CAMPUS_MISMATCH");
+            if (enrollment.courses().stream()
+                .noneMatch(
+                    course ->
+                        course.curriculumId().equals(target.get("curriculum_id", UUID.class))))
+              throw new TeachingConflict("ENROLLMENT_COURSE_MISMATCH");
+            if (sql.fetchOne(
+                    "select 1 from teaching.enrollment_class where enrollment_id=? and class_id=? and active",
+                    enrollmentId,
+                    classId)
+                != null) throw new ClassOperationConflict("PREASSIGNMENT_ALREADY_ENROLLED");
+            if (enrollment.settlementMode() == 0) {
+              var classType = target.get("class_type", String.class);
+              var mode = "VIP".equals(classType) || "ONE_ON_ONE".equals(classType) ? 1 : 2;
+              enrollments.resolveSettlementMode(enrollmentId, mode);
+            }
+            admission.requireSeat(enrollment, target.get("class_type", String.class));
+            var capacity = target.get("capacity", Integer.class);
+            var members = target.get("member_count", Integer.class);
+            if (capacity != null && members + admission.reserved(classId, enrollmentId) >= capacity)
+              throw new TeachingConflict("CLASS_CAPACITY_REACHED");
+            sql.execute(
+                "insert into teaching.enrollment_class(tenant_id,enrollment_id,class_id,joined_on,active)"
+                    + " values (?,?,?,CURRENT_DATE,true)"
+                    + " on conflict (enrollment_id,class_id) do update set active=true,joined_on=excluded.joined_on",
+                verified.tenantId(),
+                enrollmentId,
+                classId);
+            admission.joined(classId, enrollmentId, verified.accountId());
+            var updated =
+                sql.execute(
+                    "update teaching.class_preassignment set status='CONFIRMED',confirmed_at=CURRENT_TIMESTAMP,"
+                        + "version=version+1 where id=? and version=? and status='PENDING'",
+                    id,
+                    expected);
+            if (updated != 1) throw new TeachingConflict("VERSION_CONFLICT");
+            rememberRequest(
+                verifiedTeaching,
+                command.requestId(),
+                "CLASS_PREASSIGNMENT_CONFIRM",
+                id,
+                requestFingerprint);
+            audit(
+                verified,
+                "PREASSIGNMENT_CONFIRMED",
+                id,
+                schoolId,
+                "enrollment=" + enrollmentId + ";class=" + classId);
+            return preassignmentView(id, verified.tenantId());
+          });
+    }
+  }
+
+  @Override
+  public ClassMergeResult mergeClass(UUID sourceClassId, MergeClass command) {
+    try (var trace = RequestTrace.open(RequestTrace.Source.APPLICATION)) {
+      if (command.requestId() == null) throw new IllegalArgumentException("缺少请求标识");
+      if (command.targetClassId() == null) throw new IllegalArgumentException("目标班级必填");
+      var actor = actors.requireAction("CLASS_MERGE");
+      var teaching = actors.requireResourceScope("TEACHING");
+      if (!actor.tenantId().equals(teaching.tenantId())
+          || !actor.accountId().equals(teaching.accountId()))
+        throw new AccessDeniedException("无整班合并权限");
+      var requestFingerprint =
+          fingerprint("CLASS_MERGE", sourceClassId.toString(), command.targetClassId().toString());
+      return tx.execute(
+          actor.tenantId(),
+          () -> {
+            schools.lockTenant(actor.tenantId());
+            var verified = actors.requireActionInTransaction("CLASS_MERGE");
+            var verifiedTeaching = actors.requireResourceScopeInTransaction("TEACHING");
+            if (!verified.tenantId().equals(verifiedTeaching.tenantId())
+                || !verified.accountId().equals(verifiedTeaching.accountId()))
+              throw new AccessDeniedException("无整班合并权限");
+            var previous =
+                previousRequest(
+                    verifiedTeaching, command.requestId(), "CLASS_MERGE", requestFingerprint);
+            if (previous != null) {
+              if (!previous.equals(sourceClassId))
+                throw new TeachingConflict("IDEMPOTENCY_MISMATCH");
+              var source = requireClass(verifiedTeaching, sourceClassId);
+              var target = requireClass(verifiedTeaching, command.targetClassId());
+              var counts = mergeRecordCounts(verified.tenantId(), command.requestId());
+              return new ClassMergeResult(
+                  sourceClassId,
+                  command.targetClassId(),
+                  counts[0],
+                  counts[1],
+                  source.get("status", String.class),
+                  target.get("status", String.class));
+            }
+            var source = requireClass(verifiedTeaching, sourceClassId);
+            var target =
+                sourceClassId.equals(command.targetClassId())
+                    ? source
+                    : requireClass(verifiedTeaching, command.targetClassId());
+            var schoolId = source.get("school_id", UUID.class);
+            if (!verified.schools().contains(schoolId))
+              throw new AccessDeniedException("无该校区的整班合并权限");
+            var school = schools.require(schoolId);
+            if (!school.active()) throw new AccessDeniedException("学校已停用，不能合并班级");
+            var preview = buildMergePreview(source, target, command.targetClassId());
+            if (!preview.blockers().isEmpty())
+              throw new ClassOperationConflict(preview.blockers().getFirst());
+            var tenantId = verified.tenantId();
+            var targetId = command.targetClassId();
+            var migrated =
+                sql.fetch(
+                        "select ec.enrollment_id,ec.joined_on from teaching.enrollment_class ec"
+                            + " where ec.class_id=? and ec.active"
+                            + " and not exists (select 1 from teaching.enrollment_class t"
+                            + " where t.class_id=? and t.enrollment_id=ec.enrollment_id and t.active)"
+                            + " order by ec.joined_on,ec.enrollment_id",
+                        sourceClassId,
+                        targetId)
+                    .map(
+                        row ->
+                            new Object[] {
+                              row.get("enrollment_id", UUID.class),
+                              row.get("joined_on", LocalDate.class)
+                            });
+            for (var item : migrated) {
+              var enrollmentId = (UUID) item[0];
+              var joinedOn = (LocalDate) item[1];
+              sql.execute(
+                  "update teaching.enrollment_class set active=false"
+                      + " where class_id=? and enrollment_id=? and active",
+                  sourceClassId,
+                  enrollmentId);
+              sql.execute(
+                  "insert into teaching.enrollment_class(tenant_id,enrollment_id,class_id,joined_on,active)"
+                      + " values (?,?,?,?,true)"
+                      + " on conflict (enrollment_id,class_id) do update set active=true,joined_on=excluded.joined_on",
+                  tenantId,
+                  enrollmentId,
+                  targetId,
+                  joinedOn);
+              admission.joined(targetId, enrollmentId, verified.accountId());
+            }
+            sql.execute(
+                "update teaching.enrollment_class set active=false where class_id=? and active",
+                sourceClassId);
+            admission.endClassHolds(sourceClassId, verified.accountId());
+            var migratedLessons =
+                sql.execute(
+                    "update teaching.lesson l set class_id=?,version=version+1"
+                        + " where l.class_id=? and l.lesson_date>=CURRENT_DATE"
+                        + " and l.status in ('DRAFT','PUBLISHED')"
+                        + " and not exists (select 1 from teaching.attendance a where a.lesson_id=l.id)"
+                        + " and not exists (select 1 from teaching.consumption c where c.lesson_id=l.id)",
+                    targetId,
+                    sourceClassId);
+            var closed =
+                sql.execute(
+                    "update teaching.class set status='CLOSED',version=version+1"
+                        + " where id=? and status in ('ACTIVE','STARTED')",
+                    sourceClassId);
+            if (closed != 1) throw new ClassOperationConflict("CLASS_MERGE_SOURCE_STATUS");
+            sql.execute(
+                "insert into teaching.class_merge(tenant_id,school_id,source_class_id,target_class_id,"
+                    + "request_id,migrated_members,migrated_lessons,created_by)"
+                    + " values (?,?,?,?,?,?,?,?)",
+                tenantId,
+                schoolId,
+                sourceClassId,
+                targetId,
+                command.requestId(),
+                migrated.size(),
+                migratedLessons,
+                verified.accountId());
+            rememberRequest(
+                verifiedTeaching,
+                command.requestId(),
+                "CLASS_MERGE",
+                sourceClassId,
+                requestFingerprint);
+            audit(
+                verified,
+                "CLASS_MERGED",
+                sourceClassId,
+                schoolId,
+                "members="
+                    + migrated.size()
+                    + ";lessons="
+                    + migratedLessons
+                    + ";target="
+                    + targetId);
+            return new ClassMergeResult(
+                sourceClassId,
+                targetId,
+                migrated.size(),
+                migratedLessons,
+                "CLOSED",
+                target.get("status", String.class));
+          });
+    }
+  }
+
+  @Override
   public Consumed consumed(UUID enrollmentId) {
     var row =
         sql.fetchOne(
@@ -5421,5 +6071,177 @@ public class TeachingService implements TeachingQueries, TeachingCommands, Consu
         school,
         fields,
         RequestTrace.id());
+  }
+
+  private PreassignmentView preassignmentView(UUID id, UUID tenantId) {
+    var row =
+        sql.fetchOne(
+            "select p.id,p.enrollment_id,s.name as student_name,p.class_id,c.name as class_name,"
+                + "p.note,p.status,p.version,p.created_at,p.confirmed_at,p.canceled_at"
+                + " from teaching.class_preassignment p"
+                + " join teaching.class c on c.id=p.class_id and c.tenant_id=p.tenant_id"
+                + " join enrollment.enrollment e on e.id=p.enrollment_id and e.tenant_id=p.tenant_id"
+                + " left join archive.student s on s.id=e.student_id and s.tenant_id=e.tenant_id"
+                + " where p.id=? and p.tenant_id=?",
+            id,
+            tenantId);
+    if (row == null) throw new ClassOperationConflict("PREASSIGNMENT_NOT_FOUND");
+    return preassignmentView(row);
+  }
+
+  private PreassignmentView preassignmentView(Record row) {
+    return new PreassignmentView(
+        row.get("id", UUID.class),
+        row.get("enrollment_id", UUID.class),
+        row.get("student_name", String.class),
+        row.get("class_id", UUID.class),
+        row.get("class_name", String.class),
+        row.get("note", String.class),
+        row.get("status", String.class),
+        row.get("version", Long.class),
+        timestamp(row.get("created_at", java.time.OffsetDateTime.class)),
+        timestamp(row.get("confirmed_at", java.time.OffsetDateTime.class)),
+        timestamp(row.get("canceled_at", java.time.OffsetDateTime.class)));
+  }
+
+  private Record preassignmentRowForUpdate(UUID id, UUID tenantId) {
+    var row =
+        sql.fetchOne(
+            "select id,school_id,enrollment_id,class_id,status,version"
+                + " from teaching.class_preassignment where id=? and tenant_id=? for update",
+            id,
+            tenantId);
+    if (row == null) throw new ClassOperationConflict("PREASSIGNMENT_NOT_FOUND");
+    return row;
+  }
+
+  /** 合并预览共用的计算；人数、重复学员、容量、未消课时与可迁移课次都在这里一次算完。 */
+  private ClassMergePreview buildMergePreview(Record source, Record target, UUID targetClassId) {
+    var sourceId = source.get("id", UUID.class);
+    var sourceSchool = source.get("school_id", UUID.class);
+    var targetSchool = target.get("school_id", UUID.class);
+    var sourceStatus = source.get("status", String.class);
+    var targetStatus = target.get("status", String.class);
+    var blockers = new ArrayList<String>();
+    if (sourceId.equals(targetClassId)) blockers.add("CLASS_MERGE_SAME_CLASS");
+    if (!sourceSchool.equals(targetSchool)) blockers.add("CLASS_MERGE_SCHOOL_MISMATCH");
+    if (!Set.of("ACTIVE", "STARTED").contains(sourceStatus))
+      blockers.add("CLASS_MERGE_SOURCE_STATUS");
+    if (!Set.of("ACTIVE", "STARTED").contains(targetStatus))
+      blockers.add("CLASS_MERGE_TARGET_STATUS");
+    var members =
+        sql.fetch(
+            "select ec.enrollment_id,e.student_id,"
+                + " exists(select 1 from teaching.enrollment_class t"
+                + " where t.class_id=? and t.enrollment_id=ec.enrollment_id and t.active) as already_target,"
+                + " exists(select 1 from teaching.enrollment_class t"
+                + " join enrollment.enrollment te on te.id=t.enrollment_id and te.tenant_id=t.tenant_id"
+                + " where t.class_id=? and t.active and te.student_id=e.student_id and te.id<>e.id) as duplicate"
+                + " from teaching.enrollment_class ec"
+                + " join enrollment.enrollment e on e.id=ec.enrollment_id and e.tenant_id=ec.tenant_id"
+                + " where ec.class_id=? and ec.active order by ec.joined_on,ec.enrollment_id",
+            targetClassId,
+            targetClassId,
+            sourceId);
+    var migratable =
+        members.stream()
+            .filter(row -> !Boolean.TRUE.equals(row.get("already_target", Boolean.class)))
+            .toList();
+    if (migratable.stream()
+        .anyMatch(row -> Boolean.TRUE.equals(row.get("duplicate", Boolean.class))))
+      blockers.add("CLASS_MERGE_STUDENT_DUPLICATE");
+    var targetMembers = target.get("member_count", Integer.class);
+    var capacity = target.get("capacity", Integer.class);
+    Integer remaining =
+        capacity == null
+            ? null
+            : capacity - targetMembers - admission.reserved(targetClassId, null);
+    if (remaining != null && remaining < migratable.size()) blockers.add("CLASS_MERGE_CAPACITY");
+    var hoursRow =
+        sql.fetchOne(
+            "select coalesce(sum(greatest(e.hours - coalesce("
+                + "(select sum(c.hours) from teaching.consumption c where c.enrollment_id=e.id),0),0)),0) as hours"
+                + " from teaching.enrollment_class ec"
+                + " join enrollment.enrollment e on e.id=ec.enrollment_id and e.tenant_id=ec.tenant_id"
+                + " where ec.class_id=? and ec.active",
+            sourceId);
+    var unconsumed =
+        hoursRow == null
+            ? BigDecimal.ZERO.setScale(2)
+            : hoursRow.get("hours", BigDecimal.class).setScale(2, RoundingMode.HALF_UP);
+    var futureCount =
+        sql.fetchOne(
+                "select count(*) as total from teaching.lesson l"
+                    + " where l.class_id=? and l.lesson_date>=CURRENT_DATE"
+                    + " and l.status in ('DRAFT','PUBLISHED')"
+                    + " and not exists (select 1 from teaching.attendance a where a.lesson_id=l.id)"
+                    + " and not exists (select 1 from teaching.consumption c where c.lesson_id=l.id)",
+                sourceId)
+            .get("total", Long.class)
+            .intValue();
+    var futureLessons =
+        sql.fetch(
+                "select l.id,l.lesson_date,l.starts_at,l.ends_at,l.teacher_name,l.topic,l.status"
+                    + " from teaching.lesson l"
+                    + " where l.class_id=? and l.lesson_date>=CURRENT_DATE"
+                    + " and l.status in ('DRAFT','PUBLISHED')"
+                    + " and not exists (select 1 from teaching.attendance a where a.lesson_id=l.id)"
+                    + " and not exists (select 1 from teaching.consumption c where c.lesson_id=l.id)"
+                    + " order by l.lesson_date,l.starts_at,l.id limit 20",
+                sourceId)
+            .map(
+                row ->
+                    new MergeLessonView(
+                        row.get("id", UUID.class),
+                        date(row.get("lesson_date", LocalDate.class)),
+                        time(row.get("starts_at", LocalTime.class)),
+                        time(row.get("ends_at", LocalTime.class)),
+                        row.get("teacher_name", String.class),
+                        row.get("topic", String.class),
+                        row.get("status", String.class)));
+    return new ClassMergePreview(
+        sourceId,
+        source.get("name", String.class),
+        sourceStatus,
+        targetClassId,
+        target.get("name", String.class),
+        targetStatus,
+        members.size(),
+        targetMembers,
+        capacity,
+        remaining,
+        migratable.size(),
+        unconsumed,
+        futureCount,
+        futureLessons,
+        futureCount,
+        blockers);
+  }
+
+  /** 幂等重放从合并记录里恢复首次迁移数量；记录缺失时返回 0，避免重放触发二次迁移。 */
+  private int[] mergeRecordCounts(UUID tenantId, UUID requestId) {
+    var row =
+        sql.fetchOne(
+            "select migrated_members,migrated_lessons from teaching.class_merge"
+                + " where tenant_id=? and request_id=?",
+            tenantId,
+            requestId);
+    if (row == null) return new int[] {0, 0};
+    return new int[] {
+      row.get("migrated_members", Integer.class), row.get("migrated_lessons", Integer.class)
+    };
+  }
+
+  private String timestamp(java.time.OffsetDateTime value) {
+    return value == null ? null : value.toString();
+  }
+
+  private long expectedVersion(Long value) {
+    if (value == null) throw new IllegalArgumentException("缺少版本号");
+    return value;
+  }
+
+  private static String placeholders(int count) {
+    return String.join(",", Collections.nCopies(count, "?"));
   }
 }

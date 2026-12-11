@@ -557,6 +557,22 @@ public final class PermissionCatalog {
               List.of("教务与考勤"),
               Scope.SCHOOL,
               Risk.SENSITIVE),
+          new Action(
+              "CLASS_PREASSIGN",
+              "教务",
+              "预进班维护",
+              "登记、撤销与确认待审核的预进班",
+              List.of("教务与考勤"),
+              Scope.SCHOOL,
+              Risk.NORMAL),
+          new Action(
+              "CLASS_MERGE",
+              "教务",
+              "整班合并",
+              "把源班在班学员与未来课次整体并入目标班",
+              List.of("教务与考勤"),
+              Scope.SCHOOL,
+              Risk.NORMAL),
           // 审批
           new Action(
               "APPROVAL_READ",
@@ -684,6 +700,8 @@ public final class PermissionCatalog {
           "TEACHING_MAINTAIN",
           "ATTENDANCE_RECORD",
           "LESSON_CLOSE",
+          "CLASS_PREASSIGN",
+          "CLASS_MERGE",
           "APPROVAL_READ",
           "APPROVAL_MANAGE",
           "APPROVAL_DECIDE",

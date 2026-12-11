@@ -192,6 +192,16 @@ export const TENANT_NAV: NavItem[] = [
     visible: (permissions) => granted(permissions, "TEACHING_READ"),
   },
   {
+    path: "/teaching/unassigned",
+    label: "未进班监控",
+    group: "教务",
+    enabled: true,
+    title: "未进班监控",
+    visible: (permissions) =>
+      granted(permissions, "TEACHING_READ") &&
+      granted(permissions, "ENROLLMENT_READ"),
+  },
+  {
     path: "/conflicts",
     label: "冲突中心",
     group: "教务",
