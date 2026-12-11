@@ -110,13 +110,18 @@ public class TeachingService implements TeachingQueries, TeachingCommands, Consu
   public TeachingCapabilities capabilities() {
     if (!actors.permissions().grantedActions().contains("TEACHING_READ")) {
       actors.requireAction("TEACHING_SELF_READ");
-      return new TeachingCapabilities(false, true, false, false, false, List.of());
+      return new TeachingCapabilities(
+          false, true, false, false, false, false, false, false, List.of());
     }
     var scope = actors.requireResourceScope("TEACHING");
     var attendanceSchools = schoolsOf("ATTENDANCE_RECORD");
     var closeSchools = schoolsOf("LESSON_CLOSE");
+    var reviewSchools = schoolsOf("CLASS_REVIEW");
+    var lifecycleSchools = schoolsOf("CLASS_LIFECYCLE");
+    var copySchools = schoolsOf("CLASS_COPY");
     if (scope.readableSchoolIds().isEmpty())
-      return new TeachingCapabilities(true, true, false, false, false, List.of());
+      return new TeachingCapabilities(
+          true, true, false, false, false, false, false, false, List.of());
     return tx.execute(
         scope.tenantId(),
         () -> {
@@ -142,6 +147,9 @@ public class TeachingService implements TeachingQueries, TeachingCommands, Consu
               options.stream()
                   .anyMatch(TeachingCapabilities.TeachingSchoolOption::canRecordAttendance),
               options.stream().anyMatch(TeachingCapabilities.TeachingSchoolOption::canCloseLesson),
+              anyReadable(scope, reviewSchools),
+              anyReadable(scope, lifecycleSchools),
+              anyReadable(scope, copySchools),
               options);
         });
   }
@@ -345,7 +353,7 @@ public class TeachingService implements TeachingQueries, TeachingCommands, Consu
               TeachingCurriculumScope.classPredicate(curriculumScope, "c", args);
           args.add(200);
           return sql.fetch(
-                  "select c.id,c.school_id,c.curriculum_id,c.name,c.status,c.version,c.group_training,c.capacity,c.class_type,"
+                  "select c.id,c.school_id,c.curriculum_id,c.name,c.status,c.schedule_locked,c.version,c.group_training,c.capacity,c.class_type,"
                       + "c.begins_on,c.ends_on,cur.name as curriculum_name,"
                       + "(select count(*) from teaching.enrollment_class m where m.class_id=c.id and m.active)"
                       + " as member_count from teaching.class c"
@@ -1413,25 +1421,28 @@ public class TeachingService implements TeachingQueries, TeachingCommands, Consu
   }
 
   @Override
-  public ClassView closeClass(UUID classId, LessonVersion command) {
+  public ClassView closeClass(UUID classId, ClassLifecycleCommand command) {
     try (var trace = RequestTrace.open(RequestTrace.Source.APPLICATION)) {
-      if (classId == null || command == null || command.expectedVersion() == null)
-        throw new IllegalArgumentException("需要班级和版本");
+      requireLifecycleCommand(classId, command);
       var scope = actors.requireResourceScope("TEACHING");
+      var digest =
+          fingerprint("CLASS_CLOSE", classId.toString(), command.expectedVersion().toString());
       return tx.execute(
           scope.tenantId(),
           () -> {
             schools.lockTenant(scope.tenantId());
             var verified = actors.requireResourceScopeInTransaction("TEACHING");
-            var row = requireClassForMaintenance(verified, classId);
+            var row = requireClass(verified, classId);
             var schoolId = row.get("school_id", UUID.class);
-            if (!verified.maintainableSchoolIds().contains(schoolId))
-              throw new AccessDeniedException("无班级维护权限");
-            if (!schools.require(schoolId).active()) throw new AccessDeniedException("学校已停用，不能结班");
-            if (!"ACTIVE".equals(row.get("status", String.class)))
-              throw new TeachingConflict("CLASS_NOT_ACTIVE");
-            if (!row.get("version", Long.class).equals(command.expectedVersion()))
+            requireClassAction(verified, schoolId, "CLASS_LIFECYCLE", "无班级生命周期权限");
+            var school = schools.require(schoolId);
+            if (!school.active()) throw new AccessDeniedException("学校已停用，不能结班");
+            var previous = previousRequest(scope, command.requestId(), "CLASS_CLOSE", digest);
+            if (previous != null) return classView(requireClass(verified, previous), school.name());
+            if (!command.expectedVersion().equals(row.get("version", Long.class)))
               throw new TeachingConflict("VERSION_CONFLICT");
+            if (!"STARTED".equals(row.get("status", String.class)))
+              throw new TeachingConflict("CLASS_NOT_STARTED");
             if (sql.fetchExists(
                 sql.selectOne()
                     .from("teaching.lesson")
@@ -1440,7 +1451,8 @@ public class TeachingService implements TeachingQueries, TeachingCommands, Consu
                         classId))) throw new TeachingConflict("CLASS_HAS_OPEN_LESSONS");
             int changed =
                 sql.execute(
-                    "update teaching.class set status='CLOSED',version=version+1 where id=? and version=? and status='ACTIVE'",
+                    "update teaching.class set status='CLOSED',closed_at=CURRENT_TIMESTAMP,version=version+1"
+                        + " where id=? and version=? and status='STARTED'",
                     classId,
                     command.expectedVersion());
             if (changed != 1) throw new TeachingConflict("VERSION_CONFLICT");
@@ -1448,8 +1460,14 @@ public class TeachingService implements TeachingQueries, TeachingCommands, Consu
                 "update teaching.enrollment_class set active=false where class_id=? and active",
                 classId);
             admission.endClassHolds(classId, verified.accountId());
-            audit(verified, "CLASS_CLOSED", classId, schoolId, "members-ended");
-            return classView(requireClass(verified, classId), schools.require(schoolId).name());
+            rememberRequest(scope, command.requestId(), "CLASS_CLOSE", classId, digest);
+            audit(
+                verified,
+                "CLASS_CLOSED",
+                classId,
+                schoolId,
+                "status=STARTED->CLOSED;members-ended");
+            return classView(requireClass(verified, classId), school.name());
           });
     }
   }
@@ -1496,7 +1514,7 @@ public class TeachingService implements TeachingQueries, TeachingCommands, Consu
             var previous =
                 previousRequest(scope, command.requestId(), "CLASS_CAPACITY", fingerprint);
             if (previous != null) return classView(requireClass(verified, previous), school.name());
-            if (!"ACTIVE".equals(current.get("status", String.class)))
+            if (!Set.of("ACTIVE", "STARTED").contains(current.get("status", String.class)))
               throw new TeachingConflict("CLASS_NOT_ACTIVE");
             if (!current.get("version", Long.class).equals(command.expectedVersion()))
               throw new TeachingConflict("VERSION_CONFLICT");
@@ -1509,7 +1527,7 @@ public class TeachingService implements TeachingQueries, TeachingCommands, Consu
             int changed =
                 sql.execute(
                     "update teaching.class set capacity=?,version=version+1"
-                        + " where id=? and version=? and status='ACTIVE'",
+                        + " where id=? and version=? and status in ('ACTIVE','STARTED')",
                     command.capacity(),
                     classId,
                     command.expectedVersion());
@@ -1539,45 +1557,225 @@ public class TeachingService implements TeachingQueries, TeachingCommands, Consu
       var fingerprint =
           fingerprint(
               "CLASS_CANCEL", classId.toString(), command.expectedVersion().toString(), reason);
+      var kind = "CLASS_CANCEL";
       return tx.execute(
           scope.tenantId(),
           () -> {
             schools.lockTenant(scope.tenantId());
             var verified = actors.requireResourceScopeInTransaction("TEACHING");
-            var current =
-                sql.fetchOne(
-                    "select school_id,curriculum_id,status,version from teaching.class where id=? for update",
-                    classId);
-            if (current == null) throw new AccessDeniedException("班级不存在或不可访问");
+            var current = requireClass(verified, classId);
             var schoolId = current.get("school_id", UUID.class);
-            requireClassForMaintenance(verified, classId);
-            if (!verified.maintainableSchoolIds().contains(schoolId))
-              throw new AccessDeniedException("无该学校班级维护权限");
+            requireClassAction(verified, schoolId, "CLASS_LIFECYCLE", "无班级生命周期权限");
             var school = schools.require(schoolId);
             if (!school.active()) throw new AccessDeniedException("学校已停用，不能取消班级");
-            var previous = previousRequest(scope, command.requestId(), "CLASS", fingerprint);
+            var previous = previousRequest(scope, command.requestId(), kind, fingerprint);
             if (previous != null) return classView(requireClass(verified, previous), school.name());
             if (!current.get("version", Long.class).equals(command.expectedVersion()))
               throw new TeachingConflict("VERSION_CONFLICT");
-            if (!"ACTIVE".equals(current.get("status", String.class)))
-              throw new TeachingConflict("CLASS_NOT_ACTIVE");
-            if (sql.fetchOne("select 1 from teaching.lesson where class_id=? limit 1", classId)
-                != null) throw new TeachingConflict("CLASS_HAS_LESSONS");
-            if (sql.fetchOne(
-                    "select 1 from teaching.enrollment_class where class_id=? and active limit 1",
-                    classId)
-                != null) throw new TeachingConflict("CLASS_HAS_ACTIVE_MEMBERS");
+            if (!Set.of("DRAFT", "ACTIVE").contains(current.get("status", String.class)))
+              throw new TeachingConflict("CLASS_NOT_CANCELABLE");
             int changed =
                 sql.execute(
-                    "update teaching.class set status='CANCELLED',version=version+1"
-                        + " where id=? and status='ACTIVE' and version=?",
+                    "update teaching.class set status='CANCELED',canceled_at=CURRENT_TIMESTAMP,version=version+1"
+                        + " where id=? and version=? and status in ('DRAFT','ACTIVE')",
                     classId,
                     command.expectedVersion());
             if (changed != 1) throw new TeachingConflict("VERSION_CONFLICT");
-            rememberRequest(scope, command.requestId(), "CLASS", classId, fingerprint);
+            sql.execute(
+                "update teaching.enrollment_class set active=false where class_id=? and active",
+                classId);
+            rememberRequest(scope, command.requestId(), kind, classId, fingerprint);
             admission.endClassHolds(classId, verified.accountId());
-            audit(scope, "CLASS_CANCELLED", classId, schoolId, "reason=" + reason);
+            audit(verified, "CLASS_CANCELED", classId, schoolId, "reason=" + reason);
             return classView(requireClass(verified, classId), school.name());
+          });
+    }
+  }
+
+  @Override
+  public ClassView reviewClass(UUID classId, ClassLifecycleCommand command) {
+    try (var trace = RequestTrace.open(RequestTrace.Source.APPLICATION)) {
+      requireLifecycleCommand(classId, command);
+      var scope = actors.requireResourceScope("TEACHING");
+      var digest =
+          fingerprint("CLASS_REVIEW", classId.toString(), command.expectedVersion().toString());
+      return tx.execute(
+          scope.tenantId(),
+          () -> {
+            schools.lockTenant(scope.tenantId());
+            var verified = actors.requireResourceScopeInTransaction("TEACHING");
+            var row = requireClass(verified, classId);
+            var schoolId = row.get("school_id", UUID.class);
+            requireClassAction(verified, schoolId, "CLASS_REVIEW", "无班级审核权限");
+            var school = schools.require(schoolId);
+            if (!school.active()) throw new AccessDeniedException("学校已停用，不能审核班级");
+            var previous = previousRequest(scope, command.requestId(), "CLASS_REVIEW", digest);
+            if (previous != null) return classView(requireClass(verified, previous), school.name());
+            if (!command.expectedVersion().equals(row.get("version", Long.class)))
+              throw new TeachingConflict("VERSION_CONFLICT");
+            if (!"DRAFT".equals(row.get("status", String.class)))
+              throw new TeachingConflict("CLASS_NOT_DRAFT");
+            int changed =
+                sql.execute(
+                    "update teaching.class set status='ACTIVE',reviewed_at=CURRENT_TIMESTAMP,"
+                        + "reviewed_by=?,version=version+1 where id=? and version=? and status='DRAFT'",
+                    verified.accountId(),
+                    classId,
+                    command.expectedVersion());
+            if (changed != 1) throw new TeachingConflict("VERSION_CONFLICT");
+            rememberRequest(scope, command.requestId(), "CLASS_REVIEW", classId, digest);
+            audit(verified, "CLASS_REVIEWED", classId, schoolId, "status=DRAFT->ACTIVE");
+            return classView(requireClass(verified, classId), school.name());
+          });
+    }
+  }
+
+  @Override
+  public ClassView openClass(UUID classId, ClassLifecycleCommand command) {
+    try (var trace = RequestTrace.open(RequestTrace.Source.APPLICATION)) {
+      requireLifecycleCommand(classId, command);
+      var scope = actors.requireResourceScope("TEACHING");
+      var digest =
+          fingerprint("CLASS_OPEN", classId.toString(), command.expectedVersion().toString());
+      return tx.execute(
+          scope.tenantId(),
+          () -> {
+            schools.lockTenant(scope.tenantId());
+            var verified = actors.requireResourceScopeInTransaction("TEACHING");
+            var row = requireClass(verified, classId);
+            var schoolId = row.get("school_id", UUID.class);
+            requireClassAction(verified, schoolId, "CLASS_LIFECYCLE", "无班级生命周期权限");
+            var school = schools.require(schoolId);
+            if (!school.active()) throw new AccessDeniedException("学校已停用，不能开班");
+            var previous = previousRequest(scope, command.requestId(), "CLASS_OPEN", digest);
+            if (previous != null) return classView(requireClass(verified, previous), school.name());
+            if (!command.expectedVersion().equals(row.get("version", Long.class)))
+              throw new TeachingConflict("VERSION_CONFLICT");
+            if (!"ACTIVE".equals(row.get("status", String.class)))
+              throw new TeachingConflict("CLASS_NOT_ACTIVE");
+            var hasMember =
+                sql.fetchOne(
+                        "select 1 from teaching.enrollment_class where class_id=? and active limit 1",
+                        classId)
+                    != null;
+            var hasPublishedLesson =
+                sql.fetchOne(
+                        "select 1 from teaching.lesson where class_id=?"
+                            + " and status in ('PUBLISHED','CONFIRMED','CLOSED') limit 1",
+                        classId)
+                    != null;
+            if (!hasMember || !hasPublishedLesson)
+              throw new TeachingConflict("CLASS_OPEN_REQUIREMENTS_UNMET");
+            int changed =
+                sql.execute(
+                    "update teaching.class set status='STARTED',opened_at=CURRENT_TIMESTAMP,"
+                        + "schedule_locked=true,version=version+1"
+                        + " where id=? and version=? and status='ACTIVE'",
+                    classId,
+                    command.expectedVersion());
+            if (changed != 1) throw new TeachingConflict("VERSION_CONFLICT");
+            rememberRequest(scope, command.requestId(), "CLASS_OPEN", classId, digest);
+            audit(
+                verified,
+                "CLASS_OPENED",
+                classId,
+                schoolId,
+                "status=ACTIVE->STARTED;schedule_locked=true");
+            return classView(requireClass(verified, classId), school.name());
+          });
+    }
+  }
+
+  @Override
+  public ClassView unlockClassSchedule(UUID classId, ClassLifecycleCommand command) {
+    try (var trace = RequestTrace.open(RequestTrace.Source.APPLICATION)) {
+      requireLifecycleCommand(classId, command);
+      var scope = actors.requireResourceScope("TEACHING");
+      var digest =
+          fingerprint("CLASS_UNLOCK", classId.toString(), command.expectedVersion().toString());
+      return tx.execute(
+          scope.tenantId(),
+          () -> {
+            schools.lockTenant(scope.tenantId());
+            var verified = actors.requireResourceScopeInTransaction("TEACHING");
+            var row = requireClass(verified, classId);
+            var schoolId = row.get("school_id", UUID.class);
+            requireClassAction(verified, schoolId, "CLASS_LIFECYCLE", "无班级生命周期权限");
+            var school = schools.require(schoolId);
+            if (!school.active()) throw new AccessDeniedException("学校已停用，不能解锁排课");
+            var previous = previousRequest(scope, command.requestId(), "CLASS_UNLOCK", digest);
+            if (previous != null) return classView(requireClass(verified, previous), school.name());
+            if (!command.expectedVersion().equals(row.get("version", Long.class)))
+              throw new TeachingConflict("VERSION_CONFLICT");
+            if (!"STARTED".equals(row.get("status", String.class)))
+              throw new TeachingConflict("CLASS_NOT_STARTED");
+            if (!Boolean.TRUE.equals(row.get("schedule_locked", Boolean.class)))
+              throw new TeachingConflict("CLASS_SCHEDULE_NOT_LOCKED");
+            int changed =
+                sql.execute(
+                    "update teaching.class set schedule_locked=false,version=version+1"
+                        + " where id=? and version=? and status='STARTED' and schedule_locked",
+                    classId,
+                    command.expectedVersion());
+            if (changed != 1) throw new TeachingConflict("VERSION_CONFLICT");
+            rememberRequest(scope, command.requestId(), "CLASS_UNLOCK", classId, digest);
+            audit(
+                verified,
+                "CLASS_SCHEDULE_UNLOCKED",
+                classId,
+                schoolId,
+                "schedule_locked=true->false");
+            return classView(requireClass(verified, classId), school.name());
+          });
+    }
+  }
+
+  @Override
+  public ClassView copyClass(UUID classId, CopyClass command) {
+    try (var trace = RequestTrace.open(RequestTrace.Source.APPLICATION)) {
+      if (classId == null || command == null || command.requestId() == null)
+        throw new IllegalArgumentException("需要班级与请求身份");
+      var requested = text(command.name(), 100, "班级名称");
+      var scope = actors.requireResourceScope("TEACHING");
+      return tx.execute(
+          scope.tenantId(),
+          () -> {
+            schools.lockTenant(scope.tenantId());
+            var verified = actors.requireResourceScopeInTransaction("TEACHING");
+            var source = requireClass(verified, classId);
+            var schoolId = source.get("school_id", UUID.class);
+            requireClassAction(verified, schoolId, "CLASS_COPY", "无班级复制权限");
+            var school = schools.require(schoolId);
+            if (!school.active()) throw new AccessDeniedException("学校已停用，不能复制班级");
+            // 缺省名称为“原名-副本”；同校重名时追加序号，保证班级名唯一。
+            var base = Objects.toString(requested, source.get("name", String.class) + "-副本");
+            var digest = fingerprint("CLASS_COPY", classId.toString(), base);
+            var previous = previousRequest(scope, command.requestId(), "CLASS_COPY", digest);
+            if (previous != null) return classView(requireClass(verified, previous), school.name());
+            var name = base;
+            for (int sequence = 2; nameTaken(schoolId, name); sequence++) {
+              if (sequence > 100) throw new TeachingConflict("CLASS_NAME_TAKEN");
+              name = base + "-" + sequence;
+            }
+            var newId = UUID.randomUUID();
+            sql.execute(
+                "insert into teaching.class(id,tenant_id,school_id,school_kind,curriculum_id,name,"
+                    + "class_type,group_training,capacity,campus_id,campus_kind,begins_on,ends_on)"
+                    + " select ?,tenant_id,school_id,school_kind,curriculum_id,?,class_type,"
+                    + "group_training,capacity,campus_id,campus_kind,begins_on,ends_on"
+                    + " from teaching.class where id=?",
+                newId,
+                name,
+                classId);
+            sql.execute(
+                "insert into teaching.class_curriculum(tenant_id,class_id,curriculum_id,hours,price)"
+                    + " select tenant_id,?,curriculum_id,hours,price"
+                    + " from teaching.class_curriculum where class_id=?",
+                newId,
+                classId);
+            rememberRequest(scope, command.requestId(), "CLASS_COPY", newId, digest);
+            audit(verified, "CLASS_COPIED", newId, schoolId, "source=" + classId);
+            return classView(requireClass(verified, newId), school.name());
           });
     }
   }
@@ -1613,7 +1811,7 @@ public class TeachingService implements TeachingQueries, TeachingCommands, Consu
             var previous =
                 previousRequest(verified, command.requestId(), "CLASS_PLAN_DATES", digest);
             if (previous != null) return classView(row, school.name());
-            if (!"ACTIVE".equals(row.get("status", String.class)))
+            if (!Set.of("ACTIVE", "STARTED").contains(row.get("status", String.class)))
               throw new TeachingConflict("CLASS_NOT_ACTIVE");
             if (!command.expectedVersion().equals(row.get("version", Long.class)))
               throw new TeachingConflict("VERSION_CONFLICT");
@@ -1886,7 +2084,7 @@ public class TeachingService implements TeachingQueries, TeachingCommands, Consu
             var target = requireClassForMaintenance(verified, classId);
             if (!schoolId.equals(target.get("school_id", UUID.class)))
               throw new AccessDeniedException("报名与目标班级须属于同一学校");
-            if (!"ACTIVE".equals(target.get("status", String.class)))
+            if (!Set.of("ACTIVE", "STARTED").contains(target.get("status", String.class)))
               throw new TeachingConflict("CLASS_NOT_ACTIVE");
             var classCampus = target.get("campus_id", UUID.class);
             if (classCampus != null
@@ -1992,8 +2190,8 @@ public class TeachingService implements TeachingQueries, TeachingCommands, Consu
                 || !schoolId.equals(target.get("school_id", UUID.class)))
               throw new AccessDeniedException("转班仅支持同校班级");
             if (!schools.require(schoolId).active()) throw new AccessDeniedException("学校已停用，不能转班");
-            if (!"ACTIVE".equals(source.get("status", String.class))
-                || !"ACTIVE".equals(target.get("status", String.class)))
+            if (!Set.of("ACTIVE", "STARTED").contains(source.get("status", String.class))
+                || !Set.of("ACTIVE", "STARTED").contains(target.get("status", String.class)))
               throw new TeachingConflict("CLASS_NOT_ACTIVE");
             var enrollment = enrollments.require(enrollmentId);
             if (!schoolId.equals(enrollment.schoolId()))
@@ -2119,7 +2317,7 @@ public class TeachingService implements TeachingQueries, TeachingCommands, Consu
             if (!verified.schools().contains(schoolId)) throw new AccessDeniedException("无权维护该校班级");
             if (!schools.require(schoolId).active()) throw new AccessDeniedException("学校已停用，不能退班");
             var reason = enrollmentWithdrawalReason(schoolId, reasonCode, reasonText);
-            if (!"ACTIVE".equals(classRow.get("status", String.class)))
+            if (!Set.of("ACTIVE", "STARTED").contains(classRow.get("status", String.class)))
               throw new TeachingConflict("CLASS_NOT_ACTIVE");
             var enrollment = enrollments.require(enrollmentId);
             if (!schoolId.equals(enrollment.schoolId()))
@@ -2198,7 +2396,7 @@ public class TeachingService implements TeachingQueries, TeachingCommands, Consu
           if (!verified.maintainableSchoolIds().contains(schoolId))
             throw new AccessDeniedException("无课次维护权限");
           if (!schools.require(schoolId).active()) throw new AccessDeniedException("学校已停用，不能新建课次");
-          if (!"ACTIVE".equals(row.get("status", String.class)))
+          if (!Set.of("ACTIVE", "STARTED").contains(row.get("status", String.class)))
             throw new TeachingConflict("CLASS_NOT_ACTIVE");
           // 未显式填写课时时，按学校折算规则由课次时长换算；显式填写则保留（用于特殊课次）。
           var lessonHours =
@@ -2215,6 +2413,7 @@ public class TeachingService implements TeachingQueries, TeachingCommands, Consu
                   lessonHours.toPlainString());
           var previous = previousRequest(scope, command.requestId(), "LESSON", fingerprint);
           if (previous != null) return lessonView(requireLesson(verified, previous));
+          requireScheduleUnlocked(row);
           admission.requireAppointment(command.classId(), Checkpoint.HOLD, date);
           var teacher = resource(command.teacherId(), "TEACHER", schoolId, command.teacherName());
           eligibility.require(
@@ -2317,6 +2516,7 @@ public class TeachingService implements TeachingQueries, TeachingCommands, Consu
                 throw new TeachingConflict("IDEMPOTENCY_MISMATCH");
               return lessonView(requireLessonForUpdate(id));
             }
+            requireScheduleUnlocked(row.get("class_id", UUID.class));
             if (!"PUBLISHED".equals(row.get("status", String.class)))
               throw new TeachingConflict("LESSON_NOT_RESCHEDULABLE");
             if (!command.expectedVersion().equals(row.get("version", Long.class)))
@@ -2403,6 +2603,7 @@ public class TeachingService implements TeachingQueries, TeachingCommands, Consu
               throw new AccessDeniedException("无该学校的教务维护权限");
             if (!schools.require(schoolId).active())
               throw new AccessDeniedException("学校已停用，不能修改课次");
+            requireScheduleUnlocked(classId);
             var status = row.get("status", String.class);
             if (!Set.of("DRAFT", "PUBLISHED").contains(status))
               throw new TeachingConflict("LESSON_NOT_ASSIGNABLE");
@@ -2532,8 +2733,9 @@ public class TeachingService implements TeachingQueries, TeachingCommands, Consu
           var schoolId = row.get("school_id", UUID.class);
           if (!verified.maintainableSchoolIds().contains(schoolId))
             throw new AccessDeniedException("无课次维护权限");
-          if (!"ACTIVE".equals(row.get("status", String.class)))
+          if (!Set.of("ACTIVE", "STARTED").contains(row.get("status", String.class)))
             throw new TeachingConflict("CLASS_NOT_ACTIVE");
+          requireScheduleUnlocked(row);
           var curriculumId = command.curriculumId();
           if (curriculumId == null) curriculumId = row.get("curriculum_id", UUID.class);
           else if (sql.fetchOne(
@@ -2634,6 +2836,7 @@ public class TeachingService implements TeachingQueries, TeachingCommands, Consu
             var schoolId = row.get("school_id", UUID.class);
             if (!verified.maintainableSchoolIds().contains(schoolId))
               throw new AccessDeniedException("无课次维护权限");
+            requireScheduleUnlocked(row);
             var today = LocalDate.now();
             var done = new ArrayList<UUID>();
             var skipped = new ArrayList<BatchLessonOutcome.Skipped>();
@@ -2726,6 +2929,7 @@ public class TeachingService implements TeachingQueries, TeachingCommands, Consu
           var schoolId = row.get("school_id", UUID.class);
           if (!verified.maintainableSchoolIds().contains(schoolId))
             throw new AccessDeniedException("无课次维护权限");
+          requireScheduleUnlocked(row);
           var bounds =
               sql.fetchOne("select begins_on,ends_on from teaching.class where id=?", classId);
           var beginsOn = bounds == null ? null : bounds.get("begins_on", LocalDate.class);
@@ -2858,6 +3062,7 @@ public class TeachingService implements TeachingQueries, TeachingCommands, Consu
             var schoolId = classSchool(row.get("class_id", UUID.class));
             if (!verified.maintainableSchoolIds().contains(schoolId))
               throw new AccessDeniedException("无课次维护权限");
+            requireScheduleUnlocked(row.get("class_id", UUID.class));
             if (!"DRAFT".equals(row.get("status", String.class)))
               throw new TeachingConflict("LESSON_NOT_DRAFT");
             // 待调整关联是历史事实：OPEN 记录未处理、RESOLVED 记录已处理，都不能随草稿删除消失。
@@ -3537,6 +3742,16 @@ public class TeachingService implements TeachingQueries, TeachingCommands, Consu
             if (!verified.schools().contains(school))
               throw new AccessDeniedException("无该学校的教务维护权限");
             var target = resource(command.newTeacherId(), "TEACHER", school, null);
+            var locked =
+                sql.fetchOne(
+                    "select 1 from teaching.lesson l join teaching.class c on c.id=l.class_id"
+                        + " where l.teacher_id=? and l.lesson_date between ? and ? and c.school_id=?"
+                        + " and c.schedule_locked limit 1",
+                    teacherId,
+                    begin,
+                    end,
+                    school);
+            if (locked != null) throw new TeachingConflict("CLASS_SCHEDULE_LOCKED");
             var done = new ArrayList<UUID>();
             var skipped = new ArrayList<BatchLessonOutcome.Skipped>();
             for (var row :
@@ -4329,6 +4544,7 @@ public class TeachingService implements TeachingQueries, TeachingCommands, Consu
                 throw new AccessDeniedException("无该学校的教务维护权限");
               if (!schools.require(schoolId).active())
                 throw new AccessDeniedException("学校已停用，不能调课");
+              requireScheduleUnlocked(row.get("class_id", UUID.class));
               if (!"PUBLISHED".equals(row.get("status", String.class)))
                 throw new TeachingConflict("LESSON_NOT_RESCHEDULABLE");
               if (row.get("attendance_count", Integer.class) != 0
@@ -4464,6 +4680,7 @@ public class TeachingService implements TeachingQueries, TeachingCommands, Consu
             var schoolId = classSchool(classId);
             if (!classId.equals(second.get("class_id", UUID.class)))
               throw new TeachingConflict("SWAP_CLASS_MISMATCH");
+            requireScheduleUnlocked(classId);
             if (!verified.schools().contains(schoolId))
               throw new AccessDeniedException("无该学校的教务维护权限");
             if (!schools.require(schoolId).active()) throw new AccessDeniedException("学校已停用，不能换课");
@@ -4627,9 +4844,13 @@ public class TeachingService implements TeachingQueries, TeachingCommands, Consu
                 != null) throw new TeachingConflict("MAKEUP_USE_ORIGINAL_LESSON");
             if (lookups.makeupEligible(sourceLessonId, null).isEmpty())
               throw new TeachingConflict("MAKEUP_REQUIRES_ABSENCE");
-            var classRow = sql.fetchOne("select status from teaching.class where id=?", classId);
-            if (classRow == null || !"ACTIVE".equals(classRow.get("status", String.class)))
+            var classRow =
+                sql.fetchOne(
+                    "select status,schedule_locked from teaching.class where id=?", classId);
+            if (classRow == null
+                || !Set.of("ACTIVE", "STARTED").contains(classRow.get("status", String.class)))
               throw new TeachingConflict("CLASS_NOT_ACTIVE");
+            requireScheduleUnlocked(classRow);
             admission.requireAppointment(classId, Checkpoint.HOLD, date);
             eligibility.require(
                 schoolId,
@@ -5568,6 +5789,50 @@ public class TeachingService implements TeachingQueries, TeachingCommands, Consu
         });
   }
 
+  /** 班级生命周期命令的公共入参校验：必须带幂等请求身份与读取时的班级版本。 */
+  private void requireLifecycleCommand(UUID classId, ClassLifecycleCommand command) {
+    if (classId == null
+        || command == null
+        || command.requestId() == null
+        || command.expectedVersion() == null) throw new IllegalArgumentException("需要班级、请求身份与版本");
+  }
+
+  /** 生命周期动作按学校独立授权，不与教务维护权限合并。 */
+  private void requireClassAction(
+      ResourceScope scope, UUID schoolId, String action, String denied) {
+    if (schoolId == null) throw new IllegalArgumentException("需要学校");
+    if (!scope.readableSchoolIds().contains(schoolId)) throw new AccessDeniedException(denied);
+    boolean granted;
+    try {
+      granted = actors.requireActionInTransaction(action).schools().contains(schoolId);
+    } catch (AccessDeniedException refused) {
+      granted = false;
+    }
+    if (!granted) throw new AccessDeniedException(denied);
+  }
+
+  /** 排课门禁：开班后班级锁定课表，任何改动课次的操作都先经过这里。 */
+  private void requireScheduleUnlocked(UUID classId) {
+    var row = sql.fetchOne("select schedule_locked from teaching.class where id=?", classId);
+    if (row == null) throw new AccessDeniedException("班级不存在或不可访问");
+    requireScheduleUnlocked(row);
+  }
+
+  private void requireScheduleUnlocked(Record classRow) {
+    if (Boolean.TRUE.equals(classRow.get("schedule_locked", Boolean.class)))
+      throw new TeachingConflict("CLASS_SCHEDULE_LOCKED");
+  }
+
+  private boolean nameTaken(UUID schoolId, String name) {
+    return sql.fetchOne(
+            "select 1 from teaching.class where school_id=? and name=? limit 1", schoolId, name)
+        != null;
+  }
+
+  private static boolean anyReadable(ResourceScope scope, Set<UUID> granted) {
+    return scope.readableSchoolIds().stream().anyMatch(granted::contains);
+  }
+
   private Set<UUID> schoolsOf(String action) {
     try {
       return actors.requireAction(action).schools();
@@ -5710,6 +5975,7 @@ public class TeachingService implements TeachingQueries, TeachingCommands, Consu
         row.get("curriculum_name", String.class),
         row.get("name", String.class),
         row.get("status", String.class),
+        Boolean.TRUE.equals(row.get("schedule_locked", Boolean.class)),
         row.get("group_training", Boolean.class),
         row.get("member_count", Integer.class),
         row.get("version", Long.class),

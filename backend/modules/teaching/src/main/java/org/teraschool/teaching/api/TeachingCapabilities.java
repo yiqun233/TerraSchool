@@ -9,6 +9,9 @@ public record TeachingCapabilities(
     boolean canMaintain,
     boolean canRecordAttendance,
     boolean canCloseLesson,
+    boolean canReview,
+    boolean canLifecycle,
+    boolean canCopy,
     List<TeachingSchoolOption> schools) {
   public TeachingCapabilities {
     schools = List.copyOf(schools);

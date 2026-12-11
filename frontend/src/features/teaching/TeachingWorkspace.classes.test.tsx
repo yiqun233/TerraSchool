@@ -31,6 +31,9 @@ const capabilities = {
   canMaintain: true,
   canRecordAttendance: true,
   canCloseLesson: true,
+  canReview: true,
+  canLifecycle: true,
+  canCopy: true,
   schools: [
     {
       id: "school-1",
@@ -402,7 +405,7 @@ it("可从有效报名一次选择多个目标班并提交批量入班", async (
   );
 }, 40_000);
 
-it("结班需确认并提交班级版本", async () => {
+it("已开班班级在操作菜单里结班并提交班级版本", async () => {
   vi.clearAllMocks();
   get.mockImplementation(async (path: string) => {
     if (path === "/api/teaching/capabilities")
@@ -410,7 +413,15 @@ it("结班需确认并提交班级版本", async () => {
     if (path === "/api/teaching/classes")
       return {
         response: { ok: true, status: 200 },
-        data: [{ id: "class-1", name: "待结班", status: "ACTIVE", version: 7 }],
+        data: [
+          {
+            id: "class-1",
+            name: "待结班",
+            status: "STARTED",
+            scheduleLocked: true,
+            version: 7,
+          },
+        ],
       };
     if (path === "/api/teaching/me/workbench")
       return {
@@ -440,13 +451,14 @@ it("结班需确认并提交班级版本", async () => {
   post.mockResolvedValue({ response: { ok: true, status: 200 }, data: {} });
   const user = userEvent.setup({ pointerEventsCheck: 0 });
   renderWithClient(<TeachingWorkspace onUnauthorized={vi.fn()} />);
-  await user.click(await screen.findByRole("button", { name: /结\s*班/ }));
+  await user.click(await screen.findByRole("button", { name: "班级操作" }));
+  await user.click(await screen.findByRole("menuitem", { name: /结\s*班/ }));
   await user.click(await screen.findByRole("button", { name: "确认结班" }));
   await waitFor(() => expect(post).toHaveBeenCalledTimes(1));
   expect(post.mock.calls[0][0]).toBe("/api/teaching/classes/{id}/close");
   expect(post.mock.calls[0][1]).toMatchObject({
     params: { path: { id: "class-1" } },
-    body: { expectedVersion: 7 },
+    body: { requestId: expect.any(String), expectedVersion: 7 },
   });
 });
 

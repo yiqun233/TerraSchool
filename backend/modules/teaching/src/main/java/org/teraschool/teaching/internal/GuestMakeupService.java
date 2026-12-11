@@ -70,7 +70,7 @@ class GuestMakeupService implements GuestMakeup {
               sql.fetch(
                       "select l.id,c.name,l.lesson_date,l.starts_at,l.ends_at"
                           + " from teaching.lesson l join teaching.class c on c.id=l.class_id"
-                          + " where c.school_id=? and c.id<>? and c.status='ACTIVE' and c.class_type<>'ONE_ON_ONE'"
+                          + " where c.school_id=? and c.id<>? and c.status in ('ACTIVE','STARTED') and c.class_type<>'ONE_ON_ONE'"
                           + " and l.status='PUBLISHED' and l.curriculum_id=? and l.lesson_date>?"
                           + " and l.lesson_date+l.starts_at>?"
                           + " and not exists(select 1 from teaching.school_closure sc"
@@ -200,7 +200,8 @@ class GuestMakeupService implements GuestMakeup {
         || !day.isAfter(source.get("lesson_date", LocalDate.class))
         || !LocalDateTime.now().isBefore(LocalDateTime.of(day, start))
         || !"PUBLISHED".equals(target.get("status", String.class))
-        || !"ACTIVE".equals(target.get("class_status", String.class))
+        || (!"ACTIVE".equals(target.get("class_status", String.class))
+            && !"STARTED".equals(target.get("class_status", String.class)))
         || "ONE_ON_ONE".equals(target.get("class_type", String.class))
         || sql.fetchOne("select 1 from teaching.lesson_makeup where makeup_lesson_id=?", targetId)
             != null

@@ -1,6 +1,7 @@
 package org.teraschool.server;
 
 import static org.assertj.core.api.Assertions.*;
+import static org.teraschool.server.EngineeringTest.activateTestClass;
 import static org.teraschool.server.EngineeringTest.update;
 
 import java.util.*;
@@ -145,13 +146,15 @@ class ClassTypeAndPricingTest {
   }
 
   UUID classOf(String type) {
-    return asActor(
+    var created =
+        asActor(
             OPS,
             () ->
                 teaching.createClass(
                     new CreateClass(
-                        UUID.randomUUID(), SCHOOL, CHINESE, "班" + UUID.randomUUID(), type)))
-        .id();
+                        UUID.randomUUID(), SCHOOL, CHINESE, "班" + UUID.randomUUID(), type)));
+    activateTestClass(created.id());
+    return created.id();
   }
 
   @Test

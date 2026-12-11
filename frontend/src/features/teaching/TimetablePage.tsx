@@ -29,6 +29,7 @@ import {
 import type { components } from "../../shared/generated/api";
 import { businessError } from "../shared/commercial";
 import { LESSON_STATUS } from "./TeachingPanels";
+import { isSchedulableClassStatus } from "./teachingTypes";
 import { storedClashNotes } from "./clashNotes";
 import { BatchAttendanceDialog } from "./BatchAttendanceDialog";
 import { ClassLessonBatchDialog } from "./ClassLessonBatchDialog";
@@ -1759,7 +1760,7 @@ export function TimetablePage({
                 : ""}
             </div>
             <Tag style={{ marginTop: 4 }}>
-              {row.cls.status === "ACTIVE" ? "在读" : "已结班"}
+              {isSchedulableClassStatus(row.cls.status) ? "在读" : "已结班"}
             </Tag>
           </div>
         ) : null,
@@ -2276,7 +2277,9 @@ export function TimetablePage({
 
       {batchOpen ? (
         <BatchLessonDialog
-          classes={classRows.filter((item) => item.status === "ACTIVE")}
+          classes={classRows.filter((item) =>
+            isSchedulableClassStatus(item.status),
+          )}
           onClose={() => setBatchOpen(false)}
           onUnauthorized={onUnauthorized}
           onCreated={refresh}

@@ -1,6 +1,7 @@
 package org.teraschool.server;
 
 import static org.assertj.core.api.Assertions.*;
+import static org.teraschool.server.EngineeringTest.activateTestClass;
 import static org.teraschool.server.EngineeringTest.update;
 
 import java.time.YearMonth;
@@ -505,6 +506,7 @@ class FinancePeriodTest {
                 teaching.createClass(
                     new CreateClass(
                         UUID.randomUUID(), SCHOOL, CURRICULUM, "考勤报表班" + UUID.randomUUID())));
+    activateTestClass(classView.id());
     var lesson =
         asActor(
             OPS,
@@ -576,6 +578,7 @@ class FinancePeriodTest {
                 teaching.createClass(
                     new CreateClass(
                         UUID.randomUUID(), SCHOOL, CURRICULUM, "转班源" + UUID.randomUUID())));
+    activateTestClass(source.id());
     var target =
         asActor(
             OPS,
@@ -583,6 +586,7 @@ class FinancePeriodTest {
                 teaching.createClass(
                     new CreateClass(
                         UUID.randomUUID(), SCHOOL, CURRICULUM, "转班目标" + UUID.randomUUID())));
+    activateTestClass(target.id());
     asActor(OPS, () -> teaching.addMember(source.id(), new AddClassMember(enrollment.id())));
     update(
         "insert into approval.policy(tenant_id,school_id,action,free_below)"
@@ -698,6 +702,7 @@ class FinancePeriodTest {
                 teaching.createClass(
                     new CreateClass(
                         UUID.randomUUID(), SCHOOL, CURRICULUM, "容量转班源" + UUID.randomUUID())));
+    activateTestClass(source.id());
     var target =
         asActor(
             OPS,
@@ -711,6 +716,7 @@ class FinancePeriodTest {
                         "NORMAL",
                         false,
                         0)));
+    activateTestClass(target.id());
     asActor(OPS, () -> teaching.addMember(source.id(), new AddClassMember(enrollment.id())));
     update(
         "insert into approval.policy(tenant_id,school_id,action,free_below)"
@@ -764,6 +770,7 @@ class FinancePeriodTest {
                 teaching.createClass(
                     new CreateClass(
                         UUID.randomUUID(), SCHOOL, CURRICULUM, "退班" + UUID.randomUUID())));
+    activateTestClass(classView.id());
     asActor(OPS, () -> teaching.addMember(classView.id(), new AddClassMember(enrollment.id())));
     update(
         "insert into approval.policy(tenant_id,school_id,action,free_below)"
@@ -938,6 +945,7 @@ class FinancePeriodTest {
                 teaching.createClass(
                     new CreateClass(
                         UUID.randomUUID(), SCHOOL, CURRICULUM, "期间班" + UUID.randomUUID())));
+    activateTestClass(classView.id());
     asActor(OPS, () -> teaching.addMember(classView.id(), new AddClassMember(enrollment.id())));
     var draft =
         asActor(
@@ -1065,6 +1073,7 @@ class FinancePeriodTest {
                 teaching.createClass(
                     new CreateClass(
                         UUID.randomUUID(), SCHOOL, CURRICULUM, "待办班" + UUID.randomUUID())));
+    activateTestClass(classView.id());
     asActor(
         OPS,
         () ->

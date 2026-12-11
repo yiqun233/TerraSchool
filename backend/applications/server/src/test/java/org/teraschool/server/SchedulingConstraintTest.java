@@ -1,6 +1,7 @@
 package org.teraschool.server;
 
 import static org.assertj.core.api.Assertions.*;
+import static org.teraschool.server.EngineeringTest.activateTestClass;
 import static org.teraschool.server.EngineeringTest.update;
 
 import java.time.LocalDate;
@@ -95,13 +96,15 @@ class SchedulingConstraintTest {
   }
 
   UUID newClass() {
-    return asActor(
+    var created =
+        asActor(
             OPS,
             () ->
                 teaching.createClass(
                     new CreateClass(
-                        UUID.randomUUID(), SCHOOL, CURRICULUM, "约束班" + UUID.randomUUID())))
-        .id();
+                        UUID.randomUUID(), SCHOOL, CURRICULUM, "约束班" + UUID.randomUUID())));
+    activateTestClass(created.id());
+    return created.id();
   }
 
   static ScheduleRule rule(String from, String to) {

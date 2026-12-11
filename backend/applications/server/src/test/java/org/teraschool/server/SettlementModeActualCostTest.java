@@ -1,6 +1,7 @@
 package org.teraschool.server;
 
 import static org.assertj.core.api.Assertions.*;
+import static org.teraschool.server.EngineeringTest.activateTestClass;
 import static org.teraschool.server.EngineeringTest.update;
 
 import java.util.*;
@@ -198,6 +199,7 @@ class SettlementModeActualCostTest {
                   teaching.createClass(
                       new CreateClass(
                           UUID.randomUUID(), SCHOOL, CHINESE, "班" + UUID.randomUUID())));
+      activateTestClass(classView.id());
       asActor(OPS, () -> teaching.addMember(classView.id(), new AddClassMember(enrollment.id())));
       existing = classView.id();
       classes.put("语文", existing);

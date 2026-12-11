@@ -21,3 +21,12 @@ export type StudentConsumptionPage =
 export type AttendanceReport = components["schemas"]["AttendanceReport"];
 export type TeachingOverviewReport =
   components["schemas"]["TeachingOverviewReport"];
+/** 可加成员、可排课、可考勤的班级状态：新班与已开班；待定班需审核，结班/取消班已结束。 */
+export const SCHEDULABLE_CLASS_STATUS: ReadonlySet<string> = new Set([
+  "ACTIVE",
+  "STARTED",
+]);
+
+export function isSchedulableClassStatus(status: string | null | undefined) {
+  return !!status && SCHEDULABLE_CLASS_STATUS.has(status);
+}

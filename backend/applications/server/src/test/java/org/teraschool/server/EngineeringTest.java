@@ -91,6 +91,15 @@ class EngineeringTest {
     }
   }
 
+  /** 测试夹具：把新建班级直接置为“已审核”，审核动作本身由 ClassLifecycleTest 覆盖。 */
+  static void activateTestClass(UUID classId) {
+    try {
+      update("update teaching.class set status='ACTIVE' where id=? and status='DRAFT'", classId);
+    } catch (Exception error) {
+      throw new IllegalStateException("测试夹具激活班级失败", error);
+    }
+  }
+
   /** 合成业务用例明确配置免批阈值，避免依赖生产环境缺省策略。 */
   static void seedExplicitApprovalPolicy(UUID tenant, UUID school) throws Exception {
     for (var action :

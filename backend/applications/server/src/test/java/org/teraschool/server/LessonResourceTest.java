@@ -1,6 +1,7 @@
 package org.teraschool.server;
 
 import static org.assertj.core.api.Assertions.*;
+import static org.teraschool.server.EngineeringTest.activateTestClass;
 import static org.teraschool.server.EngineeringTest.update;
 
 import java.util.*;
@@ -101,13 +102,15 @@ class LessonResourceTest {
   }
 
   UUID newClass() {
-    return asActor(
+    var created =
+        asActor(
             OPS,
             () ->
                 teaching.createClass(
                     new CreateClass(
-                        UUID.randomUUID(), SCHOOL, CURRICULUM, "资源班" + UUID.randomUUID())))
-        .id();
+                        UUID.randomUUID(), SCHOOL, CURRICULUM, "资源班" + UUID.randomUUID())));
+    activateTestClass(created.id());
+    return created.id();
   }
 
   @Test

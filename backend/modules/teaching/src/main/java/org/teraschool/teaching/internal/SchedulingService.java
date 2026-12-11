@@ -90,6 +90,7 @@ public class SchedulingService implements org.teraschool.teaching.api.Scheduling
             schools.lockTenant(scope.tenantId());
             var verified = actors.requireActionInTransaction("TEACHING_MAINTAIN");
             var plan = plan(classId, rule, verified);
+            requireScheduleUnlocked(classId);
             var created = 0;
             var skipped = new ArrayList<String>();
             for (var slot : plan.slots()) {
@@ -171,6 +172,7 @@ public class SchedulingService implements org.teraschool.teaching.api.Scheduling
             var results = new ArrayList<ScheduleBatchResult.ClassResult>();
             for (var item : request.items()) {
               var plan = plan(item.classId(), item.rule(), verified);
+              requireScheduleUnlocked(item.classId());
               total += plan.slots().size();
               if (total > MAX_BATCH_SLOTS)
                 throw new ScheduleConflict("SCHEDULE_BATCH_TOO_MANY_SLOTS");
@@ -214,6 +216,13 @@ public class SchedulingService implements org.teraschool.teaching.api.Scheduling
             return new ScheduleBatchResult(createdAll, skippedAll, results);
           });
     }
+  }
+
+  /** 排课门禁：开班后课表锁定，确认排课不能再往班级追加课次。 */
+  private void requireScheduleUnlocked(UUID classId) {
+    var row = sql.fetchOne("select schedule_locked from teaching.class where id=?", classId);
+    if (row != null && Boolean.TRUE.equals(row.get("schedule_locked", Boolean.class)))
+      throw new TeachingConflict("CLASS_SCHEDULE_LOCKED");
   }
 
   private void validateBatch(List<ScheduleBatchItem> items) {
@@ -1067,7 +1076,8 @@ public class SchedulingService implements org.teraschool.teaching.api.Scheduling
     if (row == null) throw new AccessDeniedException("班级不存在或不可访问");
     var schoolId = row.get("school_id", UUID.class);
     if (!actor.schools().contains(schoolId)) throw new AccessDeniedException("无该学校的排课权限");
-    if (!"ACTIVE".equals(row.get("status", String.class)))
+    if (!"ACTIVE".equals(row.get("status", String.class))
+        && !"STARTED".equals(row.get("status", String.class)))
       throw new ScheduleConflict("CLASS_NOT_ACTIVE");
     if (!schools.require(schoolId).active()) throw new AccessDeniedException("学校已停用，不能排课");
     var campusId = row.get("campus_id", UUID.class);

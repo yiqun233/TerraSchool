@@ -1,6 +1,7 @@
 package org.teraschool.server;
 
 import static org.assertj.core.api.Assertions.*;
+import static org.teraschool.server.EngineeringTest.activateTestClass;
 import static org.teraschool.server.EngineeringTest.update;
 
 import java.util.*;
@@ -387,6 +388,7 @@ class SettlementModePricingTest {
                 teaching.createClass(
                     new CreateClass(
                         UUID.randomUUID(), SCHOOL, curriculum, "班" + UUID.randomUUID())));
+    activateTestClass(classView.id());
     asActor(OPS, () -> teaching.addMember(classView.id(), new AddClassMember(enrollment.id())));
     classes.put(curriculum, classView.id());
     return classView.id();
@@ -791,6 +793,7 @@ class SettlementModePricingTest {
                 teaching.createClass(
                     new CreateClass(
                         UUID.randomUUID(), SCHOOL, other, "历史错课班" + UUID.randomUUID())));
+    activateTestClass(otherClass.id());
     // 当前普通入班入口已拒绝课程不匹配；不能为了构造计价样本绕过这项生产保护。
     assertThatThrownBy(
             () ->

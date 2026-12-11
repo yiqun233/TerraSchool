@@ -276,9 +276,30 @@ class TeachingHttp {
     return commands.updateClassPlanDates(id, command);
   }
 
+  @PostMapping(value = "/api/teaching/classes/{id}/review", consumes = "application/json")
+  ClassView reviewClass(@PathVariable UUID id, @RequestBody ClassLifecycleCommand command) {
+    return commands.reviewClass(id, command);
+  }
+
+  @PostMapping(value = "/api/teaching/classes/{id}/open", consumes = "application/json")
+  ClassView openClass(@PathVariable UUID id, @RequestBody ClassLifecycleCommand command) {
+    return commands.openClass(id, command);
+  }
+
+  @PostMapping(value = "/api/teaching/classes/{id}/unlock", consumes = "application/json")
+  ClassView unlockClassSchedule(@PathVariable UUID id, @RequestBody ClassLifecycleCommand command) {
+    return commands.unlockClassSchedule(id, command);
+  }
+
   @PostMapping(value = "/api/teaching/classes/{id}/close", consumes = "application/json")
-  ClassView closeClass(@PathVariable UUID id, @RequestBody LessonVersion command) {
+  ClassView closeClass(@PathVariable UUID id, @RequestBody ClassLifecycleCommand command) {
     return commands.closeClass(id, command);
+  }
+
+  @PostMapping(value = "/api/teaching/classes/{id}/copy", consumes = "application/json")
+  @ResponseStatus(org.springframework.http.HttpStatus.CREATED)
+  ClassView copyClass(@PathVariable UUID id, @RequestBody CopyClass command) {
+    return commands.copyClass(id, command);
   }
 
   @PostMapping(value = "/api/teaching/classes/{id}/cancel", consumes = "application/json")
