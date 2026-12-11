@@ -105,13 +105,18 @@ class ClassMergeAndPreassignmentTest {
     }
   }
 
-  ClassView newClass(String name, Integer capacity) {
-    return asActor(
-        OPERATOR,
-        () ->
-            commands.createClass(
-                new CreateClass(
-                    UUID.randomUUID(), SCHOOL, CURRICULUM, name, "NORMAL", false, capacity)));
+  ClassView newClass(String name, Integer capacity) throws Exception {
+    var created =
+        asActor(
+            OPERATOR,
+            () ->
+                commands.createClass(
+                    new CreateClass(
+                        UUID.randomUUID(), SCHOOL, CURRICULUM, name, "NORMAL", false, capacity)));
+    // 班级创建后是待定班；合并、入班与预进班都按新班（已审核）语义验证，
+    // 审核与开班流程本身由 ClassLifecycleTest 单独覆盖。
+    update("update teaching.class set status='ACTIVE' where id=?", created.id());
+    return created;
   }
 
   UUID activeEnrollment() throws Exception {

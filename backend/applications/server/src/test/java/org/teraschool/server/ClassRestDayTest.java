@@ -233,6 +233,37 @@ class ClassRestDayTest {
   }
 
   @Test
+  void draftClassCanMaintainRestDaysButLockedClassCannot() throws Exception {
+    var draft = newClass();
+    update("update teaching.class set status='DRAFT' where id=?", draft);
+    var day = LocalDate.now().plusDays(21);
+    var created =
+        as(
+            OPS,
+            () ->
+                settings.addClassRestDay(
+                    draft,
+                    new SchedulingSettingsOperations.CreateClassRestDay(
+                        day.toString(), "待定班休息", UUID.randomUUID())));
+    assertThat(created.restDate()).isEqualTo(day.toString());
+
+    var locked = newClass();
+    update("update teaching.class set status='STARTED',schedule_locked=true where id=?", locked);
+    assertThatThrownBy(
+            () ->
+                as(
+                    OPS,
+                    () ->
+                        settings.addClassRestDay(
+                            locked,
+                            new SchedulingSettingsOperations.CreateClassRestDay(
+                                day.toString(), null, UUID.randomUUID()))))
+        .isInstanceOfSatisfying(
+            TeachingConflict.class,
+            error -> assertThat(error.code()).isEqualTo("CLASS_SCHEDULE_LOCKED"));
+  }
+
+  @Test
   void schedulingWritesRejectRestDaysAndSchoolClosureStacks() throws Exception {
     var classId = newClass();
     var restDay = LocalDate.now().plusDays(16);
@@ -375,14 +406,18 @@ class ClassRestDayTest {
         .isEqualTo(204);
   }
 
-  private UUID newClass() {
-    return as(
-            OPS,
-            () ->
-                teaching.createClass(
-                    new CreateClass(
-                        UUID.randomUUID(), SCHOOL, CURRICULUM, "休息日班" + UUID.randomUUID())))
-        .id();
+  private UUID newClass() throws Exception {
+    var id =
+        as(
+                OPS,
+                () ->
+                    teaching.createClass(
+                        new CreateClass(
+                            UUID.randomUUID(), SCHOOL, CURRICULUM, "休息日班" + UUID.randomUUID())))
+            .id();
+    // 休息日与新班排课一起验证，班级置为新班（已审核）状态。
+    update("update teaching.class set status='ACTIVE' where id=?", id);
+    return id;
   }
 
   private org.teraschool.teaching.api.LessonView lessonOn(

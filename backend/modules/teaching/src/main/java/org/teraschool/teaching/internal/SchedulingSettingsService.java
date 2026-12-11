@@ -101,8 +101,15 @@ class SchedulingSettingsService implements SchedulingSettingsOperations {
             if (cls == null || !verified.schools().contains(cls.get("school_id", UUID.class)))
               throw new AccessDeniedException("班级不存在或不可访问");
             var schoolId = cls.get("school_id", UUID.class);
-            if (!"ACTIVE".equals(cls.get("status", String.class)))
+            // 休息日是排课的前置设置：待定班、新班与已解锁的已开班都可维护，
+            // 已锁课表或已结班/已取消的班级不允许再改。
+            var classStatus = cls.get("status", String.class);
+            if (!"DRAFT".equals(classStatus)
+                && !"ACTIVE".equals(classStatus)
+                && !"STARTED".equals(classStatus))
               throw new TeachingConflict("CLASS_NOT_ACTIVE");
+            if (Boolean.TRUE.equals(cls.get("schedule_locked", Boolean.class)))
+              throw new TeachingConflict("CLASS_SCHEDULE_LOCKED");
             if (!schools.require(schoolId).active())
               throw new AccessDeniedException("学校已停用，不能维护班级休息日");
             var fingerprint = fingerprint("rest-day", classId, restDate, note);
@@ -835,7 +842,8 @@ class SchedulingSettingsService implements SchedulingSettingsOperations {
   }
 
   private Record classRow(UUID classId) {
-    return sql.fetchOne("select id,school_id,status from teaching.class where id=?", classId);
+    return sql.fetchOne(
+        "select id,school_id,status,schedule_locked from teaching.class where id=?", classId);
   }
 
   private Record requireClass(ResourceScope scope, UUID classId) {

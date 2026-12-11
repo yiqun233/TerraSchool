@@ -29,7 +29,7 @@ const problems: Record<string, string> = {
   CLASS_REST_DAY_CONFLICT: "该日期是这个班级的休息日，请选择其他日期。",
   CLASS_REST_DAY_EXISTS: "该日期已经是这个班级的休息日。",
   CLASS_REST_DAY_NOT_FOUND: "这条班级休息日已不存在，请刷新后重试。",
-  CLASS_NOT_ACTIVE: "班级当前不是进行中状态，不能维护休息日或排课。",
+  CLASS_NOT_ACTIVE: "班级当前状态不允许该操作，请核对班级状态后重试。",
   TEACHER_AVAILABILITY: "该时段不在教师可授时段内。",
   TEACHER_AVAILABILITY_EXISTS: "这名教师已有完全相同的可授时段模板。",
   TEACHER_AVAILABILITY_NOT_FOUND: "这条可授时段已不存在，请刷新后重试。",
@@ -107,7 +107,6 @@ const problems: Record<string, string> = {
   ENROLLMENT_NOT_ACTIVE: "报名尚未生效，不能入班或登记预进班。",
   ENROLLMENT_HAS_NO_COURSE: "该报名没有课程明细，请先补全报名课程。",
   ENROLLMENT_COURSE_MISMATCH: "报名课程与目标班级的课程不一致。",
-  CLASS_NOT_ACTIVE: "目标班级当前不可入班，请选择进行中的班级。",
   CAMPUS_MISMATCH: "报名与班级不在同一校区。",
 };
 

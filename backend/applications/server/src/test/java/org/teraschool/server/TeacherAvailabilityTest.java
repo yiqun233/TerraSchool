@@ -609,14 +609,18 @@ class TeacherAvailabilityTest {
         + "\"}";
   }
 
-  private UUID newClass() {
-    return as(
-            OPS,
-            () ->
-                teaching.createClass(
-                    new CreateClass(
-                        UUID.randomUUID(), SCHOOL, CURRICULUM, "可授时段班" + UUID.randomUUID())))
-        .id();
+  private UUID newClass() throws Exception {
+    var id =
+        as(
+                OPS,
+                () ->
+                    teaching.createClass(
+                        new CreateClass(
+                            UUID.randomUUID(), SCHOOL, CURRICULUM, "可授时段班" + UUID.randomUUID())))
+            .id();
+    // 班级创建后是待定班；排课与空闲反查按新班（已审核）语义验证。
+    update("update teaching.class set status='ACTIVE' where id=?", id);
+    return id;
   }
 
   private SchedulingSettingsOperations.TeacherAvailabilityView addTemplate(
