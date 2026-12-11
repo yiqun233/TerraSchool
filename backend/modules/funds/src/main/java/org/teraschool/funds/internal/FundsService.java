@@ -1113,9 +1113,9 @@ public class FundsService implements FundsQueries, FundsCommands {
           var query =
               "select f.id,f.enrollment_id,f.student_id,f.amount,f.status,f.reference,f.prepared_at,"
                   + "f.paid_at,f.version,f.source_receipt_id from funds.cash_refund f "
-                  + "join funds.receipt r on r.id=f.source_receipt_id "
+                  + "left join funds.receipt r on r.id=f.source_receipt_id "
                   + "where f.enrollment_id=?"
-                  + codedValueFilter("r.purpose", amountTypes)
+                  + codedValueFilterAllowingMissing("r.purpose", amountTypes)
                   + " order by f.prepared_at,f.id";
           var bindings = new ArrayList<Object>();
           bindings.add(enrollmentId);
@@ -1877,6 +1877,19 @@ public class FundsService implements FundsQueries, FundsCommands {
         + " in ("
         + String.join(",", Collections.nCopies(scope.itemCodes().size(), "?"))
         + ")";
+  }
+
+  /** 未关联原收款的存量退款不应被金额类型过滤掉：收据缺失时仍然可见。 */
+  private static String codedValueFilterAllowingMissing(String column, CodedValueScope scope) {
+    if (scope.unrestricted()) return "";
+    if (scope.itemCodes().isEmpty()) return " and false";
+    return " and ("
+        + column
+        + " is null or "
+        + column
+        + " in ("
+        + String.join(",", Collections.nCopies(scope.itemCodes().size(), "?"))
+        + "))";
   }
 
   private static void addCodedValueBindings(List<Object> bindings, CodedValueScope scope) {

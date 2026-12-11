@@ -99,8 +99,6 @@ export function InvoiceWorkspace({
   const [creating, setCreating] = useState(false);
   const [voiding, setVoiding] = useState<Invoice | null>(null);
   const [redFlushing, setRedFlushing] = useState<Invoice | null>(null);
-  const [error, setError] = useState("");
-
   const canMaintain =
     !!permissions?.grantedActions?.includes("INVOICE_MAINTAIN");
 
@@ -251,7 +249,6 @@ export function InvoiceWorkspace({
           </Typography.Text>
         ) : null}
       </Toolbar>
-      {error ? <Alert type="error" showIcon title={error} /> : null}
       {invoices.error ? (
         <Alert type="error" showIcon title={invoices.error.message} />
       ) : null}

@@ -37,7 +37,6 @@ class CombinedInvariantTest {
   @Autowired TenantTransactions tx;
   @Autowired DSLContext sql;
   @Autowired SchoolAccess schoolAccess;
-  @Autowired SchoolManagement schools;
   @Autowired AuthorizationManagement authorizations;
   @Autowired EnrollmentCommands enrollments;
   @Autowired TeachingCommands teaching;
@@ -264,27 +263,37 @@ class CombinedInvariantTest {
   Object gate(Fixture f, Gate gate, Write write) {
     return as(
         f.root,
-        () ->
-            switch (gate) {
-              case REVOKE ->
-                  authorizations.replace(
-                      f.operator,
-                      new AuthorizationManagement.Replacement(
-                          0L,
-                          ACTIONS.stream()
-                              .filter(action -> !action.equals(write.action))
-                              .map(
-                                  action ->
-                                      new AuthorizationManagement.Rule(action, f.school, "ALLOW"))
-                              .toList(),
-                          List.of()));
-              case SUSPEND ->
-                  schools.updateSchool(
-                      f.school, new SchoolManagement.UpdateSchool(0L, "组合学校", false));
-              case LOCK_MONTH ->
-                  periods.lock(
-                      f.school, new LockPeriod(f.school, YearMonth.now().toString(), "组合锁月", null));
-            });
+        () -> {
+          switch (gate) {
+            case REVOKE -> {
+              authorizations.replace(
+                  f.operator,
+                  new AuthorizationManagement.Replacement(
+                      0L,
+                      ACTIONS.stream()
+                          .filter(action -> !action.equals(write.action))
+                          .map(
+                              action ->
+                                  new AuthorizationManagement.Rule(action, f.school, "ALLOW"))
+                          .toList(),
+                      List.of()));
+            }
+            case SUSPEND -> {
+              // 启停已改为独立动作且受在办课次/待付退款阻断；本用例验证的是停用后的写入重检，
+              // 直接改状态以避开生命周期阻断，生命周期阻断由组织维护用例覆盖。
+              sql.execute(
+                  "update organization.unit set active=false,version=version+1 where id=?", f.school);
+            }
+            case LOCK_MONTH -> {
+              // 退款/现金退款按原收款月校验（DEC-036），新收款按当天所在月校验，两个期间都要锁。
+              periods.lock(f.school, new LockPeriod(f.school, "2026-02", "组合锁原收款月", null));
+              periods.lock(
+                  f.school,
+                  new LockPeriod(f.school, YearMonth.now().toString(), "组合锁当月", null));
+            }
+          }
+          return null;
+        });
   }
 
   static Stream<Arguments> gatesAndWrites() {
@@ -716,9 +725,9 @@ class CombinedInvariantTest {
     var result = ordered(f, () -> gate(f, Gate.SUSPEND, Write.CLOSE), pending, false);
     assertThat(result.failure).isInstanceOf(AccessDeniedException.class);
     assertThat(facts(f)).isEqualTo(before);
-    as(
-        f.root,
-        () -> schools.updateSchool(f.school, new SchoolManagement.UpdateSchool(1L, "组合学校", true)));
+    tx.execute(
+        f.tenant,
+        () -> sql.execute("update organization.unit set active=true,version=version+1 where id=?", f.school));
     as(f.operator, pending);
     assertThat(facts(f)).as("恢复后同一份有效输入可继续业务").isNotEqualTo(before);
   }

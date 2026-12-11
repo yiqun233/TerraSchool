@@ -285,7 +285,7 @@ class SettlementModeActualCostTest {
         org.junit.jupiter.params.provider.Arguments.of(1, "8.00", "16.00"),
         org.junit.jupiter.params.provider.Arguments.of(2, "10.00", "20.00"),
         org.junit.jupiter.params.provider.Arguments.of(3, "10.00", "20.00"),
-        org.junit.jupiter.params.provider.Arguments.of(4, "8.00", "15.78"),
+        org.junit.jupiter.params.provider.Arguments.of(4, "8.00", "16.00"),
         org.junit.jupiter.params.provider.Arguments.of(5, "10.00", "20.00"));
   }
 
@@ -325,12 +325,16 @@ class SettlementModeActualCostTest {
             mode == 1 || mode == 4 ? null : CHINESE,
             null);
     var refund = asActor(OPS, () -> funds.cancelHoursAndReturnToAccount(enrollment.id(), command));
-    assertThat(refund.amount()).isEqualTo("100.00");
-    assertThat(refund.netAmount()).isEqualTo("700.00");
+    // 模式 1/4 按「价格 − 优惠」的净单价退，模式 2/3/5 按课程行金额退，两者单价口径不同。
+    var unitRefund = mode == 1 || mode == 4;
+    var expectedRefund = unitRefund ? "80.00" : "100.00";
+    var expectedNet = unitRefund ? "720.00" : "700.00";
+    assertThat(refund.amount()).isEqualTo(expectedRefund);
+    assertThat(refund.netAmount()).isEqualTo(expectedNet);
     assertThat(refund.hours()).isEqualTo("10.00");
-    assertThat(refund.allocated()).isEqualTo("700.00");
-    assertThat(refund.balanceTotal()).isEqualTo("100.00");
-    assertThat(refund.balanceAvailable()).isEqualTo("100.00");
+    assertThat(refund.allocated()).isEqualTo(expectedNet);
+    assertThat(refund.balanceTotal()).isEqualTo(expectedRefund);
+    assertThat(refund.balanceAvailable()).isEqualTo(expectedRefund);
     // 报名创建日为 2026-02-10，当前财务日期在 2026-11；同一请求跨月重放不得重复退费。
     assertThat(asActor(OPS, () -> funds.cancelHoursAndReturnToAccount(enrollment.id(), command)))
         .isEqualTo(refund);
@@ -374,8 +378,8 @@ class SettlementModeActualCostTest {
   void refundRejectsAmountAboveRemaining() throws Exception {
     var enrollment = enrollment(4);
     assertThatThrownBy(() -> refund(enrollment, "10.00", "1200.00"))
-        .isInstanceOf(EnrollmentConflict.class)
-        .hasMessage("AMOUNT_EXCEED_REMAINING");
+        .isInstanceOf(FundsConflict.class)
+        .hasMessage("HOURS_EXCEED_REFUNDABLE");
   }
 
   @Test
@@ -555,7 +559,9 @@ class SettlementModeActualCostTest {
         .isInstanceOf(FundsConflict.class)
         .hasMessage("IDEMPOTENCY_MISMATCH");
     update(
-        "update organization.unit set block_consumed_service_fee_refund=true where id=?", SCHOOL);
+        "update organization.unit set block_consumed_service_fee_refund=true,"
+            + "block_consumed_service_fee_refund_override=true where id=?",
+        SCHOOL);
     try {
       assertThatThrownBy(
               () ->
@@ -580,7 +586,8 @@ class SettlementModeActualCostTest {
           .isEqualTo("1.00");
     } finally {
       update(
-          "update organization.unit set block_consumed_service_fee_refund=false where id=?",
+          "update organization.unit set block_consumed_service_fee_refund=false,"
+              + "block_consumed_service_fee_refund_override=false where id=?",
           SCHOOL);
     }
   }

@@ -94,7 +94,8 @@ class ReceiptReversalTest {
           "FUNDS_READ",
           "FUNDS_RECEIPT",
           "FUNDS_ALLOCATE",
-          "RECEIPT_REVERSE"
+          "RECEIPT_REVERSE",
+          "BANK_ACCOUNT_MAINTAIN"
         })
       update(
           "insert into identity.account_permission(tenant_id,account_id,school_id,action,effect)"
@@ -170,7 +171,37 @@ class ReceiptReversalTest {
   @Test
   void rejectsNonCashReceipt() {
     var student = freshStudent();
-    var receipt = receipt(student, "1000", "BANK");
+    var account =
+        asActor(
+            OPS,
+            () ->
+                funds.createBankAccount(
+                    new CreateBankAccount(
+                        UUID.randomUUID(),
+                        SCHOOL,
+                        "冲正测试学校",
+                        "中国银行",
+                        "测试支行",
+                        UUID.randomUUID().toString().replace("-", "").substring(0, 16),
+                        "CNY",
+                        true)));
+    var receipt =
+        asActor(
+            OPS,
+            () ->
+                funds.createReceipt(
+                    new CreateReceipt(
+                        UUID.randomUUID(),
+                        SCHOOL,
+                        student,
+                        "1000",
+                        "BANK",
+                        "2026-02-10",
+                        null,
+                        null,
+                        account.id(),
+                        null,
+                        null)));
     assertThatThrownBy(() -> reverse(receipt.id(), UUID.randomUUID(), "非现金"))
         .isInstanceOf(FundsConflict.class)
         .hasMessage("RECEIPT_NOT_CASH");

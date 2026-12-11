@@ -201,8 +201,8 @@ class RefundAndAcceptanceTest {
                         "2026-03-02",
                         "09:00",
                         "10:00",
-                        "教师甲",
-                        "教室甲",
+                        "教师" + UUID.randomUUID(),
+                        "教室" + UUID.randomUUID(),
                         "第一课",
                         "1.00")));
     var published =
