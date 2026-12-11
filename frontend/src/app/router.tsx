@@ -170,7 +170,9 @@ const CustomerRequestsPage = lazy(async () => {
   return {
     default: function CustomerRequestsPage() {
       const { onUnauthorized } = useSession();
-      return <CustomerAccessRequestsWorkspace onUnauthorized={onUnauthorized} />;
+      return (
+        <CustomerAccessRequestsWorkspace onUnauthorized={onUnauthorized} />
+      );
     },
   };
 });
@@ -182,6 +184,17 @@ const CustomerStatisticsPage = lazy(async () => {
     default: function CustomerStatisticsPage() {
       const { onUnauthorized } = useSession();
       return <CustomerStatisticsWorkspace onUnauthorized={onUnauthorized} />;
+    },
+  };
+});
+
+const DuplicateExceptionsPage = lazy(async () => {
+  const { DuplicateExceptionWorkspace } =
+    await import("../features/admissions/DuplicateExceptionWorkspace");
+  return {
+    default: function DuplicateExceptionsPage() {
+      const { onUnauthorized } = useSession();
+      return <DuplicateExceptionWorkspace onUnauthorized={onUnauthorized} />;
     },
   };
 });
@@ -328,6 +341,10 @@ export const router = createBrowserRouter([
       { path: "customers/import", element: <CustomerImportPage /> },
       { path: "customers/requests", element: <CustomerRequestsPage /> },
       { path: "customers/statistics", element: <CustomerStatisticsPage /> },
+      {
+        path: "customers/duplicate-exceptions",
+        element: <DuplicateExceptionsPage />,
+      },
       { path: "students", element: <StudentsPage /> },
       { path: "products", element: <ProductsPage /> },
       { path: "enrollment", element: <EnrollmentPage /> },

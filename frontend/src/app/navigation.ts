@@ -93,6 +93,15 @@ export const TENANT_NAV: NavItem[] = [
     visible: (permissions) => granted(permissions, "CUSTOMER_READ"),
   },
   {
+    path: "/customers/duplicate-exceptions",
+    label: "重复录入例外",
+    group: "招生",
+    enabled: true,
+    title: "重复客户例外",
+    visible: (permissions) =>
+      granted(permissions, "CUSTOMER_DUPLICATE_OVERRIDE"),
+  },
+  {
     path: "/students",
     label: "学员档案",
     group: "招生",
