@@ -499,6 +499,22 @@ public final class PermissionCatalog {
               List.of("报名与收款"),
               Scope.SCHOOL,
               Risk.SENSITIVE),
+          new Action(
+              "ENROLLMENT_UNAPPROVE",
+              "报名与收款",
+              "报名反审核",
+              "把已审核且未产生资金占用、进班或课次消费的报名退回待审核",
+              List.of("报名与收款"),
+              Scope.SCHOOL,
+              Risk.SENSITIVE),
+          new Action(
+              "RECEIPT_REVERSE",
+              "报名与收款",
+              "收款冲正",
+              "对已确认的现金收款做冲正并重新登记",
+              List.of("报名与收款"),
+              Scope.SCHOOL,
+              Risk.SENSITIVE),
           // 退款
           new Action(
               "REFUND_READ",
@@ -749,6 +765,8 @@ public final class PermissionCatalog {
           "BANK_ACCOUNT_MAINTAIN",
           "PROMOTION_READ",
           "PROMOTION_MAINTAIN",
+          "ENROLLMENT_UNAPPROVE",
+          "RECEIPT_REVERSE",
           "REFUND_READ",
           "REFUND_APPLY",
           "REFUND_PAY",

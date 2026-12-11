@@ -70,6 +70,17 @@ class FundsHttp {
     return commands.voidReceipt(id, command);
   }
 
+  /** 现金已付纠错：冲正原收款并生成负向流水；原收款保持已确认，随后重录。 */
+  @PostMapping(value = "/api/funds/receipts/{id}/reverse", consumes = "application/json")
+  ReceiptReversal reverseReceipt(@PathVariable UUID id, @RequestBody ReverseReceipt command) {
+    return commands.reverseReceipt(id, command);
+  }
+
+  @GetMapping(value = "/api/funds/receipts/{id}/reversals")
+  List<ReceiptReversal> receiptReversals(@PathVariable UUID id) {
+    return queries.receiptReversals(id);
+  }
+
   @PostMapping(value = "/api/funds/allocations", consumes = "application/json")
   @ResponseStatus(org.springframework.http.HttpStatus.CREATED)
   Allocation allocate(@RequestBody AllocateReceipt command) {
