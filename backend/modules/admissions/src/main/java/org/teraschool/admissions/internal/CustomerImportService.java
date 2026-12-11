@@ -11,6 +11,7 @@ import java.util.HashMap;
 import java.util.HashSet;
 import java.util.HexFormat;
 import java.util.List;
+import java.util.Map;
 import java.util.Objects;
 import java.util.Set;
 import java.util.UUID;
@@ -21,6 +22,7 @@ import org.springframework.stereotype.Service;
 import org.teraschool.admissions.api.CustomerCommands;
 import org.teraschool.admissions.api.CustomerConflict;
 import org.teraschool.admissions.api.CustomerImportCommands;
+import org.teraschool.admissions.api.DuplicateScope;
 import org.teraschool.admissions.api.CustomerImportQueries;
 import org.teraschool.identity.api.CurrentActor;
 import org.teraschool.organization.api.OrganizationQueries;
@@ -46,6 +48,7 @@ class CustomerImportService implements CustomerImportCommands, CustomerImportQue
   private final SchoolAccess schools;
   private final CustomerCommands customers;
   private final OrganizationQueries organization;
+  private final CustomerDuplicateLookup duplicateLookup;
 
   CustomerImportService(
       CurrentActor actors,
@@ -53,13 +56,15 @@ class CustomerImportService implements CustomerImportCommands, CustomerImportQue
       DSLContext sql,
       SchoolAccess schools,
       CustomerCommands customers,
-      OrganizationQueries organization) {
+      OrganizationQueries organization,
+      CustomerDuplicateLookup duplicateLookup) {
     this.actors = actors;
     this.tx = tx;
     this.sql = sql;
     this.schools = schools;
     this.customers = customers;
     this.organization = organization;
+    this.duplicateLookup = duplicateLookup;
   }
 
   @Override
@@ -83,7 +88,8 @@ class CustomerImportService implements CustomerImportCommands, CustomerImportQue
                               row.phone(),
                               row.outcome(),
                               row.errorCode(),
-                              row.message()))
+                              row.message(),
+                              row.duplicateScope()))
                   .toList();
           int creatable = count(plan, "CREATABLE");
           int duplicate = count(plan, "DUPLICATE");
@@ -273,7 +279,8 @@ class CustomerImportService implements CustomerImportCommands, CustomerImportQue
     var channels = new HashMap<UUID, Boolean>();
     var sources = new HashMap<UUID, Boolean>();
     var owners = new HashMap<UUID, UUID>();
-    var existing = existingPhones(schoolId, rows);
+    var existing = existingPhones(verified.tenantId(), schoolId, rows);
+    var otherSchools = otherSchoolScopes(verified.tenantId(), schoolId, rows);
     var seen = new HashMap<String, Integer>();
     var planned = new ArrayList<PlannedRow>(rows.size());
     for (int index = 0; index < rows.size(); index++) {
@@ -326,7 +333,8 @@ class CustomerImportService implements CustomerImportCommands, CustomerImportQue
                 ownerAccountId,
                 "DUPLICATE",
                 "DUPLICATE_EXISTING",
-                "校内已有相同手机号客户，已跳过"));
+                "校内已有相同手机号客户，已跳过",
+                DuplicateScope.SAME_SCHOOL));
         continue;
       }
       var first = seen.putIfAbsent(normalized, rowNo);
@@ -342,7 +350,8 @@ class CustomerImportService implements CustomerImportCommands, CustomerImportQue
                 ownerAccountId,
                 "DUPLICATE",
                 "DUPLICATE_IN_FILE",
-                "文件内第 " + first + " 行已使用相同手机号"));
+                "文件内第 " + first + " 行已使用相同手机号",
+                DuplicateScope.NONE));
         continue;
       }
       planned.add(
@@ -356,12 +365,13 @@ class CustomerImportService implements CustomerImportCommands, CustomerImportQue
               ownerAccountId,
               "CREATABLE",
               null,
-              null));
+              null,
+              otherSchools.getOrDefault(normalized, DuplicateScope.NONE)));
     }
     return planned;
   }
 
-  private Set<String> existingPhones(UUID schoolId, List<ImportRow> rows) {
+  private Set<String> existingPhones(UUID tenantId, UUID schoolId, List<ImportRow> rows) {
     var phones =
         rows.stream()
             .filter(Objects::nonNull)
@@ -374,10 +384,23 @@ class CustomerImportService implements CustomerImportCommands, CustomerImportQue
     return new HashSet<>(
         sql.fetch(
                 "select normalized_phone from admissions.customer"
-                    + " where school_id=? and normalized_phone=any(string_to_array(?,','))",
+                    + " where tenant_id=? and school_id=? and normalized_phone=any(string_to_array(?,','))",
+                tenantId,
                 schoolId,
                 String.join(",", phones))
             .getValues(0, String.class));
+  }
+
+  private Map<String, DuplicateScope> otherSchoolScopes(
+      UUID tenantId, UUID schoolId, List<ImportRow> rows) {
+    var phones =
+        rows.stream()
+            .filter(Objects::nonNull)
+            .map(ImportRow::phone)
+            .map(CustomerImportService::normalizedPhone)
+            .filter(phone -> !phone.isEmpty())
+            .collect(Collectors.toSet());
+    return duplicateLookup.scopes(tenantId, schoolId, phones);
   }
 
   private boolean channelAvailable(UUID schoolId, UUID channelId) {
@@ -519,14 +542,14 @@ class CustomerImportService implements CustomerImportCommands, CustomerImportQue
   }
 
   private static String normalizedPhone(String phone) {
-    if (phone == null) return "";
-    return phone.replace(" ", "").replace("-", "").replace("(", "").replace(")", "");
+    var normalized = org.teraschool.admissions.api.DuplicatePhoneNormalizer.normalize(phone);
+    return normalized == null ? "" : normalized;
   }
 
   private static boolean phoneValid(String phone) {
     if (phone == null) return false;
     if (!phone.matches("[+0-9() -]{5,30}")) return false;
-    return normalizedPhone(phone).matches("\\+?[0-9]{5,20}");
+    return normalizedPhone(phone).replace("-", "").matches("\\+?[0-9]{5,20}");
   }
 
   private static PlannedRow invalid(
@@ -541,7 +564,8 @@ class CustomerImportService implements CustomerImportCommands, CustomerImportQue
         null,
         "INVALID",
         errorCode,
-        message);
+        message,
+        DuplicateScope.NONE);
   }
 
   private static int count(List<PlannedRow> rows, String outcome) {
@@ -602,7 +626,8 @@ class CustomerImportService implements CustomerImportCommands, CustomerImportQue
       UUID ownerAccountId,
       String outcome,
       String errorCode,
-      String message) {}
+      String message,
+      DuplicateScope duplicateScope) {}
 
   private record StoredRow(
       int rowNo,

@@ -17,10 +17,12 @@ export function CustomerCreateFields({
   disabled,
   onDraftChange,
   onEdit,
+  onPhoneBlur,
 }: {
   disabled: boolean;
   onDraftChange: (draft: CustomerDraft) => void;
   onEdit: () => void;
+  onPhoneBlur?: () => void;
 }) {
   const [name, setName] = useState("");
   const [phone, setPhone] = useState("");
@@ -53,6 +55,7 @@ export function CustomerCreateFields({
           onEdit();
           onDraftChange({ name, phone: value });
         }}
+        onBlur={() => onPhoneBlur?.()}
         style={{ width: 170 }}
       />
     </>
