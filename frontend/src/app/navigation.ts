@@ -109,6 +109,14 @@ export const TENANT_NAV: NavItem[] = [
     visible: (permissions) => granted(permissions, "CUSTOMER_READ"),
   },
   {
+    path: "/promotions",
+    label: "优惠活动",
+    group: "教务",
+    enabled: true,
+    title: "优惠活动与优惠券",
+    visible: (permissions) => granted(permissions, "PROMOTION_READ"),
+  },
+  {
     path: "/campaigns",
     label: "市场活动",
     group: "招生",

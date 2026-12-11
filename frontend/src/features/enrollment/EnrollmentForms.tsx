@@ -32,6 +32,8 @@ import type {
 } from "./enrollmentShared";
 import { STATUS_LABEL } from "./enrollmentShared";
 import { newRequestId } from "../../shared/ids";
+import { PromotionApplyModal } from "./PromotionApplyModal";
+import type { RedemptionView } from "./promotionShared";
 import { BusinessAttachmentButton } from "../shared/BusinessAttachmentPanel";
 import {
   AMOUNT_TYPES,
@@ -1086,11 +1088,15 @@ export function EnrollmentDetail({
 }) {
   const { permissions } = useSession();
   const [error, setError] = useState("");
+  const [notice, setNotice] = useState("");
   const [receipting, setReceipting] = useState(false);
   const [documentId, setDocumentId] = useState<string>();
   const [clearing, setClearing] = useState<Receipt>();
   const [discounting, setDiscounting] = useState(false);
   const [reducing, setReducing] = useState(false);
+  const [applyingPromotion, setApplyingPromotion] = useState(false);
+  const canPromotion =
+    permissions?.grantedActions?.includes("PROMOTION_MAINTAIN") ?? false;
   const detail = useQuery({
     queryKey: ["enrollment", id],
     queryFn: async ({ signal }) => {
@@ -1143,6 +1149,20 @@ export function EnrollmentDetail({
       return data;
     },
   });
+  const redemptions = useQuery({
+    queryKey: ["promotion-redemptions", id],
+    queryFn: async ({ signal }): Promise<RedemptionView[]> => {
+      const { data, response } = await api.GET(
+        "/api/enrollment/enrollments/{id}/promotions",
+        {
+          params: { path: { id } },
+          signal,
+        },
+      );
+      if (!response.ok || !data) return [];
+      return data.items ?? [];
+    },
+  });
   const studentId = detail.data?.studentId;
   const receipts = useQuery({
     queryKey: ["receipts", studentId],
@@ -1172,10 +1192,14 @@ export function EnrollmentDetail({
   const available = (receipts.data ?? []).filter(
     (item) => item.status === "CONFIRMED" && Number(item.availableAmount) > 0,
   );
+  const redemptionTotal = (redemptions.data ?? [])
+    .reduce((sum, item) => sum + Number(item.discountAmount ?? 0), 0)
+    .toFixed(2);
 
   return (
     <Drawer title="报名详情" open size="large" onClose={onClose}>
       {error ? <Alert title={error} type="error" /> : null}
+      {notice ? <Alert title={notice} type="success" showIcon /> : null}
       {detail.error ? (
         <Alert title={detail.error.message} type="error" />
       ) : null}
@@ -1221,6 +1245,11 @@ export function EnrollmentDetail({
           >
             <Space wrap>
               <Button onClick={() => setReceipting(true)}>确认收款</Button>
+              {canPromotion ? (
+                <Button onClick={() => setApplyingPromotion(true)}>
+                  使用活动或券
+                </Button>
+              ) : null}
               {canDiscount ? (
                 <>
                   <Button onClick={() => setDiscounting(true)}>登记减免</Button>
@@ -1386,6 +1415,31 @@ export function EnrollmentDetail({
               }}
             />
           </Card>
+          <Card
+            size="small"
+            title={`已用优惠：${redemptionTotal}（剩余应收 ${detail.data.netAmount ?? "—"}）`}
+            style={{ marginTop: 16 }}
+          >
+            <Table
+              rowKey="id"
+              size="small"
+              dataSource={redemptions.data ?? []}
+              pagination={false}
+              columns={[
+                { title: "活动", dataIndex: "campaignName" },
+                {
+                  title: "券码",
+                  dataIndex: "couponCode",
+                  render: (value: string | null) => value ?? "未用券",
+                },
+                { title: "优惠基数", dataIndex: "baseAmount" },
+                { title: "优惠金额", dataIndex: "discountAmount" },
+                { title: "原因", dataIndex: "reason" },
+                { title: "时间", dataIndex: "createdAt" },
+              ]}
+              locale={{ emptyText: "还没有使用优惠活动或券" }}
+            />
+          </Card>
           <Card size="small" title="分配记录" style={{ marginTop: 16 }}>
             <Table
               rowKey="id"
@@ -1450,6 +1504,27 @@ export function EnrollmentDetail({
             setReducing(false);
             void detail.refetch();
             void outstanding.refetch();
+          }}
+          onError={setError}
+        />
+      ) : null}
+      {applyingPromotion ? (
+        <PromotionApplyModal
+          enrollmentId={id}
+          expectedVersion={detail.data?.version ?? 0}
+          schoolId={detail.data?.schoolId ?? ""}
+          onCancel={() => setApplyingPromotion(false)}
+          onDone={(result) => {
+            setApplyingPromotion(false);
+            setError("");
+            setNotice(
+              result.couponCode
+                ? `券 ${result.couponCode} 已核销，优惠 ${result.discountAmount}，剩余应收 ${result.netAmount}。`
+                : `活动已核销，优惠 ${result.discountAmount}，剩余应收 ${result.netAmount}。`,
+            );
+            void detail.refetch();
+            void outstanding.refetch();
+            void redemptions.refetch();
           }}
           onError={setError}
         />
