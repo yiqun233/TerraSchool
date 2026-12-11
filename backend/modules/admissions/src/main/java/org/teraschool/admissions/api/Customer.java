@@ -18,7 +18,9 @@ public record Customer(
     String noSignReasonCode,
     String noSignReasonLabel,
     long version,
-    String effectiveConsultAt) {
+    String effectiveConsultAt,
+    UUID campaignId,
+    String campaignName) {
 
   public Customer {
     studentStatus = studentStatus == null ? 0 : studentStatus;

@@ -93,6 +93,14 @@ export const TENANT_NAV: NavItem[] = [
     visible: (permissions) => granted(permissions, "CUSTOMER_READ"),
   },
   {
+    path: "/admissions/trials",
+    label: "试听预约",
+    group: "招生",
+    enabled: true,
+    title: "试听预约",
+    visible: (permissions) => granted(permissions, "TRIAL_READ"),
+  },
+  {
     path: "/customers/duplicate-exceptions",
     label: "重复录入例外",
     group: "招生",

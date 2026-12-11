@@ -188,6 +188,17 @@ const CustomerStatisticsPage = lazy(async () => {
   };
 });
 
+const TrialPage = lazy(async () => {
+  const { TrialWorkspace } =
+    await import("../features/admissions/TrialWorkspace");
+  return {
+    default: function TrialsPage() {
+      const { onUnauthorized } = useSession();
+      return <TrialWorkspace onUnauthorized={onUnauthorized} />;
+    },
+  };
+});
+
 const DuplicateExceptionsPage = lazy(async () => {
   const { DuplicateExceptionWorkspace } =
     await import("../features/admissions/DuplicateExceptionWorkspace");
@@ -345,6 +356,7 @@ export const router = createBrowserRouter([
         path: "customers/duplicate-exceptions",
         element: <DuplicateExceptionsPage />,
       },
+      { path: "admissions/trials", element: <TrialPage /> },
       { path: "students", element: <StudentsPage /> },
       { path: "products", element: <ProductsPage /> },
       { path: "enrollment", element: <EnrollmentPage /> },

@@ -160,6 +160,12 @@ class Errors {
     return problem(409, error.code());
   }
 
+  @ExceptionHandler(org.teraschool.admissions.api.CampaignConflict.class)
+  ResponseEntity<ProblemDetail> campaignConflict(
+      org.teraschool.admissions.api.CampaignConflict error) {
+    return problem(409, error.code());
+  }
+
   @ExceptionHandler(AccessDeniedException.class)
   ResponseEntity<ProblemDetail> denied() {
     return problem(403, "ACCESS_DENIED");

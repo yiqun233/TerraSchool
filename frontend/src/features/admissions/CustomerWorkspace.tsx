@@ -52,6 +52,7 @@ type Pending = {
   fingerprint: string;
   channelId: string | null;
   sourceCategoryId: string | null;
+  campaignId: string | null;
 };
 
 /** 浏览器仅保存请求身份与摘要，不持久化客户姓名或电话。 */
@@ -76,7 +77,10 @@ function readPending(key: string): Pending | null {
       (value.channelId === null || typeof value.channelId === "string") &&
       (!("sourceCategoryId" in value) ||
         value.sourceCategoryId === null ||
-        typeof value.sourceCategoryId === "string")
+        typeof value.sourceCategoryId === "string") &&
+      (!("campaignId" in value) ||
+        value.campaignId === null ||
+        typeof value.campaignId === "string")
     )
       return {
         requestId: value.requestId,
@@ -87,6 +91,10 @@ function readPending(key: string): Pending | null {
           "sourceCategoryId" in value &&
           typeof value.sourceCategoryId === "string"
             ? value.sourceCategoryId
+            : null,
+        campaignId:
+          "campaignId" in value && typeof value.campaignId === "string"
+            ? value.campaignId
             : null,
       };
   } catch {
@@ -128,6 +136,13 @@ export function CustomerWorkspace({
   const [sourceCategoryId, setSourceCategoryId] = useState<string | undefined>(
     () => pending?.sourceCategoryId ?? undefined,
   );
+  const [campaignId, setCampaignId] = useState<string | undefined>(
+    () => pending?.campaignId ?? undefined,
+  );
+  const [campaignTarget, setCampaignTarget] = useState<Customer | null>(null);
+  const [campaignChoice, setCampaignChoice] = useState<string>();
+  const [campaignRequestId, setCampaignRequestId] = useState<string>();
+  const [campaignBusy, setCampaignBusy] = useState(false);
   const [duplicate, setDuplicate] = useState<{ token: string } | null>(null);
   const [duplicateOverrideReason, setDuplicateOverrideReason] = useState("");
   const [otherSchoolHint, setOtherSchoolHint] = useState(false);
@@ -373,6 +388,26 @@ export function CustomerWorkspace({
       return data;
     },
   });
+  // 活动下拉：只列可归属的活动（计划中/进行中）；没有活动查看权限时不给选项但不阻断录入。
+  const campaigns = useQuery({
+    queryKey: ["customer-campaign-options", current],
+    enabled: !!current,
+    queryFn: async ({ signal }) => {
+      const { data, response } = await api.GET("/api/admissions/campaigns", {
+        params: { query: { schoolId: current! } },
+        signal,
+      });
+      if (response.status === 401) {
+        onUnauthorized();
+        throw new Error("登录已失效");
+      }
+      if (response.status === 403) return null;
+      if (!response.ok || !data)
+        throw new Error("无法读取市场活动，仍可不关联活动录入。");
+      return data.filter((item) => item.status !== "CLOSED");
+    },
+  });
+  const visibleCampaigns = campaigns.error ? null : (campaigns.data ?? []);
   const sourceOptions = useQuery({
     queryKey: ["customer-source-options", current],
     enabled: !!current,
@@ -487,10 +522,11 @@ export function CustomerWorkspace({
         channelId ?? null,
       ];
       if (sourceCategoryId) fingerprintValues.push(sourceCategoryId);
+      fingerprintValues.push(campaignId ?? "");
       const digest = await fingerprint(requestId, fingerprintValues);
       if (pending && digest !== pending.fingerprint) {
         setNotice(
-          "输入与待确认请求不一致，请重新填写原姓名、电话、渠道和来源。",
+          "输入与待确认请求不一致，请重新填写原姓名、电话、渠道、来源和活动。",
         );
         return;
       }
@@ -501,6 +537,7 @@ export function CustomerWorkspace({
         fingerprint: digest,
         channelId: channelId ?? null,
         sourceCategoryId: sourceCategoryId ?? null,
+        campaignId: campaignId ?? null,
       };
       localStorage.setItem(storageKey, JSON.stringify(next));
       setPending(next);
@@ -514,6 +551,7 @@ export function CustomerWorkspace({
           phone: cleanPhone,
           channelId,
           ...(sourceCategoryId ? { sourceCategoryId } : {}),
+          ...(campaignId ? { campaignId } : {}),
           ...(confirmationToken
             ? { duplicateOverrideReason: duplicateOverrideReason.trim() }
             : {}),
@@ -563,6 +601,7 @@ export function CustomerWorkspace({
       setFormKey((key) => key + 1);
       setChannelId(undefined);
       setSourceCategoryId(undefined);
+      setCampaignId(undefined);
       setDuplicate(null);
       setDuplicateOverrideReason("");
       setPage(0);
@@ -863,6 +902,54 @@ export function CustomerWorkspace({
     } finally {
       guard.current = false;
       setBusy(false);
+    }
+  }
+  /** 客户归属活动：campaignId 为空即解除关联；版本冲突时提示刷新后重试。 */
+  async function assignCustomerCampaign() {
+    if (!campaignTarget?.id || !current || campaignBusy) return;
+    const requestId = campaignRequestId ?? newRequestId();
+    const nextCampaign = campaignChoice ?? null;
+    setCampaignRequestId(requestId);
+    setCampaignBusy(true);
+    setNotice("");
+    try {
+      const token = await csrf();
+      const { response } = await api.PUT(
+        "/api/admissions/customers/{id}/campaign",
+        {
+          params: { path: { id: campaignTarget.id } },
+          headers: { [token.headerName!]: token.token! },
+          body: {
+            requestId,
+            expectedVersion: campaignTarget.version ?? 0,
+            // 传空即解除关联：生成类型不接受 null，省略字段等价于空。
+            campaignId: nextCampaign ?? undefined,
+          },
+        },
+      );
+      if (response.status === 401) {
+        onUnauthorized();
+        return;
+      }
+      if (!response.ok) {
+        setNotice(
+          response.status === 409
+            ? "客户或活动状态已变化，请关闭后刷新列表重试。"
+            : "活动归属调整失败，请核对权限后重试。",
+        );
+        return;
+      }
+      setCampaignTarget(null);
+      setCampaignRequestId(undefined);
+      setCampaignChoice(undefined);
+      setNotice(
+        nextCampaign ? "客户已归属该市场活动。" : "客户已解除活动关联。",
+      );
+      await client.invalidateQueries({ queryKey: ["customers", current] });
+    } catch {
+      setNotice("活动归属结果未确认，请刷新列表后核对。");
+    } finally {
+      setCampaignBusy(false);
     }
   }
   async function assignSelectedCustomerOwners() {
@@ -1248,6 +1335,7 @@ export function CustomerWorkspace({
             setFilterSourceCategoryId(undefined);
             setChannelId(undefined);
             setSourceCategoryId(undefined);
+            setCampaignId(undefined);
             setPhoneDetail(null);
             setFollowupTarget(null);
             setDuplicate(null);
@@ -1302,6 +1390,27 @@ export function CustomerWorkspace({
                 }))}
                 onChange={(value) => {
                   setSourceCategoryId(value);
+                  setDuplicate(null);
+                }}
+              />
+            ) : null}
+            {visibleCampaigns ? (
+              <Select
+                aria-label="客户归属活动"
+                allowClear
+                showSearch
+                optionFilterProp="label"
+                placeholder="市场活动（可选）"
+                value={campaignId}
+                loading={campaigns.isPending}
+                disabled={busy || !!duplicate || !!pending}
+                style={{ width: 220 }}
+                options={visibleCampaigns.map((item) => ({
+                  value: item.id,
+                  label: item.name,
+                }))}
+                onChange={(value) => {
+                  setCampaignId(value);
                   setDuplicate(null);
                 }}
               />
@@ -1522,6 +1631,11 @@ export function CustomerWorkspace({
                 render: (value: string | null | undefined) => value ?? "未填写",
               },
               {
+                title: "活动",
+                dataIndex: "campaignName",
+                render: (value: string | null | undefined) => value ?? "—",
+              },
+              {
                 title: "有效咨询",
                 dataIndex: "effectiveConsultAt",
                 render: (value: string | null | undefined) =>
@@ -1573,6 +1687,18 @@ export function CustomerWorkspace({
                           }}
                         >
                           转派负责人
+                        </Button>
+                      ) : null}
+                      {currentSchool?.maintainable ? (
+                        <Button
+                          disabled={busy}
+                          onClick={() => {
+                            setCampaignTarget(row);
+                            setCampaignChoice(row.campaignId);
+                            setCampaignRequestId(newRequestId());
+                          }}
+                        >
+                          归属活动
                         </Button>
                       ) : null}
                       {currentSchool?.maintainable &&
@@ -1658,6 +1784,48 @@ export function CustomerWorkspace({
             void decideCustomerClaim(request, approve, reason)
           }
         />
+      ) : null}
+      {campaignTarget ? (
+        <Modal
+          open
+          title="归属市场活动"
+          okText="保存"
+          cancelText="取消"
+          confirmLoading={campaignBusy}
+          onCancel={() => {
+            setCampaignTarget(null);
+            setCampaignRequestId(undefined);
+            setCampaignChoice(undefined);
+          }}
+          onOk={() => void assignCustomerCampaign()}
+        >
+          <Space direction="vertical" style={{ width: "100%" }}>
+            <Typography.Text type="secondary">
+              客户：{campaignTarget.name ?? "—"}
+            </Typography.Text>
+            <Select
+              aria-label="活动归属选择"
+              allowClear
+              showSearch
+              optionFilterProp="label"
+              placeholder="不归属任何活动"
+              style={{ width: "100%" }}
+              value={campaignChoice}
+              options={(visibleCampaigns ?? []).map((item) => ({
+                value: item.id,
+                label: item.name,
+              }))}
+              onChange={(value) => setCampaignChoice(value)}
+            />
+            {!visibleCampaigns ? (
+              <Alert
+                type="warning"
+                title="没有市场活动查看权限，无法在此调整归属。"
+                showIcon
+              />
+            ) : null}
+          </Space>
+        </Modal>
       ) : null}
       {followupTarget &&
       currentSchool?.phoneReadable &&

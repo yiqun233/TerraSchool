@@ -146,6 +146,12 @@ class CustomerHttp {
     return noStore(commands.assignOwner(id, command));
   }
 
+  @PutMapping(value = "/{id}/campaign", consumes = "application/json")
+  ResponseEntity<Customer> updateCampaign(
+      @PathVariable UUID id, @RequestBody CustomerCommands.CustomerCampaignUpdate command) {
+    return noStore(commands.updateCampaign(id, command));
+  }
+
   @PostMapping(value = "/batch-assign", consumes = "application/json")
   ResponseEntity<CustomerCommands.CustomerBatchAssignResult> assignOwners(
       @RequestBody CustomerCommands.CustomerBatchAssign command) {
