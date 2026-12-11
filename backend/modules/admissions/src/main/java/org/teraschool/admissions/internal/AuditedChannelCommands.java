@@ -148,6 +148,12 @@ class AuditedChannelCommands
   }
 
   @Override
+  public Customer updateCampaign(UUID id, CustomerCampaignUpdate command) {
+    return invoke(
+        FailureAudit.Action.CUSTOMER_ASSIGN, id, () -> customers.updateCampaign(id, command));
+  }
+
+  @Override
   public CustomerBatchAssignResult assignOwners(CustomerBatchAssign command) {
     return invoke(
         FailureAudit.Action.CUSTOMER_ASSIGN,

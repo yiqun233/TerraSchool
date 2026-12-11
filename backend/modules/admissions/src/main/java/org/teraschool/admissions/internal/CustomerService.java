@@ -50,7 +50,11 @@ class CustomerService implements CustomerQueries, CustomerCommands {
           + " and d.item_code=customer.no_sign_reason_code"
           + " and (d.school_id=customer.school_id or d.school_id is null)"
           + " order by d.school_id nulls last limit 1) as no_sign_reason_label"
-          + ",customer.no_sign_reason_code";
+          + ",customer.no_sign_reason_code"
+          + ",customer.campaign_id"
+          + ",(select campaign.name from admissions.marketing_campaign campaign"
+          + " where campaign.tenant_id=customer.tenant_id and campaign.id=customer.campaign_id)"
+          + " as campaign_name";
 
   private final CurrentActor actors;
   private final TenantTransactions tx;
@@ -1375,6 +1379,7 @@ class CustomerService implements CustomerQueries, CustomerCommands {
             }
             var sourceCategoryName =
                 requireAvailableSource(command.schoolId(), command.sourceCategoryId());
+            var campaignName = requireAvailableCampaign(command.schoolId(), command.campaignId());
             if (!customerDataScopeAllows(
                 verified,
                 command.schoolId(),
@@ -1437,7 +1442,7 @@ class CustomerService implements CustomerQueries, CustomerCommands {
             }
             var id = UUID.randomUUID();
             sql.execute(
-                "insert into admissions.customer(id,tenant_id,school_id,creator_id,owner_id,name,phone,normalized_phone,channel_id,source_category_id) values (?,?,?,?,?,?,?,?,?,?)",
+                "insert into admissions.customer(id,tenant_id,school_id,creator_id,owner_id,name,phone,normalized_phone,channel_id,source_category_id,campaign_id) values (?,?,?,?,?,?,?,?,?,?,?)",
                 id,
                 scope.tenantId(),
                 command.schoolId(),
@@ -1447,7 +1452,8 @@ class CustomerService implements CustomerQueries, CustomerCommands {
                 phone,
                 normalized,
                 command.channelId(),
-                command.sourceCategoryId());
+                command.sourceCategoryId(),
+                command.campaignId());
             sql.execute(
                 "insert into admissions.customer_request(tenant_id,actor_id,request_id,school_id,customer_id,fingerprint,status,duplicate_override_reason) values (?,?,?,?,?,?,'CREATED',?)",
                 scope.tenantId(),
@@ -1491,10 +1497,90 @@ class CustomerService implements CustomerQueries, CustomerCommands {
                     null,
                     null,
                     0,
-                    null),
+                    null,
+                    command.campaignId(),
+                    campaignName),
                 null);
           });
     }
+  }
+
+  @Override
+  public Customer updateCampaign(UUID id, CustomerCampaignUpdate command) {
+    if (id == null
+        || command == null
+        || command.requestId() == null
+        || command.expectedVersion() < 0) throw new IllegalArgumentException("客户活动关联请求不完整");
+    var scope = actors.requireResourceScope("CUSTOMER");
+    var digest =
+        fingerprint(
+            id.toString(),
+            Objects.toString(command.campaignId(), ""),
+            Long.toString(command.expectedVersion()));
+    return tx.execute(
+        scope.tenantId(),
+        () -> {
+          schools.lockTenant(scope.tenantId());
+          var verified = actors.requireResourceScopeInTransaction("CUSTOMER");
+          sql.execute(
+              "select pg_advisory_xact_lock(hashtextextended(?,0))",
+              scope.accountId() + ":" + command.requestId());
+          var previous =
+              sql.fetchOne(
+                  "select customer_id,fingerprint from admissions.customer_campaign_request where tenant_id=? and actor_id=? and request_id=?",
+                  scope.tenantId(),
+                  scope.accountId(),
+                  command.requestId());
+          if (previous != null) {
+            if (!id.equals(previous.get("customer_id", UUID.class))
+                || !digest.equals(previous.get("fingerprint", String.class)))
+              throw new CustomerConflict("IDEMPOTENCY_MISMATCH");
+            var replay = ownCustomer(verified, id, true);
+            return view(replay, canReadChannel(replay.get("school_id", UUID.class)));
+          }
+          var row =
+              sql.fetchOne(
+                  "select id,school_id,owner_id,version,campaign_id from admissions.customer where id=? and in_pool=false and merged_into_id is null for update",
+                  id);
+          if (row == null) throw new CustomerConflict("CUSTOMER_UNAVAILABLE");
+          var schoolId = row.get("school_id", UUID.class);
+          if (!verified.maintainableSchoolIds().contains(schoolId))
+            throw new AccessDeniedException("无该学校客户维护权限");
+          if (!schools.require(schoolId).active()) throw new AccessDeniedException("学校已停用");
+          if (!ownerAccounts(verified, schoolId, true).contains(row.get("owner_id", UUID.class)))
+            throw new AccessDeniedException("当前账号不在该客户负责人维护范围内");
+          if (row.get("version", Long.class) != command.expectedVersion())
+            throw new CustomerConflict("VERSION_CONFLICT");
+          var campaignName = requireAvailableCampaign(schoolId, command.campaignId());
+          if (!Objects.equals(row.get("campaign_id", UUID.class), command.campaignId())) {
+            int changed =
+                sql.execute(
+                    "update admissions.customer set campaign_id=?,version=version+1 where id=? and version=? and in_pool=false and merged_into_id is null",
+                    command.campaignId(),
+                    id,
+                    command.expectedVersion());
+            if (changed != 1) throw new CustomerConflict("VERSION_CONFLICT");
+          }
+          sql.execute(
+              "insert into admissions.customer_campaign_request(id,tenant_id,actor_id,request_id,customer_id,campaign_id,fingerprint) values (?,?,?,?,?,?,?)",
+              UUID.randomUUID(),
+              scope.tenantId(),
+              scope.accountId(),
+              command.requestId(),
+              id,
+              command.campaignId(),
+              digest);
+          auditCustomerEvent(
+              scope.tenantId(),
+              scope.accountId(),
+              schoolId,
+              id,
+              command.requestId(),
+              "CAMPAIGN_ASSIGNED",
+              campaignName == null ? "解除活动关联" : "活动=" + campaignName);
+          var updated = ownCustomer(verified, id, true);
+          return view(updated, canReadChannel(schoolId));
+        });
   }
 
   @Override
@@ -2839,7 +2925,9 @@ class CustomerService implements CustomerQueries, CustomerCommands {
         row.get("no_sign_reason_code", String.class),
         row.get("no_sign_reason_label", String.class),
         row.get("version", Long.class),
-        effectiveConsultAt == null ? null : effectiveConsultAt.toString());
+        effectiveConsultAt == null ? null : effectiveConsultAt.toString(),
+        row.get("campaign_id", UUID.class),
+        row.get("campaign_name", String.class));
   }
 
   private String requireAvailableSource(UUID schoolId, UUID sourceCategoryId) {
@@ -2855,6 +2943,18 @@ class CustomerService implements CustomerQueries, CustomerCommands {
     return row.get("name", String.class);
   }
 
+  /** 客户只能关联同校计划中或进行中的市场活动；空值表示不关联。 */
+  private String requireAvailableCampaign(UUID schoolId, UUID campaignId) {
+    if (campaignId == null) return null;
+    var row =
+        sql.fetchOne(
+            "select name from admissions.marketing_campaign where school_id=? and id=? and status in ('PLANNED','ACTIVE')",
+            schoolId,
+            campaignId);
+    if (row == null) throw new CustomerConflict("CAMPAIGN_UNAVAILABLE");
+    return row.get("name", String.class);
+  }
+
   private String createFingerprint(CustomerCreate command, String name, String phone) {
     var values =
         new ArrayList<>(
@@ -2864,6 +2964,7 @@ class CustomerService implements CustomerQueries, CustomerCommands {
                 phone,
                 Objects.toString(command.channelId(), "")));
     if (command.sourceCategoryId() != null) values.add(command.sourceCategoryId().toString());
+    values.add(Objects.toString(command.campaignId(), ""));
     return fingerprint(values.toArray(String[]::new));
   }
 

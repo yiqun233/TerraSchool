@@ -18,7 +18,29 @@ public interface CustomerCommands {
       UUID channelId,
       UUID sourceCategoryId,
       UUID confirmationToken,
-      String duplicateOverrideReason) {
+      String duplicateOverrideReason,
+      UUID campaignId) {
+    public CustomerCreate(
+        UUID requestId,
+        UUID schoolId,
+        String name,
+        String phone,
+        UUID channelId,
+        UUID sourceCategoryId,
+        UUID confirmationToken,
+        String duplicateOverrideReason) {
+      this(
+          requestId,
+          schoolId,
+          name,
+          phone,
+          channelId,
+          sourceCategoryId,
+          confirmationToken,
+          duplicateOverrideReason,
+          null);
+    }
+
     public CustomerCreate(
         UUID requestId,
         UUID schoolId,
@@ -27,7 +49,16 @@ public interface CustomerCommands {
         UUID channelId,
         UUID sourceCategoryId,
         UUID confirmationToken) {
-      this(requestId, schoolId, name, phone, channelId, sourceCategoryId, confirmationToken, null);
+      this(
+          requestId,
+          schoolId,
+          name,
+          phone,
+          channelId,
+          sourceCategoryId,
+          confirmationToken,
+          null,
+          null);
     }
 
     public CustomerCreate(
@@ -37,7 +68,7 @@ public interface CustomerCommands {
         String phone,
         UUID channelId,
         UUID confirmationToken) {
-      this(requestId, schoolId, name, phone, channelId, null, confirmationToken, null);
+      this(requestId, schoolId, name, phone, channelId, null, confirmationToken, null, null);
     }
   }
 
@@ -46,6 +77,9 @@ public interface CustomerCommands {
   record CustomerPhone(String phone) {}
 
   record CustomerAssign(UUID requestId, long expectedVersion, UUID ownerAccountId, String reason) {}
+
+  /** 关联或解除客户所属市场活动；campaignId 为空表示解除。 */
+  record CustomerCampaignUpdate(UUID requestId, long expectedVersion, UUID campaignId) {}
 
   record CustomerVersion(UUID customerId, long expectedVersion) {}
 
@@ -86,6 +120,8 @@ public interface CustomerCommands {
   Customer releaseToPool(UUID id, long expectedVersion);
 
   Customer assignOwner(UUID id, CustomerAssign command);
+
+  Customer updateCampaign(UUID id, CustomerCampaignUpdate command);
 
   CustomerBatchAssignResult assignOwners(CustomerBatchAssign command);
 
