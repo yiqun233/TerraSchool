@@ -10,12 +10,16 @@ import java.util.UUID;
 import org.jooq.DSLContext;
 import org.springframework.security.access.AccessDeniedException;
 import org.springframework.stereotype.Service;
+import org.teraschool.finance.api.CollectionSummary;
+import org.teraschool.finance.api.CollectionSummaryRow;
 import org.teraschool.finance.api.FinancialReportQueries;
 import org.teraschool.finance.api.FundsReconciliation;
 import org.teraschool.finance.api.ReceiptDailyTotal;
 import org.teraschool.identity.api.CodedValueScope;
 import org.teraschool.identity.api.CurrentActor;
 import org.teraschool.organization.api.SchoolAccess;
+import org.teraschool.platform.api.CsvExport;
+import org.teraschool.platform.api.RequestTrace;
 import org.teraschool.platform.api.TenantTransactions;
 
 /** 从原始资金流水与有效分配重算学校资金平衡式。 */
@@ -203,6 +207,232 @@ class FundsReconciliationService implements FinancialReportQueries {
         });
   }
 
+  @Override
+  public CollectionSummary collectionSummary(
+      UUID schoolId, String from, String to, String groupBy) {
+    var dimension = dimension(groupBy);
+    var start = reportDate(from, "起始日期");
+    var end = reportDate(to, "结束日期");
+    if (end.isBefore(start)) throw new IllegalArgumentException("结束日期不能早于起始日期");
+    if (ChronoUnit.DAYS.between(start, end) > 366)
+      throw new IllegalArgumentException("收款汇总日期范围不能超过367天");
+    if (schoolId == null) throw new IllegalArgumentException("需要学校");
+    var permission = actors.requireAction("FUNDS_READ");
+    if (!permission.schools().contains(schoolId)) throw new AccessDeniedException("无该学校资金报表权限");
+    return tx.execute(
+        permission.tenantId(),
+        () -> {
+          schools.lockTenant(permission.tenantId());
+          var verified = actors.requireActionInTransaction("FUNDS_READ");
+          if (!verified.schools().contains(schoolId))
+            throw new AccessDeniedException("无该学校资金报表权限");
+          var amountTypes = actors.requireAmountTypeScopeInTransaction(schoolId, false);
+          return summarize(schoolId, start, end, dimension, amountTypes);
+        });
+  }
+
+  @Override
+  public String exportCollectionSummaryCsv(
+      UUID schoolId, String from, String to, String groupBy) {
+    var dimension = dimension(groupBy);
+    var start = reportDate(from, "起始日期");
+    var end = reportDate(to, "结束日期");
+    if (end.isBefore(start)) throw new IllegalArgumentException("结束日期不能早于起始日期");
+    if (ChronoUnit.DAYS.between(start, end) > 366)
+      throw new IllegalArgumentException("收款汇总日期范围不能超过367天");
+    if (schoolId == null) throw new IllegalArgumentException("需要学校");
+    var permission = actors.requireAction("FUNDS_READ");
+    if (!permission.schools().contains(schoolId)) throw new AccessDeniedException("无该学校资金报表权限");
+    try (var ignored = RequestTrace.open(RequestTrace.Source.APPLICATION)) {
+      return tx.execute(
+          permission.tenantId(),
+          () -> {
+            schools.lockTenant(permission.tenantId());
+            var verified = actors.requireActionInTransaction("FUNDS_READ");
+            if (!verified.schools().contains(schoolId))
+              throw new AccessDeniedException("无该学校资金报表权限");
+            var amountTypes = actors.requireAmountTypeScopeInTransaction(schoolId, false);
+            var summary = summarize(schoolId, start, end, dimension, amountTypes);
+            var csv = new StringBuilder("\ufeff");
+            csv.append("日期,方式,校区,实收笔数,实收金额,退款笔数,退款金额,净额\r\n");
+            for (var row : summary.rows())
+              csv.append(CsvExport.cell(row.day()))
+                  .append(',')
+                  .append(CsvExport.cell(row.method()))
+                  .append(',')
+                  .append(CsvExport.cell(row.campusName()))
+                  .append(',')
+                  .append(row.receiptCount())
+                  .append(',')
+                  .append(row.receiptAmount())
+                  .append(',')
+                  .append(row.refundCount())
+                  .append(',')
+                  .append(row.refundAmount())
+                  .append(',')
+                  .append(row.netAmount())
+                  .append("\r\n");
+            long receiptCount = 0;
+            long refundCount = 0;
+            for (var row : summary.rows()) {
+              receiptCount += row.receiptCount();
+              refundCount += row.refundCount();
+            }
+            csv.append("合计,,")
+                .append(receiptCount)
+                .append(',')
+                .append(summary.receiptTotal())
+                .append(',')
+                .append(refundCount)
+                .append(',')
+                .append(summary.refundTotal())
+                .append(',')
+                .append(summary.netTotal())
+                .append("\r\n");
+            sql.execute(
+                "insert into audit.funds_event(tenant_id,actor_id,action,resource_id,school_id,changed_fields,trace_id) values (?,?,?,?,?,?,?)",
+                permission.tenantId(),
+                verified.accountId(),
+                "COLLECTION_SUMMARY_EXPORTED",
+                schoolId,
+                schoolId,
+                "group_by=" + dimension + ";rows=" + summary.rows().size(),
+                RequestTrace.id());
+            return csv.toString();
+          });
+    }
+  }
+
+  private CollectionSummary summarize(
+      UUID schoolId,
+      LocalDate start,
+      LocalDate end,
+      String dimension,
+      CodedValueScope amountTypes) {
+    var accumulator = new java.util.LinkedHashMap<Object, Accumulator>();
+    if ("CAMPUS".equals(dimension)) {
+      var binds = new java.util.ArrayList<Object>();
+      binds.add(schoolId);
+      binds.add(start);
+      binds.add(end);
+      addCodedValueBindings(binds, amountTypes);
+      for (var row :
+          sql.fetch(
+              "select coalesce(e.campus_id,s.campus_id) as key1,u.name as name1,count(*) as cnt,coalesce(sum(r.amount),0) as total "
+                  + "from funds.receipt r join archive.student s on s.id=r.student_id and s.tenant_id=r.tenant_id "
+                  + "left join enrollment.enrollment e on e.id=coalesce(r.intended_enrollment_id,(select a.enrollment_id from funds.allocation a where a.receipt_id=r.id and a.tenant_id=r.tenant_id and a.status='ACTIVE' limit 1)) "
+                  + "left join organization.unit u on u.id=coalesce(e.campus_id,s.campus_id) and u.tenant_id=r.tenant_id "
+                  + "where r.school_id=? and r.occurred_on between ? and ? and r.status='CONFIRMED'"
+                  + codedValueFilter("r.purpose", amountTypes)
+                  + " group by 1,2 order by 2",
+              binds.toArray())) {
+        var key = row.get("key1", UUID.class);
+        var acc = accumulator.computeIfAbsent(key, ignored -> new Accumulator());
+        acc.campusName = row.get("name1", String.class);
+        acc.receiptCount += row.get("cnt", Long.class);
+        acc.receiptAmount = acc.receiptAmount.add(row.get("total", BigDecimal.class));
+      }
+      var refundBinds = new java.util.ArrayList<Object>();
+      refundBinds.add(schoolId);
+      refundBinds.add(start);
+      refundBinds.add(end);
+      for (var row :
+          sql.fetch(
+              "select coalesce(e.campus_id,s.campus_id) as key1,u.name as name1,count(*) as cnt,coalesce(sum(cr.amount),0) as total "
+                  + "from funds.cash_refund cr join archive.student s on s.id=cr.student_id and s.tenant_id=cr.tenant_id "
+                  + "left join enrollment.enrollment e on e.id=cr.enrollment_id and e.tenant_id=cr.tenant_id "
+                  + "left join organization.unit u on u.id=coalesce(e.campus_id,s.campus_id) and u.tenant_id=cr.tenant_id "
+                  + "where cr.school_id=? and cr.status='PAID' and (cr.paid_at at time zone 'Asia/Shanghai')::date between ? and ? "
+                  + "group by 1,2 order by 2",
+              refundBinds.toArray())) {
+        var key = row.get("key1", UUID.class);
+        var acc = accumulator.computeIfAbsent(key, ignored -> new Accumulator());
+        if (acc.campusName == null) acc.campusName = row.get("name1", String.class);
+        acc.refundCount += row.get("cnt", Long.class);
+        acc.refundAmount = acc.refundAmount.add(row.get("total", BigDecimal.class));
+      }
+    } else {
+      var receiptKey = "DAY".equals(dimension) ? "r.occurred_on" : "r.method";
+      var binds = new java.util.ArrayList<Object>();
+      binds.add(schoolId);
+      binds.add(start);
+      binds.add(end);
+      addCodedValueBindings(binds, amountTypes);
+      for (var row :
+          sql.fetch(
+              "select "
+                  + receiptKey
+                  + " as key1,count(*) as cnt,coalesce(sum(r.amount),0) as total from funds.receipt r "
+                  + "where r.school_id=? and r.occurred_on between ? and ? and r.status='CONFIRMED'"
+                  + codedValueFilter("r.purpose", amountTypes)
+                  + " group by 1 order by 1",
+              binds.toArray())) {
+        Object key = "DAY".equals(dimension) ? row.get("key1", LocalDate.class).toString() : row.get("key1", String.class);
+        var acc = accumulator.computeIfAbsent(key, ignored -> new Accumulator());
+        acc.receiptCount += row.get("cnt", Long.class);
+        acc.receiptAmount = acc.receiptAmount.add(row.get("total", BigDecimal.class));
+      }
+      var refundKey = "DAY".equals(dimension) ? "(cr.paid_at at time zone 'Asia/Shanghai')::date" : "'CASH'";
+      var refundBinds = new java.util.ArrayList<Object>();
+      refundBinds.add(schoolId);
+      refundBinds.add(start);
+      refundBinds.add(end);
+      for (var row :
+          sql.fetch(
+              "select "
+                  + refundKey
+                  + " as key1,count(*) as cnt,coalesce(sum(cr.amount),0) as total from funds.cash_refund cr "
+                  + "where cr.school_id=? and cr.status='PAID' and (cr.paid_at at time zone 'Asia/Shanghai')::date between ? and ? group by 1 order by 1",
+              refundBinds.toArray())) {
+        Object key = "DAY".equals(dimension) ? row.get("key1", LocalDate.class).toString() : row.get("key1", String.class);
+        var acc = accumulator.computeIfAbsent(key, ignored -> new Accumulator());
+        acc.refundCount += row.get("cnt", Long.class);
+        acc.refundAmount = acc.refundAmount.add(row.get("total", BigDecimal.class));
+      }
+    }
+    CsvExport.requireComplete(accumulator.size());
+    var rows = new java.util.ArrayList<CollectionSummaryRow>();
+    var receiptTotal = BigDecimal.ZERO;
+    var refundTotal = BigDecimal.ZERO;
+    for (var entry : accumulator.entrySet()) {
+      var acc = entry.getValue();
+      var net = acc.receiptAmount.subtract(acc.refundAmount);
+      receiptTotal = receiptTotal.add(acc.receiptAmount);
+      refundTotal = refundTotal.add(acc.refundAmount);
+      rows.add(
+          new CollectionSummaryRow(
+              "DAY".equals(dimension) ? entry.getKey().toString() : null,
+              "METHOD".equals(dimension) ? entry.getKey().toString() : null,
+              "CAMPUS".equals(dimension) ? (UUID) entry.getKey() : null,
+              "CAMPUS".equals(dimension) ? acc.campusName : null,
+              acc.receiptCount,
+              money(acc.receiptAmount),
+              acc.refundCount,
+              money(acc.refundAmount),
+              money(net)));
+    }
+    return new CollectionSummary(
+        rows,
+        money(receiptTotal),
+        money(refundTotal),
+        money(receiptTotal.subtract(refundTotal)));
+  }
+
+  private static String dimension(String groupBy) {
+    if (groupBy == null || groupBy.isBlank()) return "CAMPUS";
+    var value = groupBy.trim().toUpperCase(java.util.Locale.ROOT);
+    if (!value.equals("DAY") && !value.equals("METHOD") && !value.equals("CAMPUS"))
+      throw new IllegalArgumentException("分组维度须为 DAY、METHOD 或 CAMPUS");
+    return value;
+  }
+
+  private static final class Accumulator {
+    private long receiptCount;
+    private BigDecimal receiptAmount = BigDecimal.ZERO;
+    private long refundCount;
+    private BigDecimal refundAmount = BigDecimal.ZERO;
+    private String campusName;
+  }
   private LocalDate reportDate(String value, String label) {
     try {
       return LocalDate.parse(value);

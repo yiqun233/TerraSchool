@@ -12,4 +12,10 @@ public interface FinancialReportQueries {
 
   /** 业务日运营概况；需要报名、资金和教务三个数据域均可读。 */
   DailyOverview dailyOverview(UUID schoolId, String day);
+
+  /** 收款汇总：groupBy 为 DAY、METHOD 或 CAMPUS；净额 = 已确认实收 − 已支付现金退款。 */
+  CollectionSummary collectionSummary(UUID schoolId, String from, String to, String groupBy);
+
+  /** 收款汇总 CSV（UTF-8 BOM），导出写审计。 */
+  String exportCollectionSummaryCsv(UUID schoolId, String from, String to, String groupBy);
 }
