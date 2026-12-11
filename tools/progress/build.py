@@ -99,14 +99,16 @@ def parse_scope(text: str):
         if not re.match(r"^\| [A-Z]{1,2}\d{2}-\d{2} \|", line):
             continue
         row = cells(line)
-        require(len(row) == 5, f"功能点列数错误：{row[0]}")
-        code, name, status, phase, note = row
+        require(len(row) == 7, f"功能点列数错误：{row[0]}")
+        code, name, status, phase, note, req, module = row
         require(code not in scopes, f"重复功能点编号：{code}")
         require(section in declared, f"功能点不在 §2 业务模块表内：{code}")
         require(status in COVERAGE, f"覆盖状态不合法：{code}/{status}")
         require(PHASE.fullmatch(phase), f"功能点阶段不合法：{code}/{phase}")
         require(note, f"功能点处置为空：{code}")
-        scopes[code] = dict(id=code, name=name, status=status, phase=phase, disposal=note, section=section)
+        require(req == "—" or re.fullmatch(r"REQ-[A-P]\d{2}(?:\.\d+)?", req), f"功能点 REQ 列不合法：{code}/{req}")
+        require(module == "—" or re.fullmatch(r"F\d{2}", module), f"功能点模块列不合法：{code}/{module}")
+        scopes[code] = dict(id=code, name=name, status=status, phase=phase, disposal=note, section=section, req=req, module=module)
         section_rows[section] += 1
     require(scopes, "未读取到功能点")
     require(section_rows == declared, f"范围 §2 小节计数不一致：{dict(section_rows)} != {declared}")
@@ -234,10 +236,40 @@ def parse_questions(text: str):
     return questions, decisions, materials, known
 
 
+def parse_alignment(text, scopes, by_id, module_ids, extra):
+    """校验 §4 编号对照：REQ/模块列指向真实能力行，§4.3 清单与台账额外 REQ 一致，§4.4 更正目标存在。"""
+    lines = text.splitlines()
+    bullets = []
+    for line in lines:
+        match = re.match(r'^- ([A-Z]{1,2}\d{2}-\d{2}(?:-\d{2})*) → ([A-Z]{1,2}\d{2}-\d{2})：', line)
+        if match:
+            bullets.append(match.groups())
+    require(len(bullets) == 5, f'§4.4 更正文数量不符：{len(bullets)}')
+    for old, new in bullets:
+        require(old not in scopes, f'§4.4 已定义编号被当作自造编号：{old}')
+        require(new in scopes, f'§4.4 更正目标不存在：{new}')
+    listed = next((line for line in lines if line.startswith('- 清单（')), None)
+    require(listed, '缺少 §4.3 无同名范围 REQ 清单')
+    codes = set(re.findall(r'[A-P]\d{2}', listed))
+    require(codes == extra, f'§4.3 清单与台账额外 REQ 不一致：{sorted(codes ^ extra)}')
+    for code, scope in scopes.items():
+        req = scope["req"]
+        module = scope["module"]
+        if code.startswith("EX"):
+            expected = "REQ-B14" if code == "EX16-01" else "—"
+            require(req == expected, f"EX 功能点 REQ 归属错误：{code}/{req}")
+        elif req != "—":
+            require(req == "REQ-" + code.split("-")[0], f"功能点 REQ 与范围同号规则不符：{code}/{req}")
+        if req != "—":
+            require(req in by_id, f"功能点 REQ 不存在于台账：{code}/{req}")
+            require(module == by_id[req]["parent"], f"功能点模块与 REQ 父模块不一致：{code}/{module}")
+        else:
+            require(module == "—", f"无 REQ 的功能点模块列应为「—」：{code}")
+
+
 def build_data():
     texts = {key: path.read_text(encoding="utf-8") for key, path in SOURCES.items()}
     scopes = parse_scope(texts["scope"])
-    scope_bases = {code.split("-")[0] for code in scopes}
     modules = parse_modules(texts["ledger"])
     module_ids = {module["id"] for module in modules}
     require(len(module_ids) == len(modules), "模块编号重复")
@@ -256,14 +288,10 @@ def build_data():
         require(acceptance != "已验收" or "验收" in evidence, f"已验收缺结论：{code}")
         tokens = function_points(point, code)
         for token in tokens:
-            base = token.split("-")[0]
-            require(base in scope_bases, f"功能点所属范围不存在：{code}/{token}")
+            require(token in scopes, f"功能点编号未在功能点表定义：{code}/{token}")
 
-        # 合并后《业务范围与功能全集》用 A##-## 功能点表取代旧 REQ 范围表；
-        # 39 个 REQ 范围没有功能点、26 个 EX 功能点没有 REQ，无法继续做
-        # set(范围)==一级 REQ 的一一映射。等价校验是：功能点表自洽（编号唯一、
-        # 列数、覆盖状态、阶段、处置、§1 合计、§2 小节计数），细项功能点列
-        # 引用的 range base 必须存在，模块与细项双向覆盖；不强制精确到功能点。
+        # 《业务范围与功能全集》第 2 节每行末两列给出对应 REQ 与模块；
+        # 细项功能点列必须精确引用表内已定义编号（不接受自造子编号）。
         if code.startswith("REQ-"):
             exact = next((scopes[token] for token in tokens if token in scopes), None)
             if exact:
@@ -299,6 +327,9 @@ def build_data():
             require(parent_id in by_id and by_id[parent_id]["parent"] == detail["parent"], f"子细项缺父项或跨模块：{detail['id']}")
     parents = {detail["parent"] for detail in details}
     require(module_ids == parents, f"模块与细项父模块不一致：模块多 {sorted(module_ids - parents)}，细项多 {sorted(parents - module_ids)}")
+
+    extra = {detail["id"][4:].split(".")[0] for detail in details if detail["id"].startswith("REQ-")} - {code.split("-")[0] for code in scopes}
+    parse_alignment(texts["scope"], scopes, by_id, module_ids, extra)
 
     questions, decisions, materials, known = parse_questions(texts["questions"])
     for detail in details:
