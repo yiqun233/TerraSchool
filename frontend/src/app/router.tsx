@@ -108,6 +108,24 @@ const FinancePage = lazy(async () => {
   return { default: withUnauthorized(PeriodManager) };
 });
 
+const InvoicesPage = lazy(async () => {
+  const { InvoiceWorkspace } =
+    await import("../features/funds/InvoiceWorkspace");
+  return { default: withUnauthorized(InvoiceWorkspace) };
+});
+
+const ReceiptReviewsPage = lazy(async () => {
+  const { ReceiptReviewWorkspace } =
+    await import("../features/funds/ReceiptReviewWorkspace");
+  return { default: withUnauthorized(ReceiptReviewWorkspace) };
+});
+
+const CollectionPage = lazy(async () => {
+  const { CollectionSummaryPage } =
+    await import("../features/finance/CollectionSummaryPage");
+  return { default: withUnauthorized(CollectionSummaryPage) };
+});
+
 const MigrationPage = lazy(async () => {
   const { MigrationConsole } =
     await import("../features/migration/MigrationConsole");
@@ -460,6 +478,12 @@ export const router = createBrowserRouter([
       { path: "performance", element: <PerformancePage /> },
       { path: "approval", element: <ApprovalPage /> },
       { path: "finance", element: <FinancePage /> },
+      { path: "finance/invoices", element: <InvoicesPage /> },
+      { path: "finance/receipt-reviews", element: <ReceiptReviewsPage /> },
+      {
+        path: "finance/collection-summary",
+        element: <CollectionPage />,
+      },
       { path: "migration", element: <MigrationPage /> },
       { path: "dictionaries", element: <DictionariesPage /> },
       { path: "business-numbers", element: <BusinessNumbersPage /> },

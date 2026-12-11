@@ -2,6 +2,7 @@ package org.teraschool.server;
 
 import java.util.List;
 import java.util.UUID;
+import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.*;
 import org.teraschool.finance.api.*;
 
@@ -39,6 +40,31 @@ class FinanceHttp {
   List<ReceiptDailyTotal> receiptDailyTotals(
       @RequestParam UUID schoolId, @RequestParam String from, @RequestParam String to) {
     return reports.receiptDailyTotals(schoolId, from, to);
+  }
+
+  /** 收款汇总：groupBy=DAY/METHOD/CAMPUS，净额 = 已确认实收 − 已支付现金退款。 */
+  @GetMapping("/api/finance/reports/collection-summary")
+  CollectionSummary collectionSummary(
+      @RequestParam UUID schoolId,
+      @RequestParam String from,
+      @RequestParam String to,
+      @RequestParam(defaultValue = "CAMPUS") String groupBy) {
+    return reports.collectionSummary(schoolId, from, to, groupBy);
+  }
+
+  @GetMapping(
+      value = "/api/finance/reports/collection-summary/export",
+      produces = "text/csv; charset=UTF-8")
+  ResponseEntity<String> exportCollectionSummary(
+      @RequestParam UUID schoolId,
+      @RequestParam String from,
+      @RequestParam String to,
+      @RequestParam(defaultValue = "CAMPUS") String groupBy) {
+    return ResponseEntity.ok()
+        .header(
+            "Content-Disposition",
+            "attachment; filename=\"collection-summary.csv\"")
+        .body(reports.exportCollectionSummaryCsv(schoolId, from, to, groupBy));
   }
 
   @GetMapping("/api/finance/reports/daily-overview")

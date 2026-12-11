@@ -564,6 +564,30 @@ public final class PermissionCatalog {
               List.of("报名与收款"),
               Scope.SCHOOL,
               Risk.SENSITIVE),
+          new Action(
+              "INVOICE_READ",
+              "资金",
+              "发票查看",
+              "查看发票登记、收款关联与作废/红冲状态",
+              List.of("报名与收款"),
+              Scope.SCHOOL,
+              Risk.SENSITIVE),
+          new Action(
+              "INVOICE_MAINTAIN",
+              "资金",
+              "发票维护",
+              "登记、修改、作废与红冲发票，票面与作废原因写审计",
+              List.of("报名与收款"),
+              Scope.SCHOOL,
+              Risk.SENSITIVE),
+          new Action(
+              "RECEIPT_REVIEW_DATE_CORRECT",
+              "资金",
+              "审核日期更正",
+              "更正实收审核日期并记录原因，默认不随建校或起始角色授予",
+              List.of("报名与收款"),
+              Scope.SCHOOL,
+              Risk.SENSITIVE),
           // 教务
           new Action(
               "TEACHING_READ",
@@ -773,6 +797,8 @@ public final class PermissionCatalog {
           "ADMISSION_POLICY_MANAGE",
           "PAYMENT_EXCEPTION_GRANT",
           "RECEIPT_REVIEW",
+          "INVOICE_READ",
+          "INVOICE_MAINTAIN",
           "TEACHING_READ",
           "TEACHING_SELF_READ",
           "TEACHING_MAINTAIN",
@@ -797,5 +823,6 @@ public final class PermissionCatalog {
           "CUSTOMER_DUPLICATE_OVERRIDE",
           "CUSTOMER_TRANSFER_APPLY",
           "CUSTOMER_SHARE_APPLY",
-          "CUSTOMER_IMPORT");
+          "CUSTOMER_IMPORT",
+          "RECEIPT_REVIEW_DATE_CORRECT");
 }
