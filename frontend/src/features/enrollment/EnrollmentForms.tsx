@@ -1132,6 +1132,18 @@ export function EnrollmentDetail({
                 }}
                 onError={setError}
               />
+              <UnapproveButton
+                enrollment={detail.data}
+                onDone={() => {
+                  void detail.refetch();
+                  void outstanding.refetch();
+                  void receipts.refetch();
+                  void balance.refetch();
+                  void allocations.refetch();
+                }}
+                onError={setError}
+                onUnauthorized={onUnauthorized}
+              />
             </Space>
             <Table
               rowKey="id"
@@ -1194,6 +1206,16 @@ export function EnrollmentDetail({
                         }}
                         onError={setError}
                       />
+                      <ReverseReceiptButton
+                        receipt={receipt}
+                        onDone={() => {
+                          void receipts.refetch();
+                          void balance.refetch();
+                          void outstanding.refetch();
+                        }}
+                        onError={setError}
+                        onUnauthorized={onUnauthorized}
+                      />
                     </Space>
                   ),
                 },
@@ -1236,8 +1258,10 @@ export function EnrollmentDetail({
               schoolId={detail.data.schoolId!}
               courses={detail.data.courses ?? []}
               receipts={receipts.data ?? []}
+              netAmount={detail.data.netAmount}
               onUnauthorized={onUnauthorized}
               onChanged={() => {
+                void detail.refetch();
                 void outstanding.refetch();
                 void balance.refetch();
                 void allocations.refetch();
@@ -1698,6 +1722,256 @@ export function VoidReceiptButton({
             onChange={(event) => setReason(event.target.value)}
             maxLength={500}
           />
+        </Modal>
+      ) : null}
+    </>
+  );
+}
+
+/** 反审核的阻塞原因：服务端按资金、预占、进班、消费四类前置条件返回稳定错误码。 */
+const UNAPPROVE_BLOCKERS: Record<string, string> = {
+  ENROLLMENT_HAS_ALLOCATION: "该报名仍有有效资金分配，请先释放分配。",
+  ENROLLMENT_HAS_RESERVATION:
+    "该报名仍有有效资金预占，请先取消现金退款的准备单。",
+  ENROLLMENT_IN_CLASS: "该报名已进班，请先退班。",
+  ENROLLMENT_HAS_CONSUMPTION: "该报名已有课次消费或考勤记录，请先退课。",
+  ENROLLMENT_NOT_ACTIVE: "只有已审核生效的报名才能反审核。",
+};
+
+/**
+ * 反审核报名：仅已审核报名可回退到待审核。
+ *
+ * <p>服务端会先检查资金分配、资金预占、班级成员与课次消费；任一命中即 409，
+ * 这里把具体阻塞原因留在弹窗里，方便操作者按提示先撤分配 / 退班 / 退课。
+ */
+export function UnapproveButton({
+  enrollment,
+  onDone,
+  onError,
+  onUnauthorized,
+}: {
+  enrollment: EnrollmentView;
+  onDone: () => void;
+  onError: (message: string) => void;
+  onUnauthorized: () => void;
+}) {
+  const [busy, setBusy] = useState(false);
+  const [open, setOpen] = useState(false);
+  const [reason, setReason] = useState("");
+  const [blocking, setBlocking] = useState<{ code: string; message: string }>();
+  const requestId = useRef<string | null>(null);
+
+  if (enrollment.status !== "ACTIVE") return null;
+
+  async function unapproveIt() {
+    setBusy(true);
+    setBlocking(undefined);
+    try {
+      const token = await csrf();
+      const { error: problem, response } = await api.POST(
+        "/api/enrollment/enrollments/{id}/unapprove",
+        {
+          params: { path: { id: enrollment.id! } },
+          headers: { [token.headerName!]: token.token! },
+          body: {
+            requestId: requestId.current ?? newRequestId(),
+            reason: reason.trim(),
+          },
+        },
+      );
+      const code = (problem as { code?: string } | undefined)?.code;
+      if (response.status === 401) {
+        onUnauthorized();
+        return;
+      }
+      if (response.status === 409 && code) {
+        setBlocking({
+          code,
+          message:
+            UNAPPROVE_BLOCKERS[code] ??
+            businessError(problem, "当前不能反审核。"),
+        });
+        return;
+      }
+      if (!response.ok) {
+        onError(businessError(problem, "反审核失败，请核对权限。"));
+        return;
+      }
+      setOpen(false);
+      requestId.current = null;
+      onDone();
+    } catch {
+      onError("无法获取安全令牌或网络中断，请重试。");
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  return (
+    <>
+      <Button
+        danger
+        disabled={busy}
+        onClick={() => {
+          setReason("");
+          setBlocking(undefined);
+          requestId.current = newRequestId();
+          setOpen(true);
+        }}
+      >
+        反审核
+      </Button>
+      {open ? (
+        <Modal
+          open
+          title="反审核报名"
+          onCancel={() => setOpen(false)}
+          onOk={() => void unapproveIt()}
+          okText="确认反审核"
+          confirmLoading={busy}
+          okButtonProps={{ danger: true, disabled: !reason.trim() }}
+        >
+          <Typography.Paragraph type="secondary">
+            反审核会把报名退回待审核。若仍有资金分配、资金预占、班级成员或课次消费，系统会拒绝并给出原因。
+          </Typography.Paragraph>
+          <Input.TextArea
+            aria-label="反审核原因"
+            placeholder="填写反审核原因（写入审计）"
+            value={reason}
+            onChange={(event) => setReason(event.target.value)}
+            maxLength={200}
+          />
+          {blocking ? (
+            <Alert
+              style={{ marginTop: 12 }}
+              type="warning"
+              showIcon
+              title={blocking.message}
+              description={`错误码：${blocking.code}`}
+            />
+          ) : null}
+        </Modal>
+      ) : null}
+    </>
+  );
+}
+
+/** 现金收款冲正：原收款保留并新增负向流水，改由重录正确收款完成纠错。 */
+const REVERSAL_BLOCKERS: Record<string, string> = {
+  RECEIPT_HAS_ALLOCATIONS: "该收款已有有效分配，请先释放分配再冲正。",
+  RECEIPT_HAS_REFUNDS: "该收款已有退款占用，请先处理退款再冲正。",
+  RECEIPT_ALREADY_REVERSED: "该收款已经冲正，不能重复冲正。",
+  RECEIPT_NOT_CASH: "只有现金收款可以走冲正，其他方式请用作废或退款。",
+  RECEIPT_NOT_CONFIRMED: "只有已确认的收款才能冲正。",
+  PERIOD_LOCKED: "原收款所在财务月份已锁定，请先在财务锁月中解锁再冲正。",
+};
+
+export function ReverseReceiptButton({
+  receipt,
+  onDone,
+  onError,
+  onUnauthorized,
+}: {
+  receipt: Receipt;
+  onDone: () => void;
+  onError: (message: string) => void;
+  onUnauthorized: () => void;
+}) {
+  const [busy, setBusy] = useState(false);
+  const [open, setOpen] = useState(false);
+  const [reason, setReason] = useState("");
+  const [blocking, setBlocking] = useState<{ code: string; message: string }>();
+  const requestId = useRef<string | null>(null);
+
+  if (receipt.method !== "CASH" || receipt.status !== "CONFIRMED") return null;
+
+  async function reverseIt() {
+    setBusy(true);
+    setBlocking(undefined);
+    try {
+      const token = await csrf();
+      const { error: problem, response } = await api.POST(
+        "/api/funds/receipts/{id}/reverse",
+        {
+          params: { path: { id: receipt.id! } },
+          headers: { [token.headerName!]: token.token! },
+          body: {
+            requestId: requestId.current ?? newRequestId(),
+            reason: reason.trim(),
+          },
+        },
+      );
+      const code = (problem as { code?: string } | undefined)?.code;
+      if (response.status === 401) {
+        onUnauthorized();
+        return;
+      }
+      if (response.status === 409 && code) {
+        setBlocking({
+          code,
+          message:
+            REVERSAL_BLOCKERS[code] ?? businessError(problem, "当前不能冲正。"),
+        });
+        return;
+      }
+      if (!response.ok) {
+        onError(businessError(problem, "冲正失败，请核对权限。"));
+        return;
+      }
+      setOpen(false);
+      requestId.current = null;
+      onDone();
+    } catch {
+      onError("无法获取安全令牌或网络中断，请重试。");
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  return (
+    <>
+      <Button
+        size="small"
+        disabled={busy}
+        onClick={() => {
+          setReason("");
+          setBlocking(undefined);
+          requestId.current = newRequestId();
+          setOpen(true);
+        }}
+      >
+        现金冲正
+      </Button>
+      {open ? (
+        <Modal
+          open
+          title="冲正现金收款"
+          onCancel={() => setOpen(false)}
+          onOk={() => void reverseIt()}
+          okText="确认冲正"
+          confirmLoading={busy}
+          okButtonProps={{ danger: true, disabled: !reason.trim() }}
+        >
+          <Typography.Paragraph type="secondary">
+            冲正保留原收款并追加一条负向流水，余额净额归零；请随后重新登记正确的收款。
+            冲正按原收款月份记账，该月已锁定时需先解锁。
+          </Typography.Paragraph>
+          <Input.TextArea
+            aria-label="冲正原因"
+            placeholder="填写冲正原因（写入审计）"
+            value={reason}
+            onChange={(event) => setReason(event.target.value)}
+            maxLength={500}
+          />
+          {blocking ? (
+            <Alert
+              style={{ marginTop: 12 }}
+              type="warning"
+              showIcon
+              title={blocking.message}
+              description={`错误码：${blocking.code}`}
+            />
+          ) : null}
         </Modal>
       ) : null}
     </>

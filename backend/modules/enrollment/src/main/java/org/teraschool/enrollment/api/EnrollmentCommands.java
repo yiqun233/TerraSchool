@@ -9,6 +9,9 @@ public interface EnrollmentCommands {
 
   EnrollmentView approve(UUID id, EnrollmentVersion command);
 
+  /** 把已审核报名退回待审核；存在有效分配、预占、进班或课次消费时拒绝。 */
+  EnrollmentView unapprove(UUID id, UnapproveEnrollment command);
+
   /** Extend the frozen learning period to an explicitly approved end date. */
   EnrollmentView defer(UUID id, DeferEnrollment command);
 

@@ -48,6 +48,7 @@ public class EnrollmentService implements EnrollmentQueries, EnrollmentCommands,
   private final org.teraschool.finance.api.PeriodGate periods;
   private final List<DiscountGuard> discountGuards;
   private final DiscountApproval discountApproval;
+  private final List<UnapproveGuard> unapproveGuards;
 
   public EnrollmentService(
       CurrentActor actors,
@@ -60,7 +61,8 @@ public class EnrollmentService implements EnrollmentQueries, EnrollmentCommands,
       @Lazy AdmissionGate admission,
       org.teraschool.finance.api.PeriodGate periods,
       List<DiscountGuard> discountGuards,
-      @Lazy DiscountApproval discountApproval) {
+      @Lazy DiscountApproval discountApproval,
+      List<UnapproveGuard> unapproveGuards) {
     this.actors = actors;
     this.tx = tx;
     this.sql = sql;
@@ -72,6 +74,7 @@ public class EnrollmentService implements EnrollmentQueries, EnrollmentCommands,
     this.periods = periods;
     this.discountGuards = List.copyOf(discountGuards);
     this.discountApproval = discountApproval;
+    this.unapproveGuards = List.copyOf(unapproveGuards);
   }
 
   // ---------------------------------------------------------------- 查询
@@ -498,6 +501,63 @@ public class EnrollmentService implements EnrollmentQueries, EnrollmentCommands,
   }
 
   @Override
+  public EnrollmentView unapprove(UUID id, UnapproveEnrollment command) {
+    try (var trace = RequestTrace.open(RequestTrace.Source.APPLICATION)) {
+      return unapproveWithTrace(id, command);
+    }
+  }
+
+  /**
+   * 反审核只回退状态，不删除审核历史之外的任何事实。
+   *
+   * <p>资金占用、资金预占、进班、课次消费与考勤任一仍有效时拒绝，并给出稳定的阻塞码； 调用方必须先撤分配、取消退款、退班或退课，再重试。重放同一 requestId 直接返回原结果。
+   */
+  private EnrollmentView unapproveWithTrace(UUID id, UnapproveEnrollment command) {
+    if (id == null || command == null || command.requestId() == null)
+      throw new IllegalArgumentException("需要报名、反审核原因和请求身份");
+    var reason = text(command.reason(), 200, "反审核原因");
+    if (reason == null) throw new IllegalArgumentException("需要反审核原因");
+    var actor = actors.requireAction("ENROLLMENT_UNAPPROVE");
+    return tx.execute(
+        actor.tenantId(),
+        () -> {
+          schools.lockTenant(actor.tenantId());
+          var verified = actors.requireActionInTransaction("ENROLLMENT_UNAPPROVE");
+          var row = requireEnrollmentForUpdate(id);
+          var schoolId = row.get("school_id", UUID.class);
+          if (!verified.schools().contains(schoolId))
+            throw new AccessDeniedException("无该学校的报名反审核权限");
+          if (!schools.require(schoolId).active()) throw new AccessDeniedException("学校已停用，不能反审核报名");
+          var digest = fingerprint("ENROLLMENT_UNAPPROVE", id.toString(), reason);
+          if (previousRequest(verified, command.requestId(), digest, "ENROLLMENT_UNAPPROVE")
+              != null)
+            return view(
+                requireEnrollmentByTenant(id),
+                students.require(row.get("student_id", UUID.class)).name());
+          if (!"ACTIVE".equals(row.get("status", String.class)))
+            throw new EnrollmentConflict("ENROLLMENT_NOT_ACTIVE");
+          for (var guard : unapproveGuards) guard.requireUnapprovable(id, schoolId);
+          int updated =
+              sql.execute(
+                  "update enrollment.enrollment set status='PENDING_AUDIT',approved_at=null,"
+                      + "approved_by=null,version=version+1 where id=? and version=? and status='ACTIVE'",
+                  id,
+                  row.get("version", Long.class));
+          if (updated != 1) throw new EnrollmentConflict("VERSION_CONFLICT");
+          audit(
+              verified,
+              "ENROLLMENT_UNAPPROVED",
+              id,
+              schoolId,
+              "status=ACTIVE->PENDING_AUDIT;reason=" + reason);
+          rememberRequest(verified, command.requestId(), "ENROLLMENT_UNAPPROVE", id, digest);
+          return view(
+              requireEnrollmentByTenant(id),
+              students.require(row.get("student_id", UUID.class)).name());
+        });
+  }
+
+  @Override
   public EnrollmentView defer(UUID id, DeferEnrollment command) {
     try (var trace = RequestTrace.open(RequestTrace.Source.APPLICATION)) {
       if (id == null
@@ -568,8 +628,8 @@ public class EnrollmentService implements EnrollmentQueries, EnrollmentCommands,
   /**
    * 记录本次退课时并追加应收减项。
    *
-   * <p>金额按报名冻结快照计算：单价 = 价格 ÷ 购买课时（6 位），本次减项 = 单价 × 本次退课时（2 位）。 这里只校验不超过「购买课时 −
-   * 已退课时」；已消耗课时由编排用例先行校验。
+   * <p>金额按报名冻结快照计算：单价 =（价格 − 优惠）÷ 购买课时（6 位），本次减项 = 单价 × 本次退课时（2 位）；模式 4 再先扣已退费用与已退课时。这里只校验不超过「购买课时
+   * − 已退课时」；已消耗课时与累计可退金额由编排用例先行校验。
    */
   private CancellationView cancelHoursWithTrace(UUID id, CancelHours command) {
     if (id == null || command == null) throw new IllegalArgumentException("需要报名和退课时");
@@ -591,6 +651,8 @@ public class EnrollmentService implements EnrollmentQueries, EnrollmentCommands,
           var purchased = row.get("hours", BigDecimal.class);
           var mode = row.get("settlement_mode", Integer.class);
           var cancelled = cancelledHours(id);
+          // 退课时按净应收单价计算：优惠先从报名总价扣除，避免把折扣部分也退给学员。
+          var netPrice = price.subtract(discountAmount(id));
           if (hours.compareTo(purchased.subtract(cancelled)) > 0)
             throw new EnrollmentConflict("HOURS_EXCEED_REMAINING");
           BigDecimal amount;
@@ -630,9 +692,17 @@ public class EnrollmentService implements EnrollmentQueries, EnrollmentCommands,
                 amount,
                 line.get("id", UUID.class));
           } else {
-            var unit = price.divide(purchased, 6, RoundingMode.HALF_UP);
+            var fee = netPrice;
+            var feeHours = purchased;
+            if (mode != null && mode == 4) {
+              // 模式 4：按"退课后实际费用"的单价退，先扣掉已退费用与已退课时。
+              fee = fee.subtract(cancelledAmount(id));
+              feeHours = feeHours.subtract(cancelled);
+            }
+            if (feeHours.signum() <= 0) throw new EnrollmentConflict("HOURS_EXCEED_REMAINING");
+            var unit = fee.divide(feeHours, 6, RoundingMode.HALF_UP);
             amount = unit.multiply(hours).setScale(2, RoundingMode.HALF_UP);
-            amount = customAmount(command, price, id, amount);
+            amount = customAmount(command, netPrice, id, amount);
           }
           var cancellationId = UUID.randomUUID();
           sql.execute(
@@ -1559,6 +1629,21 @@ public class EnrollmentService implements EnrollmentQueries, EnrollmentCommands,
     return row.get("resource_id", UUID.class);
   }
 
+  private UUID previousRequest(Actor actor, UUID requestId, String fingerprint, String kind) {
+    var row =
+        sql.fetchOne(
+            "select resource_id,fingerprint,kind from enrollment.creation_request"
+                + " where tenant_id=? and actor_id=? and request_id=?",
+            actor.tenantId(),
+            actor.accountId(),
+            requestId);
+    if (row == null) return null;
+    if (!fingerprint.equals(row.get("fingerprint", String.class))
+        || !kind.equals(row.get("kind", String.class)))
+      throw new EnrollmentConflict("IDEMPOTENCY_MISMATCH");
+    return row.get("resource_id", UUID.class);
+  }
+
   private void rememberRequest(
       ResourceScope scope, UUID requestId, UUID resource, String fingerprint) {
     sql.execute(
@@ -1578,6 +1663,19 @@ public class EnrollmentService implements EnrollmentQueries, EnrollmentCommands,
         actor.tenantId(),
         actor.accountId(),
         requestId,
+        resource,
+        fingerprint);
+  }
+
+  private void rememberRequest(
+      Actor actor, UUID requestId, String kind, UUID resource, String fingerprint) {
+    sql.execute(
+        "insert into enrollment.creation_request(tenant_id,actor_id,request_id,kind,resource_id,fingerprint)"
+            + " values (?,?,?,?,?,?)",
+        actor.tenantId(),
+        actor.accountId(),
+        requestId,
+        kind,
         resource,
         fingerprint);
   }

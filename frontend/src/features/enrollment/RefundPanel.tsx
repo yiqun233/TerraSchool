@@ -42,6 +42,7 @@ export function RefundPanel({
   schoolId,
   courses,
   receipts = [],
+  netAmount,
   onUnauthorized,
   onChanged,
 }: {
@@ -50,6 +51,8 @@ export function RefundPanel({
   schoolId: string;
   courses: components["schemas"]["CourseView"][];
   receipts?: components["schemas"]["Receipt"][];
+  /** 当前净应收（含未退服务费）；用于展示课时费的可退上限。 */
+  netAmount?: string;
   onUnauthorized: () => void;
   onChanged: () => void;
 }) {
@@ -72,6 +75,21 @@ export function RefundPanel({
         throw new Error("登录已失效，请重新登录");
       }
       if (!response.ok || !data) throw new Error("无法读取账户余额");
+      return data;
+    },
+  });
+  const reconciliation = useQuery({
+    queryKey: ["enrollment-reconciliation", enrollmentId],
+    queryFn: async ({ signal }) => {
+      const { data, response } = await api.GET(
+        "/api/teaching/enrollments/{id}/reconciliation",
+        { params: { path: { id: enrollmentId } }, signal },
+      );
+      if (response.status === 401) {
+        onUnauthorized();
+        throw new Error("登录已失效，请重新登录");
+      }
+      if (!response.ok || !data) return null;
       return data;
     },
   });
@@ -143,6 +161,7 @@ export function RefundPanel({
       }
       await refunds.refetch();
       await balance.refetch();
+      await reconciliation.refetch();
       onChanged();
     } catch (failure) {
       // 会话在 csrf 阶段失效时不会再进入上面的 401 分支，必须在这里分流回登录页。
@@ -156,6 +175,24 @@ export function RefundPanel({
     }
   }
 
+  // 可退上限按「净应收 − 未退服务费 − 已消费课时费」估算，与后端课时退款封顶口径一致。
+  const serviceFeeRefundable = (fees.data ?? []).reduce(
+    (sum, item) => sum + Number(item.refundable ?? 0),
+    0,
+  );
+  const consumedAmount = Number(reconciliation.data?.consumedAmount ?? 0);
+  const refundableCap =
+    netAmount === undefined || fees.data === undefined || !reconciliation.data
+      ? null
+      : Math.max(0, Number(netAmount) - serviceFeeRefundable - consumedAmount);
+  const latestReceiptMonth = receipts.reduce(
+    (latest, item) =>
+      item.occurredOn && (!latest || item.occurredOn > latest)
+        ? item.occurredOn.slice(0, 7)
+        : latest,
+    "",
+  );
+
   return (
     <>
       <Descriptions column={3} size="small" bordered style={{ marginTop: 16 }}>
@@ -168,7 +205,21 @@ export function RefundPanel({
         <Descriptions.Item label="可用">
           {balance.data?.available ?? "—"}
         </Descriptions.Item>
+        <Descriptions.Item label="可退上限（课时费）">
+          {refundableCap === null ? "—" : refundableCap.toFixed(2)}
+        </Descriptions.Item>
+        <Descriptions.Item label="已消费金额">
+          {reconciliation.data?.consumedAmount ?? "—"}
+        </Descriptions.Item>
+        <Descriptions.Item label="剩余课时">
+          {reconciliation.data?.remainingHours ?? "—"}
+        </Descriptions.Item>
       </Descriptions>
+      <Typography.Paragraph type="secondary" style={{ marginTop: 8 }}>
+        退款与冲正按原收款月份回记
+        {latestReceiptMonth ? `（当前收款月份 ${latestReceiptMonth}）` : ""}
+        ；该月已锁定需先在财务锁月解锁，系统不会改记到当月。
+      </Typography.Paragraph>
       {error ? (
         <Alert title={error} type="error" showIcon style={{ marginTop: 8 }} />
       ) : null}
@@ -208,6 +259,7 @@ export function RefundPanel({
             setFeeRefund(false);
             void fees.refetch();
             void balance.refetch();
+            void reconciliation.refetch();
             onChanged();
           }}
         />
@@ -327,6 +379,7 @@ export function RefundPanel({
             setCancelling(false);
             void balance.refetch();
             void refunds.refetch();
+            void reconciliation.refetch();
             onChanged();
           }}
           onError={setError}

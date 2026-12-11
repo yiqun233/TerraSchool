@@ -10,6 +10,9 @@ public interface FundsQueries {
 
   List<Receipt> receipts(UUID studentId);
 
+  /** 某条收款的冲正记录；用于界面标记与对账。 */
+  List<ReceiptReversal> receiptReversals(UUID receiptId);
+
   List<Allocation> allocations(UUID enrollmentId);
 
   /** 收款 CSV 导出（学校 + 日期范围），导出写审计。 */

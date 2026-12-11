@@ -121,4 +121,10 @@ class EnrollmentHttp {
     }
     return view;
   }
+
+  /** 反审核：仅未产生资金占用、预占、进班与课次消费的报名可回退到待审核。 */
+  @PostMapping(value = "/api/enrollment/enrollments/{id}/unapprove", consumes = "application/json")
+  EnrollmentView unapprove(@PathVariable UUID id, @RequestBody UnapproveEnrollment command) {
+    return commands.unapprove(id, command);
+  }
 }

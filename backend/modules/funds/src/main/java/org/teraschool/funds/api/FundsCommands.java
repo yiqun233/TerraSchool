@@ -7,6 +7,9 @@ public interface FundsCommands {
 
   Receipt voidReceipt(UUID id, FundsVersion command);
 
+  /** 现金已付纠错：冲正 + 重录；原收款不变，生成负向流水，锁月时拒绝。 */
+  ReceiptReversal reverseReceipt(UUID id, ReverseReceipt command);
+
   Allocation allocate(AllocateReceipt command);
 
   /** 记一条期初余额（迁移用）；不产生实收，也不影响未收金额。 */
