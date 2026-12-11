@@ -64,6 +64,18 @@ const problems: Record<string, string> = {
   MAKEUP_ATTENDANCE_NOT_ELIGIBLE:
     "该学员的原课补课资格已变化，请刷新后重新核对。",
   STUDENT_CLASH: "学员在目标时段已有其他课次。",
+  TRIAL_CAPACITY_FULL: "该课程这一时段的名额已满，请约其他时段。",
+  TRIAL_COURSE_INACTIVE: "该试听课程已停用，请选择启用的课程。",
+  TRIAL_BOOKING_DUPLICATE: "这名客户已经约过同一课程同一时段。",
+  TRIAL_BOOKING_STATE_INVALID: "预约当前状态不允许这样操作，请刷新后重试。",
+  TRIAL_CAPACITY_BELOW_BOOKED:
+    "新容量低于该课程已占用的预约数，请先处理现有预约。",
+  TRIAL_ALREADY_CONVERTED: "这条预约已经转成报名，不能重复转。",
+  TRIAL_CUSTOMER_ALREADY_STUDENT:
+    "该客户已有学员档案，请直接为其登记报名，避免重复建档。",
+  TRIAL_ENROLLMENT_SCHOOL_MISMATCH:
+    "生成了其他校区的报名，请核对试听课程校区。",
+  IDEMPOTENCY_MISMATCH: "同一请求号提交了不同内容，请刷新后重新提交。",
 };
 
 export function businessError(problem: unknown, fallback: string) {

@@ -155,6 +155,11 @@ class Errors {
     return problem(409, error.code());
   }
 
+  @ExceptionHandler(org.teraschool.admissions.api.TrialConflict.class)
+  ResponseEntity<ProblemDetail> trialConflict(org.teraschool.admissions.api.TrialConflict error) {
+    return problem(409, error.code());
+  }
+
   @ExceptionHandler(AccessDeniedException.class)
   ResponseEntity<ProblemDetail> denied() {
     return problem(403, "ACCESS_DENIED");

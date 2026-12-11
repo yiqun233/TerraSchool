@@ -106,4 +106,11 @@ public interface OrganizationQueries {
    * <p>只用于会话顶栏呈现，不作为权限或人员身份判断；同账号多条在职记录时取姓名排序第一条。
    */
   String employeeDisplayName(java.util.UUID accountId);
+
+  /**
+   * 账号在本校的在职员工标识；没有绑定员工或已停用时返回 null。
+   *
+   * <p>用于把账号落到需要员工标识的业务字段上，例如试听预约转报名时把预约顾问写入报名课程顾问。
+   */
+  java.util.UUID employeeId(java.util.UUID schoolId, java.util.UUID accountId);
 }
