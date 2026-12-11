@@ -10,6 +10,7 @@ import {
   Row,
   Select,
   Space,
+  Switch,
 } from "antd";
 import { useQuery } from "@tanstack/react-query";
 import { api, csrf } from "../../shared/http";
@@ -44,6 +45,8 @@ type Draft = {
   businessLicenseValidTo: string;
   businessHours: string;
   district: string;
+  displayColor?: string;
+  isVirtual?: boolean;
   contractTemplateType: string;
   contactPhone: string;
   managerEmployeeId?: string;
@@ -225,6 +228,8 @@ export function OrganizationEditor({
       businessLicenseValidTo: selected?.businessLicenseValidTo ?? "",
       businessHours: selected?.businessHours ?? "",
       district: selected?.district ?? "",
+      displayColor: selected?.displayColor ?? "",
+      isVirtual: selected?.isVirtual ?? false,
       contractTemplateType: selected?.contractTemplateType ?? "",
       contactPhone: selected?.contactPhone ?? "",
       managerEmployeeId: selected?.managerEmployeeId,
@@ -279,6 +284,8 @@ export function OrganizationEditor({
                   businessLicenseValidTo: values.businessLicenseValidTo,
                   businessHours: values.businessHours,
                   district: values.district,
+                  displayColor: values.displayColor?.trim() || undefined,
+                  isVirtual: values.isVirtual ?? false,
                   contractTemplateType: values.contractTemplateType,
                   contactPhone: values.contactPhone,
                   managerEmployeeId: values.managerEmployeeId || undefined,
@@ -465,10 +472,7 @@ export function OrganizationEditor({
                   </Form.Item>
                 </Col>
                 <Col span={12}>
-                  <Form.Item
-                    name="managerEmployeeId"
-                    label="负责人员工关联"
-                  >
+                  <Form.Item name="managerEmployeeId" label="负责人员工关联">
                     <Select
                       allowClear
                       showSearch={{
@@ -544,6 +548,31 @@ export function OrganizationEditor({
                     rules={[{ max: 50 }]}
                   >
                     <Input maxLength={50} />
+                  </Form.Item>
+                </Col>
+                <Col span={12}>
+                  <Form.Item
+                    name="displayColor"
+                    label="展示色"
+                    rules={[
+                      {
+                        pattern: /^#[0-9A-Fa-f]{6}$/,
+                        message: "请填写 #RRGGBB 形式的色值，例如 #2F80ED",
+                      },
+                    ]}
+                    extra="用于目录与看板上的校区标识，可留空"
+                  >
+                    <Input maxLength={7} placeholder="#2F80ED" />
+                  </Form.Item>
+                </Col>
+                <Col span={12}>
+                  <Form.Item
+                    name="isVirtual"
+                    label="虚拟校区"
+                    valuePropName="checked"
+                    extra="对应旧校区档案的虚拟标记，仅作组织展示"
+                  >
+                    <Switch />
                   </Form.Item>
                 </Col>
                 <Col span={12}>

@@ -154,6 +154,28 @@ function CampusProfile({ campus }: { campus: CampusUnit }) {
       <Descriptions.Item label="区/县">
         {filled(campus.district)}
       </Descriptions.Item>
+      <Descriptions.Item label="展示色">
+        {campus.displayColor ? (
+          <Space size={6}>
+            <span
+              style={{
+                display: "inline-block",
+                width: 12,
+                height: 12,
+                borderRadius: 3,
+                background: campus.displayColor,
+                border: "1px solid rgba(0, 0, 0, 0.15)",
+              }}
+            />
+            <span>{campus.displayColor}</span>
+          </Space>
+        ) : (
+          "—"
+        )}
+      </Descriptions.Item>
+      <Descriptions.Item label="虚拟校区">
+        {campus.isVirtual ? "是" : "否"}
+      </Descriptions.Item>
       <Descriptions.Item label="经纬度">
         {coordinates(campus.longitude, campus.latitude)}
       </Descriptions.Item>
@@ -1164,7 +1186,35 @@ export function OrganizationDirectory() {
                             width: 180,
                             render: (name: string, unit: Unit) => (
                               <div>
-                                <div>{name}</div>
+                                <div>
+                                  {unit.displayColor ? (
+                                    <span
+                                      style={{
+                                        display: "inline-block",
+                                        width: 8,
+                                        height: 8,
+                                        borderRadius: "50%",
+                                        background: unit.displayColor,
+                                        marginRight: 6,
+                                      }}
+                                    />
+                                  ) : null}
+                                  {name}
+                                  {unit.isVirtual ? (
+                                    <span
+                                      style={{
+                                        marginLeft: 6,
+                                        padding: "0 4px",
+                                        borderRadius: 2,
+                                        border: "1px solid rgba(0, 0, 0, 0.15)",
+                                        color: "rgba(0, 0, 0, 0.45)",
+                                        fontSize: 12,
+                                      }}
+                                    >
+                                      虚拟
+                                    </span>
+                                  ) : null}
+                                </div>
                                 {unit.shortName ? (
                                   <div className={styles.shortName}>
                                     {unit.shortName}

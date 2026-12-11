@@ -19,6 +19,7 @@ import { newRequestId } from "../../shared/ids";
 import { Page, PageHeader, Panel, StateBlock } from "../../shared/ui/Page";
 import { useSession } from "../../app/session";
 import { checked, errorMessage } from "../shared/commercial";
+import { CampusTrialCoursesTab } from "./CampusTrialCoursesTab";
 import { CustomerSchoolSelect, useCustomerSchools } from "./customerSchools";
 
 type Course = components["schemas"]["TrialCourse"];
@@ -454,6 +455,18 @@ export function TrialWorkspace({
                     ]}
                   />
                 </Panel>
+              ),
+            },
+            {
+              key: "campuses",
+              label: "校区可约课程",
+              children: (
+                <CampusTrialCoursesTab
+                  schoolId={current}
+                  canRead={canRead}
+                  canMaintain={canMaintain}
+                  onUnauthorized={onUnauthorized}
+                />
               ),
             },
           ]}
