@@ -17,8 +17,10 @@ import {
   Typography,
 } from "antd";
 import { api, csrf } from "../../shared/http";
+import { useSession } from "../../app/session";
 import type { components } from "../../shared/generated/api";
 import { RefundPanel } from "./RefundPanel";
+import { PreassignmentPanel } from "../teaching/PreassignmentPanel";
 import { EnrollmentAdmission } from "./EnrollmentAdmission";
 import { FormalReceiptDialog } from "./FormalReceiptDialog";
 import { businessError } from "../shared/commercial";
@@ -976,6 +978,7 @@ export function EnrollmentDetail({
   onClose: () => void;
   onUnauthorized: () => void;
 }) {
+  const { permissions } = useSession();
   const [error, setError] = useState("");
   const [receipting, setReceipting] = useState(false);
   const [documentId, setDocumentId] = useState<string>();
@@ -1214,6 +1217,18 @@ export function EnrollmentDetail({
               locale={{ emptyText: "按价格版本所属课程自动生成一条明细" }}
             />
           </Card>
+          {permissions?.grantedActions?.includes("TEACHING_READ") ? (
+            <Card size="small" title="预进班" style={{ marginTop: 16 }}>
+              <PreassignmentPanel
+                enrollmentId={id}
+                schoolId={detail.data.schoolId!}
+                canMaintain={
+                  !!permissions?.grantedActions?.includes("CLASS_PREASSIGN")
+                }
+                onUnauthorized={onUnauthorized}
+              />
+            </Card>
+          ) : null}
           <Card size="small" title="退款与现金退出" style={{ marginTop: 16 }}>
             <RefundPanel
               enrollmentId={id}

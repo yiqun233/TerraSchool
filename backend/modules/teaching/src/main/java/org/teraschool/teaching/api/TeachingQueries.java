@@ -251,4 +251,21 @@ public interface TeachingQueries {
   List<AttendanceView> attendance(UUID lessonId);
 
   EnrollmentReconciliation reconciliation(UUID enrollmentId);
+
+  /** 预进班记录：按班级、报名或状态筛选，按创建时间倒序分页。 */
+  PreassignmentPage preassignments(
+      UUID classId, UUID enrollmentId, String status, int page, int size);
+
+  /** 整班合并预览：人数、容量、未消课时、未来课次与阻断原因。 */
+  ClassMergePreview mergePreview(UUID sourceClassId, UUID targetClassId);
+
+  /** 未进班监控：报名无在班关系，附带建议班级与全量汇总。 */
+  UnassignedEnrollmentPage unassignedEnrollments(
+      UUID schoolId,
+      String from,
+      String to,
+      String paymentStatus,
+      String classHint,
+      int page,
+      int size);
 }

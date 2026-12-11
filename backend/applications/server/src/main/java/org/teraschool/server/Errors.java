@@ -125,6 +125,12 @@ class Errors {
     return problem(409, error.code());
   }
 
+  @ExceptionHandler(org.teraschool.teaching.api.ClassOperationConflict.class)
+  ResponseEntity<ProblemDetail> classOperationConflict(
+      org.teraschool.teaching.api.ClassOperationConflict error) {
+    return problem(409, error.code());
+  }
+
   @ExceptionHandler(org.teraschool.teaching.api.ScheduleConflict.class)
   ResponseEntity<ProblemDetail> scheduleConflict(
       org.teraschool.teaching.api.ScheduleConflict error) {

@@ -92,4 +92,16 @@ public interface TeachingCommands {
 
   /** 标记一条站内信已读。 */
   void markNotificationRead(UUID id);
+
+  /** 登记预进班；同一报名已有 PENDING 时拒绝。 */
+  PreassignmentView createPreassignment(CreatePreassignment command);
+
+  /** 撤销 PENDING 的预进班；已撤销时按首次结果返回。 */
+  PreassignmentView cancelPreassignment(UUID id, CancelPreassignment command);
+
+  /** 确认预进班并正式入班；复用容量、同校与课程校验。 */
+  PreassignmentView confirmPreassignment(UUID id, ConfirmPreassignment command);
+
+  /** 整班合并：迁移源班在班学员与未来课次到目标班，源班结班。 */
+  ClassMergeResult mergeClass(UUID sourceClassId, MergeClass command);
 }

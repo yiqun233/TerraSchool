@@ -76,6 +76,24 @@ const problems: Record<string, string> = {
   TRIAL_ENROLLMENT_SCHOOL_MISMATCH:
     "生成了其他校区的报名，请核对试听课程校区。",
   IDEMPOTENCY_MISMATCH: "同一请求号提交了不同内容，请刷新后重新提交。",
+  PREASSIGNMENT_ALREADY_PENDING:
+    "该报名已有待审核的预进班，请先撤销再重新登记。",
+  PREASSIGNMENT_ALREADY_ENROLLED: "该报名已在目标班，无需再登记预进班。",
+  PREASSIGNMENT_NOT_PENDING: "该预进班已确认或已撤销，请刷新后再操作。",
+  PREASSIGNMENT_NOT_FOUND: "预进班记录不存在，请刷新列表。",
+  CLASS_MERGE_SAME_CLASS: "源班与目标班不能是同一个班。",
+  CLASS_MERGE_SCHOOL_MISMATCH: "源班与目标班须属于同一所学校。",
+  CLASS_MERGE_SOURCE_STATUS: "源班已结班或已取消，不能作为合并来源。",
+  CLASS_MERGE_TARGET_STATUS:
+    "目标班须处于进行中或已开课状态，已结班/已取消的班不能接收合并。",
+  CLASS_MERGE_STUDENT_DUPLICATE:
+    "源班有学员已在目标班，请先处理重复学员再合并。",
+  CLASS_MERGE_CAPACITY: "目标班剩余容量不足以接收源班全部学员。",
+  ENROLLMENT_NOT_ACTIVE: "报名尚未生效，不能入班或登记预进班。",
+  ENROLLMENT_HAS_NO_COURSE: "该报名没有课程明细，请先补全报名课程。",
+  ENROLLMENT_COURSE_MISMATCH: "报名课程与目标班级的课程不一致。",
+  CLASS_NOT_ACTIVE: "目标班级当前不可入班，请选择进行中的班级。",
+  CAMPUS_MISMATCH: "报名与班级不在同一校区。",
 };
 
 export function businessError(problem: unknown, fallback: string) {

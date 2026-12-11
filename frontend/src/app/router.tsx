@@ -72,6 +72,12 @@ const StudentProgressPage = lazy(async () => {
   return { default: withUnauthorized(StudentProgressPage) };
 });
 
+const UnassignedPage = lazy(async () => {
+  const { UnassignedEnrollmentsPage } =
+    await import("../features/teaching/UnassignedEnrollmentsPage");
+  return { default: withUnauthorized(UnassignedEnrollmentsPage) };
+});
+
 const ConflictsPage = lazy(async () => {
   const { ConflictsPage } = await import("../features/teaching/ConflictsPage");
   return { default: withUnauthorized(ConflictsPage) };
@@ -414,6 +420,10 @@ export const router = createBrowserRouter([
       { path: "products", element: <ProductsPage /> },
       { path: "enrollment", element: <EnrollmentPage /> },
       { path: "teaching", element: <TeachingPage /> },
+      {
+        path: "teaching/unassigned",
+        element: <UnassignedPage />,
+      },
       { path: "timetable", element: <TimetablePage /> },
       { path: "progress", element: <StudentProgressPage /> },
       { path: "conflicts", element: <ConflictsPage /> },

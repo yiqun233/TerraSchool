@@ -17,6 +17,7 @@ import {
 import { api, csrf } from "../../shared/http";
 import { SeatHoldsDialog } from "./SeatHoldsDialog";
 import { GuestMakeupDialog } from "./GuestMakeupDialog";
+import { ClassMergeDialog } from "./ClassMergeDialog";
 import {
   LessonCorrectionDialog,
   LessonCorrectionQueue,
@@ -123,6 +124,9 @@ export function TeachingWorkspace({
     components["schemas"]["ClassView"] | null
   >(null);
   const [planFor, setPlanFor] = useState<
+    components["schemas"]["ClassView"] | null
+  >(null);
+  const [mergeFor, setMergeFor] = useState<
     components["schemas"]["ClassView"] | null
   >(null);
   const [creatingLesson, setCreatingLesson] = useState(false);
@@ -1156,6 +1160,15 @@ export function TeachingWorkspace({
                     </Button>
                     <Button
                       size="small"
+                      onClick={(event) => {
+                        event.stopPropagation();
+                        setMergeFor(row);
+                      }}
+                    >
+                      合并
+                    </Button>
+                    <Button
+                      size="small"
                       danger
                       onClick={(event) => {
                         event.stopPropagation();
@@ -1649,6 +1662,19 @@ export function TeachingWorkspace({
           onUpdated={() => {
             setPlanFor(null);
             void classes.refetch();
+          }}
+          onUnauthorized={onUnauthorized}
+        />
+      ) : null}
+      {mergeFor ? (
+        <ClassMergeDialog
+          key={mergeFor.id}
+          sourceClass={mergeFor}
+          classes={classes.data ?? []}
+          onClose={() => setMergeFor(null)}
+          onMerged={() => {
+            void classes.refetch();
+            void lessons.refetch();
           }}
           onUnauthorized={onUnauthorized}
         />

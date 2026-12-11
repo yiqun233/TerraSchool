@@ -581,4 +581,61 @@ class TeachingHttp {
   NotificationSettings.View removeNotificationRecipient(@PathVariable UUID id) {
     return notificationSettings.removeRecipient(id);
   }
+
+  /** 预进班登记：按班级、报名与状态筛选。 */
+  @GetMapping("/api/teaching/preassignments")
+  PreassignmentPage preassignments(
+      @RequestParam(required = false) UUID classId,
+      @RequestParam(required = false) UUID enrollmentId,
+      @RequestParam(required = false) String status,
+      @RequestParam(defaultValue = "0") int page,
+      @RequestParam(defaultValue = "20") int size) {
+    return queries.preassignments(classId, enrollmentId, status, page, size);
+  }
+
+  /** 登记预进班（待审核）；同一报名只能有一条 PENDING。 */
+  @PostMapping(value = "/api/teaching/preassignments", consumes = "application/json")
+  @ResponseStatus(org.springframework.http.HttpStatus.CREATED)
+  PreassignmentView createPreassignment(@RequestBody CreatePreassignment command) {
+    return commands.createPreassignment(command);
+  }
+
+  /** 撤销待审核的预进班。 */
+  @PostMapping(value = "/api/teaching/preassignments/{id}/cancel", consumes = "application/json")
+  PreassignmentView cancelPreassignment(
+      @PathVariable UUID id, @RequestBody CancelPreassignment command) {
+    return commands.cancelPreassignment(id, command);
+  }
+
+  /** 确认预进班并在同一事务内正式入班。 */
+  @PostMapping(value = "/api/teaching/preassignments/{id}/confirm", consumes = "application/json")
+  PreassignmentView confirmPreassignment(
+      @PathVariable UUID id, @RequestBody ConfirmPreassignment command) {
+    return commands.confirmPreassignment(id, command);
+  }
+
+  /** 整班合并预览：人数、容量、未消课时、未来课次与阻断原因。 */
+  @GetMapping("/api/teaching/classes/{id}/merge-preview")
+  ClassMergePreview mergePreview(@PathVariable UUID id, @RequestParam UUID targetClassId) {
+    return queries.mergePreview(id, targetClassId);
+  }
+
+  /** 整班合并：迁移在班学员与未来课次，源班关闭；requestId 幂等。 */
+  @PostMapping(value = "/api/teaching/classes/{id}/merge", consumes = "application/json")
+  ClassMergeResult mergeClass(@PathVariable UUID id, @RequestBody MergeClass command) {
+    return commands.mergeClass(id, command);
+  }
+
+  /** 未进班监控：报名无在班关系，含应收/已收/未收与建议班级。 */
+  @GetMapping("/api/teaching/unassigned-enrollments")
+  UnassignedEnrollmentPage unassignedEnrollments(
+      @RequestParam UUID schoolId,
+      @RequestParam(defaultValue = "") String from,
+      @RequestParam(defaultValue = "") String to,
+      @RequestParam(required = false) String paymentStatus,
+      @RequestParam(required = false) String classHint,
+      @RequestParam(defaultValue = "0") int page,
+      @RequestParam(defaultValue = "20") int size) {
+    return queries.unassignedEnrollments(schoolId, from, to, paymentStatus, classHint, page, size);
+  }
 }
