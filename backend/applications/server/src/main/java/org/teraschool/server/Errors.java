@@ -102,6 +102,12 @@ class Errors {
     return problem(409, error.code());
   }
 
+  @ExceptionHandler(org.teraschool.enrollment.api.PromotionConflict.class)
+  ResponseEntity<ProblemDetail> promotionConflict(
+      org.teraschool.enrollment.api.PromotionConflict error) {
+    return problem(409, error.code());
+  }
+
   @ExceptionHandler(org.teraschool.funds.api.FundsConflict.class)
   ResponseEntity<ProblemDetail> fundsConflict(org.teraschool.funds.api.FundsConflict error) {
     return problem(409, error.code());

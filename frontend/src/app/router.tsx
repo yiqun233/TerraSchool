@@ -248,6 +248,22 @@ const CampaignsPage = lazy(async () => {
   };
 });
 
+const PromotionsPage = lazy(async () => {
+  const { PromotionWorkspace } =
+    await import("../features/enrollment/PromotionWorkspace");
+  return {
+    default: function PromotionsPage() {
+      const { permissions, onUnauthorized } = useSession();
+      return (
+        <PromotionWorkspace
+          grantedActions={permissions?.grantedActions}
+          onUnauthorized={onUnauthorized}
+        />
+      );
+    },
+  };
+});
+
 const TeamSummaryPage = lazy(async () => {
   const { TeamSummaryWorkspace } =
     await import("../features/admissions/TeamSummaryWorkspace");
@@ -424,6 +440,7 @@ export const router = createBrowserRouter([
       { path: "students", element: <StudentsPage /> },
       { path: "products", element: <ProductsPage /> },
       { path: "enrollment", element: <EnrollmentPage /> },
+      { path: "promotions", element: <PromotionsPage /> },
       { path: "teaching", element: <TeachingPage /> },
       {
         path: "teaching/unassigned",

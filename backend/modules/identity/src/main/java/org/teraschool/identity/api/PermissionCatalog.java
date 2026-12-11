@@ -467,6 +467,22 @@ public final class PermissionCatalog {
               List.of("报名与收款"),
               Scope.SCHOOL,
               Risk.SENSITIVE),
+          new Action(
+              "PROMOTION_READ",
+              "报名与收款",
+              "优惠活动查看",
+              "查看优惠活动、优惠券与核销记录",
+              List.of("报名与收款"),
+              Scope.SCHOOL,
+              Risk.SENSITIVE),
+          new Action(
+              "PROMOTION_MAINTAIN",
+              "报名与收款",
+              "优惠活动维护",
+              "配置优惠活动、生成优惠券并核销到报名",
+              List.of("报名与收款"),
+              Scope.SCHOOL,
+              Risk.SENSITIVE),
           // 退款
           new Action(
               "REFUND_READ",
@@ -713,6 +729,8 @@ public final class PermissionCatalog {
           "FUNDS_READ",
           "FUNDS_RECEIPT",
           "FUNDS_ALLOCATE",
+          "PROMOTION_READ",
+          "PROMOTION_MAINTAIN",
           "REFUND_READ",
           "REFUND_APPLY",
           "REFUND_PAY",
