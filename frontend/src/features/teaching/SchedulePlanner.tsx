@@ -80,6 +80,8 @@ const WEEKDAYS = [
 const REASON_LABEL: Record<string, string> = {
   DUPLICATE: "该时段已存在课次",
   SCHOOL_CLOSED: "学校停课日",
+  CLASS_REST_DAY_CONFLICT: "班级休息日",
+  TEACHER_AVAILABILITY: "不在教师可授时段（提示）",
   LESSON_OUTSIDE_CLASS_PLAN: "超出班级计划日期",
   STUDENT_CLASH: "学员同一时段已有课",
   STUDENT_DISTANCE_CLASH: "学员跨校区通勤时间不足",

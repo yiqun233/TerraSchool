@@ -48,6 +48,13 @@ class TeachingLookups {
         != null;
   }
 
+  /** 班级休息日：单班指定日期不排课，与学校整日停课叠加生效。 */
+  boolean classRestDay(UUID classId, LocalDate date) {
+    return sql.fetchOne(
+            "select 1 from teaching.class_rest_day where class_id=? and rest_date=?", classId, date)
+        != null;
+  }
+
   Record requireClass(ResourceScope scope, UUID id) {
     return requireClass(scope, id, null, false);
   }

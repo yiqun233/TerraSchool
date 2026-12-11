@@ -1093,9 +1093,25 @@ public class SchedulingService implements org.teraschool.teaching.api.Scheduling
             .map(closureRow -> closureRow.get("closed_on", LocalDate.class))
             .stream()
             .collect(java.util.stream.Collectors.toSet());
+    // 班级休息日与学校整日停课叠加生效：两者命中的日期都不进入自动排课。
+    var restDays =
+        sql
+            .fetch(
+                "select rest_date from teaching.class_rest_day where class_id=?"
+                    + " and rest_date between ? and ?",
+                classId,
+                start,
+                end)
+            .map(restRow -> restRow.get("rest_date", LocalDate.class))
+            .stream()
+            .collect(java.util.stream.Collectors.toSet());
     var eligibleDays =
         dates.stream()
-            .filter(date -> !closedDays.contains(date) && constraints.period().contains(date))
+            .filter(
+                date ->
+                    !closedDays.contains(date)
+                        && !restDays.contains(date)
+                        && constraints.period().contains(date))
             .toList();
     var assignment =
         selectResources(
@@ -1115,23 +1131,25 @@ public class SchedulingService implements org.teraschool.teaching.api.Scheduling
       var clash =
           closedDays.contains(date)
               ? new Clash("SCHOOL_CLOSED", "HARD")
-              : !constraints.period().contains(date)
-                  ? new Clash("LESSON_OUTSIDE_CLASS_PLAN", "HARD")
-                  : assignment.failureReason() == null
-                      ? conflict(
-                          classId,
-                          date,
-                          startsAt,
-                          endsAt,
-                          assignment.teacher().id(),
-                          assignment.teacher().name(),
-                          assignment.room().id(),
-                          assignment.room().name(),
-                          policy,
-                          reservations,
-                          constraints,
-                          reservedPeers)
-                      : new Clash(assignment.failureReason(), "HARD");
+              : restDays.contains(date)
+                  ? new Clash("CLASS_REST_DAY_CONFLICT", "HARD")
+                  : !constraints.period().contains(date)
+                      ? new Clash("LESSON_OUTSIDE_CLASS_PLAN", "HARD")
+                      : assignment.failureReason() == null
+                          ? conflict(
+                              classId,
+                              date,
+                              startsAt,
+                              endsAt,
+                              assignment.teacher().id(),
+                              assignment.teacher().name(),
+                              assignment.room().id(),
+                              assignment.room().name(),
+                              policy,
+                              reservations,
+                              constraints,
+                              reservedPeers)
+                          : new Clash(assignment.failureReason(), "HARD");
       var hard = clash != null && "HARD".equals(clash.severity());
       slots.add(
           new ScheduleSlot(
@@ -1352,6 +1370,9 @@ public class SchedulingService implements org.teraschool.teaching.api.Scheduling
         if (policy.blockTeacherUnavailable()) return new Clash("TEACHER_UNAVAILABLE", "HARD");
         warning = mergeWarning(warning, "TEACHER_UNAVAILABLE");
       }
+      // 教师可授时段只作候选提示：有模板但都不完整覆盖该时段时记警告，不阻断自动排课。
+      if (!teacherAvailabilityAllows(teacherId, date, starts.toLocalTime(), ends.toLocalTime()))
+        warning = mergeWarning(warning, "TEACHER_AVAILABILITY");
     }
     if (roomId != null || roomName != null) {
       if (roomId != null) {
@@ -1385,6 +1406,26 @@ public class SchedulingService implements org.teraschool.teaching.api.Scheduling
     if (issue != null && !issue.warning()) return new Clash(issue.code(), "HARD");
     if (issue != null) return mergeWarning(warning, issue.code());
     return warning;
+  }
+
+  /** 教师可授时段只作候选提示：有模板但都不完整覆盖该时段时返回 false；没有模板时视为不约束。 */
+  private boolean teacherAvailabilityAllows(
+      UUID teacherId, LocalDate date, LocalTime startsAt, LocalTime endsAt) {
+    if (teacherId == null) return true;
+    var rows =
+        sql.fetch(
+            "select starts_at,ends_at from teaching.teacher_availability"
+                + " where teacher_id=? and weekday=? and revoked_at is null"
+                + " and effective_from<=? and (effective_to is null or effective_to>=?)",
+            teacherId,
+            date.getDayOfWeek().getValue(),
+            date,
+            date);
+    if (rows.isEmpty()) return true;
+    for (var row : rows)
+      if (!row.get("starts_at", LocalTime.class).isAfter(startsAt)
+          && !row.get("ends_at", LocalTime.class).isBefore(endsAt)) return true;
+    return false;
   }
 
   /** 自动排课逐时段复核实体教室启停和有效期；存量纯名称教室没有实体可核，保持原口径。 */

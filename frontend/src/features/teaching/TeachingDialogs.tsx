@@ -182,9 +182,8 @@ export function RescheduleLessonModal({
         },
       );
       if (response.status === 409) {
-        if (
-          (problem as { code?: string } | undefined)?.code === "SCHOOL_CLOSED"
-        ) {
+        const code = (problem as { code?: string } | undefined)?.code;
+        if (code === "SCHOOL_CLOSED" || code === "CLASS_REST_DAY_CONFLICT") {
           onError(businessError(problem, "请选择其他上课日期。"));
           return;
         }
@@ -418,9 +417,8 @@ export function MakeupLessonModal({
         },
       );
       if (response.status === 409) {
-        if (
-          (problem as { code?: string } | undefined)?.code === "SCHOOL_CLOSED"
-        ) {
+        const code = (problem as { code?: string } | undefined)?.code;
+        if (code === "SCHOOL_CLOSED" || code === "CLASS_REST_DAY_CONFLICT") {
           onError(businessError(problem, "请选择其他补课日期。"));
           return;
         }

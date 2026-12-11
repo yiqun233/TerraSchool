@@ -11,6 +11,7 @@ import {
   Select,
   Space,
   Table,
+  Tabs,
   Tag,
   Typography,
 } from "antd";
@@ -53,6 +54,7 @@ import {
 } from "./TeachingDialogs";
 import { LESSON_STATUS, TeacherWorkbenchPanel } from "./TeachingPanels";
 import { storedClashNotes } from "./clashNotes";
+import { ClassRestDayTab } from "./ClassRestDayTab";
 import {
   AttendanceReportPanel,
   ResourceDailyPanel,
@@ -1201,264 +1203,302 @@ export function TeachingWorkspace({
           size="small"
           style={{ marginTop: 16 }}
         >
-          <Space wrap style={{ marginBottom: 12 }}>
-            {school?.maintainable ? (
-              <>
-                <Button onClick={() => setCreatingLesson(true)}>
-                  新建课次
-                </Button>
-                <Button onClick={() => setScheduling(true)}>自动排课</Button>
-              </>
-            ) : null}
-            <Button
-              onClick={() => void lessons.refetch()}
-              loading={lessons.isFetching}
-            >
-              刷新课次
-            </Button>
-            <PersistentCsvExportButton
-              exportType="LESSONS"
-              schoolId={current}
-            />
-            <Typography.Text type="secondary">
-              在班 {members.data?.length ?? 0} 人
-            </Typography.Text>
-            {school?.maintainable ? (
-              <>
-                <Button
-                  onClick={() => {
-                    setEnrollmentPage(0);
-                    setMemberEnrollmentId(undefined);
-                    setMemberClassIds(classId ? [classId] : []);
-                    setAddingMembersOpen(true);
-                  }}
-                >
-                  加入已有报名
-                </Button>
-                {selectedClass?.classType !== "ONE_ON_ONE" ? (
-                  <Button onClick={() => setSeatHoldsOpen(true)}>
-                    班级留位
-                  </Button>
-                ) : null}
-                <select
-                  aria-label="转入目标班级"
-                  className="ant-input"
-                  value={transferTargetClassId ?? ""}
-                  onChange={(event) =>
-                    setTransferTargetClassId(event.target.value || undefined)
-                  }
-                  style={{ width: 220 }}
-                >
-                  <option value="">选择同课程目标班</option>
-                  {transferTargets.map((item) => (
-                    <option key={item.id} value={item.id!}>
-                      {item.name}
-                    </option>
-                  ))}
-                </select>
-                <Input
-                  aria-label="已批准转班审批单号"
-                  placeholder="审批策略要求时填写审批单号"
-                  value={transferApprovalId}
-                  onChange={(event) =>
-                    setTransferApprovalId(event.target.value)
-                  }
-                  style={{ width: 260 }}
-                />
-              </>
-            ) : null}
-          </Space>
-          <Table
-            rowKey="id"
-            size="small"
-            loading={lessons.isPending}
-            dataSource={lessons.data ?? []}
-            scroll={{ x: 900 }}
-            pagination={false}
-            columns={[
-              { title: "日期", dataIndex: "lessonDate" },
+          <Tabs
+            defaultActiveKey="lessons"
+            items={[
               {
-                title: "时间",
-                render: (_: unknown, row: LessonView) =>
-                  `${row.startsAt}–${row.endsAt}`,
-              },
-              { title: "课题", dataIndex: "topic" },
-              { title: "课时", dataIndex: "hours" },
-              {
-                title: "状态",
-                dataIndex: "status",
-                render: (status: string) => (
-                  <Tag>{LESSON_STATUS[status] ?? status}</Tag>
-                ),
-              },
-              {
-                title: "冲突",
-                key: "clash",
-                render: (_: unknown, row: LessonView) => {
-                  const notes = storedClashNotes(row.clashFlags);
-                  return notes.length ? (
-                    <Tag color="red">{notes.join("；")}</Tag>
-                  ) : (
-                    "—"
-                  );
-                },
-              },
-              { title: "考勤", dataIndex: "attendanceCount" },
-              {
-                title: "操作",
-                key: "actions",
-                render: (_: unknown, row: LessonView) => (
-                  <Space>
-                    {row.status === "DRAFT" && school?.maintainable ? (
-                      <PublishLessonButton
-                        lesson={row}
-                        onDone={() => void lessons.refetch()}
-                        onError={setError}
+                key: "lessons",
+                label: "课次",
+                children: (
+                  <>
+                    <Space wrap style={{ marginBottom: 12 }}>
+                      {school?.maintainable ? (
+                        <>
+                          <Button onClick={() => setCreatingLesson(true)}>
+                            新建课次
+                          </Button>
+                          <Button onClick={() => setScheduling(true)}>
+                            自动排课
+                          </Button>
+                        </>
+                      ) : null}
+                      <Button
+                        onClick={() => void lessons.refetch()}
+                        loading={lessons.isFetching}
+                      >
+                        刷新课次
+                      </Button>
+                      <PersistentCsvExportButton
+                        exportType="LESSONS"
+                        schoolId={current}
                       />
-                    ) : null}
-                    {row.status === "PUBLISHED" ? (
-                      <>
-                        {school?.maintainable ? (
-                          <>
-                            <Button
-                              size="small"
-                              onClick={() => setRescheduleFor(row)}
-                            >
-                              调课
-                            </Button>
-                            <Button
-                              size="small"
-                              onClick={() => setSwapFor(row)}
-                            >
-                              换课
-                            </Button>
-                            <Button
-                              size="small"
-                              onClick={() => setCancellationFor(row)}
-                            >
-                              取消课次
-                            </Button>
-                          </>
-                        ) : null}
-                        {school?.canRecordAttendance ? (
+                      <Typography.Text type="secondary">
+                        在班 {members.data?.length ?? 0} 人
+                      </Typography.Text>
+                      {school?.maintainable ? (
+                        <>
                           <Button
-                            size="small"
                             onClick={() => {
-                              setPersonalAttendance(false);
-                              setAttendanceFor(row);
+                              setEnrollmentPage(0);
+                              setMemberEnrollmentId(undefined);
+                              setMemberClassIds(classId ? [classId] : []);
+                              setAddingMembersOpen(true);
                             }}
                           >
-                            {school.maintainable ? "考勤确认" : "登记考勤"}
+                            加入已有报名
                           </Button>
-                        ) : null}
-                      </>
-                    ) : null}
-                    {row.status === "CANCELLED" ? (
-                      <Button
-                        size="small"
-                        onClick={() => setCancellationFor(row)}
-                      >
-                        取消详情
-                      </Button>
-                    ) : null}
-                    {(row.status === "CONFIRMED" ||
-                      row.cancellationSettlementPending) &&
-                    school?.canCloseLesson ? (
-                      <CloseLessonButton
-                        lesson={row}
-                        onDone={() => void lessons.refetch()}
-                        onError={setError}
-                      />
-                    ) : null}
-                    {row.makeupAvailable && school?.maintainable ? (
-                      <>
-                        <Button size="small" onClick={() => setMakeupFor(row)}>
-                          安排补课
-                        </Button>
-                        <Button
-                          size="small"
-                          onClick={() => setGuestMakeupFor(row)}
-                        >
-                          借班补课
-                        </Button>
-                      </>
-                    ) : null}
-                    {row.id &&
-                    (row.status === "CLOSED" ||
-                      (row.status === "CANCELLED" &&
-                        !row.cancellationSettlementPending)) &&
-                    (school?.maintainable || school?.canCloseLesson) ? (
-                      <Button
-                        size="small"
-                        onClick={() =>
-                          setCorrectionFor({
-                            id: row.id!,
-                            date: row.lessonDate,
-                          })
-                        }
-                      >
-                        课次更正
-                      </Button>
-                    ) : null}
-                  </Space>
+                          {selectedClass?.classType !== "ONE_ON_ONE" ? (
+                            <Button onClick={() => setSeatHoldsOpen(true)}>
+                              班级留位
+                            </Button>
+                          ) : null}
+                          <select
+                            aria-label="转入目标班级"
+                            className="ant-input"
+                            value={transferTargetClassId ?? ""}
+                            onChange={(event) =>
+                              setTransferTargetClassId(
+                                event.target.value || undefined,
+                              )
+                            }
+                            style={{ width: 220 }}
+                          >
+                            <option value="">选择同课程目标班</option>
+                            {transferTargets.map((item) => (
+                              <option key={item.id} value={item.id!}>
+                                {item.name}
+                              </option>
+                            ))}
+                          </select>
+                          <Input
+                            aria-label="已批准转班审批单号"
+                            placeholder="审批策略要求时填写审批单号"
+                            value={transferApprovalId}
+                            onChange={(event) =>
+                              setTransferApprovalId(event.target.value)
+                            }
+                            style={{ width: 260 }}
+                          />
+                        </>
+                      ) : null}
+                    </Space>
+                    <Table
+                      rowKey="id"
+                      size="small"
+                      loading={lessons.isPending}
+                      dataSource={lessons.data ?? []}
+                      scroll={{ x: 900 }}
+                      pagination={false}
+                      columns={[
+                        { title: "日期", dataIndex: "lessonDate" },
+                        {
+                          title: "时间",
+                          render: (_: unknown, row: LessonView) =>
+                            `${row.startsAt}–${row.endsAt}`,
+                        },
+                        { title: "课题", dataIndex: "topic" },
+                        { title: "课时", dataIndex: "hours" },
+                        {
+                          title: "状态",
+                          dataIndex: "status",
+                          render: (status: string) => (
+                            <Tag>{LESSON_STATUS[status] ?? status}</Tag>
+                          ),
+                        },
+                        {
+                          title: "冲突",
+                          key: "clash",
+                          render: (_: unknown, row: LessonView) => {
+                            const notes = storedClashNotes(row.clashFlags);
+                            return notes.length ? (
+                              <Tag color="red">{notes.join("；")}</Tag>
+                            ) : (
+                              "—"
+                            );
+                          },
+                        },
+                        { title: "考勤", dataIndex: "attendanceCount" },
+                        {
+                          title: "操作",
+                          key: "actions",
+                          render: (_: unknown, row: LessonView) => (
+                            <Space>
+                              {row.status === "DRAFT" &&
+                              school?.maintainable ? (
+                                <PublishLessonButton
+                                  lesson={row}
+                                  onDone={() => void lessons.refetch()}
+                                  onError={setError}
+                                />
+                              ) : null}
+                              {row.status === "PUBLISHED" ? (
+                                <>
+                                  {school?.maintainable ? (
+                                    <>
+                                      <Button
+                                        size="small"
+                                        onClick={() => setRescheduleFor(row)}
+                                      >
+                                        调课
+                                      </Button>
+                                      <Button
+                                        size="small"
+                                        onClick={() => setSwapFor(row)}
+                                      >
+                                        换课
+                                      </Button>
+                                      <Button
+                                        size="small"
+                                        onClick={() => setCancellationFor(row)}
+                                      >
+                                        取消课次
+                                      </Button>
+                                    </>
+                                  ) : null}
+                                  {school?.canRecordAttendance ? (
+                                    <Button
+                                      size="small"
+                                      onClick={() => {
+                                        setPersonalAttendance(false);
+                                        setAttendanceFor(row);
+                                      }}
+                                    >
+                                      {school.maintainable
+                                        ? "考勤确认"
+                                        : "登记考勤"}
+                                    </Button>
+                                  ) : null}
+                                </>
+                              ) : null}
+                              {row.status === "CANCELLED" ? (
+                                <Button
+                                  size="small"
+                                  onClick={() => setCancellationFor(row)}
+                                >
+                                  取消详情
+                                </Button>
+                              ) : null}
+                              {(row.status === "CONFIRMED" ||
+                                row.cancellationSettlementPending) &&
+                              school?.canCloseLesson ? (
+                                <CloseLessonButton
+                                  lesson={row}
+                                  onDone={() => void lessons.refetch()}
+                                  onError={setError}
+                                />
+                              ) : null}
+                              {row.makeupAvailable && school?.maintainable ? (
+                                <>
+                                  <Button
+                                    size="small"
+                                    onClick={() => setMakeupFor(row)}
+                                  >
+                                    安排补课
+                                  </Button>
+                                  <Button
+                                    size="small"
+                                    onClick={() => setGuestMakeupFor(row)}
+                                  >
+                                    借班补课
+                                  </Button>
+                                </>
+                              ) : null}
+                              {row.id &&
+                              (row.status === "CLOSED" ||
+                                (row.status === "CANCELLED" &&
+                                  !row.cancellationSettlementPending)) &&
+                              (school?.maintainable ||
+                                school?.canCloseLesson) ? (
+                                <Button
+                                  size="small"
+                                  onClick={() =>
+                                    setCorrectionFor({
+                                      id: row.id!,
+                                      date: row.lessonDate,
+                                    })
+                                  }
+                                >
+                                  课次更正
+                                </Button>
+                              ) : null}
+                            </Space>
+                          ),
+                        },
+                      ]}
+                      locale={{ emptyText: "该班级还没有课次" }}
+                    />
+                    <Typography.Title level={5} style={{ marginTop: 16 }}>
+                      在班报名与对账
+                    </Typography.Title>
+                    <Table
+                      rowKey="enrollmentId"
+                      size="small"
+                      dataSource={members.data ?? []}
+                      scroll={{ x: 680 }}
+                      pagination={false}
+                      columns={[
+                        { title: "学员", dataIndex: "studentName" },
+                        { title: "入班日期", dataIndex: "joinedOn" },
+                        {
+                          title: "操作",
+                          key: "actions",
+                          render: (_: unknown, member: ClassMemberView) => (
+                            <Space>
+                              <Button
+                                size="small"
+                                onClick={() =>
+                                  setReconcileFor(member.enrollmentId ?? null)
+                                }
+                              >
+                                课时对账
+                              </Button>
+                              <Button
+                                size="small"
+                                disabled={
+                                  !school?.maintainable ||
+                                  !transferTargetClassId ||
+                                  !member.enrollmentId
+                                }
+                                onClick={() =>
+                                  void transferClassMember(member.enrollmentId!)
+                                }
+                              >
+                                转班
+                              </Button>
+                              <Button
+                                size="small"
+                                danger
+                                disabled={
+                                  !school?.maintainable || !member.enrollmentId
+                                }
+                                onClick={() =>
+                                  void withdrawClassMember(member.enrollmentId!)
+                                }
+                              >
+                                退班
+                              </Button>
+                            </Space>
+                          ),
+                        },
+                      ]}
+                      locale={{ emptyText: "该班级还没有报名" }}
+                    />
+                  </>
                 ),
               },
-            ]}
-            locale={{ emptyText: "该班级还没有课次" }}
-          />
-          <Typography.Title level={5} style={{ marginTop: 16 }}>
-            在班报名与对账
-          </Typography.Title>
-          <Table
-            rowKey="enrollmentId"
-            size="small"
-            dataSource={members.data ?? []}
-            scroll={{ x: 680 }}
-            pagination={false}
-            columns={[
-              { title: "学员", dataIndex: "studentName" },
-              { title: "入班日期", dataIndex: "joinedOn" },
               {
-                title: "操作",
-                key: "actions",
-                render: (_: unknown, member: ClassMemberView) => (
-                  <Space>
-                    <Button
-                      size="small"
-                      onClick={() =>
-                        setReconcileFor(member.enrollmentId ?? null)
-                      }
-                    >
-                      课时对账
-                    </Button>
-                    <Button
-                      size="small"
-                      disabled={
-                        !school?.maintainable ||
-                        !transferTargetClassId ||
-                        !member.enrollmentId
-                      }
-                      onClick={() =>
-                        void transferClassMember(member.enrollmentId!)
-                      }
-                    >
-                      转班
-                    </Button>
-                    <Button
-                      size="small"
-                      danger
-                      disabled={!school?.maintainable || !member.enrollmentId}
-                      onClick={() =>
-                        void withdrawClassMember(member.enrollmentId!)
-                      }
-                    >
-                      退班
-                    </Button>
-                  </Space>
+                key: "rest-days",
+                label: "休息日",
+                children: (
+                  <ClassRestDayTab
+                    classId={classId}
+                    canMaintain={Boolean(school?.maintainable)}
+                    onError={setError}
+                    onUnauthorized={onUnauthorized}
+                  />
                 ),
               },
             ]}
-            locale={{ emptyText: "该班级还没有报名" }}
           />
         </Card>
       ) : null}

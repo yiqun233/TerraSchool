@@ -66,6 +66,11 @@ const TimetablePage = lazy(async () => {
   return { default: withUnauthorized(TimetablePage) };
 });
 
+const FreeSlotPage = lazy(async () => {
+  const { FreeSlotPage } = await import("../features/teaching/FreeSlotPage");
+  return { default: withUnauthorized(FreeSlotPage) };
+});
+
 const StudentProgressPage = lazy(async () => {
   const { StudentProgressPage } =
     await import("../features/teaching/StudentProgressPage");
@@ -425,6 +430,7 @@ export const router = createBrowserRouter([
         element: <UnassignedPage />,
       },
       { path: "timetable", element: <TimetablePage /> },
+      { path: "free-slots", element: <FreeSlotPage /> },
       { path: "progress", element: <StudentProgressPage /> },
       { path: "conflicts", element: <ConflictsPage /> },
       { path: "revenue", element: <RevenuePage /> },

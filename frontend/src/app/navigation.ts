@@ -202,6 +202,14 @@ export const TENANT_NAV: NavItem[] = [
       granted(permissions, "ENROLLMENT_READ"),
   },
   {
+    path: "/free-slots",
+    label: "空闲查询",
+    group: "教务",
+    enabled: true,
+    title: "空闲查询",
+    visible: (permissions) => granted(permissions, "TEACHING_READ"),
+  },
+  {
     path: "/conflicts",
     label: "冲突中心",
     group: "教务",
