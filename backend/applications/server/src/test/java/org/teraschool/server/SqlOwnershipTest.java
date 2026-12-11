@@ -26,6 +26,7 @@ class SqlOwnershipTest {
           Map.entry("audit.resource_event", "organization"),
           Map.entry("audit.business_event", "platform"),
           Map.entry("audit.operation_failure", "platform"),
+          Map.entry("audit.trial_event", "admissions"),
           Map.entry("infra.mail_key_verifier", "organization"));
   static final Map<String, Set<String>> READ_EXCEPTIONS =
       Map.ofEntries(

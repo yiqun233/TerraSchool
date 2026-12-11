@@ -338,6 +338,22 @@ public final class PermissionCatalog {
               List.of("本人客户"),
               Scope.SCHOOL,
               Risk.SENSITIVE),
+          new Action(
+              "TRIAL_READ",
+              "招生",
+              "试听查看",
+              "查看本校试听课程与预约签到记录",
+              List.of("试听预约"),
+              Scope.SCHOOL,
+              Risk.NORMAL),
+          new Action(
+              "TRIAL_MAINTAIN",
+              "招生",
+              "试听维护",
+              "维护试听课程、代客户预约、登记到课缺席并转报名",
+              List.of("试听预约"),
+              Scope.SCHOOL,
+              Risk.NORMAL),
           // 报名与收款
           new Action(
               "ENROLLMENT_READ",
@@ -617,6 +633,8 @@ public final class PermissionCatalog {
           "CUSTOMER_RECYCLE_POLICY_MANAGE",
           "CUSTOMER_ASSIGN",
           "CUSTOMER_ACCESS_AUDIT",
+          "TRIAL_READ",
+          "TRIAL_MAINTAIN",
           "ENROLLMENT_READ",
           "ENROLLMENT_MAINTAIN",
           "CONTRACT_TEMPLATE_EDIT",
