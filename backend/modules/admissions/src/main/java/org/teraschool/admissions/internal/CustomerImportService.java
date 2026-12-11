@@ -99,7 +99,10 @@ class CustomerImportService implements CustomerImportCommands, CustomerImportQue
     if (schoolId == null) throw new IllegalArgumentException("需要请求身份和学校");
     var rows = importRows(command.rows());
     var fileName = fileName(command.fileName());
-    var fingerprint = fingerprint(schoolId, fileName, command.remark(), rows);
+    var allowDuplicate = command.allowDuplicate();
+    var duplicateReason = allowDuplicate ? overrideReason(command.duplicateReason()) : null;
+    var fingerprint =
+        fingerprint(schoolId, fileName, command.remark(), allowDuplicate, duplicateReason, rows);
     try (var trace = RequestTrace.open(RequestTrace.Source.APPLICATION)) {
       var scope = actors.requireAction("CUSTOMER_IMPORT");
       return tx.execute(
@@ -107,6 +110,7 @@ class CustomerImportService implements CustomerImportCommands, CustomerImportQue
           () -> {
             schools.lockTenant(scope.tenantId());
             var verified = requireImportScope(schoolId);
+            if (allowDuplicate) requireOverrideScope(schoolId);
             var prior =
                 sql.fetchOne(
                     "select id,fingerprint from admissions.customer_import_batch"
@@ -125,7 +129,11 @@ class CustomerImportService implements CustomerImportCommands, CustomerImportQue
             var results = new ArrayList<StoredRow>(plan.size());
             int created = 0, duplicate = 0, invalid = 0;
             for (var row : plan) {
-              if (!"CREATABLE".equals(row.outcome())) {
+              var overridden =
+                  allowDuplicate
+                      && "DUPLICATE".equals(row.outcome())
+                      && "DUPLICATE_EXISTING".equals(row.errorCode());
+              if (!"CREATABLE".equals(row.outcome()) && !overridden) {
                 results.add(store(row, row.outcome(), row.errorCode(), row.message(), null));
                 if ("DUPLICATE".equals(row.outcome())) duplicate++;
                 else invalid++;
@@ -133,17 +141,13 @@ class CustomerImportService implements CustomerImportCommands, CustomerImportQue
               }
               var rowRequestId =
                   UUID.nameUUIDFromBytes((command.requestId() + ":" + row.rowNo()).getBytes(UTF_8));
-              var result =
-                  customers.create(
-                      new CustomerCommands.CustomerCreate(
-                          rowRequestId,
-                          schoolId,
-                          row.name(),
-                          row.phone(),
-                          row.channelId(),
-                          row.sourceCategoryId(),
-                          null,
-                          null));
+              var result = create(rowRequestId, schoolId, row, null, null);
+              if (overridden
+                  && "DUPLICATE_CONFIRMATION_REQUIRED".equals(result.status())
+                  && result.confirmationToken() != null)
+                result =
+                    create(
+                        rowRequestId, schoolId, row, result.confirmationToken(), duplicateReason);
               if (!"CREATED".equals(result.status()) || result.customer() == null) {
                 results.add(store(row, "DUPLICATE", "DUPLICATE_EXISTING", "校内已有相同手机号客户，已跳过", null));
                 duplicate++;
@@ -167,14 +171,21 @@ class CustomerImportService implements CustomerImportCommands, CustomerImportQue
                     "OWNER_ASSIGNED",
                     null);
               }
-              results.add(store(row, "CREATED", null, null, customerId));
+              results.add(
+                  store(
+                      row,
+                      "CREATED",
+                      null,
+                      overridden ? "重复手机号已按例外创建：" + duplicateReason : null,
+                      customerId));
               created++;
             }
 
             sql.execute(
                 "insert into admissions.customer_import_batch"
                     + "(id,tenant_id,school_id,actor_id,request_id,file_name,total_rows,created_rows,"
-                    + "duplicate_rows,invalid_rows,fingerprint) values (?,?,?,?,?,?,?,?,?,?,?)",
+                    + "duplicate_rows,invalid_rows,duplicate_override,duplicate_override_reason,"
+                    + "fingerprint) values (?,?,?,?,?,?,?,?,?,?,?,?,?)",
                 batchId,
                 scope.tenantId(),
                 schoolId,
@@ -185,6 +196,8 @@ class CustomerImportService implements CustomerImportCommands, CustomerImportQue
                 created,
                 duplicate,
                 invalid,
+                allowDuplicate,
+                duplicateReason,
                 fingerprint);
             for (var row : results) {
               sql.execute(
@@ -404,7 +417,8 @@ class CustomerImportService implements CustomerImportCommands, CustomerImportQue
     var batch =
         sql.fetchOne(
             "select id,school_id,file_name,total_rows,created_rows,duplicate_rows,invalid_rows,"
-                + "actor_id,created_at from admissions.customer_import_batch"
+                + "duplicate_override,duplicate_override_reason,actor_id,created_at"
+                + " from admissions.customer_import_batch"
                 + " where id=? and school_id=?",
             batchId,
             schoolId);
@@ -442,6 +456,8 @@ class CustomerImportService implements CustomerImportCommands, CustomerImportQue
         batch.get("created_rows", Integer.class),
         batch.get("duplicate_rows", Integer.class),
         batch.get("invalid_rows", Integer.class),
+        Boolean.TRUE.equals(batch.get("duplicate_override", Boolean.class)),
+        batch.get("duplicate_override_reason", String.class),
         createdByName,
         createdAt == null ? null : createdAt.toInstant(),
         views);
@@ -467,12 +483,20 @@ class CustomerImportService implements CustomerImportCommands, CustomerImportQue
         RequestTrace.id());
   }
 
-  private String fingerprint(UUID schoolId, String fileName, String remark, List<ImportRow> rows) {
+  private String fingerprint(
+      UUID schoolId,
+      String fileName,
+      String remark,
+      boolean allowDuplicate,
+      String duplicateReason,
+      List<ImportRow> rows) {
     try {
       var digest = MessageDigest.getInstance("SHA-256");
       put(digest, schoolId.toString());
       put(digest, fileName);
       put(digest, remark);
+      put(digest, Boolean.toString(allowDuplicate));
+      put(digest, duplicateReason);
       put(digest, Integer.toString(rows.size()));
       for (var row : rows) {
         put(digest, row.name());
@@ -527,7 +551,45 @@ class CustomerImportService implements CustomerImportCommands, CustomerImportQue
   private static StoredRow store(
       PlannedRow row, String outcome, String errorCode, String message, UUID customerId) {
     return new StoredRow(
-        row.rowNo(), row.name(), row.phone(), outcome, errorCode, message, customerId);
+        row.rowNo(),
+        row.name(),
+        row.phone(),
+        outcome,
+        errorCode,
+        message == null ? null : message.substring(0, Math.min(message.length(), 200)),
+        customerId);
+  }
+
+  /** 例外导入或正常创建的单行调用；例外时第二次带上确认令牌与原因。 */
+  private CustomerCommands.CustomerCreateResult create(
+      UUID requestId,
+      UUID schoolId,
+      PlannedRow row,
+      UUID confirmationToken,
+      String overrideReason) {
+    return customers.create(
+        new CustomerCommands.CustomerCreate(
+            requestId,
+            schoolId,
+            row.name(),
+            row.phone(),
+            row.channelId(),
+            row.sourceCategoryId(),
+            confirmationToken,
+            overrideReason));
+  }
+
+  private void requireOverrideScope(UUID schoolId) {
+    var scope = actors.requireActionInTransaction("CUSTOMER_DUPLICATE_OVERRIDE");
+    if (!scope.schools().contains(schoolId)) throw new AccessDeniedException("无该学校重复客户例外录入权限");
+  }
+
+  private static String overrideReason(String value) {
+    var reason = value == null ? "" : value.strip();
+    if (reason.isEmpty()) throw new IllegalArgumentException("按例外导入重复客户时必须填写例外原因");
+    if (reason.length() > 200 || reason.codePoints().anyMatch(Character::isISOControl))
+      throw new IllegalArgumentException("例外原因不能超过 200 字");
+    return reason;
   }
 
   private record PlannedRow(

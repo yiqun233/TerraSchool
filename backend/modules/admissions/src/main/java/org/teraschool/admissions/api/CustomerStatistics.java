@@ -30,4 +30,12 @@ public record CustomerStatistics(
     /** groupBy 仅接受 CHANNEL 或 OWNER；from/to 为 YYYY-MM-DD，缺省为当月第一天至今天。 */
     CustomerStatistics statistics(UUID schoolId, String from, String to, String groupBy);
   }
+
+  /** 导出结果：文件名为业务可读名称，csv 已含 UTF-8 BOM 与转义。 */
+  public record Export(String fileName, String csv) {}
+
+  public interface Exports {
+    /** 与查询同一口径、同一区间校验；导出动作写客户审计。 */
+    Export exportCsv(UUID schoolId, String from, String to, String groupBy);
+  }
 }

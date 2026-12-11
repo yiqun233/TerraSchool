@@ -3,7 +3,6 @@ package org.teraschool.server;
 import static org.assertj.core.api.Assertions.*;
 import static org.teraschool.server.EngineeringTest.update;
 
-import java.math.BigDecimal;
 import java.net.CookieManager;
 import java.net.CookiePolicy;
 import java.net.URI;
@@ -54,6 +53,7 @@ class CustomerStatisticsTest {
 
   @LocalServerPort int port;
   @Autowired CustomerStatistics.Queries queries;
+  @Autowired CustomerStatistics.Exports exports;
 
   @DynamicPropertySource
   static void config(DynamicPropertyRegistry registry) {
@@ -86,8 +86,7 @@ class CustomerStatisticsTest {
     for (var account : List.of(MANAGER, STRANGER, OUTSIDER))
       update(
           "update identity.account set password_hash=? where id=?",
-          PasswordEncoderFactories.createDelegatingPasswordEncoder()
-              .encode(password(account)),
+          PasswordEncoderFactories.createDelegatingPasswordEncoder().encode(password(account)),
           account);
     for (var account : List.of(OWNER_A, OWNER_B, LIMITED)) grant(account, SCHOOL, "CUSTOMER_READ");
     grant(OUTSIDER, OTHER_SCHOOL, "CUSTOMER_READ");
@@ -187,8 +186,7 @@ class CustomerStatisticsTest {
     var result = statistics(MANAGER, null, null, "CHANNEL");
     assertThat(result.from()).isEqualTo(today.withDayOfMonth(1).toString());
     assertThat(result.to()).isEqualTo(today.toString());
-    var explicit =
-        statistics(MANAGER, result.from(), result.to(), "CHANNEL");
+    var explicit = statistics(MANAGER, result.from(), result.to(), "CHANNEL");
     assertThat(explicit.groups()).isEqualTo(result.groups());
     assertThat(explicit.total()).isEqualTo(result.total());
   }
@@ -257,6 +255,56 @@ class CustomerStatisticsTest {
     assertThat(get(outsider, statisticsPath()).statusCode()).isEqualTo(403);
   }
 
+  @Test
+  void exportWritesBomHeaderGroupsAndTotalRowWithAudit() throws Exception {
+    CustomerStatistics.Export csv;
+    try (var trace =
+        org.teraschool.platform.api.RequestTrace.open(
+            org.teraschool.platform.api.RequestTrace.Source.APPLICATION)) {
+      csv =
+          asActor(
+              MANAGER, () -> exports.exportCsv(SCHOOL, FROM.toString(), TO.toString(), "CHANNEL"));
+    }
+    assertThat(csv.fileName()).isEqualTo("客户转化统计-2026-11-01-2026-11-30.csv");
+    assertThat(csv.csv()).startsWith("\uFEFF");
+    var lines = csv.csv().replace("\uFEFF", "").split("\n");
+    assertThat(lines[0]).isEqualTo("分组,登记数,有效咨询数,转学员数,转化率");
+    assertThat(lines).contains("渠道一,3,2,1,0.3333", "渠道二,1,2,2,2.0000");
+    assertThat(lines[lines.length - 1]).isEqualTo("合计,5,5,4,0.8000");
+    assertThat(auditCount()).isEqualTo(1);
+  }
+
+  @Test
+  void exportWithoutSchoolPermissionIsRejectedAndNotAudited() throws Exception {
+    var before = auditCount();
+    assertThatThrownBy(
+            () ->
+                asActor(
+                    STRANGER,
+                    () -> exports.exportCsv(SCHOOL, FROM.toString(), TO.toString(), "CHANNEL")))
+        .isInstanceOf(org.springframework.security.access.AccessDeniedException.class);
+    assertThat(auditCount()).isEqualTo(before);
+    assertThatThrownBy(
+            () ->
+                asActor(
+                    OUTSIDER,
+                    () -> exports.exportCsv(SCHOOL, FROM.toString(), TO.toString(), "CHANNEL")))
+        .isInstanceOf(org.springframework.security.access.AccessDeniedException.class);
+  }
+
+  private long auditCount() throws Exception {
+    try (var c = EngineeringTest.admin();
+        var s =
+            c.prepareStatement(
+                "select count(*) from audit.customer_event where tenant_id=? and action='STATISTICS_EXPORTED'")) {
+      s.setObject(1, TENANT);
+      try (var r = s.executeQuery()) {
+        r.next();
+        return r.getLong(1);
+      }
+    }
+  }
+
   private static String statisticsPath() {
     return "/api/admissions/customers/statistics?schoolId="
         + SCHOOL
@@ -312,7 +360,11 @@ class CustomerStatisticsTest {
   }
 
   private static void assertGroup(
-      CustomerStatistics.Group actual, UUID key, long registered, long consult, long converted,
+      CustomerStatistics.Group actual,
+      UUID key,
+      long registered,
+      long consult,
+      long converted,
       String rate) {
     assertThat(actual).isNotNull();
     assertThat(actual.key()).isEqualTo(key);
@@ -360,10 +412,7 @@ class CustomerStatisticsTest {
   }
 
   private static OffsetDateTime at(int month, int day) {
-    return LocalDate.of(2026, month, day)
-        .atTime(10, 0)
-        .atZone(LOCAL_ZONE)
-        .toOffsetDateTime();
+    return LocalDate.of(2026, month, day).atTime(10, 0).atZone(LOCAL_ZONE).toOffsetDateTime();
   }
 
   private static UUID customerId(String suffix) {
@@ -405,8 +454,7 @@ class CustomerStatisticsTest {
     return id;
   }
 
-  private static void link(UUID customerId, UUID owner, OffsetDateTime createdAt)
-      throws Exception {
+  private static void link(UUID customerId, UUID owner, OffsetDateTime createdAt) throws Exception {
     var studentId = UUID.randomUUID();
     update(
         "insert into archive.student(id,tenant_id,student_no,name,sex,school_id) values (?,?,?,?,'UNKNOWN',?)",

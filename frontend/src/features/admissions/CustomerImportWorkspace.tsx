@@ -1,10 +1,20 @@
-import { Alert, Button, Input, Space, Table, Tag, Typography } from "antd";
+import {
+  Alert,
+  Button,
+  Input,
+  Space,
+  Switch,
+  Table,
+  Tag,
+  Typography,
+} from "antd";
 import { useState } from "react";
-import { api, csrf } from "../../shared/http";
+import { api, csrf, saveBlob } from "../../shared/http";
 import type { components } from "../../shared/generated/api";
 import { Page, PageHeader, Panel, StatStrip } from "../../shared/ui/Page";
 import { CustomerSchoolSelect, useCustomerSchools } from "./customerSchools";
 import { newRequestId } from "../../shared/ids";
+import { useSession } from "../../app/session";
 
 type ImportRow = components["schemas"]["ImportRow"];
 type Preview = components["schemas"]["ImportPreview"];
@@ -36,17 +46,30 @@ function parseCsv(text: string): ImportRow[] {
   });
 }
 
+/** 失败行导出走浏览器本地文件，不涉及服务端数据范围。 */
+function csvCell(value: unknown) {
+  const text = value == null ? "" : String(value);
+  const escaped = text.replace(/"/g, '""');
+  return /[",\n\r]/.test(escaped) ? `"${escaped}"` : escaped;
+}
+
 export function CustomerImportWorkspace({
   onUnauthorized,
 }: {
   onUnauthorized: () => void;
 }) {
+  const { permissions } = useSession();
+  const canOverrideDuplicate = !!permissions?.grantedActions?.includes(
+    "CUSTOMER_DUPLICATE_OVERRIDE",
+  );
   const schools = useCustomerSchools(onUnauthorized);
   const [schoolId, setSchoolId] = useState<string>();
   const current = schoolId ?? schools.schools[0]?.id;
   const [rows, setRows] = useState<ImportRow[]>([]);
   const [fileName, setFileName] = useState("");
   const [remark, setRemark] = useState("");
+  const [allowDuplicate, setAllowDuplicate] = useState(false);
+  const [duplicateReason, setDuplicateReason] = useState("");
   const [preview, setPreview] = useState<Preview | null>(null);
   const [batch, setBatch] = useState<Batch | null>(null);
   const [error, setError] = useState("");
@@ -101,6 +124,10 @@ export function CustomerImportWorkspace({
 
   async function commit() {
     if (!current || rows.length === 0) return;
+    if (allowDuplicate && !duplicateReason.trim()) {
+      setError("按例外创建重复客户时必须填写例外原因。");
+      return;
+    }
     setBusy(true);
     setError("");
     try {
@@ -115,9 +142,17 @@ export function CustomerImportWorkspace({
             fileName: fileName || "客户资源导入.csv",
             rows,
             remark: remark.trim() || undefined,
+            allowDuplicate,
+            duplicateReason: allowDuplicate
+              ? duplicateReason.trim()
+              : undefined,
           },
         },
       );
+      if (response.status === 403) {
+        setError("没有按例外录入重复客户的权限，请取消开关或联系管理员授权。");
+        return;
+      }
       if (response.status === 409) {
         setError("同一批次已提交过，请刷新批次结果或重新选择文件。");
         return;
@@ -135,14 +170,40 @@ export function CustomerImportWorkspace({
     }
   }
 
+  function exportFailedRows() {
+    const failed = (batch?.rows ?? []).filter(
+      (row) => row.outcome !== "CREATED",
+    );
+    if (failed.length === 0) return;
+    const lines = [
+      ["行号", "姓名", "电话", "结论", "说明"].map(csvCell).join(","),
+      ...failed.map((row) =>
+        [row.rowNo, row.name, row.phone, row.outcome, row.message]
+          .map(csvCell)
+          .join(","),
+      ),
+    ];
+    saveBlob(
+      new Blob(["\uFEFF" + lines.join("\r\n")], {
+        type: "text/csv;charset=utf-8",
+      }),
+      `${(batch?.fileName ?? "客户导入").replace(/\.csv$/i, "")}-失败行.csv`,
+    );
+  }
+
   return (
     <Page>
       <PageHeader
         title="客户资源批量导入"
-        description="上传两列或三列 CSV（姓名,电话[,备注]），先预览逐行结论再提交。重复手机号只跳过不覆盖；导入归属为当前操作人，需要分给他人时再用客户转派。单次最多 500 行。"
+        description="上传两列或三列 CSV（姓名,电话[,备注]），先预览逐行结论再提交。重复手机号默认只跳过不覆盖；导入归属为当前操作人，需要分给他人时再用客户转派。单次最多 500 行。"
       />
       {error ? (
-        <Alert type="error" title={error} showIcon style={{ marginBottom: 12 }} />
+        <Alert
+          type="error"
+          title={error}
+          showIcon
+          style={{ marginBottom: 12 }}
+        />
       ) : null}
       <Panel ariaLabel="导入设置">
         <Space wrap>
@@ -164,7 +225,10 @@ export function CustomerImportWorkspace({
               if (file) loadFile(file);
             }}
           />
-          <Button disabled={busy || rows.length === 0} onClick={() => void runPreview()}>
+          <Button
+            disabled={busy || rows.length === 0}
+            onClick={() => void runPreview()}
+          >
             预览（{rows.length} 行）
           </Button>
           <Button
@@ -184,6 +248,31 @@ export function CustomerImportWorkspace({
           value={remark}
           onChange={(event) => setRemark(event.target.value)}
         />
+        {canOverrideDuplicate ? (
+          <Space direction="vertical" style={{ marginTop: 12, width: "100%" }}>
+            <Space>
+              <Switch
+                checked={allowDuplicate}
+                onChange={(checked) => {
+                  setAllowDuplicate(checked);
+                  if (!checked) setDuplicateReason("");
+                }}
+              />
+              <Typography.Text>
+                重复手机号按例外创建（不覆盖原客户，另建一条并留审计）
+              </Typography.Text>
+            </Space>
+            {allowDuplicate ? (
+              <Input
+                aria-label="重复客户例外原因"
+                maxLength={200}
+                placeholder="必填：例如家长用同一手机号给两个孩子报名"
+                value={duplicateReason}
+                onChange={(event) => setDuplicateReason(event.target.value)}
+              />
+            ) : null}
+          </Space>
+        ) : null}
       </Panel>
       {preview ? (
         <Panel ariaLabel="预览结果">
@@ -208,7 +297,15 @@ export function CustomerImportWorkspace({
                 title: "结论",
                 dataIndex: "outcome",
                 render: (value: string) => (
-                  <Tag color={value === "CREATABLE" ? "success" : value === "DUPLICATE" ? "warning" : "error"}>
+                  <Tag
+                    color={
+                      value === "CREATABLE"
+                        ? "success"
+                        : value === "DUPLICATE"
+                          ? "warning"
+                          : "error"
+                    }
+                  >
                     {value === "CREATABLE"
                       ? "可创建"
                       : value === "DUPLICATE"
@@ -224,7 +321,14 @@ export function CustomerImportWorkspace({
       ) : null}
       {batch ? (
         <Panel ariaLabel="导入结果">
-          <Typography.Title level={5}>批次结果：{batch.fileName}</Typography.Title>
+          <Space>
+            <Typography.Title level={5} style={{ margin: 0 }}>
+              批次结果：{batch.fileName}
+            </Typography.Title>
+            {batch.duplicateOverride ? (
+              <Tag color="warning">按例外录入重复客户</Tag>
+            ) : null}
+          </Space>
           <StatStrip
             items={[
               { label: "总行数", value: batch.totalRows ?? 0 },
@@ -233,6 +337,16 @@ export function CustomerImportWorkspace({
               { label: "无效", value: batch.invalidRows ?? 0 },
             ]}
           />
+          <Space style={{ marginBottom: 8 }}>
+            <Button
+              disabled={(batch.rows ?? []).every(
+                (row) => row.outcome === "CREATED",
+              )}
+              onClick={exportFailedRows}
+            >
+              导出未创建行
+            </Button>
+          </Space>
           <Table
             rowKey={(row) => String(row.rowNo)}
             dataSource={batch.rows ?? []}

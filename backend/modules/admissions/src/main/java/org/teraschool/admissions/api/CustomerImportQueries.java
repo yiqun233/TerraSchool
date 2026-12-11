@@ -23,6 +23,8 @@ public interface CustomerImportQueries {
       int createdRows,
       int duplicateRows,
       int invalidRows,
+      boolean duplicateOverride,
+      String duplicateOverrideReason,
       String createdByName,
       Instant createdAt,
       List<ImportRowView> rows) {}

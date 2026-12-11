@@ -891,7 +891,9 @@ class CustomerService implements CustomerQueries, CustomerCommands {
       }
       visible.append(
           "exists(select 1 from admissions.customer_share share where share.tenant_id=?"
-              + " and share.customer_id=customer.id and share.employee_id=? and share.revoked_at is null)");
+              + " and share.customer_id=customer.id and share.employee_id=? and share.revoked_at is null"
+              + " and (share.expires_at is null"
+              + " or share.expires_at>=(now() at time zone 'Asia/Shanghai')::date))");
       visibleBindings.add(scope.tenantId());
       visibleBindings.add(scope.accountId());
       visible.append(')');
@@ -2583,7 +2585,8 @@ class CustomerService implements CustomerQueries, CustomerCommands {
         sql.selectOne()
             .from("admissions.customer_share")
             .where(
-                "tenant_id=? and customer_id=? and employee_id=? and revoked_at is null",
+                "tenant_id=? and customer_id=? and employee_id=? and revoked_at is null"
+                    + " and (expires_at is null or expires_at>=(now() at time zone 'Asia/Shanghai')::date)",
                 scope.tenantId(),
                 customerId,
                 scope.accountId()));

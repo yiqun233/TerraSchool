@@ -1,9 +1,23 @@
-import { Alert, Button, Input, Segmented, Space, Table, Typography } from "antd";
+import {
+  Alert,
+  Button,
+  Input,
+  Segmented,
+  Space,
+  Table,
+  Typography,
+} from "antd";
 import { useQuery } from "@tanstack/react-query";
 import { useState } from "react";
-import { api } from "../../shared/http";
+import { api, downloadCsv } from "../../shared/http";
 import type { components } from "../../shared/generated/api";
-import { Page, PageHeader, Panel, StatStrip, StateBlock } from "../../shared/ui/Page";
+import {
+  Page,
+  PageHeader,
+  Panel,
+  StatStrip,
+  StateBlock,
+} from "../../shared/ui/Page";
 import { CustomerSchoolSelect, useCustomerSchools } from "./customerSchools";
 
 type Statistics = components["schemas"]["CustomerStatistics"];
@@ -33,6 +47,29 @@ export function CustomerStatisticsWorkspace({
   );
   const [to, setTo] = useState(() => isoDay(today));
   const [groupBy, setGroupBy] = useState<"CHANNEL" | "OWNER">("CHANNEL");
+  const [exporting, setExporting] = useState(false);
+  const [notice, setNotice] = useState("");
+
+  async function exportCsv() {
+    if (!current) return;
+    setExporting(true);
+    setNotice("");
+    try {
+      const query = new URLSearchParams({
+        schoolId: current,
+        from,
+        to,
+        groupBy,
+      });
+      const ok = await downloadCsv(
+        `/api/admissions/customers/statistics/export?${query.toString()}`,
+        `客户转化统计-${from}-${to}.csv`,
+      );
+      if (ok) setNotice("导出完成；本次导出已写入客户审计。");
+    } finally {
+      setExporting(false);
+    }
+  }
 
   const stats = useQuery({
     queryKey: ["customer-statistics", current, from, to, groupBy],
@@ -104,10 +141,28 @@ export function CustomerStatisticsWorkspace({
               { value: "OWNER", label: "按归属员工" },
             ]}
           />
-          <Button onClick={() => void stats.refetch()} loading={stats.isFetching}>
+          <Button
+            onClick={() => void stats.refetch()}
+            loading={stats.isFetching}
+          >
             刷新
           </Button>
+          <Button
+            disabled={!current}
+            loading={exporting}
+            onClick={() => void exportCsv()}
+          >
+            导出 CSV
+          </Button>
         </Space>
+        {notice ? (
+          <Typography.Text
+            type="secondary"
+            style={{ display: "block", marginTop: 8 }}
+          >
+            {notice}
+          </Typography.Text>
+        ) : null}
       </Panel>
       {total ? (
         <StatStrip
@@ -125,7 +180,10 @@ export function CustomerStatisticsWorkspace({
       ) : null}
       <Panel ariaLabel="分组统计">
         {!current ? (
-          <StateBlock title="没有可统计的学校" hint="请先在组织目录建校并授权。" />
+          <StateBlock
+            title="没有可统计的学校"
+            hint="请先在组织目录建校并授权。"
+          />
         ) : stats.isPending ? (
           <Typography.Text type="secondary">正在统计…</Typography.Text>
         ) : (

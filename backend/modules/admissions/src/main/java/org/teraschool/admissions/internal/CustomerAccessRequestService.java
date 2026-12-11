@@ -185,8 +185,7 @@ class CustomerAccessRequestService
     if (command == null
         || command.requestId() == null
         || command.customerId() == null
-        || command.targetOwnerId() == null)
-      throw new IllegalArgumentException("需要客户、目标负责人和请求身份");
+        || command.targetOwnerId() == null) throw new IllegalArgumentException("需要客户、目标负责人和请求身份");
     var reason = requireReason(command.reason());
     var until = requestedUntil(command.requestedUntil());
     var verified = actors.requireAction("CUSTOMER_TRANSFER_APPLY");
@@ -195,12 +194,13 @@ class CustomerAccessRequestService
         () -> {
           schools.lockTenant(verified.tenantId());
           var actor = actors.requireActionInTransaction("CUSTOMER_TRANSFER_APPLY");
-          var digest = CustomerService.fingerprint(
-              "TRANSFER",
-              command.customerId().toString(),
-              command.targetOwnerId().toString(),
-              reason,
-              until.toString());
+          var digest =
+              CustomerService.fingerprint(
+                  "TRANSFER",
+                  command.customerId().toString(),
+                  command.targetOwnerId().toString(),
+                  reason,
+                  until.toString());
           var previous =
               sql.fetchOne(
                   "select id,customer_id,fingerprint,target_owner_id,status,version from admissions.customer_transfer_request where tenant_id=? and applicant_id=? and request_id=?",
@@ -214,10 +214,11 @@ class CustomerAccessRequestService
               throw new CustomerConflict("IDEMPOTENCY_MISMATCH");
             return loadTransfer(verified.tenantId(), previous.get("id", UUID.class));
           }
-          var customer = requireApplicableCustomer(verified.tenantId(), actor.accountId(), command.customerId(), true);
+          var customer =
+              requireApplicableCustomer(
+                  verified.tenantId(), actor.accountId(), command.customerId(), true);
           var schoolId = customer.get("school_id", UUID.class);
-          if (!actor.schools().contains(schoolId))
-            throw new AccessDeniedException("无该学校公转私申请权限");
+          if (!actor.schools().contains(schoolId)) throw new AccessDeniedException("无该学校公转私申请权限");
           if (!organization.isActiveCustomerOwner(schoolId, command.targetOwnerId()))
             throw new IllegalArgumentException("目标负责人不在本校可归属员工范围内");
           if (command.targetOwnerId().equals(customer.get("owner_id", UUID.class)))
@@ -225,8 +226,10 @@ class CustomerAccessRequestService
           if (sql.fetchExists(
               sql.selectOne()
                   .from("admissions.customer_transfer_request")
-                  .where("tenant_id=? and customer_id=? and status='PENDING'",
-                      verified.tenantId(), command.customerId())))
+                  .where(
+                      "tenant_id=? and customer_id=? and status='PENDING'",
+                      verified.tenantId(),
+                      command.customerId())))
             throw new CustomerConflict("TRANSFER_REQUEST_PENDING");
           var id = UUID.randomUUID();
           sql.execute(
@@ -242,7 +245,14 @@ class CustomerAccessRequestService
               digest,
               reason,
               until);
-          audit(verified.tenantId(), actor.accountId(), schoolId, command.customerId(), id, "TRANSFER_REQUESTED", "目标负责人=" + command.targetOwnerId());
+          audit(
+              verified.tenantId(),
+              actor.accountId(),
+              schoolId,
+              command.customerId(),
+              id,
+              "TRANSFER_REQUESTED",
+              "目标负责人=" + command.targetOwnerId());
           return loadTransfer(verified.tenantId(), id);
         });
   }
@@ -268,12 +278,10 @@ class CustomerAccessRequestService
             throw new CustomerConflict("ACCESS_REQUEST_EXPIRED");
           }
           var schoolId = row.get("school_id", UUID.class);
-          if (!actor.schools().contains(schoolId))
-            throw new AccessDeniedException("无该学校审批权限");
+          if (!actor.schools().contains(schoolId)) throw new AccessDeniedException("无该学校审批权限");
           if (!schools.require(schoolId).active()) throw new AccessDeniedException("学校已停用");
           var applicantId = row.get("applicant_id", UUID.class);
-          if (actor.accountId().equals(applicantId))
-            throw new AccessDeniedException("不能审批本人提交的申请");
+          if (actor.accountId().equals(applicantId)) throw new AccessDeniedException("不能审批本人提交的申请");
           if (row.get("version", Long.class) != decision.expectedVersion())
             throw new CustomerConflict("VERSION_CONFLICT");
           if (decision.approve()) {
@@ -286,7 +294,10 @@ class CustomerAccessRequestService
                     customerId);
             if (customer == null
                 || customer.get("merged_into_id", UUID.class) != null
-                || sql.fetchExists(sql.selectOne().from("admissions.customer_student_link").where("customer_id=?", customerId)))
+                || sql.fetchExists(
+                    sql.selectOne()
+                        .from("admissions.customer_student_link")
+                        .where("customer_id=?", customerId)))
               throw new CustomerConflict("CUSTOMER_NOT_ASSIGNABLE");
             if (!organization.isActiveCustomerOwner(schoolId, targetOwnerId))
               throw new IllegalArgumentException("目标负责人已不在本校可归属员工范围内");
@@ -353,10 +364,18 @@ class CustomerAccessRequestService
               "update admissions.customer_transfer_request set status='WITHDRAWN',decided_at=CURRENT_TIMESTAMP,version=version+1 where id=? and version=? and status='PENDING'",
               requestId,
               expectedVersion);
-          audit(verified.tenantId(), actor.accountId(), row.get("school_id", UUID.class), row.get("customer_id", UUID.class), requestId, "TRANSFER_WITHDRAWN", null);
+          audit(
+              verified.tenantId(),
+              actor.accountId(),
+              row.get("school_id", UUID.class),
+              row.get("customer_id", UUID.class),
+              requestId,
+              "TRANSFER_WITHDRAWN",
+              null);
           return loadTransfer(verified.tenantId(), requestId);
         });
   }
+
   // ---------- 共享申请 ----------
 
   @Override
@@ -376,7 +395,9 @@ class CustomerAccessRequestService
               CustomerService.fingerprint(
                   "SHARE",
                   command.customerId().toString(),
-                  employees.stream().map(UUID::toString).reduce("", (left, right) -> left + "," + right),
+                  employees.stream()
+                      .map(UUID::toString)
+                      .reduce("", (left, right) -> left + "," + right),
                   reason,
                   until.toString());
           var previous =
@@ -391,10 +412,11 @@ class CustomerAccessRequestService
               throw new CustomerConflict("IDEMPOTENCY_MISMATCH");
             return loadShare(verified.tenantId(), previous.get("id", UUID.class));
           }
-          var customer = requireApplicableCustomer(verified.tenantId(), actor.accountId(), command.customerId(), false);
+          var customer =
+              requireApplicableCustomer(
+                  verified.tenantId(), actor.accountId(), command.customerId(), false);
           var schoolId = customer.get("school_id", UUID.class);
-          if (!actor.schools().contains(schoolId))
-            throw new AccessDeniedException("无该学校共享申请权限");
+          if (!actor.schools().contains(schoolId)) throw new AccessDeniedException("无该学校共享申请权限");
           if (!actor.accountId().equals(customer.get("owner_id", UUID.class)))
             throw new AccessDeniedException("只能共享本人负责的客户");
           for (var employeeId : employees) {
@@ -406,9 +428,10 @@ class CustomerAccessRequestService
           if (sql.fetchExists(
               sql.selectOne()
                   .from("admissions.customer_share_request")
-                  .where("tenant_id=? and customer_id=? and status='PENDING'",
-                      verified.tenantId(), command.customerId())))
-            throw new CustomerConflict("SHARE_REQUEST_PENDING");
+                  .where(
+                      "tenant_id=? and customer_id=? and status='PENDING'",
+                      verified.tenantId(),
+                      command.customerId()))) throw new CustomerConflict("SHARE_REQUEST_PENDING");
           var id = UUID.randomUUID();
           sql.execute(
               "insert into admissions.customer_share_request(id,tenant_id,school_id,customer_id,applicant_id,request_id,fingerprint,reason,requested_until,status) values (?,?,?,?,?,?,?,?,?,'PENDING')",
@@ -424,8 +447,17 @@ class CustomerAccessRequestService
           for (var employeeId : employees)
             sql.execute(
                 "insert into admissions.customer_share_request_target(tenant_id,request_id,employee_id) values (?,?,?)",
-                verified.tenantId(), id, employeeId);
-          audit(verified.tenantId(), actor.accountId(), schoolId, command.customerId(), id, "SHARE_REQUESTED", "共享对象=" + employees);
+                verified.tenantId(),
+                id,
+                employeeId);
+          audit(
+              verified.tenantId(),
+              actor.accountId(),
+              schoolId,
+              command.customerId(),
+              id,
+              "SHARE_REQUESTED",
+              "共享对象=" + employees);
           return loadShare(verified.tenantId(), id);
         });
   }
@@ -451,12 +483,10 @@ class CustomerAccessRequestService
             throw new CustomerConflict("ACCESS_REQUEST_EXPIRED");
           }
           var schoolId = row.get("school_id", UUID.class);
-          if (!actor.schools().contains(schoolId))
-            throw new AccessDeniedException("无该学校审批权限");
+          if (!actor.schools().contains(schoolId)) throw new AccessDeniedException("无该学校审批权限");
           if (!schools.require(schoolId).active()) throw new AccessDeniedException("学校已停用");
           var applicantId = row.get("applicant_id", UUID.class);
-          if (actor.accountId().equals(applicantId))
-            throw new AccessDeniedException("不能审批本人提交的申请");
+          if (actor.accountId().equals(applicantId)) throw new AccessDeniedException("不能审批本人提交的申请");
           if (row.get("version", Long.class) != decision.expectedVersion())
             throw new CustomerConflict("VERSION_CONFLICT");
           var customerId = row.get("customer_id", UUID.class);
@@ -480,14 +510,15 @@ class CustomerAccessRequestService
               var employeeId = target.get("employee_id", UUID.class);
               if (!organization.isActiveCustomerOwner(schoolId, employeeId)) continue;
               sql.execute(
-                  "insert into admissions.customer_share(id,tenant_id,school_id,customer_id,employee_id,granted_by,request_id) values (?,?,?,?,?,?,?) on conflict (tenant_id,customer_id,employee_id) where revoked_at is null do nothing",
+                  "insert into admissions.customer_share(id,tenant_id,school_id,customer_id,employee_id,granted_by,request_id,expires_at) values (?,?,?,?,?,?,?,?) on conflict (tenant_id,customer_id,employee_id) where revoked_at is null do nothing",
                   UUID.randomUUID(),
                   verified.tenantId(),
                   schoolId,
                   customerId,
                   employeeId,
                   actor.accountId(),
-                  requestId);
+                  requestId,
+                  row.get("requested_until", LocalDate.class));
             }
           }
           var persistedReason = decision.reason().isEmpty() ? null : decision.reason();
@@ -500,8 +531,14 @@ class CustomerAccessRequestService
                   requestId,
                   decision.expectedVersion());
           if (updated != 1) throw new CustomerConflict("VERSION_CONFLICT");
-          audit(verified.tenantId(), actor.accountId(), schoolId, customerId, requestId,
-              decision.approve() ? "SHARE_APPROVED" : "SHARE_REJECTED", decision.reason());
+          audit(
+              verified.tenantId(),
+              actor.accountId(),
+              schoolId,
+              customerId,
+              requestId,
+              decision.approve() ? "SHARE_APPROVED" : "SHARE_REJECTED",
+              decision.reason());
           return loadShare(verified.tenantId(), requestId);
         });
   }
@@ -525,7 +562,14 @@ class CustomerAccessRequestService
               "update admissions.customer_share_request set status='WITHDRAWN',decided_at=CURRENT_TIMESTAMP,version=version+1 where id=? and version=? and status='PENDING'",
               requestId,
               expectedVersion);
-          audit(verified.tenantId(), actor.accountId(), row.get("school_id", UUID.class), row.get("customer_id", UUID.class), requestId, "SHARE_WITHDRAWN", null);
+          audit(
+              verified.tenantId(),
+              actor.accountId(),
+              row.get("school_id", UUID.class),
+              row.get("customer_id", UUID.class),
+              requestId,
+              "SHARE_WITHDRAWN",
+              null);
           return loadShare(verified.tenantId(), requestId);
         });
   }
@@ -577,7 +621,9 @@ class CustomerAccessRequestService
   private CustomerAccessRequest loadTransfer(UUID tenantId, UUID id) {
     var row =
         sql.fetchOne(
-            "select " + SELECT_COLUMNS + targetColumns("transfer")
+            "select "
+                + SELECT_COLUMNS
+                + targetColumns("transfer")
                 + " from admissions.customer_transfer_request r join admissions.customer c"
                 + " on c.tenant_id=r.tenant_id and c.id=r.customer_id where r.tenant_id=? and r.id=?",
             tenantId,
@@ -589,7 +635,9 @@ class CustomerAccessRequestService
   private CustomerAccessRequest loadShare(UUID tenantId, UUID id) {
     var row =
         sql.fetchOne(
-            "select " + SELECT_COLUMNS + shareTargetColumns("share")
+            "select "
+                + SELECT_COLUMNS
+                + shareTargetColumns("share")
                 + " from admissions.customer_share_request r join admissions.customer c"
                 + " on c.tenant_id=r.tenant_id and c.id=r.customer_id where r.tenant_id=? and r.id=?",
             tenantId,
@@ -610,7 +658,9 @@ class CustomerAccessRequestService
         sql.fetchOne(
             "select id,school_id,customer_id,applicant_id,status,version,requested_until"
                 + ("transfer".equals(kind) ? ",target_owner_id,customer_version" : "")
-                + " from admissions." + table(kind) + " where tenant_id=? and id=? for update",
+                + " from admissions."
+                + table(kind)
+                + " where tenant_id=? and id=? for update",
             actors.permissions().tenantId(),
             id);
     if (row == null) throw new AccessDeniedException("申请不存在或不可访问");
@@ -621,7 +671,9 @@ class CustomerAccessRequestService
 
   private void expire(String kind, Record row) {
     sql.execute(
-        "update admissions." + table(kind) + " set status='EXPIRED',decided_at=CURRENT_TIMESTAMP,version=version+1 where tenant_id=? and id=? and status='PENDING'",
+        "update admissions."
+            + table(kind)
+            + " set status='EXPIRED',decided_at=CURRENT_TIMESTAMP,version=version+1 where tenant_id=? and id=? and status='PENDING'",
         actors.permissions().tenantId(),
         row.get("id", UUID.class));
     audit(
@@ -654,7 +706,10 @@ class CustomerAccessRequestService
     var schoolId = customer.get("school_id", UUID.class);
     if (!schools.require(schoolId).active()) throw new AccessDeniedException("学校已停用");
     if (customer.get("merged_into_id", UUID.class) != null
-        || sql.fetchExists(sql.selectOne().from("admissions.customer_student_link").where("customer_id=?", customerId)))
+        || sql.fetchExists(
+            sql.selectOne()
+                .from("admissions.customer_student_link")
+                .where("customer_id=?", customerId)))
       throw new CustomerConflict("CUSTOMER_NOT_ASSIGNABLE");
     var inPool = Boolean.TRUE.equals(customer.get("in_pool", Boolean.class));
     if (inPool) {
@@ -667,11 +722,16 @@ class CustomerAccessRequestService
     } else {
       var visible = applicantId.equals(customer.get("owner_id", UUID.class));
       if (!visible)
-        visible = sql.fetchExists(
-            sql.selectOne()
-                .from("admissions.customer_share")
-                .where("tenant_id=? and customer_id=? and employee_id=? and revoked_at is null",
-                    tenantId, customerId, applicantId));
+        visible =
+            sql.fetchExists(
+                sql.selectOne()
+                    .from("admissions.customer_share")
+                    .where(
+                        "tenant_id=? and customer_id=? and employee_id=? and revoked_at is null"
+                            + " and (expires_at is null or expires_at>=(now() at time zone 'Asia/Shanghai')::date)",
+                        tenantId,
+                        customerId,
+                        applicantId));
       if (!visible) throw new AccessDeniedException("客户不存在或不可访问");
     }
     return customer;
@@ -702,7 +762,8 @@ class CustomerAccessRequestService
   }
 
   private static Decision validateDecision(Decision command) {
-    if (command == null || command.expectedVersion() < 0) throw new IllegalArgumentException("审批请求无效");
+    if (command == null || command.expectedVersion() < 0)
+      throw new IllegalArgumentException("审批请求无效");
     var reason = command.reason() == null ? "" : command.reason().strip();
     if (reason.length() > 240 || reason.codePoints().anyMatch(Character::isISOControl))
       throw new IllegalArgumentException("审批原因不能超过 240 字");
@@ -746,7 +807,8 @@ class CustomerAccessRequestService
             separator < 0
                 ? new CustomerAccessRequest.ShareTarget(null, entry.strip())
                 : new CustomerAccessRequest.ShareTarget(
-                    UUID.fromString(entry.substring(0, separator)), entry.substring(separator + 1)));
+                    UUID.fromString(entry.substring(0, separator)),
+                    entry.substring(separator + 1)));
       }
     return new CustomerAccessRequest(
         row.get("id", UUID.class),
@@ -775,9 +837,22 @@ class CustomerAccessRequestService
   }
 
   private void audit(
-      UUID tenantId, UUID actorId, UUID schoolId, UUID customerId, UUID requestId, String action, String detail) {
+      UUID tenantId,
+      UUID actorId,
+      UUID schoolId,
+      UUID customerId,
+      UUID requestId,
+      String action,
+      String detail) {
     sql.execute(
         "insert into audit.customer_event(tenant_id,actor_id,school_id,customer_id,request_id,action,detail,trace_id) values (?,?,?,?,?,?,?,?)",
-        tenantId, actorId, schoolId, customerId, requestId, action, detail, RequestTrace.id());
+        tenantId,
+        actorId,
+        schoolId,
+        customerId,
+        requestId,
+        action,
+        detail,
+        RequestTrace.id());
   }
 }

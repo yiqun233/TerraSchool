@@ -22,7 +22,8 @@ class CustomerImportTest {
       IMPORTER = UUID.randomUUID(),
       OWNER = UUID.randomUUID(),
       IMPORTER_EMPLOYEE = UUID.randomUUID(),
-      OWNER_EMPLOYEE = UUID.randomUUID();
+      OWNER_EMPLOYEE = UUID.randomUUID(),
+      IMPORTER_NO_OVERRIDE = UUID.randomUUID();
 
   @Autowired CustomerImportCommands imports;
   @Autowired CustomerImportQueries importQueries;
@@ -41,7 +42,7 @@ class CustomerImportTest {
         SCHOOL,
         TENANT,
         SCHOOL);
-    for (var user : List.of(IMPORTER, OWNER))
+    for (var user : List.of(IMPORTER, OWNER, IMPORTER_NO_OVERRIDE))
       update(
           "insert into identity.account(id,tenant_id,login,password_hash) values (?,?,?,?)",
           user,
@@ -49,8 +50,15 @@ class CustomerImportTest {
           "import-" + user,
           "unused");
     for (var action :
+        List.of(
+            "CUSTOMER_READ",
+            "CUSTOMER_MAINTAIN",
+            "CUSTOMER_PHONE_READ",
+            "CUSTOMER_IMPORT",
+            "CUSTOMER_DUPLICATE_OVERRIDE")) grant(IMPORTER, action);
+    for (var action :
         List.of("CUSTOMER_READ", "CUSTOMER_MAINTAIN", "CUSTOMER_PHONE_READ", "CUSTOMER_IMPORT"))
-      grant(IMPORTER, action);
+      grant(IMPORTER_NO_OVERRIDE, action);
     grant(OWNER, "CUSTOMER_READ");
     update(
         "insert into organization.employee(id,tenant_id,school_id,name,account_id) values (?,?,?,'导入专员',?)",
@@ -101,7 +109,12 @@ class CustomerImportTest {
 
   static CustomerImportCommands.Commit commit(
       UUID requestId, String fileName, List<CustomerImportCommands.ImportRow> rows, String remark) {
-    return new CustomerImportCommands.Commit(requestId, fileName, rows, remark);
+    return new CustomerImportCommands.Commit(requestId, fileName, rows, remark, false, null);
+  }
+
+  static CustomerImportCommands.Commit overrideCommit(
+      UUID requestId, List<CustomerImportCommands.ImportRow> rows, String reason) {
+    return new CustomerImportCommands.Commit(requestId, "例外导入.xlsx", rows, "按例外补录", true, reason);
   }
 
   CustomerImportQueries.ImportBatchView commit(
@@ -319,7 +332,9 @@ class CustomerImportTest {
             () ->
                 as(
                     IMPORTER,
-                    () -> imports.preview(new CustomerImportCommands.ImportPreviewRequest(rows), SCHOOL)))
+                    () ->
+                        imports.preview(
+                            new CustomerImportCommands.ImportPreviewRequest(rows), SCHOOL)))
         .isInstanceOf(IllegalArgumentException.class)
         .hasMessageContaining("1 到 500");
     assertThatThrownBy(
@@ -340,7 +355,9 @@ class CustomerImportTest {
                     OWNER,
                     () ->
                         imports.preview(
-                            new CustomerImportCommands.ImportPreviewRequest(List.of(row("无权", phone))), SCHOOL)))
+                            new CustomerImportCommands.ImportPreviewRequest(
+                                List.of(row("无权", phone))),
+                            SCHOOL)))
         .isInstanceOf(org.springframework.security.access.AccessDeniedException.class);
     assertThatThrownBy(
             () ->
@@ -379,6 +396,81 @@ class CustomerImportTest {
         .extracting(CustomerImportQueries.ImportRowView::rowNo)
         .containsExactly(1);
     assertThat(as(OWNER, () -> importQueries.batch(batch.id(), SCHOOL)).id()).isEqualTo(batch.id());
+  }
+
+  @Test
+  void duplicateRowsCanBeCreatedWithOverrideAndReason() throws Exception {
+    var existing = uniquePhone();
+    as(
+        IMPORTER,
+        () ->
+            customers.create(
+                new CustomerCommands.CustomerCreate(
+                    UUID.randomUUID(), SCHOOL, "存量客户", existing, null, null, null, null)));
+    var requestId = UUID.randomUUID();
+    var command = overrideCommit(requestId, List.of(row("重复客户", existing)), "老客户二次登记");
+    var batch = as(IMPORTER, () -> imports.commit(command, SCHOOL));
+    assertThat(batch.createdRows()).isEqualTo(1);
+    assertThat(batch.duplicateRows()).isZero();
+    assertThat(batch.duplicateOverride()).isTrue();
+    assertThat(batch.duplicateOverrideReason()).isEqualTo("老客户二次登记");
+    assertThat(batch.rows().get(0).outcome()).isEqualTo("CREATED");
+    assertThat(batch.rows().get(0).message()).contains("老客户二次登记");
+    assertThat(
+            count(
+                "select count(*) from admissions.customer where school_id=? and normalized_phone=?",
+                SCHOOL,
+                existing))
+        .isEqualTo(2);
+    assertThat(
+            count(
+                "select count(*) from admissions.customer_import_batch where id=? and duplicate_override and duplicate_override_reason=?",
+                batch.id(),
+                "老客户二次登记"))
+        .isEqualTo(1);
+  }
+
+  @Test
+  void overrideRequiresPermissionAndReason() throws Exception {
+    var existing = uniquePhone();
+    as(
+        IMPORTER,
+        () ->
+            customers.create(
+                new CustomerCommands.CustomerCreate(
+                    UUID.randomUUID(), SCHOOL, "存量客户", existing, null, null, null, null)));
+    assertThatThrownBy(
+            () ->
+                as(
+                    IMPORTER_NO_OVERRIDE,
+                    () ->
+                        imports.commit(
+                            overrideCommit(
+                                UUID.randomUUID(), List.of(row("无权限", existing)), "想直接补录"),
+                            SCHOOL)))
+        .isInstanceOf(org.springframework.security.access.AccessDeniedException.class);
+    assertThatThrownBy(
+            () ->
+                as(
+                    IMPORTER,
+                    () ->
+                        imports.commit(
+                            new CustomerImportCommands.Commit(
+                                UUID.randomUUID(),
+                                "缺原因.xlsx",
+                                List.of(row("缺原因", existing)),
+                                null,
+                                true,
+                                "  "),
+                            SCHOOL)))
+        .isInstanceOf(IllegalArgumentException.class)
+        .hasMessageContaining("必须填写例外原因");
+    assertThat(
+            count(
+                "select count(*) from admissions.customer where school_id=? and normalized_phone=?",
+                SCHOOL,
+                existing))
+        .isEqualTo(1);
   }
 
   private long count(String query, Object... args) throws Exception {

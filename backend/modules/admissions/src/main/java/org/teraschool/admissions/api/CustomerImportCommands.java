@@ -21,15 +21,26 @@ public interface CustomerImportCommands {
   /** 预览入参；避免与组织模块的 Preview 同名，springdoc 按简单类名生成 schema，重名会互相覆盖。 */
   record ImportPreviewRequest(List<ImportRow> rows) {}
 
-  /** 预览行结论：CREATABLE 可创建、DUPLICATE 将跳过、INVALID 需修正。 */
+  /** 预览行结论：CREATABLE 可创建；DUPLICATE 将跳过（开启例外后校外重复可创建）；INVALID 需修正。 */
   record ImportPreviewRow(
       int rowNo, String name, String phone, String outcome, String errorCode, String message) {}
 
   record ImportPreview(
       List<ImportPreviewRow> rows, int total, int creatable, int duplicate, int invalid) {}
 
-  /** 提交导入；requestId 是幂等键，file/remark 和行内容共同构成指纹。 */
-  record Commit(UUID requestId, String fileName, List<ImportRow> rows, String remark) {}
+  /**
+   * 提交导入；requestId 是幂等键，file/remark/行内容与例外开关共同构成指纹。
+   *
+   * <p>allowDuplicate 只在持有 CUSTOMER_DUPLICATE_OVERRIDE 时可用：校内已存在的同号客户会按例外新建一条， 必须同时填写
+   * duplicateReason，原因进入客户审计；文件内同号重复仍按第几行跳过。
+   */
+  record Commit(
+      UUID requestId,
+      String fileName,
+      List<ImportRow> rows,
+      String remark,
+      boolean allowDuplicate,
+      String duplicateReason) {}
 
   ImportPreview preview(ImportPreviewRequest command, UUID schoolId);
 

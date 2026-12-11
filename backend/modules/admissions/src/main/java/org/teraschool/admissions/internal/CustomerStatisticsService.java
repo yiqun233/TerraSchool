@@ -19,20 +19,23 @@ import org.teraschool.admissions.api.CustomerStatistics;
 import org.teraschool.identity.api.CurrentActor;
 import org.teraschool.identity.api.ResourceScope;
 import org.teraschool.organization.api.SchoolAccess;
+import org.teraschool.platform.api.CsvExport;
+import org.teraschool.platform.api.RequestTrace;
 import org.teraschool.platform.api.TenantTransactions;
 
 /**
  * 客户资源与转化统计。
  *
- * <p>数据范围与客户列表同一口径：非公海客户要求负责人属于可见账号集合并满足部门/团队数据范围，
- * 公海客户要求满足公海来源范围，因此统计不会越过当前账号的可见范围。
+ * <p>数据范围与客户列表同一口径：非公海客户要求负责人属于可见账号集合并满足部门/团队数据范围， 公海客户要求满足公海来源范围，因此统计不会越过当前账号的可见范围。
  */
 @Service
-class CustomerStatisticsService implements CustomerStatistics.Queries {
+class CustomerStatisticsService implements CustomerStatistics.Queries, CustomerStatistics.Exports {
   /** 招生业务按学校本地日期统计，时区固定为 Asia/Shanghai。 */
   static final ZoneId LOCAL_ZONE = ZoneId.of("Asia/Shanghai");
+
   /** 单次统计最多覆盖 366 个日历日（含首尾）。 */
   private static final int MAX_SPAN_DAYS = 366;
+
   private static final String TOTAL_LABEL = "合计";
 
   /** 分组维度的取值表达式、标签表达式与所需左连接。 */
@@ -74,6 +77,37 @@ class CustomerStatisticsService implements CustomerStatistics.Queries {
 
   @Override
   public CustomerStatistics statistics(UUID schoolId, String from, String to, String groupBy) {
+    return compute(schoolId, from, to, groupBy, false);
+  }
+
+  @Override
+  public CustomerStatistics.Export exportCsv(
+      UUID schoolId, String from, String to, String groupBy) {
+    var result = compute(schoolId, from, to, groupBy, true);
+    var csv = new StringBuilder("\uFEFF");
+    csv.append("分组,登记数,有效咨询数,转学员数,转化率\n");
+    for (var group : result.groups()) csv.append(row(group));
+    csv.append(row(result.total()));
+    return new CustomerStatistics.Export(
+        "客户转化统计-" + result.from() + "-" + result.to() + ".csv", csv.toString());
+  }
+
+  /** 数值列不加引号，标签列统一走 CSV 转义，避免名称里的逗号与公式前缀破坏表格。 */
+  private static String row(CustomerStatistics.Group group) {
+    return CsvExport.cell(group.label())
+        + ","
+        + group.registered()
+        + ","
+        + group.effectiveConsult()
+        + ","
+        + group.converted()
+        + ","
+        + group.conversionRate().toPlainString()
+        + "\n";
+  }
+
+  private CustomerStatistics compute(
+      UUID schoolId, String from, String to, String groupBy, boolean auditExport) {
     if (schoolId == null) throw new IllegalArgumentException("学校无效");
     var dimensionName = dimensionName(groupBy);
     var dimension = dimension(dimensionName);
@@ -99,9 +133,23 @@ class CustomerStatisticsService implements CustomerStatistics.Queries {
               || !verifiedAction.schools().contains(schoolId))
             throw new AccessDeniedException("无该学校客户查看权限");
           var groups = grouped(verified, dimension, schoolId, beginAt, endAt);
+          if (auditExport) auditExport(verified, schoolId, dimensionName, begin, end);
           return new CustomerStatistics(
               dimensionName, begin.toString(), end.toString(), groups, total(groups));
         });
+  }
+
+  /** 导出与查询同事务写入审计，保证「有导出文件就一定有审计」；动作形状要求客户与申请均为空。 */
+  private void auditExport(
+      ResourceScope scope, UUID schoolId, String dimensionName, LocalDate begin, LocalDate end) {
+    sql.execute(
+        "insert into audit.customer_event(tenant_id,actor_id,actor_type,school_id,customer_id,request_id,action,detail,trace_id) "
+            + "values (?,?,'USER',?,null,null,'STATISTICS_EXPORTED',?,?)",
+        scope.tenantId(),
+        scope.accountId(),
+        schoolId,
+        "分组=" + dimensionName + " 区间=" + begin + "~" + end,
+        RequestTrace.id());
   }
 
   private List<CustomerStatistics.Group> grouped(
@@ -117,7 +165,8 @@ class CustomerStatisticsService implements CustomerStatistics.Queries {
         .append(" as group_key,")
         .append(dimension.labelExpression())
         .append(" as group_label,")
-        .append("count(*) filter (where c.created_at>=?::timestamptz and c.created_at<?::timestamptz)")
+        .append(
+            "count(*) filter (where c.created_at>=?::timestamptz and c.created_at<?::timestamptz)")
         .append(" as registered,")
         .append(
             "count(*) filter (where c.effective_consult_at>=?::timestamptz"

@@ -21,6 +21,7 @@ class DurableSchedulerConfiguration {
   Scheduler durableScheduler(
       @Qualifier("schedulerDataSource") DataSource source,
       CustomerAutoRecycleJob autoRecycle,
+      CustomerShareExpiryJob shareExpiry,
       StudentExportTaskService exports,
       Environment environment) {
     var delay =
@@ -32,6 +33,16 @@ class DurableSchedulerConfiguration {
     RecurringTask<Void> recycleTask =
         Tasks.recurring("customer-auto-recycle-v1", FixedDelay.of(delay))
             .execute((instance, context) -> autoRecycle.scheduledSweep());
+    var expiryDelay =
+        Duration.ofMillis(
+            environment.getProperty(
+                "teraschool.admissions.share-expiry.interval-ms", Long.class, 3_600_000L));
+    if (expiryDelay.compareTo(Duration.ofMinutes(1)) < 0
+        || expiryDelay.compareTo(Duration.ofHours(24)) > 0)
+      throw new IllegalArgumentException("共享到期任务间隔须在 1 分钟到 24 小时之间");
+    RecurringTask<Void> expiryTask =
+        Tasks.recurring("customer-share-expiry-v1", FixedDelay.of(expiryDelay))
+            .execute((instance, context) -> shareExpiry.scheduledSweep());
     RecurringTask<Void> exportTask =
         Tasks.recurring("student-export-dispatch-v1", FixedDelay.of(Duration.ofSeconds(15)))
             .execute((instance, context) -> exports.dispatchPending());
@@ -44,7 +55,7 @@ class DurableSchedulerConfiguration {
             .missedHeartbeatsLimit(4)
             .enableImmediateExecution();
     if (autoRecycle.isEnabled()) builder.startTasks(recycleTask);
-    builder.startTasks(exportTask);
+    builder.startTasks(expiryTask, exportTask);
     return builder.build();
   }
 }
