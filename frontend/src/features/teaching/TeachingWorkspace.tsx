@@ -6,6 +6,7 @@ import {
   Card,
   Descriptions,
   Drawer,
+  Dropdown,
   Input,
   Modal,
   Select,
@@ -32,8 +33,10 @@ import {
   PageState,
   StatusTag,
   Toolbar,
+  type StatusTone,
 } from "../../shared/ui/Page";
 import { PersistentCsvExportButton } from "../shared/PersistentCsvExportButton";
+import { SCHEDULABLE_CLASS_STATUS } from "./teachingTypes";
 import { SchedulePlanner } from "./SchedulePlanner";
 import { BatchSchedulePlanner } from "./BatchSchedulePlanner";
 import { SchedulingSettings } from "./SchedulingSettings";
@@ -72,6 +75,39 @@ import type {
 } from "./teachingTypes";
 import { newRequestId } from "../../shared/ids";
 import { useSchoolDictionaryLabels } from "../shared/schoolDictionaryLabels";
+
+/** 班级状态展示：待定班 → 新班 → 已开班 → 已结班；取消班独立。 */
+const CLASS_STATUS: Record<string, { label: string; tone: StatusTone }> = {
+  DRAFT: { label: "待定班", tone: "neutral" },
+  ACTIVE: { label: "新班", tone: "info" },
+  STARTED: { label: "已开班", tone: "ok" },
+  CLOSED: { label: "已结班", tone: "neutral" },
+  CANCELED: { label: "取消班", tone: "danger" },
+};
+
+/** 生命周期动作的确认文案与错误提示。 */
+const LIFECYCLE_ACTIONS = {
+  review: {
+    title: "确认审核通过？",
+    content: "审核后班级从待定班变为新班，可继续加学员与排课。",
+    okText: "确认审核",
+    conflict: "班级状态已变化，请刷新后核对。",
+  },
+  open: {
+    title: "确认开班？",
+    content:
+      "开班要求至少 1 名在读学员与至少 1 个已发布课次；开班后自动锁定课表，改排课前需先解锁。",
+    okText: "确认开班",
+    conflict:
+      "开班条件不足或班级状态已变化：需要至少 1 名在读学员与至少 1 个已发布课次。",
+  },
+  unlock: {
+    title: "确认解锁课表？",
+    content: "解锁后允许调整课次；班级仍为已开班，请谨慎操作。",
+    okText: "确认解锁",
+    conflict: "班级状态已变化或课表未锁定，请刷新后核对。",
+  },
+} as const;
 
 // 原有导入路径保持不变：外部（含测试）仍可从本文件取这些组件。
 export {
@@ -125,6 +161,14 @@ export function TeachingWorkspace({
   const [planFor, setPlanFor] = useState<
     components["schemas"]["ClassView"] | null
   >(null);
+  const [copyFor, setCopyFor] = useState<
+    components["schemas"]["ClassView"] | null
+  >(null);
+  const [copyName, setCopyName] = useState("");
+  const [copyBusy, setCopyBusy] = useState(false);
+  const closeRequests = useRef(new Map<string, string>());
+  const lifecycleRequests = useRef(new Map<string, string>());
+  const copyRequests = useRef(new Map<string, string>());
   const [creatingLesson, setCreatingLesson] = useState(false);
   const [scheduling, setScheduling] = useState(false);
   const [batchScheduling, setBatchScheduling] = useState(false);
@@ -213,7 +257,7 @@ export function TeachingWorkspace({
     classes.data?.filter(
       (item) =>
         item.id !== classId &&
-        item.status === "ACTIVE" &&
+        SCHEDULABLE_CLASS_STATUS.has(item.status ?? "") &&
         item.curriculumId === selectedClass?.curriculumId,
     ) ?? [];
   const curricula = useQuery({
@@ -459,14 +503,20 @@ export function TeachingWorkspace({
   });
 
   async function closeClass(row: components["schemas"]["ClassView"]) {
-    if (!row.id) return;
     const classId = row.id;
+    if (!classId) return;
+    const version = row.version ?? 0;
     Modal.confirm({
       title: "确认结班？",
       content: "结班会结束该班的在班关系；存在未关闭课次时操作会被拒绝。",
       okText: "确认结班",
       cancelText: "取消",
       onOk: async () => {
+        let requestId = closeRequests.current.get(classId);
+        if (!requestId) {
+          requestId = newRequestId();
+          closeRequests.current.set(classId, requestId);
+        }
         setError("");
         try {
           const token = await csrf();
@@ -475,7 +525,7 @@ export function TeachingWorkspace({
             {
               params: { path: { id: classId } },
               headers: { [token.headerName!]: token.token! },
-              body: { expectedVersion: row.version ?? 0 },
+              body: { requestId, expectedVersion: version },
             },
           );
           if (response.status === 401) {
@@ -490,6 +540,7 @@ export function TeachingWorkspace({
             );
             return;
           }
+          closeRequests.current.delete(classId);
           await Promise.all([
             queryClient.invalidateQueries({ queryKey: ["teaching-classes"] }),
             queryClient.invalidateQueries({
@@ -501,6 +552,121 @@ export function TeachingWorkspace({
         }
       },
     });
+  }
+
+  /** 审核、开班、解锁共用一次请求；请求标识按「动作 + 版本」复用，重试不会重复执行。 */
+  async function runClassLifecycle(
+    row: components["schemas"]["ClassView"],
+    action: keyof typeof LIFECYCLE_ACTIONS,
+  ) {
+    const classId = row.id;
+    if (!classId) return;
+    const version = row.version ?? 0;
+    const meta = LIFECYCLE_ACTIONS[action];
+    const key = `${classId}:${action}:${version}`;
+    Modal.confirm({
+      title: meta.title,
+      content: meta.content,
+      okText: meta.okText,
+      cancelText: "返回",
+      onOk: async () => {
+        let requestId = lifecycleRequests.current.get(key);
+        if (!requestId) {
+          requestId = newRequestId();
+          lifecycleRequests.current.set(key, requestId);
+        }
+        setError("");
+        try {
+          const token = await csrf();
+          const headers = { [token.headerName!]: token.token! };
+          const body = { requestId, expectedVersion: version };
+          const { response } =
+            action === "review"
+              ? await api.POST("/api/teaching/classes/{id}/review", {
+                  params: { path: { id: classId } },
+                  headers,
+                  body,
+                })
+              : action === "open"
+                ? await api.POST("/api/teaching/classes/{id}/open", {
+                    params: { path: { id: classId } },
+                    headers,
+                    body,
+                  })
+                : await api.POST("/api/teaching/classes/{id}/unlock", {
+                    params: { path: { id: classId } },
+                    headers,
+                    body,
+                  });
+          if (response.status === 401) {
+            onUnauthorized();
+            return;
+          }
+          if (!response.ok) {
+            setError(
+              response.status === 409
+                ? meta.conflict
+                : `${meta.okText}失败，请核对权限后重试。`,
+            );
+            return;
+          }
+          lifecycleRequests.current.delete(key);
+          await queryClient.invalidateQueries({
+            queryKey: ["teaching-classes", current],
+          });
+        } catch {
+          setError(`${meta.okText}结果未确认；重试会复用同一请求标识。`);
+        }
+      },
+    });
+  }
+
+  /** 复制班级设置；新班级为待定班，需审核后再使用。 */
+  async function submitCopy() {
+    const classId = copyFor?.id;
+    if (!classId) return;
+    const name = copyName.trim();
+    let requestId = copyRequests.current.get(classId);
+    if (!requestId) {
+      requestId = newRequestId();
+      copyRequests.current.set(classId, requestId);
+    }
+    setCopyBusy(true);
+    setError("");
+    try {
+      const token = await csrf();
+      const { data, response } = await api.POST(
+        "/api/teaching/classes/{id}/copy",
+        {
+          params: { path: { id: classId } },
+          headers: { [token.headerName!]: token.token! },
+          body: { requestId, name: name || undefined },
+        },
+      );
+      if (response.status === 401) {
+        onUnauthorized();
+        return;
+      }
+      if (!response.ok || !data) {
+        setError(
+          response.status === 409
+            ? "班级名称已存在或源班状态已变化，请改名后重试。"
+            : "复制班级失败，请核对班级复制权限。",
+        );
+        return;
+      }
+      copyRequests.current.delete(classId);
+      setCopyFor(null);
+      setCopyName("");
+      await queryClient.invalidateQueries({
+        queryKey: ["teaching-classes", current],
+      });
+      if (data.id) setClassId(data.id);
+    } catch {
+      setError("复制结果未确认；重试会复用同一请求标识。");
+    } finally {
+      setCopyBusy(false);
+    }
   }
 
   async function transferClassMember(enrollmentId: string) {
@@ -667,8 +833,8 @@ export function TeachingWorkspace({
     const classId = row.id;
     const version = row.version ?? 0;
     Modal.confirm({
-      title: "确认取消空班？",
-      content: "仅允许没有课次且没有在班学员的班级取消；该操作会保留取消记录。",
+      title: "确认取消班级？",
+      content: "待定班与新班可以取消；取消会结束该班的在班关系并保留取消记录。",
       okText: "确认取消",
       cancelText: "返回",
       onOk: async () => {
@@ -705,7 +871,7 @@ export function TeachingWorkspace({
           if (!response.ok) {
             setError(
               response.status === 409
-                ? "班级状态已变化或不符合空班条件，请刷新后核对。"
+                ? "班级状态已变化或已开班不能取消，请刷新后核对。"
                 : "取消班级失败，请核对维护权限。",
             );
             return;
@@ -1122,61 +1288,102 @@ export function TeachingWorkspace({
             {
               title: "状态",
               dataIndex: "status",
-              render: (status: string) =>
-                status === "ACTIVE" ? (
-                  <StatusTag tone="ok">进行中</StatusTag>
-                ) : status === "CANCELLED" ? (
-                  <StatusTag tone="neutral">已取消</StatusTag>
-                ) : (
-                  <StatusTag tone="info">已结班</StatusTag>
-                ),
+              render: (
+                status: string,
+                row: components["schemas"]["ClassView"],
+              ) => {
+                const meta = CLASS_STATUS[status] ?? {
+                  label: status,
+                  tone: "neutral" as StatusTone,
+                };
+                const locked =
+                  (row as { scheduleLocked?: boolean }).scheduleLocked === true;
+                return (
+                  <Space size={4} wrap>
+                    <StatusTag tone={meta.tone}>{meta.label}</StatusTag>
+                    {locked ? (
+                      <StatusTag tone="warn">课表锁定</StatusTag>
+                    ) : null}
+                  </Space>
+                );
+              },
             },
             {
               title: "操作",
-              render: (_: unknown, row: components["schemas"]["ClassView"]) =>
-                school?.maintainable && row.status === "ACTIVE" ? (
-                  <Space>
+              render: (_: unknown, row: components["schemas"]["ClassView"]) => {
+                const status = row.status ?? "";
+                const locked =
+                  (row as { scheduleLocked?: boolean }).scheduleLocked === true;
+                const caps = capabilities.data as
+                  | {
+                      canReview?: boolean;
+                      canLifecycle?: boolean;
+                      canCopy?: boolean;
+                    }
+                  | undefined;
+                const items = [
+                  school?.maintainable && SCHEDULABLE_CLASS_STATUS.has(status)
+                    ? { key: "plan", label: "计划日期" }
+                    : null,
+                  school?.maintainable && SCHEDULABLE_CLASS_STATUS.has(status)
+                    ? { key: "capacity", label: "调整名额" }
+                    : null,
+                  caps?.canReview && status === "DRAFT"
+                    ? { key: "review", label: "审核" }
+                    : null,
+                  caps?.canLifecycle && status === "ACTIVE"
+                    ? { key: "open", label: "开班" }
+                    : null,
+                  caps?.canLifecycle && status === "STARTED" && locked
+                    ? { key: "unlock", label: "解锁课表" }
+                    : null,
+                  caps?.canLifecycle && status === "STARTED"
+                    ? { key: "close", label: "结班" }
+                    : null,
+                  caps?.canLifecycle &&
+                  (status === "DRAFT" || status === "ACTIVE")
+                    ? { key: "cancel", label: "取消班级" }
+                    : null,
+                  caps?.canCopy ? { key: "copy", label: "复制班级" } : null,
+                ].filter(
+                  (item): item is { key: string; label: string } =>
+                    item !== null,
+                );
+                if (items.length === 0) return null;
+                return (
+                  <Dropdown
+                    trigger={["click"]}
+                    menu={{
+                      items,
+                      onClick: ({ key, domEvent }) => {
+                        domEvent.stopPropagation();
+                        if (key === "plan") setPlanFor(row);
+                        else if (key === "capacity") setCapacityFor(row);
+                        else if (key === "review")
+                          void runClassLifecycle(row, "review");
+                        else if (key === "open")
+                          void runClassLifecycle(row, "open");
+                        else if (key === "unlock")
+                          void runClassLifecycle(row, "unlock");
+                        else if (key === "close") closeClass(row);
+                        else if (key === "cancel") cancelClass(row);
+                        else if (key === "copy") {
+                          setCopyName("");
+                          setCopyFor(row);
+                        }
+                      },
+                    }}
+                  >
                     <Button
                       size="small"
-                      onClick={(event) => {
-                        event.stopPropagation();
-                        setPlanFor(row);
-                      }}
+                      aria-label="班级操作"
+                      onClick={(event) => event.stopPropagation()}
                     >
-                      计划日期
+                      操作
                     </Button>
-                    <Button
-                      size="small"
-                      onClick={(event) => {
-                        event.stopPropagation();
-                        setCapacityFor(row);
-                      }}
-                    >
-                      调整名额
-                    </Button>
-                    <Button
-                      size="small"
-                      danger
-                      onClick={(event) => {
-                        event.stopPropagation();
-                        closeClass(row);
-                      }}
-                    >
-                      结班
-                    </Button>
-                    {row.memberCount === 0 ? (
-                      <Button
-                        size="small"
-                        onClick={(event) => {
-                          event.stopPropagation();
-                          cancelClass(row);
-                        }}
-                      >
-                        取消空班
-                      </Button>
-                    ) : null}
-                  </Space>
-                ) : null,
+                  </Dropdown>
+                );
+              },
             },
           ]}
           locale={{ emptyText: "该学校还没有班级" }}
@@ -1586,7 +1793,7 @@ export function TeachingWorkspace({
           value={memberClassIds}
           onChange={setMemberClassIds}
           options={(classes.data ?? [])
-            .filter((item) => item.status === "ACTIVE")
+            .filter((item) => SCHEDULABLE_CLASS_STATUS.has(item.status ?? ""))
             .map((item) => ({
               value: item.id!,
               label: `${item.name} · ${item.curriculumName} · ${item.memberCount ?? 0}/${item.capacity ?? "不限"}${item.capacity != null && (item.memberCount ?? 0) >= item.capacity ? "（已满）" : ""}`,
@@ -1802,6 +2009,30 @@ export function TeachingWorkspace({
           onClose={() => setReconcileFor(null)}
         />
       ) : null}
+      <Modal
+        title="复制班级"
+        open={!!copyFor}
+        onCancel={() => {
+          if (!copyBusy) setCopyFor(null);
+        }}
+        onOk={() => void submitCopy()}
+        okText="确认复制"
+        cancelText="取消"
+        confirmLoading={copyBusy}
+        destroyOnHidden
+      >
+        <Typography.Paragraph type="secondary">
+          仅复制班级设置（课程、班型、容量、计划日期与班级课程设置），不带学员与课次；
+          新班级为待定班，需审核后才能继续使用。留空时按「原班名-副本」命名。
+        </Typography.Paragraph>
+        <Input
+          aria-label="新班级名称"
+          placeholder={copyFor?.name ? `${copyFor.name}-副本` : "新班级名称"}
+          value={copyName}
+          maxLength={100}
+          onChange={(event) => setCopyName(event.target.value)}
+        />
+      </Modal>
     </Page>
   );
 }

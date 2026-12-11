@@ -1,6 +1,7 @@
 package org.teraschool.server;
 
 import static org.assertj.core.api.Assertions.*;
+import static org.teraschool.server.EngineeringTest.activateTestClass;
 import static org.teraschool.server.EngineeringTest.update;
 
 import java.net.*;
@@ -187,6 +188,7 @@ class RefundAndAcceptanceTest {
                 teaching.createClass(
                     new CreateClass(
                         UUID.randomUUID(), SCHOOL, CURRICULUM, "退款班" + UUID.randomUUID())));
+    activateTestClass(classView.id());
     asActor(OPS, () -> teaching.addMember(classView.id(), new AddClassMember(enrollment.id())));
     var draft =
         asActor(

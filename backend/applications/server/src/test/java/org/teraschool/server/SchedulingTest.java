@@ -1,6 +1,7 @@
 package org.teraschool.server;
 
 import static org.assertj.core.api.Assertions.*;
+import static org.teraschool.server.EngineeringTest.activateTestClass;
 import static org.teraschool.server.EngineeringTest.update;
 
 import java.time.LocalDate;
@@ -143,6 +144,7 @@ class SchedulingTest {
                 teaching.createClass(
                     new CreateClass(
                         UUID.randomUUID(), SCHOOL, CURRICULUM, "排课班" + UUID.randomUUID())));
+    activateTestClass(view.id());
     return view.id();
   }
 
@@ -472,6 +474,7 @@ class SchedulingTest {
                       null,
                       day.toString(),
                       last.toString()));
+          activateTestClass(view.id());
           assertThat(view.beginsOn()).isEqualTo(day.toString());
           assertThat(view.endsOn()).isEqualTo(last.toString());
           var outside = day.minusDays(1);
@@ -529,6 +532,7 @@ class SchedulingTest {
                 teaching.createClass(
                     new CreateClass(
                         UUID.randomUUID(), SCHOOL, CURRICULUM, "通勤先上班", "NORMAL", false, 8, from)));
+    activateTestClass(first.id());
     var second =
         asActor(
             OPS,
@@ -536,6 +540,7 @@ class SchedulingTest {
                 teaching.createClass(
                     new CreateClass(
                         UUID.randomUUID(), SCHOOL, CURRICULUM, "通勤后上班", "NORMAL", false, 8, to)));
+    activateTestClass(second.id());
     var firstEnrollment = activeEnrollment();
     var secondEnrollment = UUID.randomUUID();
     update(
@@ -3547,13 +3552,14 @@ class SchedulingTest {
         autoSchool,
         java.sql.Date.valueOf(day.minusDays(30)),
         java.sql.Date.valueOf(day.minusDays(20)));
-    var autoClass =
+    var autoClassView =
         asActor(
-                OPS,
-                () ->
-                    teaching.createClass(
-                        new CreateClass(UUID.randomUUID(), autoSchool, autoCurriculum, "有效期自动班")))
-            .id();
+            OPS,
+            () ->
+                teaching.createClass(
+                    new CreateClass(UUID.randomUUID(), autoSchool, autoCurriculum, "有效期自动班")));
+    activateTestClass(autoClassView.id());
+    var autoClass = autoClassView.id();
     var autoDay = day.plusDays(10);
     var autoRule =
         new ScheduleRule(

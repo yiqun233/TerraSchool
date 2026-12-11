@@ -1,6 +1,7 @@
 package org.teraschool.server;
 
 import static org.assertj.core.api.Assertions.*;
+import static org.teraschool.server.EngineeringTest.activateTestClass;
 import static org.teraschool.server.EngineeringTest.update;
 
 import java.time.LocalDate;
@@ -356,17 +357,18 @@ class TeacherSharingTest {
 
     var date = LocalDate.now().plusDays(8);
     addLesson(fixture, fixture.ownerSchool(), fixture.ownerCurriculum(), date, LocalTime.of(9, 0));
-    var targetClass =
+    var targetClassView =
         asActor(
-                fixture.account(),
-                () ->
-                    teachingCommands.createClass(
-                        new CreateClass(
-                            UUID.randomUUID(),
-                            fixture.targetSchool(),
-                            fixture.targetCurriculum(),
-                            "共享教师排课班级")))
-            .id();
+            fixture.account(),
+            () ->
+                teachingCommands.createClass(
+                    new CreateClass(
+                        UUID.randomUUID(),
+                        fixture.targetSchool(),
+                        fixture.targetCurriculum(),
+                        "共享教师排课班级")));
+    activateTestClass(targetClassView.id());
+    var targetClass = targetClassView.id();
 
     var fixedTeacherPreview =
         asActor(

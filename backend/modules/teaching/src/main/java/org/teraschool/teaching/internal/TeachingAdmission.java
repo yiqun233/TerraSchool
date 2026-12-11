@@ -85,7 +85,8 @@ class TeachingAdmission implements SeatReservations {
           var school = klass.get("school_id", UUID.class);
           var type = klass.get("class_type", String.class);
           if (!schools.require(school).active()
-              || !"ACTIVE".equals(klass.get("status", String.class)))
+              || (!"ACTIVE".equals(klass.get("status", String.class))
+                  && !"STARTED".equals(klass.get("status", String.class))))
             throw new TeachingConflict("CLASS_NOT_ACTIVE");
           if ("ONE_ON_ONE".equals(type))
             throw new TeachingConflict("RESERVE_ONE_ON_ONE_WITH_DRAFT");

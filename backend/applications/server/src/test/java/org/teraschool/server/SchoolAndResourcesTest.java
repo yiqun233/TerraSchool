@@ -1,6 +1,7 @@
 package org.teraschool.server;
 
 import static org.assertj.core.api.Assertions.*;
+import static org.teraschool.server.EngineeringTest.activateTestClass;
 import static org.teraschool.server.EngineeringTest.update;
 
 import java.net.*;
@@ -181,6 +182,7 @@ class SchoolAndResourcesTest {
     var clazz =
         teaching.createClass(
             new org.teraschool.teaching.api.CreateClass(UUID.randomUUID(), f.a, course, "师资校验班"));
+    activateTestClass(clazz.id());
     assertThat(teachingQueries.teacherOptions(clazz.id(), "2026-07-25", "09:00", "10:00", course))
         .extracting(org.teraschool.teaching.api.TeacherOption::id)
         .containsExactly(first.id());
@@ -268,6 +270,7 @@ class SchoolAndResourcesTest {
     var clazz =
         teaching.createClass(
             new org.teraschool.teaching.api.CreateClass(UUID.randomUUID(), f.a, course, "资质门禁班"));
+    activateTestClass(clazz.id());
     var lessonDate = java.time.LocalDate.now(java.time.ZoneId.of("Asia/Shanghai")).plusDays(5);
     var lesson =
         teaching.createLesson(
@@ -351,6 +354,7 @@ class SchoolAndResourcesTest {
     var clazz =
         teaching.createClass(
             new org.teraschool.teaching.api.CreateClass(UUID.randomUUID(), f.a, course, "资质变更班"));
+    activateTestClass(clazz.id());
     var lessonDate = java.time.LocalDate.now(java.time.ZoneId.of("Asia/Shanghai")).plusDays(6);
     var lesson =
         teaching.createLesson(
@@ -412,6 +416,7 @@ class SchoolAndResourcesTest {
     var clazz =
         teaching.createClass(
             new org.teraschool.teaching.api.CreateClass(UUID.randomUUID(), f.a, course, "停用门禁班"));
+    activateTestClass(clazz.id());
     var lessonDate = java.time.LocalDate.now(java.time.ZoneId.of("Asia/Shanghai")).plusDays(7);
     var lesson =
         teaching.createLesson(
@@ -496,6 +501,7 @@ class SchoolAndResourcesTest {
     var clazz =
         teaching.createClass(
             new org.teraschool.teaching.api.CreateClass(UUID.randomUUID(), f.a, course, "批量资质班"));
+    activateTestClass(clazz.id());
     var lessonDate = java.time.LocalDate.now(java.time.ZoneId.of("Asia/Shanghai")).plusDays(7);
     teaching.createLesson(
         new org.teraschool.teaching.api.CreateLesson(

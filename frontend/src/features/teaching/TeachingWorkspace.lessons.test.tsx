@@ -36,6 +36,9 @@ const capabilities = {
   canMaintain: true,
   canRecordAttendance: true,
   canCloseLesson: true,
+  canReview: true,
+  canLifecycle: true,
+  canCopy: true,
   schools: [
     {
       id: "school-1",
@@ -264,7 +267,8 @@ it("空班取消需填写原因并提交版本及幂等身份", async () => {
   post.mockResolvedValue({ response: { ok: true, status: 200 }, data: {} });
   const user = userEvent.setup({ pointerEventsCheck: 0 });
   renderWithClient(<TeachingWorkspace onUnauthorized={vi.fn()} />);
-  await user.click(await screen.findByRole("button", { name: "取消空班" }));
+  await user.click(await screen.findByRole("button", { name: "班级操作" }));
+  await user.click(await screen.findByRole("menuitem", { name: /取消/ }));
   await user.click(await screen.findByRole("button", { name: "确认取消" }));
   await waitFor(() => expect(post).toHaveBeenCalledTimes(1));
   expect(post.mock.calls[0][0]).toBe("/api/teaching/classes/{id}/cancel");

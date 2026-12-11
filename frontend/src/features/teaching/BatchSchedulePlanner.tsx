@@ -13,6 +13,7 @@ import {
 import { api, csrf } from "../../shared/http";
 import type { components } from "../../shared/generated/api";
 import { SchedulePreviewCard } from "./SchedulePlanner";
+import { isSchedulableClassStatus } from "./teachingTypes";
 
 type ClassView = components["schemas"]["ClassView"];
 type BatchRequest = components["schemas"]["ScheduleBatchRequest"];
@@ -173,7 +174,9 @@ export function BatchSchedulePlanner({
             optionFilterProp="label"
             placeholder="选择要联合安排的班级"
             options={classes
-              .filter((item) => item.id && item.status === "ACTIVE")
+              .filter(
+                (item) => item.id && isSchedulableClassStatus(item.status),
+              )
               .map((item) => ({
                 value: item.id!,
                 label: item.name ?? item.id!,

@@ -15,11 +15,23 @@ public interface TeachingCommands {
   /** 维护计划日期，并校验仍待授课的课次处于该范围内。 */
   ClassView updateClassPlanDates(UUID classId, UpdateClassPlanDates command);
 
-  /** 结班并关闭其报名在班关系；只允许没有未结课次的班级。 */
-  ClassView closeClass(UUID classId, LessonVersion command);
+  /** 教务审核待定班：DRAFT → ACTIVE，记录审核人与审核时间。 */
+  ClassView reviewClass(UUID classId, ClassLifecycleCommand command);
 
-  /** 取消没有课次和有效报名关系的空班；保留历史记录并要求原因与版本。 */
+  /** 开班：ACTIVE → STARTED，要求有在读学员与已发布课次，并锁定排课。 */
+  ClassView openClass(UUID classId, ClassLifecycleCommand command);
+
+  /** 解锁已开班班级的排课：只允许 STARTED 且当前已锁定。 */
+  ClassView unlockClassSchedule(UUID classId, ClassLifecycleCommand command);
+
+  /** 结班：STARTED → CLOSED，关闭报名在班关系；只允许没有未结课次的班级。 */
+  ClassView closeClass(UUID classId, ClassLifecycleCommand command);
+
+  /** 取消待定班或新班：DRAFT/ACTIVE → CANCELED，保留原因；结束后不再允许排课。 */
   ClassView cancelClass(UUID classId, CancelClass command);
+
+  /** 复制班级设置（课程、班型、容量、校区与计划日期），不复制学员与课次；新班为待定班。 */
+  ClassView copyClass(UUID classId, CopyClass command);
 
   ClassView addMember(UUID classId, AddClassMember command);
 

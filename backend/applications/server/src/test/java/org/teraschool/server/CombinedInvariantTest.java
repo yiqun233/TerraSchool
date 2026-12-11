@@ -1,6 +1,7 @@
 package org.teraschool.server;
 
 import static org.assertj.core.api.Assertions.*;
+import static org.teraschool.server.EngineeringTest.activateTestClass;
 import static org.teraschool.server.EngineeringTest.update;
 
 import java.time.LocalDate;
@@ -199,6 +200,7 @@ class CombinedInvariantTest {
           funds.allocate(new AllocateReceipt(receipt.id(), enrollment.id(), "1000"));
           var group =
               teaching.createClass(new CreateClass(UUID.randomUUID(), school, course, "组合班"));
+          activateTestClass(group.id());
           teaching.addMember(group.id(), new AddClassMember(enrollment.id()));
           var lesson =
               teaching.createLesson(

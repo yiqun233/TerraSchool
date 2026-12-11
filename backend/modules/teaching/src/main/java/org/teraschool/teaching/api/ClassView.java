@@ -11,6 +11,7 @@ public record ClassView(
     String curriculumName,
     String name,
     String status,
+    boolean scheduleLocked,
     boolean groupTraining,
     int memberCount,
     long version,

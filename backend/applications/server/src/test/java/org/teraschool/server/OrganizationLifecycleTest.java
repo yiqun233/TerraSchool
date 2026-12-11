@@ -1,6 +1,7 @@
 package org.teraschool.server;
 
 import static org.assertj.core.api.Assertions.*;
+import static org.teraschool.server.EngineeringTest.activateTestClass;
 import static org.teraschool.server.EngineeringTest.update;
 
 import java.net.*;
@@ -1154,6 +1155,7 @@ class OrganizationLifecycleTest {
         school,
         curriculumId,
         campusC);
+    activateTestClass(classId);
     var start = new java.util.concurrent.CountDownLatch(1);
     var pool = java.util.concurrent.Executors.newFixedThreadPool(2);
     try {

@@ -1,6 +1,7 @@
 package org.teraschool.server;
 
 import static org.assertj.core.api.Assertions.*;
+import static org.teraschool.server.EngineeringTest.activateTestClass;
 import static org.teraschool.server.EngineeringTest.update;
 
 import java.util.*;
@@ -180,6 +181,7 @@ class DataExportTest {
                 teaching.createClass(
                     new CreateClass(
                         UUID.randomUUID(), SCHOOL, CURRICULUM, "导出班" + UUID.randomUUID())));
+    activateTestClass(classView.id());
     asActor(
         OPS,
         () ->

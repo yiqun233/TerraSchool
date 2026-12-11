@@ -12,6 +12,7 @@ import {
 } from "antd";
 import { api } from "../../shared/http";
 import type { components } from "../../shared/generated/api";
+import { isSchedulableClassStatus } from "./teachingTypes";
 
 type ClassRow = components["schemas"]["ClassView"];
 type ClassCurriculum = components["schemas"]["ClassCurriculumView"];
@@ -56,7 +57,8 @@ export function BatchLessonDialog({
   onCreated: () => void;
 }) {
   const [classId, setClassId] = useState<string | undefined>(
-    classes.find((item) => item.status === "ACTIVE")?.id ?? classes[0]?.id,
+    classes.find((item) => isSchedulableClassStatus(item.status))?.id ??
+      classes[0]?.id,
   );
   const [startText, setStartText] = useState(isoDate(new Date()));
   const [endText, setEndText] = useState(isoDate(addDays(new Date(), 13)));

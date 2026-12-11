@@ -1,6 +1,7 @@
 package org.teraschool.server;
 
 import static org.assertj.core.api.Assertions.*;
+import static org.teraschool.server.EngineeringTest.activateTestClass;
 import static org.teraschool.server.EngineeringTest.update;
 
 import java.net.*;
@@ -162,7 +163,15 @@ class TeachingAndConsumptionTest {
         PERSONAL_TEACHER,
         SCHOOL);
     for (var action :
-        new String[] {"TEACHING_READ", "TEACHING_MAINTAIN", "ATTENDANCE_RECORD", "LESSON_CLOSE"})
+        new String[] {
+          "TEACHING_READ",
+          "TEACHING_MAINTAIN",
+          "ATTENDANCE_RECORD",
+          "LESSON_CLOSE",
+          "CLASS_REVIEW",
+          "CLASS_LIFECYCLE",
+          "CLASS_COPY"
+        })
       update(
           "insert into identity.account_permission(tenant_id,account_id,school_id,action,effect)"
               + " values (?,?,?,?,'ALLOW')",
@@ -260,11 +269,18 @@ class TeachingAndConsumptionTest {
   }
 
   ClassView newClass(String name, UUID curriculumId, String classType) {
-    return asActor(
-        TEACHER,
-        () ->
-            commands.createClass(
-                new CreateClass(UUID.randomUUID(), SCHOOL, curriculumId, name, classType)));
+    var created =
+        asActor(
+            TEACHER,
+            () ->
+                commands.createClass(
+                    new CreateClass(UUID.randomUUID(), SCHOOL, curriculumId, name, classType)));
+    // 建班默认落“待定班”，通用用例需要已审核状态；审核流程本身由 ClassLifecycleTest 覆盖。
+    activateTestClass(created.id());
+    return asActor(TEACHER, () -> queries.classes(SCHOOL)).stream()
+        .filter(item -> item.id().equals(created.id()))
+        .findFirst()
+        .orElseThrow();
   }
 
   ClassView classWithMember(String name) {
@@ -1129,32 +1145,45 @@ class TeachingAndConsumptionTest {
   void classCloseRequiresNoOpenLessonsAndEndsActiveMemberships() {
     var classView = classWithMember("结班状态机");
     var openLesson = newLesson(classView.id(), "2026-11-27");
+    var published =
+        asActor(
+            TEACHER,
+            () -> commands.publishLesson(openLesson.id(), new LessonVersion(openLesson.version())));
+    var started =
+        asActor(
+            TEACHER,
+            () ->
+                commands.openClass(
+                    classView.id(),
+                    new ClassLifecycleCommand(UUID.randomUUID(), classView.version())));
+    assertThat(started.status()).isEqualTo("STARTED");
+    assertThat(started.scheduleLocked()).isTrue();
     assertThatThrownBy(
             () ->
                 asActor(
                     TEACHER,
                     () ->
                         commands.closeClass(
-                            classView.id(), new LessonVersion(classView.version()))))
+                            classView.id(),
+                            new ClassLifecycleCommand(UUID.randomUUID(), started.version()))))
         .isInstanceOf(TeachingConflict.class)
         .hasMessage("CLASS_HAS_OPEN_LESSONS");
     var closed =
         asActor(
             TEACHER,
             () -> {
-              var lesson =
-                  commands.publishLesson(openLesson.id(), new LessonVersion(openLesson.version()));
               var confirmed =
                   commands.confirmAttendance(
-                      lesson.id(),
+                      published.id(),
                       new ConfirmAttendance(
-                          lesson.version(),
+                          published.version(),
                           List.of(new AttendanceInput(membershipOf(classView.id()), "PRESENT"))));
               commands.closeLesson(confirmed.id(), new LessonVersion(confirmed.version()));
-              return commands.closeClass(classView.id(), new LessonVersion(classView.version()));
+              return commands.closeClass(
+                  classView.id(), new ClassLifecycleCommand(UUID.randomUUID(), started.version()));
             });
     assertThat(closed.status()).isEqualTo("CLOSED");
-    assertThat(closed.version()).isEqualTo(classView.version() + 1);
+    assertThat(closed.version()).isEqualTo(started.version() + 1);
     assertThat(asActor(TEACHER, () -> queries.members(classView.id())))
         .extracting(ClassMemberView::status)
         .containsExactly("LEFT");
@@ -1169,7 +1198,7 @@ class TeachingAndConsumptionTest {
     var cancelled = asActor(TEACHER, () -> commands.cancelClass(classView.id(), command));
     var retried = asActor(TEACHER, () -> commands.cancelClass(classView.id(), command));
 
-    assertThat(cancelled.status()).isEqualTo("CANCELLED");
+    assertThat(cancelled.status()).isEqualTo("CANCELED");
     assertThat(cancelled.version()).isEqualTo(classView.version() + 1);
     assertThat(retried).isEqualTo(cancelled);
     assertThat(countAudit("audit.teaching_event", classView.id())).isEqualTo(2);
@@ -1186,31 +1215,70 @@ class TeachingAndConsumptionTest {
   }
 
   @Test
-  void classCancellationRejectsLessonsAndActiveMembers() {
-    var withMember = classWithMember("有学员班不可取消");
+  void classCancellationOnlyAllowedBeforeOpening() {
+    var startedClass = classWithMember("已开班不可取消");
+    var lesson = newLesson(startedClass.id(), "2026-11-21");
+    var published =
+        asActor(
+            TEACHER,
+            () -> commands.publishLesson(lesson.id(), new LessonVersion(lesson.version())));
+    var opened =
+        asActor(
+            TEACHER,
+            () ->
+                commands.openClass(
+                    startedClass.id(),
+                    new ClassLifecycleCommand(UUID.randomUUID(), startedClass.version())));
     assertThatThrownBy(
             () ->
                 asActor(
                     TEACHER,
                     () ->
                         commands.cancelClass(
-                            withMember.id(),
-                            new CancelClass(UUID.randomUUID(), withMember.version(), "测试"))))
+                            startedClass.id(),
+                            new CancelClass(UUID.randomUUID(), opened.version(), "测试"))))
         .isInstanceOf(TeachingConflict.class)
-        .hasMessage("CLASS_HAS_ACTIVE_MEMBERS");
+        .hasMessage("CLASS_NOT_CANCELABLE");
+    var closed =
+        asActor(
+            TEACHER,
+            () -> {
+              var confirmed =
+                  commands.confirmAttendance(
+                      published.id(),
+                      new ConfirmAttendance(
+                          published.version(),
+                          List.of(
+                              new AttendanceInput(membershipOf(startedClass.id()), "PRESENT"))));
+              commands.closeLesson(confirmed.id(), new LessonVersion(confirmed.version()));
+              return commands.closeClass(
+                  startedClass.id(),
+                  new ClassLifecycleCommand(UUID.randomUUID(), opened.version()));
+            });
+    assertThatThrownBy(
+            () ->
+                asActor(
+                    TEACHER,
+                    () ->
+                        commands.cancelClass(
+                            startedClass.id(),
+                            new CancelClass(UUID.randomUUID(), closed.version(), "测试"))))
+        .isInstanceOf(TeachingConflict.class)
+        .hasMessage("CLASS_NOT_CANCELABLE");
 
-    var withLesson = newClass("有课次班不可取消");
-    newLesson(withLesson.id(), "2026-11-21");
-    assertThatThrownBy(
+    // 已审核但未开班的班级可以取消，取消即结束在班关系。
+    var activeClass = classWithMember("已审核班可取消");
+    var cancelled =
+        asActor(
+            TEACHER,
             () ->
-                asActor(
-                    TEACHER,
-                    () ->
-                        commands.cancelClass(
-                            withLesson.id(),
-                            new CancelClass(UUID.randomUUID(), withLesson.version(), "测试"))))
-        .isInstanceOf(TeachingConflict.class)
-        .hasMessage("CLASS_HAS_LESSONS");
+                commands.cancelClass(
+                    activeClass.id(),
+                    new CancelClass(UUID.randomUUID(), activeClass.version(), "招生计划调整")));
+    assertThat(cancelled.status()).isEqualTo("CANCELED");
+    assertThat(asActor(TEACHER, () -> queries.members(activeClass.id())))
+        .extracting(ClassMemberView::status)
+        .containsExactly("LEFT");
   }
 
   LessonView published(UUID classId, String date) {
@@ -1357,6 +1425,7 @@ class TeachingAndConsumptionTest {
                 commands.createClass(
                     new CreateClass(
                         UUID.randomUUID(), SCHOOL, CURRICULUM, "限额班", "NORMAL", false, 1)));
+    activateTestClass(limited.id());
     assertThat(limited.capacity()).isEqualTo(1);
     var first = activeEnrollment();
     assertThat(
@@ -1389,6 +1458,7 @@ class TeachingAndConsumptionTest {
                 commands.createClass(
                     new CreateClass(
                         UUID.randomUUID(), SCHOOL, CURRICULUM, "可调整名额班", "NORMAL", false, 2)));
+    activateTestClass(created.id());
     var requestId = UUID.randomUUID();
     var increase = new UpdateClassCapacity(requestId, created.version(), 3, "扩增班级名额");
     var beforeAudit = countAudit("audit.teaching_event", created.id());
@@ -1455,6 +1525,8 @@ class TeachingAndConsumptionTest {
                 commands.createClass(
                     new CreateClass(
                         UUID.randomUUID(), SCHOOL, CURRICULUM, "批次满额班", "NORMAL", false, 0)));
+    activateTestClass(available.id());
+    activateTestClass(full.id());
     var targetStudent = activeEnrollment();
     assertThatThrownBy(
             () ->
