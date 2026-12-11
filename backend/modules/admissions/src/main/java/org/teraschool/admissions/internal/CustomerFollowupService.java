@@ -1,6 +1,9 @@
 package org.teraschool.admissions.internal;
 
 import java.time.LocalDate;
+import java.time.LocalDateTime;
+import java.time.OffsetDateTime;
+import java.time.ZoneId;
 import java.time.format.DateTimeParseException;
 import java.util.List;
 import java.util.Objects;
@@ -153,6 +156,164 @@ class CustomerFollowupService implements CustomerFollowupQueries {
         });
   }
 
+  /** 业务时区当日零点：逾期与“今日”都按机构所在时区判定。 */
+  private static final String BUSINESS_DAY_START =
+      "(date_trunc('day', now() at time zone 'Asia/Shanghai') at time zone 'Asia/Shanghai')";
+
+  @Override
+  public FollowupPlanPage plans(
+      UUID schoolId, String dueBefore, boolean includeOverdue, int page, int size) {
+    if (org.springframework.transaction.support.TransactionSynchronizationManager
+        .isActualTransactionActive())
+      throw new CustomerConflict("CUSTOMER_FOLLOWUP_PLANS_REQUIRE_INDEPENDENT_TRANSACTION");
+    if (schoolId == null || page < 0 || page > 100000 || size < 1 || size > 100)
+      throw new IllegalArgumentException("学校或分页无效");
+    // dueBefore 为空表示不限截止日，用于“全部计划”视图。
+    var due = date(dueBefore, true);
+    var scope = actors.requireResourceScope("CUSTOMER");
+    return tx.execute(
+        scope.tenantId(),
+        () -> {
+          schools.lockTenant(scope.tenantId());
+          var verified = actors.requireResourceScopeInTransaction("CUSTOMER");
+          if (!verified.readableSchoolIds().contains(schoolId)
+              || !actors
+                  .requireActionInTransaction("CUSTOMER_PHONE_READ")
+                  .schools()
+                  .contains(schoolId)) throw new AccessDeniedException("无该学校的待跟进计划查看权限");
+          var cutoff = "((?::date + 1)::timestamp at time zone 'Asia/Shanghai')";
+          var owners = customers.ownerAccounts(verified, schoolId, false);
+          // 没有客户数据范围时直接返回空页，避免拼出空的 in () 条件。
+          if (owners.isEmpty()) return new FollowupPlanPage(List.of(), 0, 0, 0, page, size, false);
+
+          // 角标计数统计范围内全部计划，不受筛选条件影响。
+          var summaryBindings = new java.util.ArrayList<Object>();
+          var summary =
+              sql.fetchOne(
+                  "select count(*) filter (where c.next_followup_at < "
+                      + BUSINESS_DAY_START
+                      + ") as overdue,count(*) filter (where c.next_followup_at >= "
+                      + BUSINESS_DAY_START
+                      + " and c.next_followup_at < ("
+                      + BUSINESS_DAY_START
+                      + " + interval '1 day')) as due_today"
+                      + planScope(verified, schoolId, owners, summaryBindings),
+                  summaryBindings.toArray());
+
+          var totalBindings = new java.util.ArrayList<Object>();
+          var totalQuery =
+              new StringBuilder("select count(*) as matched")
+                  .append(planScope(verified, schoolId, owners, totalBindings));
+          if (due != null) {
+            totalQuery.append(" and c.next_followup_at <= ").append(cutoff);
+            totalBindings.add(due);
+          }
+          if (!includeOverdue)
+            totalQuery.append(" and c.next_followup_at >= ").append(BUSINESS_DAY_START);
+          var total =
+              sql.fetchOne(totalQuery.toString(), totalBindings.toArray())
+                  .get("matched", Long.class);
+
+          var pageBindings = new java.util.ArrayList<Object>();
+          var pageQuery =
+              new StringBuilder(
+                      "select c.id,c.name,c.phone,c.owner_id,c.next_followup_at,"
+                          + "(c.next_followup_at < "
+                          + BUSINESS_DAY_START
+                          + ") as overdue,"
+                          + "(select max(f.created_at) from admissions.customer_followup f"
+                          + " where f.tenant_id=c.tenant_id"
+                          + " and (f.customer_id=c.id or f.customer_id in"
+                          + " (select m.id from admissions.customer m"
+                          + " where m.tenant_id=c.tenant_id and m.merged_into_id=c.id)))"
+                          + " as last_followup_at,"
+                          + "(select e.name from organization.employee e"
+                          + " where e.tenant_id=c.tenant_id and e.school_id=c.school_id"
+                          + " and e.account_id=c.owner_id and e.active"
+                          + " order by e.id limit 1) as owner_name")
+                  .append(planScope(verified, schoolId, owners, pageBindings));
+          if (due != null) {
+            pageQuery.append(" and c.next_followup_at <= ").append(cutoff);
+            pageBindings.add(due);
+          }
+          if (!includeOverdue)
+            pageQuery.append(" and c.next_followup_at >= ").append(BUSINESS_DAY_START);
+          pageQuery.append(" order by c.next_followup_at,c.id limit ? offset ?");
+          pageBindings.add(size + 1);
+          pageBindings.add((long) page * size);
+          var rows = sql.fetch(pageQuery.toString(), pageBindings.toArray());
+          return new FollowupPlanPage(
+              rows.stream().limit(size).map(this::planView).toList(),
+              total == null ? 0 : total,
+              summary.get("overdue", Long.class),
+              summary.get("due_today", Long.class),
+              page,
+              size,
+              rows.size() > size);
+        });
+  }
+
+  @Override
+  public FollowupPlan plan(UUID customerId) {
+    if (org.springframework.transaction.support.TransactionSynchronizationManager
+        .isActualTransactionActive())
+      throw new CustomerConflict("CUSTOMER_FOLLOWUP_REQUIRES_INDEPENDENT_TRANSACTION");
+    if (customerId == null) throw new IllegalArgumentException("客户无效");
+    var scope = actors.requireResourceScope("CUSTOMER");
+    return tx.execute(
+        scope.tenantId(),
+        () -> {
+          var verified = actors.requireResourceScopeInTransaction("CUSTOMER");
+          var school = authorize(verified, customerId, false);
+          var row =
+              sql.fetchOne(
+                  "select next_followup_at,(next_followup_at < "
+                      + BUSINESS_DAY_START
+                      + ") as overdue from admissions.customer"
+                      + " where id=? and school_id=? and tenant_id=?",
+                  customerId,
+                  school,
+                  verified.tenantId());
+          var next = row == null ? null : row.get("next_followup_at", OffsetDateTime.class);
+          return new FollowupPlan(
+              customerId,
+              next == null ? null : next.toInstant().toString(),
+              row != null && Boolean.TRUE.equals(row.get("overdue", Boolean.class)));
+        });
+  }
+
+  /** 计划范围与提醒口径一致：学校内归属账号 + 角色数据范围，客户须不在私海且未合并。 */
+  private String planScope(
+      ResourceScope verified, UUID schoolId, java.util.Set<UUID> owners, List<Object> bindings) {
+    var ownerMarks = String.join(",", java.util.Collections.nCopies(owners.size(), "?"));
+    var query =
+        new StringBuilder(
+            " from admissions.customer c where c.tenant_id=? and c.school_id=?"
+                + " and c.in_pool=false and c.merged_into_id is null"
+                + " and c.next_followup_at is not null and c.owner_id in ("
+                + ownerMarks
+                + ")");
+    bindings.add(verified.tenantId());
+    bindings.add(schoolId);
+    bindings.addAll(owners);
+    customers.appendCustomerDataScope(query, bindings, verified, false, "c");
+    return query.toString();
+  }
+
+  private FollowupPlanItem planView(Record row) {
+    var next = row.get("next_followup_at", OffsetDateTime.class);
+    var last = row.get("last_followup_at", OffsetDateTime.class);
+    return new FollowupPlanItem(
+        row.get("id", UUID.class),
+        row.get("name", String.class),
+        row.get("phone", String.class),
+        row.get("owner_id", UUID.class),
+        row.get("owner_name", String.class),
+        next == null ? null : next.toInstant().toString(),
+        Boolean.TRUE.equals(row.get("overdue", Boolean.class)),
+        last == null ? null : last.toInstant().toString());
+  }
+
   Followup create(UUID customerId, FollowupCreate command) {
     if (customerId == null || command == null || command.requestId() == null)
       throw new IllegalArgumentException("需要客户和请求身份");
@@ -165,6 +326,7 @@ class CustomerFollowupService implements CustomerFollowupQueries {
       throw new IllegalArgumentException("跟进内容必填且不超过 1000 字");
     var occurred = date(command.occurredOn(), false);
     var next = date(command.nextContactOn(), true);
+    var nextFollowup = instant(command.nextFollowupAt());
     var outcome = Objects.toString(command.contactOutcome(), "NOTE_ONLY").strip();
     if (!List.of("CONTACTED", "NO_ANSWER", "NOTE_ONLY").contains(outcome))
       throw new IllegalArgumentException("跟进结果无效");
@@ -183,7 +345,8 @@ class CustomerFollowupService implements CustomerFollowupQueries {
             outcome,
             occurred.toString(),
             Objects.toString(next, ""),
-            Objects.toString(duration, ""));
+            Objects.toString(duration, ""),
+            Objects.toString(nextFollowup, ""));
     var scope = actors.requireResourceScope("CUSTOMER");
     return tx.execute(
         scope.tenantId(),
@@ -224,6 +387,14 @@ class CustomerFollowupService implements CustomerFollowupQueries {
                   duration,
                   occurred,
                   next);
+          // 跟进计划与跟进记录同事务保存；空值表示客户不再需要计划提醒。
+          sql.execute(
+              "update admissions.customer set next_followup_at=?::timestamptz"
+                  + " where id=? and school_id=? and tenant_id=?",
+              nextFollowup,
+              customerId,
+              school,
+              verified.tenantId());
           // 有效咨询只记录首次达成时间：coalesce 保证后续更长的通话不会覆盖已有时间。
           if ("CONTACTED".equals(outcome)) {
             var policy =
@@ -308,6 +479,19 @@ class CustomerFollowupService implements CustomerFollowupQueries {
       return value;
     } catch (DateTimeParseException invalid) {
       throw new IllegalArgumentException("日期格式无效");
+    }
+  }
+
+  /** 接受机构时区的本地日期时间（YYYY-MM-DDTHH:mm[:ss]）或带偏移的 ISO 时间。 */
+  private static OffsetDateTime instant(String input) {
+    if (input == null || input.isBlank()) return null;
+    var text = input.strip();
+    try {
+      if (text.matches("[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}(:[0-9]{2})?"))
+        return LocalDateTime.parse(text).atZone(ZoneId.of("Asia/Shanghai")).toOffsetDateTime();
+      return OffsetDateTime.parse(text);
+    } catch (DateTimeParseException invalid) {
+      throw new IllegalArgumentException("下次跟进时间格式无效");
     }
   }
 

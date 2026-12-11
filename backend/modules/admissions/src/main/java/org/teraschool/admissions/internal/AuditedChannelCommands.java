@@ -203,6 +203,21 @@ class AuditedChannelCommands
         () -> followups.reminders(schoolId, throughOn, page, size));
   }
 
+  @Override
+  public CustomerFollowupQueries.FollowupPlanPage plans(
+      UUID schoolId, String dueBefore, boolean includeOverdue, int page, int size) {
+    return invoke(
+        FailureAudit.Action.CUSTOMER_FOLLOWUP_READ,
+        schoolId,
+        () -> followups.plans(schoolId, dueBefore, includeOverdue, page, size));
+  }
+
+  @Override
+  public CustomerFollowupQueries.FollowupPlan plan(UUID customerId) {
+    return invoke(
+        FailureAudit.Action.CUSTOMER_FOLLOWUP_READ, customerId, () -> followups.plan(customerId));
+  }
+
   private <T> T invoke(FailureAudit.Action action, UUID resource, Supplier<T> work) {
     try (var trace = RequestTrace.open(RequestTrace.Source.APPLICATION)) {
       try {

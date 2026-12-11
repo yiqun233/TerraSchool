@@ -1,4 +1,4 @@
-import { useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { Alert, Button, Input, Modal, Select, Space, Typography } from "antd";
 import { csrf } from "../../shared/http";
@@ -40,6 +40,25 @@ function readPending(key: string): Pending | null {
 async function digest(requestId: string, values: string[]) {
   return digestText(JSON.stringify([requestId, ...values]));
 }
+/** 服务端返回 UTC 时刻；输入框按机构时区（Asia/Shanghai）展示。 */
+function toLocalInput(value: string | null | undefined) {
+  if (!value) return "";
+  const date = new Date(value);
+  if (Number.isNaN(date.getTime())) return "";
+  const parts = new Intl.DateTimeFormat("zh-CN", {
+    timeZone: "Asia/Shanghai",
+    year: "numeric",
+    month: "2-digit",
+    day: "2-digit",
+    hour: "2-digit",
+    minute: "2-digit",
+    hourCycle: "h23",
+  }).formatToParts(date);
+  const pick = (type: string) =>
+    parts.find((part) => part.type === type)?.value ?? "";
+  return `${pick("year")}-${pick("month")}-${pick("day")}T${pick("hour")}:${pick("minute")}`;
+}
+type FollowupPlan = { nextFollowupAt: string | null; overdue: boolean };
 export function CustomerFollowups({
   customerId,
   accountKey,
@@ -59,7 +78,8 @@ export function CustomerFollowups({
   const [contactOutcome, setContactOutcome] = useState("NOTE_ONLY");
   const [durationSeconds, setDurationSeconds] = useState("");
   const [occurredOn, setOccurredOn] = useState("");
-  const [nextContactOn, setNextContactOn] = useState("");
+  const [nextFollowupAt, setNextFollowupAt] = useState("");
+  const [planEdited, setPlanEdited] = useState(false);
   const [page, setPage] = useState(0);
   const [notice, setNotice] = useState("");
   const [busy, setBusy] = useState(false);
@@ -79,6 +99,22 @@ export function CustomerFollowups({
       return (await response.json()) as { items: Followup[]; hasMore: boolean };
     },
   });
+  const plan = useQuery({
+    queryKey: ["customer-followup-plan", accountKey, customerId],
+    async queryFn({ signal }) {
+      const response = await fetch(
+        `/api/admissions/customers/${encodeURIComponent(customerId)}/followup-plan`,
+        { credentials: "same-origin", cache: "no-store", signal },
+      );
+      if (response.status === 401) onUnauthorized();
+      if (!response.ok) return null;
+      return (await response.json()) as FollowupPlan;
+    },
+  });
+  // 表单预填当前计划；用户手动改过之后不再用服务端值覆盖。
+  useEffect(() => {
+    if (!planEdited) setNextFollowupAt(toLocalInput(plan.data?.nextFollowupAt));
+  }, [plan.data, planEdited]);
   async function submit() {
     if (guard.current || !canEdit || rows.error) return;
     const clean = content.trim();
@@ -102,6 +138,8 @@ export function CustomerFollowups({
     let sent = false;
     try {
       const requestId = pending?.requestId ?? newRequestId();
+      // 回访提醒沿用日期口径：计划时间的日期部分即下次联系日期。
+      const nextContactOn = nextFollowupAt ? nextFollowupAt.slice(0, 10) : "";
       const fingerprint = await digest(requestId, [
         customerId,
         clean,
@@ -109,6 +147,7 @@ export function CustomerFollowups({
         occurredOn,
         nextContactOn,
         duration === null ? "" : String(duration),
+        nextFollowupAt,
       ]);
       if (pending && fingerprint !== pending.fingerprint) {
         setNotice("输入与待确认请求不一致，请重新填写原内容及日期。");
@@ -134,6 +173,7 @@ export function CustomerFollowups({
           durationSeconds: duration,
           occurredOn,
           nextContactOn: nextContactOn || null,
+          nextFollowupAt: nextFollowupAt || null,
         }),
       });
       if (response.status === 401) {
@@ -154,11 +194,17 @@ export function CustomerFollowups({
       setContactOutcome("NOTE_ONLY");
       setDurationSeconds("");
       setOccurredOn("");
-      setNextContactOn("");
+      setPlanEdited(false);
       setPage(0);
       setNotice("跟进记录已保存。");
       await client.invalidateQueries({
         queryKey: ["customer-followups", accountKey, customerId],
+      });
+      await client.invalidateQueries({
+        queryKey: ["customer-followup-plan", accountKey, customerId],
+      });
+      await client.invalidateQueries({
+        queryKey: ["customer-followup-plans"],
       });
     } catch {
       setNotice(
@@ -241,14 +287,27 @@ export function CustomerFollowups({
             />
           </label>
           <label>
-            下次联系日期（可选）{" "}
+            下次跟进时间（可选）{" "}
             <Input
-              aria-label="下次联系日期"
-              type="date"
-              value={nextContactOn}
-              onChange={(event) => setNextContactOn(event.target.value)}
+              aria-label="下次跟进时间"
+              type="datetime-local"
+              value={nextFollowupAt}
+              onChange={(event) => {
+                setNextFollowupAt(event.target.value);
+                setPlanEdited(true);
+              }}
             />
           </label>
+          <Typography.Text type="secondary">
+            计划时间会进入「待跟进」列表的逾期/今天/未来分组；清空后保存即取消计划。
+          </Typography.Text>
+          {plan.data?.nextFollowupAt ? (
+            <Typography.Text type={plan.data.overdue ? "danger" : "secondary"}>
+              当前计划：
+              {toLocalInput(plan.data.nextFollowupAt).replace("T", " ")}
+              {plan.data.overdue ? "（已逾期）" : ""}
+            </Typography.Text>
+          ) : null}
           <Button
             type="primary"
             loading={busy}

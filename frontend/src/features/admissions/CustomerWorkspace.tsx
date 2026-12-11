@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
+import { useSearchParams } from "react-router-dom";
 import {
   Alert,
   Button,
@@ -191,6 +192,21 @@ export function CustomerWorkspace({
   // 逐字符输入的状态在 CustomerCreateFields 里；主组件只保留最新草稿与重置键。
   const draft = useRef<CustomerDraft>({ name: "", phone: "" });
   const [formKey, setFormKey] = useState(0);
+  // 待跟进计划页点行跳转：/customers?schoolId=…&customerId=… 直接打开该客户的跟进记录。
+  const [searchParams] = useSearchParams();
+  const deepLinkCustomerId = searchParams.get("customerId");
+  const deepLinkSchoolId = searchParams.get("schoolId");
+  const openedDeepLink = useRef<string | null>(null);
+  useEffect(() => {
+    if (!deepLinkCustomerId || openedDeepLink.current === deepLinkCustomerId)
+      return;
+    openedDeepLink.current = deepLinkCustomerId;
+    if (deepLinkSchoolId) {
+      setSchoolId(deepLinkSchoolId);
+      setPage(0);
+    }
+    setFollowupTarget(deepLinkCustomerId);
+  }, [deepLinkCustomerId, deepLinkSchoolId]);
   const schools = useQuery({
     queryKey: ["customer-schools"],
     queryFn: async ({ signal }) => {
