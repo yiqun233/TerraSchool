@@ -1,4 +1,5 @@
 import { fireEvent, render } from "@testing-library/react";
+import { MemoryRouter } from "react-router-dom";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import type { Mock } from "vitest";
 import { vi } from "vitest";
@@ -43,7 +44,12 @@ export function renderWorkspace(
     client,
     ...render(
       <QueryClientProvider client={client}>
-        <CustomerWorkspace accountKey="tenant:user" onUnauthorized={vi.fn()} />
+        <MemoryRouter>
+          <CustomerWorkspace
+            accountKey="tenant:user"
+            onUnauthorized={vi.fn()}
+          />
+        </MemoryRouter>
       </QueryClientProvider>,
     ),
   };

@@ -215,6 +215,21 @@ class CustomerHttp {
     return noStore(followupQueries.list(id, page, size));
   }
 
+  @GetMapping("/{id}/followup-plan")
+  ResponseEntity<CustomerFollowupQueries.FollowupPlan> followupPlan(@PathVariable UUID id) {
+    return noStore(followupQueries.plan(id));
+  }
+
+  @GetMapping("/followup-plans")
+  ResponseEntity<CustomerFollowupQueries.FollowupPlanPage> followupPlans(
+      @RequestParam UUID schoolId,
+      @RequestParam(required = false) String dueBefore,
+      @RequestParam(defaultValue = "true") boolean includeOverdue,
+      @RequestParam(defaultValue = "0") int page,
+      @RequestParam(defaultValue = "20") int size) {
+    return noStore(followupQueries.plans(schoolId, dueBefore, includeOverdue, page, size));
+  }
+
   @GetMapping("/reminders")
   ResponseEntity<CustomerFollowupQueries.ReminderPage> reminders(
       @RequestParam UUID schoolId,
