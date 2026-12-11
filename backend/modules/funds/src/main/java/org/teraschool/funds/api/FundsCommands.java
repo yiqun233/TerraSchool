@@ -34,4 +34,16 @@ public interface FundsCommands {
 
   /** 取消尚未支付的退款单并释放冻结。 */
   CashRefundView cancelCashRefund(UUID id, FundsVersion command);
+
+  /** 新增学校银行账号；requestId 幂等。 */
+  BankAccount createBankAccount(CreateBankAccount command);
+
+  /** 修改学校银行账号；expectedVersion 必填。 */
+  BankAccount updateBankAccount(UUID id, UpdateBankAccount command);
+
+  /** 把账号设为同校唯一默认；已是默认时原样返回。 */
+  BankAccount setDefaultBankAccount(UUID id, FundsVersion command);
+
+  /** 登记银行收款清账；同一收款只能清账一次。 */
+  Receipt clearReceipt(UUID id, ClearReceipt command);
 }

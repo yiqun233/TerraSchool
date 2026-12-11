@@ -82,7 +82,8 @@ class EnrollmentAndReceiptTest {
       CLERK = UUID.randomUUID(),
       APPROVER = UUID.randomUUID(),
       READER = UUID.randomUUID(),
-      TEMPLATE_ADMIN = UUID.randomUUID();
+      TEMPLATE_ADMIN = UUID.randomUUID(),
+      BANK_ACCOUNT = UUID.randomUUID();
   static final String PASSWORD = UUID.randomUUID().toString();
 
   @LocalServerPort int port;
@@ -124,6 +125,13 @@ class EnrollmentAndReceiptTest {
         TENANT,
         SCHOOL,
         "报名校区甲");
+    update(
+        "insert into funds.school_bank_account"
+            + " (id,tenant_id,school_id,account_name,bank_name,account_number,currency,is_default,status)"
+            + " values (?,?,?,'报名学校甲','中国银行','6222000000000001','CNY',true,'ACTIVE')",
+        BANK_ACCOUNT,
+        TENANT,
+        SCHOOL);
     update(
         "insert into product.curriculum(id,tenant_id,school_id,name) values (?,?,?,'报名课程')",
         CURRICULUM,
@@ -461,7 +469,10 @@ class EnrollmentAndReceiptTest {
                         "BANK",
                         "2026-02-10",
                         "TUITION",
-                        enrollment.id())));
+                        enrollment.id(),
+                        BANK_ACCOUNT,
+                        null,
+                        null)));
     var issued = asActor(CLERK, () -> formalReceipts.issueReceipt(receipt.id()));
     assertThat(issued.number()).isNotBlank();
     var original = asActor(CLERK, () -> formalReceipts.download(receipt.id(), false).content());
@@ -565,7 +576,10 @@ class EnrollmentAndReceiptTest {
                         "BANK",
                         "2026-02-10",
                         "TUITION",
-                        historicalEnrollment.id())));
+                        historicalEnrollment.id(),
+                        BANK_ACCOUNT,
+                        null,
+                        null)));
     assertThat(asActor(CLERK, () -> formalReceipts.issueReceipt(historicalReceipt.id())).number())
         .isNotBlank();
     var historicalSnapshot =
@@ -1072,7 +1086,18 @@ class EnrollmentAndReceiptTest {
   @Test
   void receiptRetryIsIdempotent() throws Exception {
     var input =
-        new CreateReceipt(UUID.randomUUID(), SCHOOL, freshStudent(), "300", "BANK", "2026-02-11");
+        new CreateReceipt(
+            UUID.randomUUID(),
+            SCHOOL,
+            freshStudent(),
+            "300",
+            "BANK",
+            "2026-02-11",
+            null,
+            null,
+            BANK_ACCOUNT,
+            null,
+            null);
     var first = asActor(CLERK, () -> fundsCommands.createReceipt(input));
     assertThat(asActor(CLERK, () -> fundsCommands.createReceipt(input)).id()).isEqualTo(first.id());
     try (var c = EngineeringTest.admin();

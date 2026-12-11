@@ -39,6 +39,88 @@ import {
   useSchoolDictionaryLabels,
 } from "../shared/schoolDictionaryLabels";
 
+type BankAccount = components["schemas"]["BankAccount"];
+
+/**
+ * 收款表单的银行账号候选：只列本校启用中的账号。
+ *
+ * 与设置页的 ["bank-accounts", schoolId] 分开缓存：这里按 ACTIVE 过滤，
+ * 不能覆盖设置页需要的停用账号。
+ */
+function useBankAccounts(
+  schoolId: string,
+  enabled: boolean,
+  onUnauthorized: () => void,
+) {
+  return useQuery({
+    queryKey: ["receipt-bank-accounts", schoolId],
+    enabled: enabled && !!schoolId,
+    queryFn: async ({ signal }) => {
+      const { data, response } = await api.GET("/api/funds/bank-accounts", {
+        params: { query: { schoolId } },
+        signal,
+      });
+      if (response.status === 401) {
+        onUnauthorized();
+        throw new Error("登录已失效，请重新登录");
+      }
+      if (!response.ok || !data)
+        throw new Error("无法读取本校银行账号，请确认银行账号查看权限");
+      return data.filter((account: BankAccount) => account.status === "ACTIVE");
+    },
+  });
+}
+
+/** BANK 方式专用：银行账号、流水号、到账日期。非银行方式服务端会拒绝这些字段。 */
+function BankReceiptFields({
+  bankAccounts,
+  disabled,
+}: {
+  bankAccounts: ReturnType<typeof useBankAccounts>;
+  disabled?: boolean;
+}) {
+  return (
+    <>
+      <Form.Item
+        label="收款银行账号"
+        name="bankAccountId"
+        rules={[{ required: true, message: "请选择本校启用中的银行账号" }]}
+      >
+        <Select
+          disabled={disabled}
+          loading={bankAccounts.isFetching}
+          placeholder="选择本校银行账号"
+          options={(bankAccounts.data ?? []).map((account) => ({
+            value: account.id!,
+            label: `${account.accountName ?? ""} ${account.bankName ?? ""} ****${(account.accountNumber ?? "").slice(-4)}`,
+          }))}
+          notFoundContent={
+            bankAccounts.error
+              ? bankAccounts.error.message
+              : bankAccounts.isFetching
+                ? "正在读取…"
+                : "本校还没有启用中的银行账号"
+          }
+        />
+      </Form.Item>
+      <Form.Item label="银行流水号" name="bankReference">
+        <Input
+          maxLength={64}
+          disabled={disabled}
+          placeholder="银行回单流水号，可留空，清账时补录"
+        />
+      </Form.Item>
+      <Form.Item label="到账日期" name="valueDate">
+        <Input
+          maxLength={10}
+          disabled={disabled}
+          placeholder="YYYY-MM-DD，留空则同收款日期"
+        />
+      </Form.Item>
+    </>
+  );
+}
+
 /**
  * 报名/收款的表单与弹窗：收款、分配、释放、作废、优惠、批量报名、详情。
  *
@@ -89,8 +171,22 @@ export function PrepaymentCreator({
     },
   });
 
+  const method = Form.useWatch("method", form) ?? "CASH";
+  const bankAccounts = useBankAccounts(
+    schoolId,
+    open && method === "BANK",
+    onUnauthorized,
+  );
+
   async function save() {
-    let values: { amount: number; method: string; occurredOn: string };
+    let values: {
+      amount: number;
+      method: string;
+      occurredOn: string;
+      bankAccountId?: string;
+      bankReference?: string;
+      valueDate?: string;
+    };
     try {
       values = await form.validateFields();
     } catch {
@@ -107,6 +203,13 @@ export function PrepaymentCreator({
       method: values.method ?? "CASH",
       occurredOn: values.occurredOn,
       purpose: "DEPOSIT",
+      ...(values.method === "BANK"
+        ? {
+            bankAccountId: values.bankAccountId,
+            bankReference: values.bankReference?.trim() || undefined,
+            valueDate: values.valueDate?.trim() || undefined,
+          }
+        : {}),
     };
     const fingerprint = JSON.stringify(body);
     if (requestRef.current?.fingerprint !== fingerprint) {
@@ -210,6 +313,9 @@ export function PrepaymentCreator({
         <Form.Item label="收款方式" name="method">
           <Select options={paymentMethods.options} />
         </Form.Item>
+        {method === "BANK" ? (
+          <BankReceiptFields bankAccounts={bankAccounts} />
+        ) : null}
         <Form.Item
           label="收款日期"
           name="occurredOn"
@@ -982,6 +1088,7 @@ export function EnrollmentDetail({
   const [error, setError] = useState("");
   const [receipting, setReceipting] = useState(false);
   const [documentId, setDocumentId] = useState<string>();
+  const [clearing, setClearing] = useState<Receipt>();
   const [discounting, setDiscounting] = useState(false);
   const [reducing, setReducing] = useState(false);
   const detail = useQuery({
@@ -1156,6 +1263,30 @@ export function EnrollmentDetail({
                 },
                 { title: "日期", dataIndex: "occurredOn" },
                 {
+                  title: "银行账号",
+                  dataIndex: "bankAccountLabel",
+                  render: (label: string | null, receipt: Receipt) =>
+                    label ?? (receipt.bankAccountId ? "账号已删除" : "—"),
+                },
+                {
+                  title: "到账日期",
+                  dataIndex: "valueDate",
+                  render: (value: string | null) => value ?? "—",
+                },
+                {
+                  title: "清账",
+                  dataIndex: "clearedOn",
+                  render: (clearedOn: string | null, receipt: Receipt) => {
+                    if (receipt.method !== "BANK") return "—";
+                    if (receipt.status !== "CONFIRMED") return "—";
+                    return clearedOn ? (
+                      <Tag color="blue">已清账 {clearedOn}</Tag>
+                    ) : (
+                      <Tag color="orange">待清账</Tag>
+                    );
+                  },
+                },
+                {
                   title: "状态",
                   dataIndex: "status",
                   render: (status: string) =>
@@ -1194,6 +1325,16 @@ export function EnrollmentDetail({
                         }}
                         onError={setError}
                       />
+                      {receipt.method === "BANK" &&
+                      receipt.status === "CONFIRMED" &&
+                      !receipt.clearedOn ? (
+                        <Button
+                          size="small"
+                          onClick={() => setClearing(receipt)}
+                        >
+                          清账
+                        </Button>
+                      ) : null}
                     </Space>
                   ),
                 },
@@ -1335,7 +1476,133 @@ export function EnrollmentDetail({
           onUnauthorized={onUnauthorized}
         />
       ) : null}
+      {clearing ? (
+        <ClearReceiptModal
+          receipt={clearing}
+          onCancel={() => setClearing(undefined)}
+          onDone={() => {
+            setClearing(undefined);
+            void receipts.refetch();
+          }}
+          onError={setError}
+        />
+      ) : null}
     </Drawer>
+  );
+}
+
+/** 银行收款清账：补录银行流水号与到账日期并落清账日期；同一笔收款不能重复清账。 */
+export function ClearReceiptModal({
+  receipt,
+  onCancel,
+  onDone,
+  onError,
+}: {
+  receipt: Receipt;
+  onCancel: () => void;
+  onDone: () => void;
+  onError: (message: string) => void;
+}) {
+  const today = new Date().toISOString().slice(0, 10);
+  const [form] = Form.useForm();
+  const [busy, setBusy] = useState(false);
+  const request = useRef<{ signature: string; id: string } | null>(null);
+
+  async function save() {
+    let values: { bankReference: string; valueDate: string; clearedOn: string };
+    try {
+      values = await form.validateFields();
+    } catch {
+      return;
+    }
+    const body = {
+      bankReference: values.bankReference.trim(),
+      valueDate: values.valueDate.trim(),
+      clearedOn: values.clearedOn.trim(),
+    };
+    const signature = JSON.stringify({ id: receipt.id, ...body });
+    if (request.current?.signature !== signature)
+      request.current = { signature, id: newRequestId() };
+    setBusy(true);
+    try {
+      const token = await csrf();
+      const { error: problem, response } = await api.POST(
+        "/api/funds/receipts/{id}/clear",
+        {
+          params: { path: { id: receipt.id! } },
+          headers: { [token.headerName!]: token.token! },
+          body: { requestId: request.current.id, ...body },
+        },
+      );
+      if (!response.ok) {
+        if (response.status === 409) {
+          onError(
+            businessError(
+              problem,
+              "这笔收款已清账或状态已变化，请刷新后核对。",
+            ),
+          );
+          onDone();
+          return;
+        }
+        onError("清账失败，请核对权限与日期。");
+        return;
+      }
+      onDone();
+    } catch {
+      onError("无法获取安全令牌或网络中断，请重试。");
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  return (
+    <Modal
+      title="收款清账"
+      open
+      onCancel={busy ? undefined : onCancel}
+      mask={{ closable: !busy }}
+      onOk={() => void save()}
+      okText="确认清账"
+      cancelText="取消"
+      confirmLoading={busy}
+    >
+      <Typography.Paragraph type="secondary">
+        清账会把银行流水号、到账日期与清账日期写入这笔收款并留下审计；
+        已清账的收款不能再清账。
+      </Typography.Paragraph>
+      <Form
+        form={form}
+        layout="vertical"
+        initialValues={{
+          bankReference: receipt.bankReference ?? "",
+          valueDate: receipt.valueDate ?? receipt.occurredOn ?? today,
+          clearedOn: today,
+        }}
+      >
+        <Form.Item
+          label="银行流水号"
+          name="bankReference"
+          rules={[{ required: true, message: "请填写银行流水号" }]}
+        >
+          <Input maxLength={64} disabled={busy} />
+        </Form.Item>
+        <Form.Item
+          label="到账日期"
+          name="valueDate"
+          rules={[{ required: true, message: "请填写到账日期" }]}
+        >
+          <Input maxLength={10} disabled={busy} placeholder="YYYY-MM-DD" />
+        </Form.Item>
+        <Form.Item
+          label="清账日期"
+          name="clearedOn"
+          rules={[{ required: true, message: "请填写清账日期" }]}
+        >
+          <Input maxLength={10} disabled={busy} placeholder="YYYY-MM-DD" />
+        </Form.Item>
+      </Form>
+    </Modal>
   );
 }
 
@@ -1368,6 +1635,13 @@ export function ReceiptCreator({
   const [error, setError] = useState("");
   const [form] = Form.useForm();
   const request = useRef<{ signature: string; id: string } | null>(null);
+  const { onUnauthorized } = useSession();
+  const method = Form.useWatch("method", form) ?? "CASH";
+  const bankAccounts = useBankAccounts(
+    schoolId,
+    method === "BANK",
+    onUnauthorized,
+  );
 
   async function save() {
     let values;
@@ -1384,6 +1658,13 @@ export function ReceiptCreator({
       occurredOn: values.occurredOn,
       purpose: values.purpose,
       intendedEnrollmentId: enrollmentId,
+      ...(values.method === "BANK"
+        ? {
+            bankAccountId: values.bankAccountId,
+            bankReference: values.bankReference?.trim() || undefined,
+            valueDate: values.valueDate?.trim() || undefined,
+          }
+        : {}),
     };
     const signature = JSON.stringify(body);
     if (request.current?.signature !== signature)
@@ -1462,6 +1743,9 @@ export function ReceiptCreator({
         <Form.Item label="收款方式" name="method">
           <Select options={paymentMethods.options} disabled={busy} />
         </Form.Item>
+        {method === "BANK" ? (
+          <BankReceiptFields bankAccounts={bankAccounts} disabled={busy} />
+        ) : null}
         <Form.Item
           label="收款日期"
           name="occurredOn"

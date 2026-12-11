@@ -321,6 +321,14 @@ export const TENANT_NAV: NavItem[] = [
       tenantAdmin || !!permissions?.canWriteBranding,
   },
   {
+    path: "/settings/bank-accounts",
+    label: "学校银行账号",
+    group: "设置",
+    enabled: true,
+    title: "学校银行账号",
+    visible: (permissions) => granted(permissions, "BANK_ACCOUNT_READ"),
+  },
+  {
     path: "/migration",
     label: "数据迁移",
     group: "设置",

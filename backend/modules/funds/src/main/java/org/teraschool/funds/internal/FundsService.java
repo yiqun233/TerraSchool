@@ -44,6 +44,7 @@ public class FundsService implements FundsQueries, FundsCommands {
   private static final java.util.regex.Pattern DECIMAL =
       java.util.regex.Pattern.compile("\\d{1,12}(\\.\\d{1,2})?");
   private static final Set<String> METHODS = Set.of("CASH", "BANK", "OTHER");
+  private static final Set<String> BANK_ACCOUNT_STATUSES = Set.of("ACTIVE", "INACTIVE");
 
   private final CurrentActor actors;
   private final TenantTransactions tx;
@@ -236,11 +237,16 @@ public class FundsService implements FundsQueries, FundsCommands {
               "select r.id,r.school_id,r.student_id,r.amount,r.method,r.method_label_snapshot,"
                   + "r.occurred_on,r.status,r.version,r.purpose,r.purpose_label_snapshot,"
                   + "r.intended_enrollment_id,r.void_reason,"
+                  + "r.bank_account_id,r.bank_reference,r.value_date,r.cleared_on,"
+                  + "b.bank_name as bank_name,b.account_number as bank_account_number,"
                   + "(select coalesce(sum(a.amount),0) from funds.allocation a"
                   + " where a.receipt_id=r.id and a.status='ACTIVE') as allocated,"
                   + "(select coalesce(sum(f.amount),0) from funds.cash_refund f"
                   + " where f.source_receipt_id=r.id and f.status in ('PREPARED','PAID')) as refunded"
-                  + " from funds.receipt r where r.student_id=?"
+                  + " from funds.receipt r"
+                  + " left join funds.school_bank_account b"
+                  + " on b.tenant_id=r.tenant_id and b.id=r.bank_account_id"
+                  + " where r.student_id=?"
                   + codedValueFilter("r.purpose", amountTypes)
                   + " order by r.occurred_on desc, r.id limit 200";
           var bindings = new ArrayList<Object>();
@@ -270,8 +276,35 @@ public class FundsService implements FundsQueries, FundsCommands {
                         row.get("intended_enrollment_id", UUID.class),
                         row.get("void_reason", String.class),
                         row.get("method_label_snapshot", String.class),
-                        row.get("purpose_label_snapshot", String.class));
+                        row.get("purpose_label_snapshot", String.class),
+                        row.get("bank_account_id", UUID.class),
+                        bankAccountLabel(
+                            row.get("bank_name", String.class),
+                            row.get("bank_account_number", String.class)),
+                        row.get("bank_reference", String.class),
+                        date(row, "value_date"),
+                        date(row, "cleared_on"));
                   });
+        });
+  }
+
+  @Override
+  public List<BankAccount> bankAccounts(UUID schoolId) {
+    if (schoolId == null) throw new IllegalArgumentException("需要学校");
+    var actor = actors.requireAction("BANK_ACCOUNT_READ");
+    return tx.execute(
+        actor.tenantId(),
+        () -> {
+          schools.lockTenant(actor.tenantId());
+          var verified = actors.requireActionInTransaction("BANK_ACCOUNT_READ");
+          if (!verified.schools().contains(schoolId))
+            throw new AccessDeniedException("无该学校的银行账号查看权限");
+          return sql.fetch(
+                  "select id,school_id,account_name,bank_name,branch_name,account_number,currency,"
+                      + "is_default,status,version from funds.school_bank_account where school_id=?"
+                      + " order by is_default desc,status,id",
+                  schoolId)
+              .map(this::bankAccountView);
         });
   }
 
@@ -330,6 +363,246 @@ public class FundsService implements FundsQueries, FundsCommands {
 
   // ---------------------------------------------------------------- 写入
 
+  // ---------------------------------------------------------------- 银行账号
+
+  @Override
+  public BankAccount createBankAccount(CreateBankAccount command) {
+    try (var trace = RequestTrace.open(RequestTrace.Source.APPLICATION)) {
+      return createBankAccountWithTrace(command);
+    }
+  }
+
+  private BankAccount createBankAccountWithTrace(CreateBankAccount command) {
+    if (command == null || command.requestId() == null || command.schoolId() == null)
+      throw new IllegalArgumentException("需要请求身份和学校");
+    var accountName = requiredText(command.accountName(), 100, "开户名");
+    var bankName = requiredText(command.bankName(), 100, "银行名称");
+    var branchName = text(command.branchName(), 120, "支行名称");
+    var accountNumber = accountNumber(command.accountNumber());
+    var currency = currency(command.currency());
+    var makeDefault = Boolean.TRUE.equals(command.isDefault());
+    var actor = actors.requireAction("BANK_ACCOUNT_MAINTAIN");
+    return tx.execute(
+        actor.tenantId(),
+        () -> {
+          schools.lockTenant(actor.tenantId());
+          var verified = actors.requireActionInTransaction("BANK_ACCOUNT_MAINTAIN");
+          if (!verified.schools().contains(command.schoolId()))
+            throw new AccessDeniedException("无该学校的银行账号维护权限");
+          if (!schools.require(command.schoolId()).active())
+            throw new AccessDeniedException("学校已停用，不能新增银行账号");
+          var fingerprint =
+              fingerprint(
+                  command.schoolId().toString(),
+                  accountName,
+                  bankName,
+                  Objects.toString(branchName, ""),
+                  accountNumber,
+                  currency,
+                  Boolean.toString(makeDefault));
+          var previous = previousRequest(actor, command.requestId(), fingerprint, "BANK_ACCOUNT");
+          if (previous != null) return bankAccountView(requireBankAccount(previous));
+          if (bankAccountNumberExists(command.schoolId(), accountNumber, null))
+            throw new FundsConflict("BANK_ACCOUNT_NUMBER_EXISTS");
+          var id = UUID.randomUUID();
+          if (makeDefault) {
+            for (var replaced : clearDefaultAccounts(command.schoolId(), null)) {
+              audit(
+                  actor,
+                  "BANK_ACCOUNT_DEFAULT_CHANGED",
+                  replaced,
+                  command.schoolId(),
+                  null,
+                  "isDefault=true->false;replacedBy=" + id + ";operator=" + actor.accountId());
+            }
+          }
+          sql.execute(
+              "insert into funds.school_bank_account(id,tenant_id,school_id,account_name,bank_name,"
+                  + "branch_name,account_number,currency,is_default) values (?,?,?,?,?,?,?,?,?)",
+              id,
+              actor.tenantId(),
+              command.schoolId(),
+              accountName,
+              bankName,
+              branchName,
+              accountNumber,
+              currency,
+              makeDefault);
+          rememberRequest(actor, command.requestId(), "BANK_ACCOUNT", id, fingerprint);
+          audit(
+              actor,
+              "BANK_ACCOUNT_CREATED",
+              id,
+              command.schoolId(),
+              null,
+              changed(
+                  List.of(
+                      "accountNumber=" + accountNumber,
+                      "currency=" + currency,
+                      "status=ACTIVE",
+                      "isDefault=false->" + makeDefault,
+                      "operator=" + actor.accountId())));
+          return bankAccountView(requireBankAccount(id));
+        });
+  }
+
+  @Override
+  public BankAccount updateBankAccount(UUID id, UpdateBankAccount command) {
+    try (var trace = RequestTrace.open(RequestTrace.Source.APPLICATION)) {
+      return updateBankAccountWithTrace(id, command);
+    }
+  }
+
+  private BankAccount updateBankAccountWithTrace(UUID id, UpdateBankAccount command) {
+    if (id == null || command == null || command.expectedVersion() == null)
+      throw new IllegalArgumentException("需要银行账号和版本");
+    var requestedName =
+        command.accountName() == null ? null : requiredText(command.accountName(), 100, "开户名");
+    var requestedBank =
+        command.bankName() == null ? null : requiredText(command.bankName(), 100, "银行名称");
+    var requestedBranch =
+        command.branchName() == null ? null : text(command.branchName(), 120, "支行名称");
+    var requestedNumber =
+        command.accountNumber() == null ? null : accountNumber(command.accountNumber());
+    var requestedStatus = command.status() == null ? null : bankAccountStatus(command.status());
+    var reason = text(command.reason(), 200, "修改原因");
+    var actor = actors.requireAction("BANK_ACCOUNT_MAINTAIN");
+    return tx.execute(
+        actor.tenantId(),
+        () -> {
+          schools.lockTenant(actor.tenantId());
+          var verified = actors.requireActionInTransaction("BANK_ACCOUNT_MAINTAIN");
+          var row = requireBankAccountForUpdate(id);
+          var schoolId = row.get("school_id", UUID.class);
+          if (!verified.schools().contains(schoolId))
+            throw new AccessDeniedException("无该学校的银行账号维护权限");
+          if (!schools.require(schoolId).active())
+            throw new AccessDeniedException("学校已停用，不能修改银行账号");
+          if (row.get("version", Long.class) != command.expectedVersion().longValue())
+            throw new FundsConflict("VERSION_CONFLICT");
+          var accountName =
+              requestedName == null ? row.get("account_name", String.class) : requestedName;
+          var bankName = requestedBank == null ? row.get("bank_name", String.class) : requestedBank;
+          var branchName =
+              command.branchName() == null ? row.get("branch_name", String.class) : requestedBranch;
+          var accountNumber =
+              requestedNumber == null ? row.get("account_number", String.class) : requestedNumber;
+          var oldStatus = row.get("status", String.class);
+          var status = requestedStatus == null ? oldStatus : requestedStatus;
+          var oldDefault = row.get("is_default", Boolean.class);
+          var makeDefault = command.isDefault() == null ? oldDefault : command.isDefault();
+          if ("INACTIVE".equals(status) && Boolean.TRUE.equals(command.isDefault()))
+            throw new FundsConflict("BANK_ACCOUNT_INACTIVE_CANNOT_DEFAULT");
+          if ("INACTIVE".equals(status)) makeDefault = false;
+          if (!accountNumber.equals(row.get("account_number", String.class))
+              && bankAccountNumberExists(schoolId, accountNumber, id))
+            throw new FundsConflict("BANK_ACCOUNT_NUMBER_EXISTS");
+          var changes = new ArrayList<String>();
+          addChange(changes, "accountName", row.get("account_name", String.class), accountName);
+          addChange(changes, "bankName", row.get("bank_name", String.class), bankName);
+          addChange(changes, "branchName", row.get("branch_name", String.class), branchName);
+          addChange(
+              changes, "accountNumber", row.get("account_number", String.class), accountNumber);
+          addChange(changes, "status", oldStatus, status);
+          addChange(changes, "isDefault", oldDefault, makeDefault);
+          if (reason != null) changes.add("reason=" + reason);
+          changes.add("operator=" + actor.accountId());
+          if (makeDefault && !oldDefault) {
+            for (var replaced : clearDefaultAccounts(schoolId, id)) {
+              audit(
+                  actor,
+                  "BANK_ACCOUNT_DEFAULT_CHANGED",
+                  replaced,
+                  schoolId,
+                  null,
+                  "isDefault=true->false;replacedBy=" + id + ";operator=" + actor.accountId());
+            }
+          }
+          int updated =
+              sql.execute(
+                  "update funds.school_bank_account set account_name=?,bank_name=?,branch_name=?,"
+                      + "account_number=?,status=?,is_default=?,version=version+1,"
+                      + "updated_at=CURRENT_TIMESTAMP where id=? and version=?",
+                  accountName,
+                  bankName,
+                  branchName,
+                  accountNumber,
+                  status,
+                  makeDefault,
+                  id,
+                  command.expectedVersion());
+          if (updated != 1) throw new FundsConflict("VERSION_CONFLICT");
+          audit(actor, "BANK_ACCOUNT_UPDATED", id, schoolId, null, changed(changes));
+          return bankAccountView(requireBankAccount(id));
+        });
+  }
+
+  @Override
+  public BankAccount setDefaultBankAccount(UUID id, FundsVersion command) {
+    try (var trace = RequestTrace.open(RequestTrace.Source.APPLICATION)) {
+      return setDefaultBankAccountWithTrace(id, command);
+    }
+  }
+
+  private BankAccount setDefaultBankAccountWithTrace(UUID id, FundsVersion command) {
+    if (id == null) throw new IllegalArgumentException("需要银行账号");
+    var actor = actors.requireAction("BANK_ACCOUNT_MAINTAIN");
+    return tx.execute(
+        actor.tenantId(),
+        () -> {
+          schools.lockTenant(actor.tenantId());
+          var verified = actors.requireActionInTransaction("BANK_ACCOUNT_MAINTAIN");
+          var row = requireBankAccountForUpdate(id);
+          var schoolId = row.get("school_id", UUID.class);
+          if (!verified.schools().contains(schoolId))
+            throw new AccessDeniedException("无该学校的银行账号维护权限");
+          if (!schools.require(schoolId).active())
+            throw new AccessDeniedException("学校已停用，不能切换默认账号");
+          if (command != null
+              && command.expectedVersion() != null
+              && row.get("version", Long.class) != command.expectedVersion().longValue())
+            throw new FundsConflict("VERSION_CONFLICT");
+          if (!"ACTIVE".equals(row.get("status", String.class)))
+            throw new FundsConflict("BANK_ACCOUNT_INACTIVE");
+          if (row.get("is_default", Boolean.class)) return bankAccountView(row);
+          var previous =
+              sql.fetchOne(
+                  "select id from funds.school_bank_account where school_id=? and is_default"
+                      + " and id<>? for update",
+                  schoolId,
+                  id);
+          if (previous != null) {
+            var previousId = previous.get("id", UUID.class);
+            sql.execute(
+                "update funds.school_bank_account set is_default=false,version=version+1,"
+                    + "updated_at=CURRENT_TIMESTAMP where id=?",
+                previousId);
+            audit(
+                actor,
+                "BANK_ACCOUNT_DEFAULT_CHANGED",
+                previousId,
+                schoolId,
+                null,
+                "isDefault=true->false;replacedBy=" + id + ";operator=" + actor.accountId());
+          }
+          sql.execute(
+              "update funds.school_bank_account set is_default=true,version=version+1,"
+                  + "updated_at=CURRENT_TIMESTAMP where id=?",
+              id);
+          audit(
+              actor,
+              "BANK_ACCOUNT_DEFAULT_CHANGED",
+              id,
+              schoolId,
+              null,
+              "isDefault=false->true;previous="
+                  + (previous == null ? "" : previous.get("id", UUID.class))
+                  + ";operator="
+                  + actor.accountId());
+          return bankAccountView(requireBankAccount(id));
+        });
+  }
+
   @Override
   public Receipt createReceipt(CreateReceipt command) {
     try (var trace = RequestTrace.open(RequestTrace.Source.APPLICATION)) {
@@ -346,6 +619,18 @@ public class FundsService implements FundsQueries, FundsCommands {
     if (!Set.of("UNSPECIFIED", "DEPOSIT", "TUITION").contains(purpose))
       throw new IllegalArgumentException("收款用途无效");
     var occurredOn = businessDate(command.occurredOn(), "收款日期");
+    var bankAccountId = command.bankAccountId();
+    var bankReference = text(command.bankReference(), 64, "银行流水号");
+    var requestedValueDate =
+        command.valueDate() == null || command.valueDate().isBlank()
+            ? null
+            : businessDate(command.valueDate(), "到账日期");
+    if (!"BANK".equals(method)) {
+      if (bankAccountId != null || bankReference != null || requestedValueDate != null)
+        throw new IllegalArgumentException("仅银行转账收款可登记银行账号、流水号与到账日期");
+    } else if (bankAccountId == null) {
+      throw new FundsConflict("BANK_ACCOUNT_REQUIRED");
+    }
     var receipt = actors.requireAction("FUNDS_RECEIPT");
     return tx.execute(
         receipt.tenantId(),
@@ -358,25 +643,39 @@ public class FundsService implements FundsQueries, FundsCommands {
             throw new AccessDeniedException("学员不在指定收款学校");
           if (!verified.schools().contains(schoolId)) throw new AccessDeniedException("无该学校的收款权限");
           if (!schools.require(schoolId).active()) throw new AccessDeniedException("学校已停用，不能确认收款");
+          if (bankAccountId != null) {
+            var bankAccount = requireBankAccount(bankAccountId);
+            if (!schoolId.equals(bankAccount.get("school_id", UUID.class)))
+              throw new FundsConflict("BANK_ACCOUNT_SCHOOL_MISMATCH");
+            if (!"ACTIVE".equals(bankAccount.get("status", String.class)))
+              throw new FundsConflict("BANK_ACCOUNT_INACTIVE");
+          }
+          var valueDate = requestedValueDate == null ? occurredOn : requestedValueDate;
           var amountTypes = actors.requireAmountTypeScopeInTransaction(schoolId, true);
           if (!amountTypes.allows(purpose)) throw new AccessDeniedException("无该金额类型的收款登记权限");
           periods.requireOpen(schoolId, occurredOn);
           lockStudent(student.id());
           var legacy = "UNSPECIFIED".equals(purpose) && command.intendedEnrollmentId() == null;
-          var fingerprint =
+          var base =
               legacy
-                  ? fingerprint(
-                      student.id().toString(),
-                      amount.toPlainString(),
-                      method,
-                      occurredOn.toString())
-                  : fingerprint(
-                      student.id().toString(),
-                      amount.toPlainString(),
-                      method,
-                      occurredOn.toString(),
-                      purpose,
-                      Objects.toString(command.intendedEnrollmentId(), ""));
+                  ? new String[] {
+                    student.id().toString(), amount.toPlainString(), method, occurredOn.toString()
+                  }
+                  : new String[] {
+                    student.id().toString(),
+                    amount.toPlainString(),
+                    method,
+                    occurredOn.toString(),
+                    purpose,
+                    Objects.toString(command.intendedEnrollmentId(), "")
+                  };
+          var parts = new ArrayList<>(List.of(base));
+          if (bankAccountId != null) {
+            parts.add(bankAccountId.toString());
+            parts.add(Objects.toString(bankReference, ""));
+            parts.add(valueDate.toString());
+          }
+          var fingerprint = fingerprint(parts.toArray(String[]::new));
           var previous = previousRequest(receipt, command.requestId(), fingerprint);
           if (previous != null) return receiptView(requireReceipt(previous), student.name());
           var methodLabel =
@@ -390,8 +689,9 @@ public class FundsService implements FundsQueries, FundsCommands {
           var id = UUID.randomUUID();
           sql.execute(
               "insert into funds.receipt(id,tenant_id,school_id,student_id,amount,method,occurred_on,"
-                  + "purpose,intended_enrollment_id,method_label_snapshot,purpose_label_snapshot)"
-                  + " values (?,?,?,?,?,?,?,?,?,?,?)",
+                  + "purpose,intended_enrollment_id,method_label_snapshot,purpose_label_snapshot,"
+                  + "bank_account_id,bank_reference,value_date)"
+                  + " values (?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
               id,
               receipt.tenantId(),
               schoolId,
@@ -402,7 +702,10 @@ public class FundsService implements FundsQueries, FundsCommands {
               purpose,
               command.intendedEnrollmentId(),
               methodLabel,
-              purposeLabel);
+              purposeLabel,
+              bankAccountId,
+              bankReference,
+              bankAccountId == null ? null : valueDate);
           sql.execute(
               "insert into funds.account_entry(tenant_id,student_id,kind,amount,source_id)"
                   + " values (?,?,'RECEIPT',?,?)",
@@ -411,7 +714,91 @@ public class FundsService implements FundsQueries, FundsCommands {
               amount,
               id);
           rememberRequest(receipt, command.requestId(), id, fingerprint);
-          audit(receipt, "RECEIPT_CONFIRMED", id, schoolId, amount, "");
+          var auditFields =
+              bankAccountId == null
+                  ? ""
+                  : "bankAccountId="
+                      + bankAccountId
+                      + ";bankReference="
+                      + Objects.toString(bankReference, "")
+                      + ";valueDate="
+                      + valueDate
+                      + ";operator="
+                      + receipt.accountId();
+          audit(receipt, "RECEIPT_CONFIRMED", id, schoolId, amount, auditFields);
+          return receiptView(requireReceipt(id), student.name());
+        });
+  }
+
+  @Override
+  public Receipt clearReceipt(UUID id, ClearReceipt command) {
+    try (var trace = RequestTrace.open(RequestTrace.Source.APPLICATION)) {
+      return clearReceiptWithTrace(id, command);
+    }
+  }
+
+  private Receipt clearReceiptWithTrace(UUID id, ClearReceipt command) {
+    if (id == null || command == null || command.requestId() == null)
+      throw new IllegalArgumentException("需要收款和请求身份");
+    var bankReference = requiredText(command.bankReference(), 64, "银行流水号");
+    var valueDate = businessDate(command.valueDate(), "到账日期");
+    var clearedOn = businessDate(command.clearedOn(), "清账日期");
+    var actor = actors.requireAction("FUNDS_RECEIPT");
+    return tx.execute(
+        actor.tenantId(),
+        () -> {
+          schools.lockTenant(actor.tenantId());
+          var verified = actors.requireActionInTransaction("FUNDS_RECEIPT");
+          var row = requireReceiptForUpdate(id);
+          var schoolId = row.get("school_id", UUID.class);
+          if (!verified.schools().contains(schoolId)) throw new AccessDeniedException("无该学校的收款权限");
+          var amountTypes = actors.requireAmountTypeScopeInTransaction(schoolId, true);
+          if (!amountTypes.allows(row.get("purpose", String.class)))
+            throw new AccessDeniedException("无该金额类型的收款维护权限");
+          if (!schools.require(schoolId).active()) throw new AccessDeniedException("学校已停用，不能清账");
+          var student = students.require(row.get("student_id", UUID.class));
+          if (!"BANK".equals(row.get("method", String.class)))
+            throw new FundsConflict("RECEIPT_NOT_BANK");
+          var bankAccountId = row.get("bank_account_id", UUID.class);
+          if (bankAccountId == null) throw new FundsConflict("BANK_ACCOUNT_REQUIRED");
+          if (!"CONFIRMED".equals(row.get("status", String.class)))
+            throw new FundsConflict("RECEIPT_NOT_CONFIRMED");
+          var bankAccount = requireBankAccount(bankAccountId);
+          if (!schoolId.equals(bankAccount.get("school_id", UUID.class)))
+            throw new FundsConflict("BANK_ACCOUNT_SCHOOL_MISMATCH");
+          periods.requireOpen(schoolId, clearedOn);
+          lockStudent(student.id());
+          var fingerprint =
+              fingerprint(id.toString(), bankReference, valueDate.toString(), clearedOn.toString());
+          var previous = previousRequest(actor, command.requestId(), fingerprint, "RECEIPT_CLEAR");
+          if (previous != null) return receiptView(requireReceipt(previous), student.name());
+          if (row.get("cleared_on", LocalDate.class) != null)
+            throw new FundsConflict("RECEIPT_ALREADY_CLEARED");
+          int updated =
+              sql.execute(
+                  "update funds.receipt set bank_reference=?,value_date=?,cleared_on=?,"
+                      + "version=version+1 where id=? and cleared_on is null and status='CONFIRMED'",
+                  bankReference,
+                  valueDate,
+                  clearedOn,
+                  id);
+          if (updated != 1) throw new FundsConflict("RECEIPT_ALREADY_CLEARED");
+          rememberRequest(actor, command.requestId(), "RECEIPT_CLEAR", id, fingerprint);
+          audit(
+              actor,
+              "RECEIPT_CLEARED",
+              id,
+              schoolId,
+              row.get("amount", BigDecimal.class),
+              changed(
+                  List.of(
+                      "bankReference=null->" + bankReference,
+                      "valueDate="
+                          + Objects.toString(date(row, "value_date"), "")
+                          + "->"
+                          + valueDate,
+                      "clearedOn=null->" + clearedOn,
+                      "operator=" + actor.accountId())));
           return receiptView(requireReceipt(id), student.name());
         });
   }
@@ -508,6 +895,18 @@ public class FundsService implements FundsQueries, FundsCommands {
           if (!studentId.equals(enrollment.studentId()))
             throw new FundsConflict("STUDENT_MISMATCH");
           if (!schoolId.equals(enrollment.schoolId())) throw new FundsConflict("SCHOOL_MISMATCH");
+          var bankAccountId = receipt.get("bank_account_id", UUID.class);
+          if (bankAccountId != null) {
+            var bankAccount =
+                sql.fetchOne(
+                    "select school_id,status from funds.school_bank_account where id=?",
+                    bankAccountId);
+            if (bankAccount == null) throw new FundsConflict("BANK_ACCOUNT_NOT_FOUND");
+            if (!schoolId.equals(bankAccount.get("school_id", UUID.class)))
+              throw new FundsConflict("BANK_ACCOUNT_SCHOOL_MISMATCH");
+            if (!"ACTIVE".equals(bankAccount.get("status", String.class)))
+              throw new FundsConflict("BANK_ACCOUNT_INACTIVE");
+          }
           if (!"ACTIVE".equals(enrollment.status()))
             throw new FundsConflict("ENROLLMENT_NOT_ACTIVE");
           admission.verifyAllocation(enrollment);
@@ -1334,6 +1733,80 @@ public class FundsService implements FundsQueries, FundsCommands {
     return text;
   }
 
+  private String requiredText(String value, int max, String label) {
+    var text = text(value, max, label);
+    if (text == null) throw new IllegalArgumentException(label + "必填");
+    return text;
+  }
+
+  private String accountNumber(String value) {
+    var text = requiredText(value, 40, "银行账号");
+    var normalized = text.replace(" ", "").replace("-", "").toUpperCase(Locale.ROOT);
+    if (!normalized.matches("[0-9A-Z]{4,40}"))
+      throw new IllegalArgumentException("银行账号须为 4-40 位数字或字母");
+    return normalized;
+  }
+
+  private String currency(String value) {
+    var text = value == null || value.isBlank() ? "CNY" : value.strip().toUpperCase(Locale.ROOT);
+    if (!"CNY".equals(text)) throw new IllegalArgumentException("银行账号币种暂只支持 CNY");
+    return text;
+  }
+
+  private String bankAccountStatus(String value) {
+    var text = value.strip().toUpperCase(Locale.ROOT);
+    if (!BANK_ACCOUNT_STATUSES.contains(text)) throw new IllegalArgumentException("银行账号状态无效");
+    return text;
+  }
+
+  private boolean bankAccountNumberExists(UUID schoolId, String accountNumber, UUID exceptId) {
+    var row =
+        exceptId == null
+            ? sql.fetchOne(
+                "select 1 from funds.school_bank_account where school_id=? and account_number=?",
+                schoolId,
+                accountNumber)
+            : sql.fetchOne(
+                "select 1 from funds.school_bank_account where school_id=? and account_number=?"
+                    + " and id<>?",
+                schoolId,
+                accountNumber,
+                exceptId);
+    return row != null;
+  }
+
+  private List<UUID> clearDefaultAccounts(UUID schoolId, UUID exceptId) {
+    var rows =
+        exceptId == null
+            ? sql.fetch(
+                "select id from funds.school_bank_account where school_id=? and is_default"
+                    + " for update",
+                schoolId)
+            : sql.fetch(
+                "select id from funds.school_bank_account where school_id=? and is_default"
+                    + " and id<>? for update",
+                schoolId,
+                exceptId);
+    var ids = rows.getValues("id", UUID.class);
+    for (var id : ids) {
+      sql.execute(
+          "update funds.school_bank_account set is_default=false,version=version+1,"
+              + "updated_at=CURRENT_TIMESTAMP where id=?",
+          id);
+    }
+    return ids;
+  }
+
+  private void addChange(List<String> changes, String field, Object before, Object after) {
+    if (Objects.equals(Objects.toString(before, ""), Objects.toString(after, ""))) return;
+    changes.add(field + "=" + Objects.toString(before, "") + "->" + Objects.toString(after, ""));
+  }
+
+  private String changed(List<String> changes) {
+    var text = String.join(";", changes);
+    return text.length() <= 400 ? text : text.substring(0, 400);
+  }
+
   // ---------------------------------------------------------------- 内部
 
   private Set<UUID> schoolsOf(String action) {
@@ -1439,12 +1912,36 @@ public class FundsService implements FundsQueries, FundsCommands {
         .get(0, BigDecimal.class);
   }
 
+  private Record requireBankAccount(UUID id) {
+    var row =
+        sql.fetchOne(
+            "select id,school_id,account_name,bank_name,branch_name,account_number,currency,"
+                + "is_default,status,version from funds.school_bank_account where id=?",
+            id);
+    if (row == null) throw new AccessDeniedException("银行账号不存在或不可访问");
+    return row;
+  }
+
+  private Record requireBankAccountForUpdate(UUID id) {
+    var row =
+        sql.fetchOne(
+            "select id,school_id,account_name,bank_name,branch_name,account_number,currency,"
+                + "is_default,status,version from funds.school_bank_account where id=? for update",
+            id);
+    if (row == null) throw new AccessDeniedException("银行账号不存在或不可访问");
+    return row;
+  }
+
   private Record requireReceipt(UUID id) {
     var row =
         sql.fetchOne(
-            "select id,school_id,student_id,amount,method,method_label_snapshot,occurred_on,status,version,"
-                + "purpose,purpose_label_snapshot,intended_enrollment_id,void_reason"
-                + " from funds.receipt where id=?",
+            "select r.id,r.school_id,r.student_id,r.amount,r.method,r.method_label_snapshot,"
+                + "r.occurred_on,r.status,r.version,r.purpose,r.purpose_label_snapshot,"
+                + "r.intended_enrollment_id,r.void_reason,r.bank_account_id,r.bank_reference,"
+                + "r.value_date,r.cleared_on,b.bank_name as bank_name,"
+                + "b.account_number as bank_account_number"
+                + " from funds.receipt r left join funds.school_bank_account b"
+                + " on b.tenant_id=r.tenant_id and b.id=r.bank_account_id where r.id=?",
             id);
     if (row == null) throw new AccessDeniedException("收款不存在或不可访问");
     return row;
@@ -1453,9 +1950,14 @@ public class FundsService implements FundsQueries, FundsCommands {
   private Record requireReceiptForUpdate(UUID id) {
     var row =
         sql.fetchOne(
-            "select id,school_id,student_id,amount,method,method_label_snapshot,occurred_on,status,version,"
-                + "purpose,purpose_label_snapshot,intended_enrollment_id,void_reason from funds.receipt"
-                + " where id=? for update",
+            "select r.id,r.school_id,r.student_id,r.amount,r.method,r.method_label_snapshot,"
+                + "r.occurred_on,r.status,r.version,r.purpose,r.purpose_label_snapshot,"
+                + "r.intended_enrollment_id,r.void_reason,r.bank_account_id,r.bank_reference,"
+                + "r.value_date,r.cleared_on,b.bank_name as bank_name,"
+                + "b.account_number as bank_account_number"
+                + " from funds.receipt r left join funds.school_bank_account b"
+                + " on b.tenant_id=r.tenant_id and b.id=r.bank_account_id where r.id=?"
+                + " for update of r",
             id);
     if (row == null) throw new AccessDeniedException("收款不存在或不可访问");
     return row;
@@ -1498,7 +2000,41 @@ public class FundsService implements FundsQueries, FundsCommands {
         row.get("intended_enrollment_id", UUID.class),
         row.get("void_reason", String.class),
         row.get("method_label_snapshot", String.class),
-        row.get("purpose_label_snapshot", String.class));
+        row.get("purpose_label_snapshot", String.class),
+        row.get("bank_account_id", UUID.class),
+        bankAccountLabel(
+            row.get("bank_name", String.class), row.get("bank_account_number", String.class)),
+        row.get("bank_reference", String.class),
+        date(row, "value_date"),
+        date(row, "cleared_on"));
+  }
+
+  private BankAccount bankAccountView(Record row) {
+    return new BankAccount(
+        row.get("id", UUID.class),
+        row.get("school_id", UUID.class),
+        row.get("account_name", String.class),
+        row.get("bank_name", String.class),
+        row.get("branch_name", String.class),
+        row.get("account_number", String.class),
+        row.get("currency", String.class),
+        row.get("is_default", Boolean.class),
+        row.get("status", String.class),
+        row.get("version", Long.class));
+  }
+
+  private String date(Record row, String column) {
+    var value = row.get(column, LocalDate.class);
+    return value == null ? null : value.toString();
+  }
+
+  private String bankAccountLabel(String bankName, String accountNumber) {
+    if (accountNumber == null) return null;
+    var tail =
+        accountNumber.length() <= 4
+            ? accountNumber
+            : accountNumber.substring(accountNumber.length() - 4);
+    return (bankName == null || bankName.isBlank() ? "" : bankName + " ") + "****" + tail;
   }
 
   private Allocation allocationView(Record row) {

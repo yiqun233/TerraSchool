@@ -467,6 +467,22 @@ public final class PermissionCatalog {
               List.of("报名与收款"),
               Scope.SCHOOL,
               Risk.SENSITIVE),
+          new Action(
+              "BANK_ACCOUNT_READ",
+              "报名与收款",
+              "银行账号查看",
+              "查看学校收款银行账号",
+              List.of("报名与收款"),
+              Scope.SCHOOL,
+              Risk.NORMAL),
+          new Action(
+              "BANK_ACCOUNT_MAINTAIN",
+              "报名与收款",
+              "银行账号维护",
+              "新增、修改、停用学校收款银行账号与默认账号",
+              List.of("报名与收款"),
+              Scope.SCHOOL,
+              Risk.SENSITIVE),
           // 退款
           new Action(
               "REFUND_READ",
@@ -713,6 +729,8 @@ public final class PermissionCatalog {
           "FUNDS_READ",
           "FUNDS_RECEIPT",
           "FUNDS_ALLOCATE",
+          "BANK_ACCOUNT_READ",
+          "BANK_ACCOUNT_MAINTAIN",
           "REFUND_READ",
           "REFUND_APPLY",
           "REFUND_PAY",

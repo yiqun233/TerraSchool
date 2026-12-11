@@ -131,4 +131,34 @@ class FundsHttp {
   CashRefundView cancelRefund(@PathVariable UUID id, @RequestBody FundsVersion command) {
     return commands.cancelCashRefund(id, command);
   }
+
+  /** 学校银行账号目录：默认账号在前。 */
+  @GetMapping("/api/funds/bank-accounts")
+  List<BankAccount> bankAccounts(@RequestParam UUID schoolId) {
+    return queries.bankAccounts(schoolId);
+  }
+
+  @PostMapping(value = "/api/funds/bank-accounts", consumes = "application/json")
+  @ResponseStatus(org.springframework.http.HttpStatus.CREATED)
+  BankAccount createBankAccount(@RequestBody CreateBankAccount command) {
+    return commands.createBankAccount(command);
+  }
+
+  @PutMapping(value = "/api/funds/bank-accounts/{id}", consumes = "application/json")
+  BankAccount updateBankAccount(@PathVariable UUID id, @RequestBody UpdateBankAccount command) {
+    return commands.updateBankAccount(id, command);
+  }
+
+  /** 把账号设为同校唯一默认；expectedVersion 可选，提供时校验并发。 */
+  @PostMapping("/api/funds/bank-accounts/{id}/default")
+  BankAccount setDefaultBankAccount(
+      @PathVariable UUID id, @RequestBody(required = false) FundsVersion command) {
+    return commands.setDefaultBankAccount(id, command);
+  }
+
+  /** 登记银行流水号、到账日期与清账日期；同一收款只能清账一次。 */
+  @PostMapping(value = "/api/funds/receipts/{id}/clear", consumes = "application/json")
+  Receipt clearReceipt(@PathVariable UUID id, @RequestBody ClearReceipt command) {
+    return commands.clearReceipt(id, command);
+  }
 }

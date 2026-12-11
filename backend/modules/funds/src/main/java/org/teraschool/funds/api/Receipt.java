@@ -19,4 +19,9 @@ public record Receipt(
     UUID intendedEnrollmentId,
     String voidReason,
     String methodLabel,
-    String purposeLabel) {}
+    String purposeLabel,
+    UUID bankAccountId,
+    String bankAccountLabel,
+    String bankReference,
+    String valueDate,
+    String clearedOn) {}
