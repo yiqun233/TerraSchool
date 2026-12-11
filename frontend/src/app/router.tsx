@@ -199,6 +199,44 @@ const TrialPage = lazy(async () => {
   };
 });
 
+const FollowupPlansPage = lazy(async () => {
+  const { FollowupPlanWorkspace } =
+    await import("../features/admissions/FollowupPlanWorkspace");
+  return {
+    default: function FollowupPlansPage() {
+      const { onUnauthorized } = useSession();
+      return <FollowupPlanWorkspace onUnauthorized={onUnauthorized} />;
+    },
+  };
+});
+
+const CampaignsPage = lazy(async () => {
+  const { CampaignWorkspace } =
+    await import("../features/admissions/CampaignWorkspace");
+  return {
+    default: function CampaignsPage() {
+      const { permissions, onUnauthorized } = useSession();
+      return (
+        <CampaignWorkspace
+          grantedActions={permissions?.grantedActions}
+          onUnauthorized={onUnauthorized}
+        />
+      );
+    },
+  };
+});
+
+const TeamSummaryPage = lazy(async () => {
+  const { TeamSummaryWorkspace } =
+    await import("../features/admissions/TeamSummaryWorkspace");
+  return {
+    default: function TeamSummaryPage() {
+      const { onUnauthorized } = useSession();
+      return <TeamSummaryWorkspace onUnauthorized={onUnauthorized} />;
+    },
+  };
+});
+
 const DuplicateExceptionsPage = lazy(async () => {
   const { DuplicateExceptionWorkspace } =
     await import("../features/admissions/DuplicateExceptionWorkspace");
@@ -357,6 +395,9 @@ export const router = createBrowserRouter([
         element: <DuplicateExceptionsPage />,
       },
       { path: "admissions/trials", element: <TrialPage /> },
+      { path: "customers/followup-plans", element: <FollowupPlansPage /> },
+      { path: "campaigns", element: <CampaignsPage /> },
+      { path: "customers/team-summary", element: <TeamSummaryPage /> },
       { path: "students", element: <StudentsPage /> },
       { path: "products", element: <ProductsPage /> },
       { path: "enrollment", element: <EnrollmentPage /> },
