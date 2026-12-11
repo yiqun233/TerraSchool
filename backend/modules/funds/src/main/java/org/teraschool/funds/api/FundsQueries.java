@@ -21,4 +21,7 @@ public interface FundsQueries {
   List<CashRefundView> cashRefunds(UUID enrollmentId);
 
   List<ServiceFeeRefundView> serviceFeeRefunds(UUID enrollmentId);
+
+  /** 指定学校的收款银行账号目录；默认账号排在前面。 */
+  List<BankAccount> bankAccounts(UUID schoolId);
 }

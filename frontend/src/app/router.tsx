@@ -323,6 +323,12 @@ const BrandingPage = lazy(async () => {
   return { default: BrandingSettings };
 });
 
+const BankAccountsPage = lazy(async () => {
+  const { BankAccountsSettings } =
+    await import("../features/settings/BankAccountsSettings");
+  return { default: withUnauthorized(BankAccountsSettings) };
+});
+
 const PermissionsPage = lazy(async () => {
   const { PermissionConsole } =
     await import("../features/identity/PermissionConsole");
@@ -442,6 +448,7 @@ export const router = createBrowserRouter([
       { path: "business-numbers", element: <BusinessNumbersPage /> },
       { path: "permissions", element: <PermissionsPage /> },
       { path: "settings/branding", element: <BrandingPage /> },
+      { path: "settings/bank-accounts", element: <BankAccountsPage /> },
       { path: "login", element: <Navigate to="/" replace /> },
       { path: "change-password", element: <Navigate to="/" replace /> },
       { path: "*", element: <NotFound /> },

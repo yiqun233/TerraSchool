@@ -5,7 +5,8 @@ import java.util.UUID;
 /**
  * 确认一笔线下实收。
  *
- * <p>{@code amount} 为十进制字符串；本操作只记录已经发生的收款，不发起银行或支付渠道扣款。
+ * <p>{@code amount} 为十进制字符串；本操作只记录已经发生的收款，不发起银行或支付渠道扣款。 {@code method=BANK} 时必须提供本校启用中的 {@code
+ * bankAccountId}，流水号与到账日期可随收款登记。
  */
 public record CreateReceipt(
     UUID requestId,
@@ -15,7 +16,33 @@ public record CreateReceipt(
     String method,
     String occurredOn,
     String purpose,
-    UUID intendedEnrollmentId) {
+    UUID intendedEnrollmentId,
+    UUID bankAccountId,
+    String bankReference,
+    String valueDate) {
+  public CreateReceipt(
+      UUID requestId,
+      UUID schoolId,
+      UUID studentId,
+      String amount,
+      String method,
+      String occurredOn,
+      String purpose,
+      UUID intendedEnrollmentId) {
+    this(
+        requestId,
+        schoolId,
+        studentId,
+        amount,
+        method,
+        occurredOn,
+        purpose,
+        intendedEnrollmentId,
+        null,
+        null,
+        null);
+  }
+
   public CreateReceipt(
       UUID requestId,
       UUID schoolId,
