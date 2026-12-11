@@ -93,6 +93,14 @@ export const TENANT_NAV: NavItem[] = [
     visible: (permissions) => granted(permissions, "CUSTOMER_READ"),
   },
   {
+    path: "/deposits",
+    label: "定金单",
+    group: "财务",
+    enabled: true,
+    title: "定金单与到期提醒",
+    visible: (permissions) => granted(permissions, "ENROLLMENT_READ"),
+  },
+  {
     path: "/customers/followup-plans",
     label: "跟进计划",
     group: "招生",
