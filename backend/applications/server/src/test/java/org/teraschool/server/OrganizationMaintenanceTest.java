@@ -158,7 +158,45 @@ class OrganizationMaintenanceTest {
         template,
         null,
         null,
+        null,
+        null,
         null);
+  }
+
+  /** 只填名称、展示色与虚拟标记，其余校区档案保持 null（表示不改）。 */
+  static RenameOrganizationUnit brandCommand(
+      Long version, String name, String displayColor, Boolean isVirtual) {
+    return new RenameOrganizationUnit(
+        version,
+        name,
+        null,
+        null,
+        null,
+        null,
+        null,
+        null,
+        null,
+        null,
+        null,
+        null,
+        null,
+        null,
+        null,
+        null,
+        null,
+        null,
+        null,
+        null,
+        null,
+        null,
+        null,
+        null,
+        null,
+        null,
+        null,
+        null,
+        displayColor,
+        isVirtual);
   }
 
   static RenameOrganizationUnit asTemplate(RenameOrganizationUnit base, String template) {
@@ -190,7 +228,9 @@ class OrganizationMaintenanceTest {
         template,
         base.contactPhone(),
         base.managerEmployeeId(),
-        base.clearManagerEmployee());
+        base.clearManagerEmployee(),
+        base.displayColor(),
+        base.isVirtual());
   }
 
   long count(String table, UUID resource) throws Exception {
@@ -294,10 +334,10 @@ class OrganizationMaintenanceTest {
     // 留痕快照按字段全集输出，新增字段上线后也要保持在册，便于逐字段对比。
     assertThat(detailBefore)
         .isEqualTo(
-            "{\"shortName\":null,\"address\":null,\"postalCode\":null,\"busRoutes\":null,\"managerName\":null,\"managerEmployeeId\":null,\"longitude\":null,\"latitude\":null,\"schoolLicenseNumber\":null,\"code\":null,\"taxpayerName\":null,\"approvalAuthority\":null,\"registrationAuthority\":null,\"phone\":null,\"fax\":null,\"schoolLicenseValidFrom\":null,\"schoolLicenseValidTo\":null,\"icpRecordNumber\":null,\"unifiedSocialCreditCode\":null,\"businessLicenseValidFrom\":null,\"businessLicenseValidTo\":null,\"businessHours\":null,\"district\":null,\"contractTemplateType\":null,\"contactPhone\":null}");
+            "{\"shortName\":null,\"address\":null,\"postalCode\":null,\"busRoutes\":null,\"managerName\":null,\"managerEmployeeId\":null,\"longitude\":null,\"latitude\":null,\"schoolLicenseNumber\":null,\"code\":null,\"taxpayerName\":null,\"approvalAuthority\":null,\"registrationAuthority\":null,\"phone\":null,\"fax\":null,\"schoolLicenseValidFrom\":null,\"schoolLicenseValidTo\":null,\"icpRecordNumber\":null,\"unifiedSocialCreditCode\":null,\"businessLicenseValidFrom\":null,\"businessLicenseValidTo\":null,\"businessHours\":null,\"district\":null,\"contractTemplateType\":null,\"contactPhone\":null,\"displayColor\":null,\"isVirtual\":false}");
     assertThat(detailAfter)
         .isEqualTo(
-            "{\"shortName\":\"合成\",\"address\":\"新地址\",\"postalCode\":\"200000\",\"busRoutes\":\"2路、8路\",\"managerName\":\"校区负责人\",\"managerEmployeeId\":null,\"longitude\":\"121.473701\",\"latitude\":\"31.230416\",\"schoolLicenseNumber\":\"TEST-001\",\"code\":null,\"taxpayerName\":null,\"approvalAuthority\":null,\"registrationAuthority\":null,\"phone\":null,\"fax\":null,\"schoolLicenseValidFrom\":null,\"schoolLicenseValidTo\":null,\"icpRecordNumber\":null,\"unifiedSocialCreditCode\":null,\"businessLicenseValidFrom\":null,\"businessLicenseValidTo\":null,\"businessHours\":null,\"district\":null,\"contractTemplateType\":null,\"contactPhone\":null}");
+            "{\"shortName\":\"合成\",\"address\":\"新地址\",\"postalCode\":\"200000\",\"busRoutes\":\"2路、8路\",\"managerName\":\"校区负责人\",\"managerEmployeeId\":null,\"longitude\":\"121.473701\",\"latitude\":\"31.230416\",\"schoolLicenseNumber\":\"TEST-001\",\"code\":null,\"taxpayerName\":null,\"approvalAuthority\":null,\"registrationAuthority\":null,\"phone\":null,\"fax\":null,\"schoolLicenseValidFrom\":null,\"schoolLicenseValidTo\":null,\"icpRecordNumber\":null,\"unifiedSocialCreditCode\":null,\"businessLicenseValidFrom\":null,\"businessLicenseValidTo\":null,\"businessHours\":null,\"district\":null,\"contractTemplateType\":null,\"contactPhone\":null,\"displayColor\":null,\"isVirtual\":false}");
     assertThatThrownBy(
             () ->
                 asActor(
@@ -616,43 +656,123 @@ class OrganizationMaintenanceTest {
         .isInstanceOf(IllegalArgumentException.class);
   }
 
+  /** 校区展示色与虚拟标记：写入后读取一致、审计留全量快照，空串清空，旧版本仍走既有冲突。 */
+  @Test
+  void campusDisplayColorAndVirtualFlagAreSavedAndAudited() throws Exception {
+    var campus = asActor(() -> commands.createChild(command()));
+    var saved =
+        asActor(() -> commands.rename(campus.id(), brandCommand(0L, "合成校区", "#1A2B3C", true)));
+    assertThat(saved.displayColor()).isEqualTo("#1A2B3C");
+    assertThat(saved.isVirtual()).isTrue();
+    assertThat(saved.version()).isEqualTo(1);
+    // 列表读取走另一条查询路径，两列必须同样带出，界面才不会看到空展示色。
+    assertThat(
+            asActor(() -> queries.list(0, 100)).items().stream()
+                .filter(unit -> unit.id().equals(campus.id()))
+                .findFirst()
+                .orElseThrow())
+        .isEqualTo(saved);
+    try (var connection = EngineeringTest.admin();
+        var statement =
+            connection.prepareStatement(
+                "select detail_before, detail_after from audit.business_event"
+                    + " where resource_id=? and action='ORGANIZATION_CAMPUS_PROFILE_UPDATED'"
+                    + " order by happened_at desc limit 1")) {
+      statement.setObject(1, campus.id());
+      try (var result = statement.executeQuery()) {
+        assertThat(result.next()).isTrue();
+        assertThat(result.getString("detail_before"))
+            .contains("\"displayColor\":null,\"isVirtual\":false");
+        assertThat(result.getString("detail_after"))
+            .contains("\"displayColor\":\"#1A2B3C\",\"isVirtual\":true");
+      }
+    }
+    // 空串清空展示色；虚拟标记随本次命令归零。
+    var cleared = asActor(() -> commands.rename(campus.id(), brandCommand(1L, "合成校区", "", false)));
+    assertThat(cleared.displayColor()).isNull();
+    assertThat(cleared.isVirtual()).isFalse();
+    assertThatThrownBy(
+            () ->
+                asActor(
+                    () -> commands.rename(campus.id(), brandCommand(1L, "过期校区", "#000000", true))))
+        .isInstanceOf(OrganizationConflict.class)
+        .hasMessage("VERSION_CONFLICT");
+  }
+
+  @Test
+  void campusDisplayColorRejectsValuesOutsideHexForm() {
+    var campus = asActor(() -> commands.createChild(command()));
+    for (var invalid : List.of("red", "#12345", "#GGGGGG", "#1A2B3C0"))
+      assertThatThrownBy(
+              () ->
+                  asActor(
+                      () -> commands.rename(campus.id(), brandCommand(0L, "合成校区", invalid, null))))
+          .isInstanceOf(IllegalArgumentException.class)
+          .hasMessage("展示色须为 #RRGGBB 形式");
+  }
+
+  @Test
+  void virtualFlagAndDisplayColorAreRejectedForNonCampusUnits() {
+    var department =
+        asActor(
+            () ->
+                commands.createChild(
+                    new CreateOrganizationUnit(UUID.randomUUID(), SCHOOL, "DEPARTMENT", "财务部")));
+    assertThatThrownBy(
+            () ->
+                asActor(
+                    () -> commands.rename(department.id(), brandCommand(0L, "财务部", null, true))))
+        .isInstanceOf(OrganizationConflict.class)
+        .hasMessage("CAMPUS_PROFILE_NOT_EDITABLE");
+    // 非校区连展示色一起被拒：两列同属校区档案，不能只挡虚拟标记。
+    assertThatThrownBy(
+            () ->
+                asActor(
+                    () ->
+                        commands.rename(department.id(), brandCommand(0L, "财务部", "#1A2B3C", null))))
+        .isInstanceOf(OrganizationConflict.class)
+        .hasMessage("CAMPUS_PROFILE_NOT_EDITABLE");
+  }
+
   @Test
   void extendedCampusFieldsAreMaintained() throws Exception {
     var campus = asActor(() -> commands.createChild(command()));
     var saved =
         asActor(
             () ->
-            commands.rename(
-                campus.id(),
-                new RenameOrganizationUnit(
-                    0L,
-                    "合成校区",
-                    "合成",
-                    "新地址",
-                    "200000",
-                    "2路、8路",
-                    "校区负责人",
-                    "121.473701",
-                    "31.230416",
-                    "LIC-001",
-                    "CAMP01",
-                    "纳税人主体",
-                    "审批机关",
-                    "登记注册机关",
-                    "010-1234",
-                    "010-5678",
-                    "2024-01-01",
-                    "2029-12-31",
-                    "ICP-001",
-                    "91310000MA1K35Q123",
-                    "2024-01-01",
-                    "2029-12-31",
-                    "09:00-21:00",
-                    "浦东新区",
-                    "4",
-                    null,
-                    null,
-                    null)));
+                commands.rename(
+                    campus.id(),
+                    new RenameOrganizationUnit(
+                        0L,
+                        "合成校区",
+                        "合成",
+                        "新地址",
+                        "200000",
+                        "2路、8路",
+                        "校区负责人",
+                        "121.473701",
+                        "31.230416",
+                        "LIC-001",
+                        "CAMP01",
+                        "纳税人主体",
+                        "审批机关",
+                        "登记注册机关",
+                        "010-1234",
+                        "010-5678",
+                        "2024-01-01",
+                        "2029-12-31",
+                        "ICP-001",
+                        "91310000MA1K35Q123",
+                        "2024-01-01",
+                        "2029-12-31",
+                        "09:00-21:00",
+                        "浦东新区",
+                        "4",
+                        null,
+                        null,
+                        null,
+                        null,
+                        null)));
     assertThat(saved.code()).isEqualTo("CAMP01");
     assertThat(saved.taxpayerName()).isEqualTo("纳税人主体");
     assertThat(saved.schoolLicenseValidFrom()).isEqualTo("2024-01-01");
@@ -665,38 +785,39 @@ class OrganizationMaintenanceTest {
     var second = asActor(() -> commands.createChild(command()));
     assertThatThrownBy(
             () ->
-            asActor(
-                () ->
-                commands.rename(
-                    second.id(), campusCommand(0L, "另一个校区", "CAMP01", null, null, null))))
+                asActor(
+                    () ->
+                        commands.rename(
+                            second.id(), campusCommand(0L, "另一个校区", "CAMP01", null, null, null))))
         .isInstanceOf(OrganizationConflict.class)
         .hasMessage("CAMPUS_CODE_EXISTS");
     // 编号只允许数字字母，日期要能解析且顺序合理，合同模板只收内置代码。
     assertThatThrownBy(
             () ->
-            asActor(
-                () ->
-                commands.rename(
-                    second.id(), campusCommand(0L, "另一个校区", "校区-1", null, null, null))))
+                asActor(
+                    () ->
+                        commands.rename(
+                            second.id(), campusCommand(0L, "另一个校区", "校区-1", null, null, null))))
         .isInstanceOf(IllegalArgumentException.class)
         .hasMessageContaining("编号");
     assertThatThrownBy(
             () ->
-            asActor(
-                () ->
-                commands.rename(
-                    second.id(),
-                    campusCommand(
-                        0L, "另一个校区", "CAMP02", "2029-12-31", "2024-01-01", null))))
+                asActor(
+                    () ->
+                        commands.rename(
+                            second.id(),
+                            campusCommand(
+                                0L, "另一个校区", "CAMP02", "2029-12-31", "2024-01-01", null))))
         .isInstanceOf(IllegalArgumentException.class)
         .hasMessageContaining("办学许可证有效期");
     assertThatThrownBy(
             () ->
-            asActor(
-                () ->
-                commands.rename(
-                    second.id(),
-                    asTemplate(campusCommand(0L, "另一个校区", "CAMP02", null, null, null), "10"))))
+                asActor(
+                    () ->
+                        commands.rename(
+                            second.id(),
+                            asTemplate(
+                                campusCommand(0L, "另一个校区", "CAMP02", null, null, null), "10"))))
         .isInstanceOf(IllegalArgumentException.class)
         .hasMessageContaining("合同模板类型");
   }

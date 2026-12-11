@@ -2,7 +2,11 @@ package org.teraschool.organization.api;
 
 import java.util.UUID;
 
-/** 版本来自最近读取结果，避免覆盖其他员工已经提交的内容；字段为 null 表示不改。 */
+/**
+ * 版本来自最近读取结果，避免覆盖其他员工已经提交的内容；字段为 null 表示不改。
+ *
+ * <p>{@code displayColor} 是校区展示色，形如 {@code #RRGGBB}，空串表示清空；{@code isVirtual} 表示虚拟校区，只对校区生效。
+ */
 public record RenameOrganizationUnit(
     Long expectedVersion,
     String name,
@@ -31,13 +35,41 @@ public record RenameOrganizationUnit(
     String contractTemplateType,
     String contactPhone,
     UUID managerEmployeeId,
-    Boolean clearManagerEmployee) {
+    Boolean clearManagerEmployee,
+    String displayColor,
+    Boolean isVirtual) {
   public RenameOrganizationUnit(Long expectedVersion, String name) {
     this(
-        expectedVersion, name, null, null, null, null, null, null,
-        null, null, null, null, null, null, null, null,
-        null, null, null, null, null, null, null, null,
-        null, null, null, null);
+        expectedVersion,
+        name,
+        null,
+        null,
+        null,
+        null,
+        null,
+        null,
+        null,
+        null,
+        null,
+        null,
+        null,
+        null,
+        null,
+        null,
+        null,
+        null,
+        null,
+        null,
+        null,
+        null,
+        null,
+        null,
+        null,
+        null,
+        null,
+        null,
+        null,
+        null);
   }
 
   public RenameOrganizationUnit(
@@ -48,10 +80,36 @@ public record RenameOrganizationUnit(
       String postalCode,
       String busRoutes) {
     this(
-        expectedVersion, name, shortName, address, postalCode, busRoutes, null, null,
-        null, null, null, null, null, null, null, null,
-        null, null, null, null, null, null, null, null,
-        null, null, null, null);
+        expectedVersion,
+        name,
+        shortName,
+        address,
+        postalCode,
+        busRoutes,
+        null,
+        null,
+        null,
+        null,
+        null,
+        null,
+        null,
+        null,
+        null,
+        null,
+        null,
+        null,
+        null,
+        null,
+        null,
+        null,
+        null,
+        null,
+        null,
+        null,
+        null,
+        null,
+        null,
+        null);
   }
 
   public RenameOrganizationUnit(
@@ -66,10 +124,36 @@ public record RenameOrganizationUnit(
       String latitude,
       String schoolLicenseNumber) {
     this(
-        expectedVersion, name, shortName, address, postalCode, busRoutes, managerName, longitude,
-        latitude, schoolLicenseNumber, null, null, null, null, null, null,
-        null, null, null, null, null, null, null, null,
-        null, null, null, null);
+        expectedVersion,
+        name,
+        shortName,
+        address,
+        postalCode,
+        busRoutes,
+        managerName,
+        longitude,
+        latitude,
+        schoolLicenseNumber,
+        null,
+        null,
+        null,
+        null,
+        null,
+        null,
+        null,
+        null,
+        null,
+        null,
+        null,
+        null,
+        null,
+        null,
+        null,
+        null,
+        null,
+        null,
+        null,
+        null);
   }
 
   public RenameOrganizationUnit(
@@ -88,8 +172,35 @@ public record RenameOrganizationUnit(
       UUID managerEmployeeId,
       Boolean clearManagerEmployee) {
     this(
-        expectedVersion, name, shortName, address, postalCode, busRoutes, managerName, longitude,
-        latitude, schoolLicenseNumber, code, null, null, null, null, null, null, null, null, null,
-        null, null, null, null, null, contactPhone, managerEmployeeId, clearManagerEmployee);
+        expectedVersion,
+        name,
+        shortName,
+        address,
+        postalCode,
+        busRoutes,
+        managerName,
+        longitude,
+        latitude,
+        schoolLicenseNumber,
+        code,
+        null,
+        null,
+        null,
+        null,
+        null,
+        null,
+        null,
+        null,
+        null,
+        null,
+        null,
+        null,
+        null,
+        null,
+        contactPhone,
+        managerEmployeeId,
+        clearManagerEmployee,
+        null,
+        null);
   }
 }

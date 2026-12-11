@@ -28,6 +28,9 @@ import org.teraschool.platform.api.TenantTransactions;
 public class OrganizationMaintenance implements OrganizationCommands, CampusLifecycle {
   private static final Pattern COORDINATE = Pattern.compile("[+-]?\\d{1,3}(?:\\.\\d{1,8})?");
 
+  /** 校区展示色：旧库 H_Area.Color 是自由文本，这里统一要求 #RRGGBB，避免展示层各写一套解析。 */
+  private static final Pattern DISPLAY_COLOR = Pattern.compile("#[0-9A-Fa-f]{6}");
+
   /** 通勤分钟上限：一天（1440）。旧系统的“超过一天”存 2000，这里不再保留特例。 */
   private static final int MAX_TRAVEL_MINUTES = 1440;
 
@@ -167,6 +170,8 @@ public class OrganizationMaintenance implements OrganizationCommands, CampusLife
                   || command.contractTemplateType() != null
                   || command.contactPhone() != null
                   || command.managerEmployeeId() != null
+                  || command.displayColor() != null
+                  || command.isVirtual() != null
                   || Boolean.TRUE.equals(command.clearManagerEmployee());
           if (campusProfileSupplied && !"CAMPUS".equals(current.getKind()))
             throw new OrganizationConflict("CAMPUS_PROFILE_NOT_EDITABLE");
@@ -189,8 +194,7 @@ public class OrganizationMaintenance implements OrganizationCommands, CampusLife
           String taxpayer =
               profileValue(command.taxpayerName(), current.getTaxpayerName(), 50, "纳税人主体");
           String approval =
-              profileValue(
-                  command.approvalAuthority(), current.getApprovalAuthority(), 50, "审批机关");
+              profileValue(command.approvalAuthority(), current.getApprovalAuthority(), 50, "审批机关");
           String registration =
               profileValue(
                   command.registrationAuthority(),
@@ -206,9 +210,7 @@ public class OrganizationMaintenance implements OrganizationCommands, CampusLife
                   "办学许可证有效期开始");
           var licenseTo =
               dateValue(
-                  command.schoolLicenseValidTo(),
-                  current.getSchoolLicenseValidTo(),
-                  "办学许可证有效期结束");
+                  command.schoolLicenseValidTo(), current.getSchoolLicenseValidTo(), "办学许可证有效期结束");
           requirePeriod(licenseFrom, licenseTo, "办学许可证有效期");
           String icp =
               profileValue(command.icpRecordNumber(), current.getIcpRecordNumber(), 50, "ICP 备案号");
@@ -233,7 +235,12 @@ public class OrganizationMaintenance implements OrganizationCommands, CampusLife
               profileValue(command.businessHours(), current.getBusinessHours(), 100, "营业时间");
           String district = profileValue(command.district(), current.getDistrict(), 50, "区/县");
           String contractTemplate =
-              contractTemplateType(command.contractTemplateType(), current.getContractTemplateType());
+              contractTemplateType(
+                  command.contractTemplateType(), current.getContractTemplateType());
+          String displayColor = displayColor(command.displayColor(), current.getDisplayColor());
+          // 虚拟标记只在校区上有意义，非校区传入任何值都会在 campusProfileSupplied 处被拒。
+          boolean isVirtual =
+              command.isVirtual() == null ? current.getIsVirtual() : command.isVirtual();
           UUID managerEmployee = current.getManagerEmployeeId();
           if (Boolean.TRUE.equals(command.clearManagerEmployee())) managerEmployee = null;
           if (command.managerEmployeeId() != null) {
@@ -276,6 +283,8 @@ public class OrganizationMaintenance implements OrganizationCommands, CampusLife
                     .set(UNIT.BUSINESS_HOURS, businessHours)
                     .set(UNIT.DISTRICT, district)
                     .set(UNIT.CONTRACT_TEMPLATE_TYPE, contractTemplate)
+                    .set(UNIT.DISPLAY_COLOR, displayColor)
+                    .set(UNIT.IS_VIRTUAL, isVirtual)
                     .set(UNIT.VERSION, UNIT.VERSION.plus(1L))
                     .where(UNIT.ID.eq(id).and(UNIT.VERSION.eq(command.expectedVersion())))
                     .returning()
@@ -315,6 +324,14 @@ public class OrganizationMaintenance implements OrganizationCommands, CampusLife
     String value = profileValue(incoming, current, 20, "编号");
     if (value != null && !value.matches("[A-Za-z0-9]{1,20}"))
       throw new IllegalArgumentException("编号由数字和字母组成，长度不能超过20位");
+    return value;
+  }
+
+  /** 校区展示色：空串清空，非空必须是 #RRGGBB，避免库里出现无法渲染的颜色值。 */
+  private static String displayColor(String incoming, String current) {
+    String value = profileValue(incoming, current, 20, "展示色");
+    if (value != null && !DISPLAY_COLOR.matcher(value).matches())
+      throw new IllegalArgumentException("展示色须为 #RRGGBB 形式");
     return value;
   }
 
@@ -909,7 +926,7 @@ public class OrganizationMaintenance implements OrganizationCommands, CampusLife
   }
 
   private static String campusProfileJson(UnitRecord row) {
-    var fields = new java.util.LinkedHashMap<String, String>();
+    var fields = new java.util.LinkedHashMap<String, Object>();
     fields.put("shortName", row.getShortName());
     fields.put("address", row.getAddress());
     fields.put("postalCode", row.getPostalCode());
@@ -929,7 +946,9 @@ public class OrganizationMaintenance implements OrganizationCommands, CampusLife
     fields.put("fax", row.getFax());
     fields.put(
         "schoolLicenseValidFrom",
-        row.getSchoolLicenseValidFrom() == null ? null : row.getSchoolLicenseValidFrom().toString());
+        row.getSchoolLicenseValidFrom() == null
+            ? null
+            : row.getSchoolLicenseValidFrom().toString());
     fields.put(
         "schoolLicenseValidTo",
         row.getSchoolLicenseValidTo() == null ? null : row.getSchoolLicenseValidTo().toString());
@@ -949,11 +968,18 @@ public class OrganizationMaintenance implements OrganizationCommands, CampusLife
     fields.put("district", row.getDistrict());
     fields.put("contractTemplateType", row.getContractTemplateType());
     fields.put("contactPhone", row.getContactPhone());
+    fields.put("displayColor", row.getDisplayColor());
+    fields.put("isVirtual", row.getIsVirtual());
     StringBuilder json = new StringBuilder("{");
     fields.forEach(
         (key, value) -> {
           if (json.length() > 1) json.append(',');
-          json.append(OrganizationMaintenance.json(key)).append(':').append(OrganizationMaintenance.json(value));
+          json.append(OrganizationMaintenance.json(key))
+              .append(':')
+              .append(
+                  value instanceof Boolean flag
+                      ? flag.toString()
+                      : OrganizationMaintenance.json((String) value));
         });
     return json.append('}').toString();
   }
@@ -1164,7 +1190,9 @@ public class OrganizationMaintenance implements OrganizationCommands, CampusLife
         row.getContactPhone(),
         row.getManagerEmployeeId(),
         null,
-        row.getParentId());
+        row.getParentId(),
+        row.getDisplayColor(),
+        row.getIsVirtual());
   }
 
   private static String dateText(java.time.LocalDate value) {
@@ -1215,7 +1243,9 @@ public class OrganizationMaintenance implements OrganizationCommands, CampusLife
         row.getContactPhone(),
         row.getManagerEmployeeId(),
         managerName,
-        row.getParentId());
+        row.getParentId(),
+        row.getDisplayColor(),
+        row.getIsVirtual());
   }
 
   private static String decimalText(BigDecimal value) {
