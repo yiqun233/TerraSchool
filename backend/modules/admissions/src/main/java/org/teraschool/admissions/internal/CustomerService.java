@@ -20,7 +20,7 @@ import org.teraschool.platform.api.TenantTransactions;
 
 /** 客户范围由本人和显式团队成员组成；同校公海仍由独立动作授权访问。 */
 @Service
-class CustomerService implements CustomerQueries, CustomerCommands {
+class CustomerService implements CustomerQueries, CustomerCommands, CustomerDuplicates {
   private record CustomerActionScope(UUID tenantId, UUID accountId, boolean tenantAdmin) {}
 
   private static final String SOURCE_COLUMNS =
@@ -57,18 +57,21 @@ class CustomerService implements CustomerQueries, CustomerCommands {
   private final DSLContext sql;
   private final SchoolAccess schools;
   private final OrganizationQueries organization;
+  private final CustomerDuplicateLookup duplicateLookup;
 
   CustomerService(
       CurrentActor actors,
       TenantTransactions tx,
       DSLContext sql,
       SchoolAccess schools,
-      OrganizationQueries organization) {
+      OrganizationQueries organization,
+      CustomerDuplicateLookup duplicateLookup) {
     this.actors = actors;
     this.tx = tx;
     this.sql = sql;
     this.schools = schools;
     this.organization = organization;
+    this.duplicateLookup = duplicateLookup;
   }
 
   @Override
@@ -1320,13 +1323,35 @@ class CustomerService implements CustomerQueries, CustomerCommands {
   }
 
   @Override
+  public DuplicateCheck check(UUID schoolId, String phoneValue) {
+    if (schoolId == null) throw new IllegalArgumentException("学校无效");
+    var normalized = DuplicatePhoneNormalizer.normalize(phone(phoneValue));
+    var scope = actors.requireResourceScope("CUSTOMER");
+    var action = actors.requireAction("CUSTOMER_PHONE_READ");
+    if (!scope.maintainableSchoolIds().contains(schoolId) || !action.schools().contains(schoolId))
+      throw new AccessDeniedException("无该学校客户判重权限");
+    return tx.execute(
+        scope.tenantId(),
+        () -> {
+          schools.lockTenant(scope.tenantId());
+          var verified = actors.requireResourceScopeInTransaction("CUSTOMER");
+          if (!verified.maintainableSchoolIds().contains(schoolId)
+              || !actors
+                  .requireActionInTransaction("CUSTOMER_PHONE_READ")
+                  .schools()
+                  .contains(schoolId)) throw new AccessDeniedException("无该学校客户判重权限");
+          return new DuplicateCheck(duplicateLookup.scope(scope.tenantId(), schoolId, normalized));
+        });
+  }
+
+  @Override
   public CustomerCreateResult create(CustomerCreate command) {
     try (var trace = RequestTrace.open(RequestTrace.Source.APPLICATION)) {
       if (command == null || command.requestId() == null || command.schoolId() == null)
         throw new IllegalArgumentException("需要请求身份和学校");
       var name = name(command.name());
       var phone = phone(command.phone());
-      var normalized = normalizedPhone(phone);
+      var normalized = DuplicatePhoneNormalizer.normalize(phone);
       var overrideReason = cleanDuplicateOverrideReason(command.duplicateOverrideReason());
       var scope = actors.requireResourceScope("CUSTOMER");
       var fingerprint = createFingerprint(command, name, phone);
@@ -1345,7 +1370,7 @@ class CustomerService implements CustomerQueries, CustomerCommands {
               throw new AccessDeniedException("客户录入查重需要该学校的完整电话查看权限");
             var previous =
                 sql.fetchOne(
-                    "select school_id,customer_id,fingerprint,status from admissions.customer_request where actor_id=? and request_id=?",
+                    "select school_id,customer_id,fingerprint,status,duplicate_override_reason from admissions.customer_request where actor_id=? and request_id=?",
                     scope.accountId(),
                     command.requestId());
             if (previous != null) {
@@ -1353,10 +1378,17 @@ class CustomerService implements CustomerQueries, CustomerCommands {
                   || !fingerprint.equals(previous.get("fingerprint", String.class)))
                 throw new CustomerConflict("IDEMPOTENCY_MISMATCH");
               if ("CANCELLED".equals(previous.get("status", String.class)))
-                return new CustomerCreateResult("CANCELLED", null, null);
+                return new CustomerCreateResult("CANCELLED", null, null, DuplicateScope.NONE);
               var existing = ownCustomer(verified, previous.get("customer_id", UUID.class));
+              var replayScope =
+                  previous.get("duplicate_override_reason", String.class) != null
+                      ? DuplicateScope.SAME_SCHOOL
+                      : duplicateLookup.scope(scope.tenantId(), command.schoolId(), normalized);
               return new CustomerCreateResult(
-                  "CREATED", view(existing, canReadChannel(command.schoolId())), null);
+                  "CREATED",
+                  view(existing, canReadChannel(command.schoolId())),
+                  null,
+                  replayScope);
             }
             if (command.channelId() != null) {
               var channelScope = actors.requireResourceScopeInTransaction("CHANNEL");
@@ -1391,13 +1423,18 @@ class CustomerService implements CustomerQueries, CustomerCommands {
                 && !fingerprint.equals(priorChallenge.get("fingerprint", String.class)))
               throw new CustomerConflict("IDEMPOTENCY_MISMATCH");
             var duplicateId = findDuplicate(command.schoolId(), normalized);
+            var duplicateScope =
+                duplicateId != null
+                    ? DuplicateScope.SAME_SCHOOL
+                    : duplicateLookup.scope(scope.tenantId(), command.schoolId(), normalized);
             if (duplicateId != null && command.confirmationToken() == null) {
               if (priorChallenge != null) {
                 if (Boolean.TRUE.equals(priorChallenge.get("valid", Boolean.class)))
                   return new CustomerCreateResult(
                       "DUPLICATE_CONFIRMATION_REQUIRED",
                       null,
-                      priorChallenge.get("id", UUID.class));
+                      priorChallenge.get("id", UUID.class),
+                      duplicateScope);
               }
               var token = UUID.randomUUID();
               sql.execute(
@@ -1415,7 +1452,8 @@ class CustomerService implements CustomerQueries, CustomerCommands {
                   command.requestId(),
                   "DUPLICATE_DETECTED",
                   false);
-              return new CustomerCreateResult("DUPLICATE_CONFIRMATION_REQUIRED", null, token);
+              return new CustomerCreateResult(
+                  "DUPLICATE_CONFIRMATION_REQUIRED", null, token, duplicateScope);
             }
             if (duplicateId != null) {
               int consumed =
@@ -1492,7 +1530,8 @@ class CustomerService implements CustomerQueries, CustomerCommands {
                     null,
                     0,
                     null),
-                null);
+                null,
+                duplicateScope);
           });
     }
   }
@@ -1504,6 +1543,7 @@ class CustomerService implements CustomerQueries, CustomerCommands {
         throw new IllegalArgumentException("需要请求身份和学校");
       var name = name(command.name());
       var phone = phone(command.phone());
+      var normalized = DuplicatePhoneNormalizer.normalize(phone);
       var fingerprint = createFingerprint(command, name, phone);
       var scope = actors.requireResourceScope("CUSTOMER");
       return tx.execute(
@@ -1518,7 +1558,7 @@ class CustomerService implements CustomerQueries, CustomerCommands {
                     .contains(command.schoolId())) throw new AccessDeniedException("无该学校客户操作权限");
             var previous =
                 sql.fetchOne(
-                    "select school_id,customer_id,fingerprint,status from admissions.customer_request where actor_id=? and request_id=?",
+                    "select school_id,customer_id,fingerprint,status,duplicate_override_reason from admissions.customer_request where actor_id=? and request_id=?",
                     scope.accountId(),
                     command.requestId());
             if (previous != null) {
@@ -1531,8 +1571,9 @@ class CustomerService implements CustomerQueries, CustomerCommands {
                     view(
                         ownCustomer(verified, previous.get("customer_id", UUID.class)),
                         canReadChannel(command.schoolId())),
-                    null);
-              return new CustomerCreateResult("CANCELLED", null, null);
+                    null,
+                    duplicateLookup.scope(scope.tenantId(), command.schoolId(), normalized));
+              return new CustomerCreateResult("CANCELLED", null, null, DuplicateScope.NONE);
             }
             var challenge =
                 sql.fetchOne(
@@ -1550,7 +1591,7 @@ class CustomerService implements CustomerQueries, CustomerCommands {
                 command.schoolId(),
                 fingerprint);
             audit(verified, command.schoolId(), null, command.requestId(), "CANCELLED", false);
-            return new CustomerCreateResult("CANCELLED", null, null);
+            return new CustomerCreateResult("CANCELLED", null, null, DuplicateScope.NONE);
           });
     }
   }
@@ -2805,13 +2846,11 @@ class CustomerService implements CustomerQueries, CustomerCommands {
 
   private static String phone(String input) {
     var value = input == null ? "" : input.strip();
-    if (!value.matches("[+0-9() -]{5,30}") || !normalizedPhone(value).matches("\\+?[0-9]{5,20}"))
+    if (!value.matches("[+0-9() -]{5,30}")) throw new IllegalArgumentException("联系电话格式无效");
+    var normalized = DuplicatePhoneNormalizer.normalize(value);
+    if (normalized == null || !normalized.replace("-", "").matches("\\+?[0-9]{5,20}"))
       throw new IllegalArgumentException("联系电话格式无效");
     return value;
-  }
-
-  private static String normalizedPhone(String value) {
-    return value.replace(" ", "").replace("-", "").replace("(", "").replace(")", "");
   }
 
   private static String masked(String value) {

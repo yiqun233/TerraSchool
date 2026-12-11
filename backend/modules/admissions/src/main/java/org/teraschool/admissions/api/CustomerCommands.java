@@ -41,7 +41,9 @@ public interface CustomerCommands {
     }
   }
 
-  record CustomerCreateResult(String status, Customer customer, UUID confirmationToken) {}
+  /** duplicateScope 只给判重范围；他校命中不会附带对方任何身份信息。 */
+  record CustomerCreateResult(
+      String status, Customer customer, UUID confirmationToken, DuplicateScope duplicateScope) {}
 
   record CustomerPhone(String phone) {}
 

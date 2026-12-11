@@ -23,7 +23,13 @@ public interface CustomerImportCommands {
 
   /** 预览行结论：CREATABLE 可创建；DUPLICATE 将跳过（开启例外后校外重复可创建）；INVALID 需修正。 */
   record ImportPreviewRow(
-      int rowNo, String name, String phone, String outcome, String errorCode, String message) {}
+      int rowNo,
+      String name,
+      String phone,
+      String outcome,
+      String errorCode,
+      String message,
+      DuplicateScope duplicateScope) {}
 
   record ImportPreview(
       List<ImportPreviewRow> rows, int total, int creatable, int duplicate, int invalid) {}

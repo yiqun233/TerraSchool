@@ -130,6 +130,7 @@ export function CustomerWorkspace({
   );
   const [duplicate, setDuplicate] = useState<{ token: string } | null>(null);
   const [duplicateOverrideReason, setDuplicateOverrideReason] = useState("");
+  const [otherSchoolHint, setOtherSchoolHint] = useState(false);
   const [notice, setNotice] = useState("");
   const [busy, setBusy] = useState(false);
   const [followupTarget, setFollowupTarget] = useState<string | null>(null);
@@ -394,8 +395,7 @@ export function CustomerWorkspace({
 
   const assignees = useQuery({
     queryKey: ["customer-assignees", current],
-    enabled:
-      !!current && (!!currentSchool?.assignmentManageable || canShare),
+    enabled: !!current && (!!currentSchool?.assignmentManageable || canShare),
     queryFn: async ({ signal }) => {
       const { data, response } = await api.GET(
         "/api/admissions/customers/assignable-employees",
@@ -432,6 +432,33 @@ export function CustomerWorkspace({
   useEffect(() => {
     setSelectedCustomers(new Map());
   }, [current]);
+  /**
+   * 电话失焦时查询命中范围。他校命中只提示核实，不返回也不展示对方客户、
+   * 校区或归属人信息；查重失败只收起提示，不阻断录入。
+   */
+  async function checkPhone() {
+    const cleanPhone = draft.current.phone.trim();
+    if (!current || !canEdit || !cleanPhone) {
+      setOtherSchoolHint(false);
+      return;
+    }
+    try {
+      const { data, response } = await api.GET(
+        "/api/admissions/customers/duplicate-check",
+        {
+          params: { query: { schoolId: current, phone: cleanPhone } },
+        },
+      );
+      if (response.status === 401) {
+        onUnauthorized();
+        return;
+      }
+      setOtherSchoolHint(response.ok && data?.scope === "OTHER_SCHOOL");
+    } catch {
+      setOtherSchoolHint(false);
+    }
+  }
+
   async function create(confirmationToken?: string) {
     if (
       guard.current ||
@@ -539,7 +566,12 @@ export function CustomerWorkspace({
       setDuplicate(null);
       setDuplicateOverrideReason("");
       setPage(0);
-      setNotice("客户已录入，当前负责人可查看。");
+      setOtherSchoolHint(false);
+      setNotice(
+        data.duplicateScope === "OTHER_SCHOOL"
+          ? "客户已录入，当前负责人可查看。该号码在本机构其他校区已有客户，请核实是否重复。"
+          : "客户已录入，当前负责人可查看。",
+      );
       await client.invalidateQueries({ queryKey: ["customers", current] });
     } catch {
       setNotice(
@@ -1129,6 +1161,15 @@ export function CustomerWorkspace({
           style={{ marginBottom: 12 }}
         />
       ) : null}
+      {otherSchoolHint ? (
+        <Alert
+          type="warning"
+          title="该号码在本机构其他校区已有客户，请核实后再建档"
+          description="系统只提示命中范围，不展示对方客户、校区或归属人信息。"
+          showIcon
+          style={{ marginBottom: 12 }}
+        />
+      ) : null}
       {duplicate ? (
         <Alert
           type="warning"
@@ -1221,7 +1262,11 @@ export function CustomerWorkspace({
               onDraftChange={(next) => {
                 draft.current = next;
               }}
-              onEdit={() => setDuplicate(null)}
+              onEdit={() => {
+                setDuplicate(null);
+                setOtherSchoolHint(false);
+              }}
+              onPhoneBlur={() => void checkPhone()}
             />
             {visibleChannels ? (
               <Select
