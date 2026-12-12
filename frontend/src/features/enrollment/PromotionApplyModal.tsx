@@ -44,6 +44,9 @@ const CONFLICT_REASON: Record<string, string> = {
   ENROLLMENT_NOT_ACTIVE: "报名未生效，不能核销优惠。",
   DISCOUNT_AFTER_REFUND: "报名已发生退课，不能再使用优惠。",
   VERSION_CONFLICT: "报名已被他人修改，请关闭后重新打开。",
+  PROMOTION_APPROVAL_REQUIRED:
+    "该优惠需要先提交审批，审批通过后才能核销；券与活动当前保持未使用。",
+  APPROVAL_ALREADY_PENDING: "该报名已有同类型的待审批申请，请到审批工作台查看。",
 };
 
 /**
@@ -78,8 +81,10 @@ export function PromotionApplyModal({
   const [busy, setBusy] = useState(false);
   const [uncertain, setUncertain] = useState(false);
   const [error, setError] = useState("");
+  const [approvalNotice, setApprovalNotice] = useState("");
   const request = useState(() => ({
     requestId: newRequestId(),
+    approvalRequestId: undefined as string | undefined,
     promotionId: undefined as string | undefined,
     couponCode: undefined as string | undefined,
     reason: "",
@@ -166,7 +171,81 @@ export function PromotionApplyModal({
     request.expectedVersion = expectedVersion;
     setBusy(true);
     setError("");
+    setApprovalNotice("");
     try {
+      // 先按核销规则预校验：需要审批时只提交审批单，不写优惠、不动券。
+      const quoteQuery = new URLSearchParams();
+      if (request.promotionId) quoteQuery.set("promotionId", request.promotionId);
+      if (request.couponCode) quoteQuery.set("couponCode", request.couponCode);
+      const quoteResponse = await fetch(
+        `/api/enrollment/enrollments/${enrollmentId}/promotions/quote?${quoteQuery.toString()}`,
+        { credentials: "same-origin" },
+      );
+      if (quoteResponse.status === 401) {
+        onError("登录已失效，请重新登录。");
+        return;
+      }
+      if (!quoteResponse.ok) {
+        const failure = (await quoteResponse.json().catch(() => null)) as
+          | { code?: string }
+          | null;
+        setError(
+          failure?.code
+            ? (CONFLICT_REASON[failure.code] ?? `无法核销（${failure.code}）。`)
+            : "优惠预校验失败，请稍后重试。",
+        );
+        return;
+      }
+      const quote = (await quoteResponse.json()) as {
+        approvalRequired: boolean;
+        approvedApprovalId?: string | null;
+        discountAmount?: string | null;
+      };
+      if (quote.approvalRequired && !quote.approvedApprovalId) {
+        request.approvalRequestId ??= newRequestId();
+        const approvalToken = await csrf();
+        const submitted = await fetch("/api/approval/requests", {
+          method: "POST",
+          credentials: "same-origin",
+          headers: {
+            "Content-Type": "application/json",
+            ...(approvalToken.headerName && approvalToken.token
+              ? { [approvalToken.headerName]: approvalToken.token }
+              : {}),
+          },
+          body: JSON.stringify({
+            requestId: request.approvalRequestId,
+            enrollmentId,
+            action: "PROMOTION_REDEMPTION",
+            amount: quote.discountAmount ?? "",
+            reason: request.reason,
+            promotionId: request.promotionId ?? null,
+            couponCode: request.couponCode ?? null,
+          }),
+        });
+        if (submitted.status === 401) {
+          onError("登录已失效，请重新登录。");
+          return;
+        }
+        if (!submitted.ok) {
+          const failure = (await submitted.json().catch(() => null)) as
+            | { code?: string }
+            | null;
+          setError(
+            failure?.code
+              ? (CONFLICT_REASON[failure.code] ??
+                  `审批申请未能提交（${failure.code}）。`)
+              : "审批申请未能提交，请稍后重试。",
+          );
+          return;
+        }
+        const created = (await submitted.json()) as { id?: string };
+        setApprovalNotice(
+          `该优惠需先审批，已提交审批单 ${created.id ?? ""}。审批通过后回到本报名重新核销，券与活动当前保持未使用。`,
+        );
+        return;
+      }
+      const approvalId = quote.approvedApprovalId ?? undefined;
       const token = await csrf();
       const {
         data,
@@ -181,6 +260,7 @@ export function PromotionApplyModal({
           couponCode: request.couponCode,
           reason: request.reason,
           expectedVersion: request.expectedVersion,
+          approvalId,
         },
       });
       if (response.status === 401) {
@@ -342,6 +422,9 @@ export function PromotionApplyModal({
           退款不返券。
           {uncertain ? "上次结果未确认，请使用相同内容重试。" : ""}
         </Typography.Text>
+        {approvalNotice ? (
+          <Alert type="info" title={approvalNotice} showIcon />
+        ) : null}
         <Space>
           <Button
             type="primary"

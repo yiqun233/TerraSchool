@@ -69,6 +69,15 @@ class PromotionHttp {
     return noStore(queries.coupon(code));
   }
 
+  /** 核销试算：算优惠金额、是否需审批、以及可复用的已通过审批单；不写任何事实。 */
+  @GetMapping("/api/enrollment/enrollments/{id}/promotions/quote")
+  ResponseEntity<PromotionQuote> quote(
+      @PathVariable UUID id,
+      @RequestParam(required = false) UUID promotionId,
+      @RequestParam(required = false) String couponCode) {
+    return noStore(queries.quote(id, new QuotePromotion(promotionId, couponCode)));
+  }
+
   /** 选用活动或券核销到报名：写 discount 事实、负向应收与审计，超应收直接 409。 */
   @PostMapping(value = "/api/enrollment/enrollments/{id}/promotions", consumes = "application/json")
   ResponseEntity<PromotionCommands.RedeemResult> redeem(

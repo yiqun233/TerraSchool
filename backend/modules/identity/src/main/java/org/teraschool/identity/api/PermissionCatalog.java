@@ -710,6 +710,14 @@ public final class PermissionCatalog {
               List.of("审批"),
               Scope.SCHOOL,
               Risk.SENSITIVE),
+          new Action(
+              "APPROVAL_AUDIT",
+              "审批",
+              "审批审计",
+              "跨类型查询全部审批单、节点耗时并导出审批审计",
+              List.of("审批"),
+              Scope.SCHOOL,
+              Risk.SENSITIVE),
           // 财务期间
           new Action(
               "PERIOD_READ",
@@ -904,6 +912,7 @@ public final class PermissionCatalog {
           "APPROVAL_READ",
           "APPROVAL_MANAGE",
           "APPROVAL_DECIDE",
+          "APPROVAL_AUDIT",
           "PERIOD_READ",
           "PERIOD_LOCK",
           "PERIOD_UNLOCK",

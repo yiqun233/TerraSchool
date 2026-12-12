@@ -5,7 +5,11 @@ import java.math.RoundingMode;
 import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
 import java.time.LocalDate;
+import java.time.OffsetDateTime;
+import java.time.ZoneId;
+import java.time.temporal.ChronoUnit;
 import java.util.*;
+import java.util.regex.Pattern;
 import org.jooq.DSLContext;
 import org.jooq.Record;
 import org.springframework.security.access.AccessDeniedException;
@@ -13,12 +17,14 @@ import org.springframework.stereotype.Service;
 import org.teraschool.approval.api.*;
 import org.teraschool.enrollment.api.DiscountApproval;
 import org.teraschool.enrollment.api.EnrollmentAccess;
+import org.teraschool.enrollment.api.PromotionApproval;
 import org.teraschool.identity.api.Actor;
 import org.teraschool.identity.api.AuthorizationEligibility;
 import org.teraschool.identity.api.CurrentActor;
 import org.teraschool.organization.api.SchoolAccess;
 import org.teraschool.platform.api.BusinessNotice;
 import org.teraschool.platform.api.BusinessNotificationPublisher;
+import org.teraschool.platform.api.CsvExport;
 import org.teraschool.platform.api.RequestTrace;
 import org.teraschool.platform.api.TenantTransactions;
 
@@ -29,7 +35,13 @@ import org.teraschool.platform.api.TenantTransactions;
  */
 @Service
 public class ApprovalService
-    implements ApprovalQueries, ApprovalCommands, ApprovalGate, DiscountApproval {
+    implements ApprovalQueries,
+        ApprovalCommands,
+        ApprovalGate,
+        DiscountApproval,
+        ApprovalWorkbenchQueries,
+        ApprovalWorkbenchCommands,
+        PromotionApproval {
   private static final Set<String> ACTIONS =
       Set.of(
           "REFUND_HOURS",
@@ -41,10 +53,64 @@ public class ApprovalService
           "ENROLLMENT_WITHDRAWAL",
           "ENROLLMENT_DEFER",
           "ENROLLMENT_REDUCTION",
-          "SERVICE_FEE_REDUCTION");
+          "SERVICE_FEE_REDUCTION",
+          "PROMOTION_REDEMPTION");
   private static final Set<String> DECISIONS = Set.of("APPROVED", "REJECTED");
-  private static final java.util.regex.Pattern DECIMAL =
-      java.util.regex.Pattern.compile("\\d{1,12}(\\.\\d{1,2})?");
+  private static final Set<String> BOXES = Set.of("MINE", "PENDING", "DECIDED", "ALL");
+  private static final Set<String> REQUEST_STATUSES =
+      Set.of("PENDING", "APPROVED", "REJECTED", "WITHDRAWN", "EXPIRED");
+  private static final Set<String> AUDIT_ACTIONS =
+      Set.of(
+          "POLICY_UPDATED",
+          "REQUESTED",
+          "APPROVED",
+          "REJECTED",
+          "CONSUMED",
+          "WITHDRAWN",
+          "EXPIRED",
+          "APPROVER_REASSIGNED",
+          "PROMOTION_RULE_UPDATED",
+          "EXPORTED");
+  private static final ZoneId ZONE = ZoneId.of("Asia/Shanghai");
+
+  /**
+   * 待我审批：当前节点派给我的账号；派给我在本校持有的角色；或未指定审批人的通用节点， 此时任何在本校具备 APPROVAL_DECIDE 的账号都可处理（与 decide 的校验口径一致）。
+   */
+  private static final String PENDING_PREDICATE =
+      " and r.status='PENDING' and exists(select 1 from approval.request_stage st"
+          + " where st.request_id=r.id and st.stage_number=r.current_stage and st.status='PENDING'"
+          + " and (st.target_account_id=?"
+          + " or (st.target_account_id is null and st.target_role_id is not null"
+          + " and exists(select 1 from identity.account_role ar where ar.tenant_id=r.tenant_id"
+          + " and ar.account_id=? and ar.role_id=st.target_role_id and ar.school_id=r.school_id))"
+          + " or (st.target_account_id is null and st.target_role_id is null"
+          + " and (exists(select 1 from identity.account_permission ap where ap.tenant_id=r.tenant_id"
+          + " and ap.account_id=? and ap.action='APPROVAL_DECIDE' and ap.effect='ALLOW'"
+          + " and (ap.school_id is null or ap.school_id=r.school_id))"
+          + " or exists(select 1 from identity.account_role ar2 join identity.role_action rl"
+          + " on rl.tenant_id=ar2.tenant_id and rl.role_id=ar2.role_id"
+          + " where ar2.tenant_id=r.tenant_id and ar2.account_id=? and ar2.school_id=r.school_id"
+          + " and rl.action='APPROVAL_DECIDE' and rl.effect='ALLOW')))))";
+
+  private static final String ROW_SELECT =
+      "select r.id,r.school_id,r.action,r.enrollment_id,s.name as student_name,r.amount,r.reason,"
+          + "r.status,r.requested_by,ra.login as requested_by_name,r.decided_by,"
+          + "da.login as decided_by_name,r.decision_note,r.used_at,r.version,r.created_at,"
+          + "r.requested_until,r.current_stage,r.stage_count,r.policy_version,r.promotion_id,"
+          + "r.coupon_code,cr.name as current_role_name,ca.login as current_account_name,"
+          + "(select rr.read_at from approval.request_read rr where rr.tenant_id=r.tenant_id"
+          + " and rr.request_id=r.id and rr.account_id=?) as read_at";
+  private static final String ROW_FROM =
+      " from approval.request r"
+          + " left join enrollment.enrollment e on e.id=r.enrollment_id"
+          + " left join archive.student s on s.id=e.student_id"
+          + " left join approval.request_stage cs on cs.request_id=r.id"
+          + " and cs.stage_number=r.current_stage"
+          + " left join identity.permission_role cr on cr.id=cs.target_role_id"
+          + " left join identity.account ca on ca.id=cs.target_account_id"
+          + " left join identity.account ra on ra.id=r.requested_by"
+          + " left join identity.account da on da.id=r.decided_by";
+  private static final Pattern DECIMAL = Pattern.compile("\\d{1,12}(\\.\\d{1,2})?");
 
   private record ConfiguredWorkflow(
       UUID policyId, Long policyVersion, List<ApprovalPolicyStage> stages) {}
@@ -81,8 +147,9 @@ public class ApprovalService
     var scope = actors.requireResourceScope("APPROVAL");
     var manage = schoolsOf("APPROVAL_MANAGE");
     var decide = schoolsOf("APPROVAL_DECIDE");
+    var audit = schoolsOf("APPROVAL_AUDIT");
     if (scope.readableSchoolIds().isEmpty())
-      return new ApprovalCapabilities(true, false, false, scope.accountId(), List.of());
+      return new ApprovalCapabilities(true, false, false, false, scope.accountId(), List.of());
     return tx.execute(
         scope.tenantId(),
         () -> {
@@ -101,6 +168,7 @@ public class ApprovalService
               true,
               options.stream().anyMatch(ApprovalCapabilities.ApprovalSchoolOption::canManage),
               options.stream().anyMatch(ApprovalCapabilities.ApprovalSchoolOption::canDecide),
+              !audit.isEmpty(),
               scope.accountId(),
               options);
         });
@@ -182,7 +250,7 @@ public class ApprovalService
           if (!filter.isEmpty()) args.add(status);
           return sql.fetch(
                   "select id,school_id,action,enrollment_id,amount,reason,status,requested_by,"
-                      + "decided_by,decision_note,used_at,version,created_at,requested_until,current_stage,stage_count,policy_version from approval.request"
+                      + "decided_by,decision_note,used_at,version,created_at,requested_until,current_stage,stage_count,policy_version,promotion_id,coupon_code from approval.request"
                       + " where school_id=?"
                       + filter
                       + " order by created_at desc, id limit 200",
@@ -296,13 +364,23 @@ public class ApprovalService
       throw new IllegalArgumentException("延期申请必须明确新有效截止日，其他审批动作不得携带截止日");
     if ("ENROLLMENT_DEFER".equals(action) && amount.signum() != 0)
       throw new IllegalArgumentException("延期属于非金额审批，金额必须为零");
+    var promotionId = command.promotionId();
+    var couponCode = couponCode(command.couponCode());
+    if ("PROMOTION_REDEMPTION".equals(action)) {
+      if (promotionId == null && couponCode == null)
+        throw new IllegalArgumentException("优惠核销审批需要活动或券");
+    } else if (promotionId != null || couponCode != null) {
+      throw new IllegalArgumentException("仅优惠核销审批可以携带活动与券");
+    }
     var fingerprint =
         fingerprint(
             action,
             command.enrollmentId().toString(),
             amount.toPlainString(),
             Objects.toString(reason, ""),
-            Objects.toString(requestedUntil, ""));
+            Objects.toString(requestedUntil, ""),
+            Objects.toString(promotionId, ""),
+            Objects.toString(couponCode, ""));
     var permission = requestPermission(action);
     var apply = actors.requireAction(permission);
     return tx.execute(
@@ -354,8 +432,8 @@ public class ApprovalService
           var workflow = configuredWorkflow(schoolId, action);
           sql.execute(
               "insert into approval.request(id,tenant_id,school_id,action,enrollment_id,amount,reason,"
-                  + "requested_by,requested_until,policy_id,policy_version,stage_count)"
-                  + " values (?,?,?,?,?,?,?,?,?,?,?,?)",
+                  + "requested_by,requested_until,policy_id,policy_version,stage_count,promotion_id,"
+                  + "coupon_code) values (?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
               id,
               apply.tenantId(),
               schoolId,
@@ -367,7 +445,9 @@ public class ApprovalService
               requestedUntil,
               workflow.policyId(),
               workflow.policyVersion(),
-              workflow.stages().size());
+              workflow.stages().size(),
+              promotionId,
+              couponCode);
           var stages = workflow.stages();
           for (int index = 0; index < stages.size(); index++) {
             var stage = stages.get(index);
@@ -796,6 +876,688 @@ public class ApprovalService
     return false;
   }
 
+  // ---------------------------------------------------------------- 工作台与审计
+
+  @Override
+  public ApprovalWorkbenchPage workbench(ApprovalWorkbenchFilter filter) {
+    if (filter == null || filter.schoolId() == null) throw new IllegalArgumentException("需要学校");
+    var scope = actors.requireResourceScope("APPROVAL");
+    requireReadable(scope, filter.schoolId());
+    var box = box(filter.box());
+    if ("ALL".equals(box)) requireAuditSchool(filter.schoolId());
+    return tx.execute(
+        scope.tenantId(),
+        () -> {
+          var args = new ArrayList<Object>();
+          var where = workbenchWhere(filter, scope.accountId(), args);
+          var total =
+              sql.fetchOne("select count(*) as n" + ROW_FROM + where, args.toArray())
+                  .get("n", Long.class);
+          var pageArgs = new ArrayList<Object>();
+          pageArgs.add(scope.accountId());
+          pageArgs.addAll(args);
+          pageArgs.add(filter.limit());
+          pageArgs.add(filter.offset());
+          var items =
+              sql.fetch(
+                      ROW_SELECT
+                          + ROW_FROM
+                          + where
+                          + " order by r.created_at desc, r.id limit ? offset ?",
+                      pageArgs.toArray())
+                  .map(row -> workbenchRow(row, "PENDING".equals(box)));
+          return new ApprovalWorkbenchPage(
+              items, total == null ? 0 : total, filter.offset(), filter.limit());
+        });
+  }
+
+  @Override
+  public ApprovalTimeline timeline(UUID requestId) {
+    if (requestId == null) throw new IllegalArgumentException("需要审批单");
+    var scope = actors.requireResourceScope("APPROVAL");
+    return tx.execute(
+        scope.tenantId(),
+        () -> {
+          var request = requireRequest(requestId);
+          requireReadable(scope, request.get("school_id", UUID.class));
+          var row =
+              sql.fetchOne(ROW_SELECT + ROW_FROM + " where r.id=?", scope.accountId(), requestId);
+          if (row == null) throw new AccessDeniedException("审批单不存在或不可访问");
+          return new ApprovalTimeline(
+              workbenchRow(row, false), stageViews(request), timelineEvents(requestId));
+        });
+  }
+
+  @Override
+  public ApprovalUnread unread() {
+    var scope = actors.requireResourceScope("APPROVAL");
+    if (scope.readableSchoolIds().isEmpty()) return new ApprovalUnread(0);
+    return tx.execute(
+        scope.tenantId(),
+        () -> {
+          var args = new ArrayList<Object>();
+          var in = inClause(scope.readableSchoolIds(), args);
+          args.add(scope.accountId());
+          args.add(scope.accountId());
+          args.add(scope.accountId());
+          args.add(scope.accountId());
+          args.add(scope.accountId());
+          var row =
+              sql.fetchOne(
+                  "select count(*) as n from approval.request r where r.school_id in ("
+                      + in
+                      + ")"
+                      + PENDING_PREDICATE
+                      + " and not exists(select 1 from approval.request_read rr where"
+                      + " rr.tenant_id=r.tenant_id and rr.request_id=r.id and rr.account_id=?)",
+                  args.toArray());
+          return new ApprovalUnread(row.get("n", Long.class));
+        });
+  }
+
+  @Override
+  public PromotionApprovalRuleView promotionRule(UUID schoolId) {
+    var scope = actors.requireResourceScope("APPROVAL");
+    requireReadable(scope, schoolId);
+    return tx.execute(
+        scope.tenantId(),
+        () -> {
+          var row =
+              sql.fetchOne(
+                  "select min_discount_amount,require_coupon,require_campaign,active,version"
+                      + " from approval.promotion_rule where school_id=?",
+                  schoolId);
+          if (row == null)
+            return new PromotionApprovalRuleView(schoolId, "0.00", false, false, true, 0);
+          return new PromotionApprovalRuleView(
+              schoolId,
+              money(row.get("min_discount_amount", BigDecimal.class)),
+              row.get("require_coupon", Boolean.class),
+              row.get("require_campaign", Boolean.class),
+              row.get("active", Boolean.class),
+              row.get("version", Long.class));
+        });
+  }
+
+  @Override
+  public ApprovalEventPage events(ApprovalEventFilter filter) {
+    if (filter == null || filter.schoolId() == null) throw new IllegalArgumentException("需要学校");
+    var auditor = requireAuditSchool(filter.schoolId());
+    return tx.execute(
+        auditor.tenantId(),
+        () -> {
+          var args = new ArrayList<Object>();
+          var where = eventWhere(filter, args);
+          var total =
+              sql.fetchOne(
+                      "select count(*) as n from audit.approval_event ev" + where, args.toArray())
+                  .get("n", Long.class);
+          var pageArgs = new ArrayList<>(args);
+          pageArgs.add(filter.limit());
+          pageArgs.add(filter.offset());
+          var items =
+              sql.fetch(
+                      "select ev.id,ev.resource_id,ev.school_id,ev.action,ev.actor_id,"
+                          + "a.login as actor_name,ev.amount,ev.changed_fields,ev.trace_id,ev.happened_at"
+                          + " from audit.approval_event ev left join identity.account a on a.id=ev.actor_id"
+                          + where
+                          + " order by ev.happened_at desc, ev.id limit ? offset ?",
+                      pageArgs.toArray())
+                  .map(this::eventRow);
+          return new ApprovalEventPage(
+              items, total == null ? 0 : total, filter.offset(), filter.limit());
+        });
+  }
+
+  @Override
+  public String exportRequests(ApprovalWorkbenchFilter filter) {
+    if (filter == null || filter.schoolId() == null) throw new IllegalArgumentException("需要学校");
+    var scope = actors.requireResourceScope("APPROVAL");
+    requireReadable(scope, filter.schoolId());
+    box(filter.box());
+    var auditor = requireAuditSchool(filter.schoolId());
+    try (var trace = RequestTrace.open(RequestTrace.Source.APPLICATION)) {
+      return tx.execute(
+          auditor.tenantId(),
+          () -> {
+            var args = new ArrayList<Object>();
+            var where = workbenchWhere(filter, scope.accountId(), args);
+            var pageArgs = new ArrayList<Object>();
+            pageArgs.add(scope.accountId());
+            pageArgs.addAll(args);
+            pageArgs.add(CsvExport.MAX_ROWS + 1);
+            var rows =
+                sql.fetch(
+                        ROW_SELECT + ROW_FROM + where + " order by r.created_at desc, r.id limit ?",
+                        pageArgs.toArray())
+                    .map(row -> workbenchRow(row, false));
+            CsvExport.requireComplete(rows.size());
+            var out = new StringBuilder();
+            out.append(
+                csvLine(
+                    List.of(
+                        "审批单号", "类型", "状态", "学员", "申请人", "金额", "原因", "当前节点", "节点进度", "提交时间", "使用时间",
+                        "活动", "券码")));
+            for (var row : rows) {
+              out.append(
+                  csvLine(
+                      List.of(
+                          Objects.toString(row.id(), ""),
+                          actionLabel(row.action()),
+                          row.status(),
+                          Objects.toString(row.studentName(), ""),
+                          Objects.toString(row.requestedByName(), ""),
+                          Objects.toString(row.amount(), ""),
+                          Objects.toString(row.reason(), ""),
+                          Objects.toString(row.currentApprover(), ""),
+                          row.currentStage() + "/" + row.stageCount(),
+                          Objects.toString(row.createdAt(), ""),
+                          Objects.toString(row.usedAt(), ""),
+                          Objects.toString(row.promotionId(), ""),
+                          Objects.toString(row.couponCode(), ""))));
+            }
+            audit(
+                auditor,
+                "EXPORTED",
+                filter.schoolId(),
+                filter.schoolId(),
+                null,
+                "approval_requests");
+            return out.toString();
+          });
+    }
+  }
+
+  @Override
+  public String exportEvents(ApprovalEventFilter filter) {
+    if (filter == null || filter.schoolId() == null) throw new IllegalArgumentException("需要学校");
+    var auditor = requireAuditSchool(filter.schoolId());
+    try (var trace = RequestTrace.open(RequestTrace.Source.APPLICATION)) {
+      return tx.execute(
+          auditor.tenantId(),
+          () -> {
+            var args = new ArrayList<Object>();
+            var where = eventWhere(filter, args);
+            var pageArgs = new ArrayList<>(args);
+            pageArgs.add(CsvExport.MAX_ROWS + 1);
+            var rows =
+                sql.fetch(
+                        "select ev.id,ev.resource_id,ev.school_id,ev.action,ev.actor_id,"
+                            + "a.login as actor_name,ev.amount,ev.changed_fields,ev.trace_id,ev.happened_at"
+                            + " from audit.approval_event ev left join identity.account a on a.id=ev.actor_id"
+                            + where
+                            + " limit ?",
+                        pageArgs.toArray())
+                    .map(this::eventRow);
+            CsvExport.requireComplete(rows.size());
+            var out = new StringBuilder();
+            out.append(csvLine(List.of("时间", "动作", "审批单", "操作人", "金额", "变更字段", "追踪号")));
+            for (var row : rows) {
+              out.append(
+                  csvLine(
+                      List.of(
+                          Objects.toString(row.at(), ""),
+                          row.action(),
+                          Objects.toString(row.requestId(), ""),
+                          Objects.toString(row.actorName(), ""),
+                          Objects.toString(row.amount(), ""),
+                          Objects.toString(row.changedFields(), ""),
+                          Objects.toString(row.traceId(), ""))));
+            }
+            audit(
+                auditor, "EXPORTED", filter.schoolId(), filter.schoolId(), null, "approval_events");
+            return out.toString();
+          });
+    }
+  }
+
+  // ---------------------------------------------------------------- 工作台写操作
+
+  @Override
+  public void markRead(UUID requestId) {
+    if (requestId == null) throw new IllegalArgumentException("需要审批单");
+    var scope = actors.requireResourceScope("APPROVAL");
+    tx.execute(
+        scope.tenantId(),
+        () -> {
+          var request = requireRequest(requestId);
+          requireReadable(scope, request.get("school_id", UUID.class));
+          sql.execute(
+              "insert into approval.request_read(tenant_id,request_id,account_id,read_at)"
+                  + " values (?,?,?,current_timestamp) on conflict(tenant_id,request_id,account_id)"
+                  + " do update set read_at=current_timestamp",
+              scope.tenantId(),
+              requestId,
+              scope.accountId());
+          return null;
+        });
+  }
+
+  @Override
+  public PromotionApprovalRuleView upsertPromotionRule(UpsertPromotionApprovalRule command) {
+    try (var trace = RequestTrace.open(RequestTrace.Source.APPLICATION)) {
+      if (command == null || command.schoolId() == null) throw new IllegalArgumentException("需要学校");
+      var manager = actors.requireAction("APPROVAL_MANAGE");
+      var threshold =
+          command.minDiscountAmount() == null
+              ? null
+              : amount(command.minDiscountAmount(), "优惠审批阈值", true);
+      return tx.execute(
+          manager.tenantId(),
+          () -> {
+            schools.lockTenant(manager.tenantId());
+            var verified = actors.requireActionInTransaction("APPROVAL_MANAGE");
+            if (!verified.schools().contains(command.schoolId()))
+              throw new AccessDeniedException("无该学校的审批策略维护权限");
+            if (!schools.require(command.schoolId()).active())
+              throw new AccessDeniedException("学校已停用");
+            var row =
+                sql.fetchOne(
+                    "select id,min_discount_amount,require_coupon,require_campaign,active,version"
+                        + " from approval.promotion_rule where school_id=? for update",
+                    command.schoolId());
+            UUID id;
+            if (row == null) {
+              if (command.expectedVersion() != null && command.expectedVersion() != 0)
+                throw new ApprovalConflict("VERSION_CONFLICT");
+              id = UUID.randomUUID();
+              sql.execute(
+                  "insert into approval.promotion_rule(id,tenant_id,school_id,min_discount_amount,"
+                      + "require_coupon,require_campaign,active,version) values (?,?,?,?,?,?,?,1)",
+                  id,
+                  manager.tenantId(),
+                  command.schoolId(),
+                  threshold == null ? BigDecimal.ZERO.setScale(2) : threshold,
+                  Boolean.TRUE.equals(command.requireCoupon()),
+                  Boolean.TRUE.equals(command.requireCampaign()),
+                  command.active() == null || command.active());
+              audit(verified, "PROMOTION_RULE_UPDATED", id, command.schoolId(), null, "create");
+            } else {
+              id = row.get("id", UUID.class);
+              var version = row.get("version", Long.class);
+              if (!Objects.equals(command.expectedVersion(), version))
+                throw new ApprovalConflict("VERSION_CONFLICT");
+              var min =
+                  threshold == null ? row.get("min_discount_amount", BigDecimal.class) : threshold;
+              var requireCoupon =
+                  command.requireCoupon() == null
+                      ? row.get("require_coupon", Boolean.class)
+                      : command.requireCoupon();
+              var requireCampaign =
+                  command.requireCampaign() == null
+                      ? row.get("require_campaign", Boolean.class)
+                      : command.requireCampaign();
+              var active =
+                  command.active() == null ? row.get("active", Boolean.class) : command.active();
+              var updated =
+                  sql.execute(
+                      "update approval.promotion_rule set min_discount_amount=?,require_coupon=?,"
+                          + "require_campaign=?,active=?,version=version+1,updated_at=current_timestamp"
+                          + " where id=? and version=?",
+                      min,
+                      requireCoupon,
+                      requireCampaign,
+                      active,
+                      id,
+                      version);
+              if (updated != 1) throw new ApprovalConflict("VERSION_CONFLICT");
+              audit(
+                  verified,
+                  "PROMOTION_RULE_UPDATED",
+                  id,
+                  command.schoolId(),
+                  null,
+                  "min_discount_amount,require_coupon,require_campaign,active");
+            }
+            var saved =
+                sql.fetchOne(
+                    "select min_discount_amount,require_coupon,require_campaign,active,version"
+                        + " from approval.promotion_rule where school_id=?",
+                    command.schoolId());
+            return new PromotionApprovalRuleView(
+                command.schoolId(),
+                money(saved.get("min_discount_amount", BigDecimal.class)),
+                saved.get("require_coupon", Boolean.class),
+                saved.get("require_campaign", Boolean.class),
+                saved.get("active", Boolean.class),
+                saved.get("version", Long.class));
+          });
+    }
+  }
+
+  // ---------------------------------------------------------------- 优惠核销审批
+
+  @Override
+  public boolean required(
+      UUID schoolId, UUID promotionId, String couponCode, BigDecimal discountAmount) {
+    if (schoolId == null) return false;
+    var rule =
+        sql.fetchOne(
+            "select min_discount_amount,require_coupon,require_campaign,active"
+                + " from approval.promotion_rule where school_id=?",
+            schoolId);
+    if (rule == null || !rule.get("active", Boolean.class)) return false;
+    var threshold = rule.get("min_discount_amount", BigDecimal.class);
+    if (discountAmount != null && threshold != null && discountAmount.compareTo(threshold) >= 0)
+      return true;
+    if (rule.get("require_coupon", Boolean.class) && couponCode != null && !couponCode.isBlank())
+      return true;
+    return rule.get("require_campaign", Boolean.class) && promotionId != null;
+  }
+
+  @Override
+  public void consume(
+      UUID schoolId,
+      UUID enrollmentId,
+      BigDecimal discountAmount,
+      UUID promotionId,
+      String couponCode,
+      UUID approvalId) {
+    if (schoolId == null || enrollmentId == null || discountAmount == null || approvalId == null)
+      throw new ApprovalConflict("APPROVAL_REQUIRED");
+    var row = requireRequestForUpdate(approvalId);
+    if (!"APPROVED".equals(row.get("status", String.class)))
+      throw new ApprovalConflict("APPROVAL_NOT_APPROVED");
+    var code = couponCode(couponCode);
+    if (!"PROMOTION_REDEMPTION".equals(row.get("action", String.class))
+        || !schoolId.equals(row.get("school_id", UUID.class))
+        || !enrollmentId.equals(row.get("enrollment_id", UUID.class))
+        || row.get("amount", BigDecimal.class).compareTo(discountAmount) != 0
+        || !Objects.equals(promotionId, row.get("promotion_id", UUID.class))
+        || !Objects.equals(code, row.get("coupon_code", String.class)))
+      throw new ApprovalConflict("APPROVAL_MISMATCH");
+    if (row.get("used_at", OffsetDateTime.class) != null)
+      throw new ApprovalConflict("APPROVAL_ALREADY_USED");
+    var updated =
+        sql.execute(
+            "update approval.request set used_at=CURRENT_TIMESTAMP where id=? and used_at is null",
+            approvalId);
+    if (updated != 1) throw new ApprovalConflict("APPROVAL_ALREADY_USED");
+    audit(
+        actors.requireIdentityInTransaction(),
+        "CONSUMED",
+        approvalId,
+        schoolId,
+        row.get("amount", BigDecimal.class),
+        "PROMOTION_REDEMPTION");
+  }
+
+  @Override
+  public UUID approvedApprovalId(
+      UUID schoolId,
+      UUID enrollmentId,
+      BigDecimal discountAmount,
+      UUID promotionId,
+      String couponCode) {
+    if (schoolId == null || enrollmentId == null || discountAmount == null) return null;
+    var row =
+        sql.fetchOne(
+            "select id from approval.request where school_id=? and enrollment_id=?"
+                + " and action='PROMOTION_REDEMPTION' and status='APPROVED' and used_at is null"
+                + " and amount=? and promotion_id is not distinct from ?"
+                + " and coupon_code is not distinct from ? order by created_at desc, id limit 1",
+            schoolId,
+            enrollmentId,
+            discountAmount,
+            promotionId,
+            couponCode(couponCode));
+    return row == null ? null : row.get("id", UUID.class);
+  }
+
+  // ---------------------------------------------------------------- 工作台内部
+
+  private String box(String value) {
+    var box = value == null || value.isBlank() ? "MINE" : value.strip().toUpperCase(Locale.ROOT);
+    if (!BOXES.contains(box)) throw new IllegalArgumentException("审批工作台无效");
+    return box;
+  }
+
+  private String workbenchWhere(
+      ApprovalWorkbenchFilter filter, UUID accountId, ArrayList<Object> args) {
+    var where = new StringBuilder(" where r.school_id=?");
+    args.add(filter.schoolId());
+    switch (box(filter.box())) {
+      case "MINE" -> {
+        where.append(" and r.requested_by=?");
+        args.add(accountId);
+      }
+      case "PENDING" -> {
+        where.append(PENDING_PREDICATE);
+        args.add(accountId);
+        args.add(accountId);
+        args.add(accountId);
+        args.add(accountId);
+      }
+      case "DECIDED" -> {
+        where.append(
+            " and r.status in ('APPROVED','REJECTED','WITHDRAWN','EXPIRED')"
+                + " and exists(select 1 from approval.request_stage st"
+                + " where st.request_id=r.id and st.decided_by=?)");
+        args.add(accountId);
+      }
+      default -> {}
+    }
+    if (filter.action() != null && !filter.action().isBlank()) {
+      var action = filter.action().strip().toUpperCase(Locale.ROOT);
+      if (!ACTIONS.contains(action)) throw new IllegalArgumentException("审批类型无效");
+      where.append(" and r.action=?");
+      args.add(action);
+    }
+    if (filter.status() != null && !filter.status().isBlank()) {
+      var status = filter.status().strip().toUpperCase(Locale.ROOT);
+      if (!REQUEST_STATUSES.contains(status)) throw new IllegalArgumentException("审批状态无效");
+      where.append(" and r.status=?");
+      args.add(status);
+    }
+    if (filter.applicant() != null && !filter.applicant().isBlank()) {
+      where.append(
+          " and exists(select 1 from identity.account ap where ap.tenant_id=r.tenant_id"
+              + " and ap.id=r.requested_by and ap.login ilike ? escape '!')");
+      args.add(likePrefix(filter.applicant()));
+    }
+    if (filter.from() != null) {
+      where.append(" and r.created_at>=?");
+      args.add(java.sql.Timestamp.from(filter.from().atStartOfDay(ZONE).toInstant()));
+    }
+    if (filter.to() != null) {
+      where.append(" and r.created_at<?");
+      args.add(java.sql.Timestamp.from(filter.to().plusDays(1).atStartOfDay(ZONE).toInstant()));
+    }
+    return where.toString();
+  }
+
+  private String eventWhere(ApprovalEventFilter filter, ArrayList<Object> args) {
+    var where = new StringBuilder(" where ev.school_id=?");
+    args.add(filter.schoolId());
+    if (filter.requestId() != null) {
+      where.append(" and ev.resource_id=?");
+      args.add(filter.requestId());
+    }
+    if (filter.action() != null && !filter.action().isBlank()) {
+      var action = filter.action().strip().toUpperCase(Locale.ROOT);
+      if (!AUDIT_ACTIONS.contains(action)) throw new IllegalArgumentException("审批审计动作无效");
+      where.append(" and ev.action=?");
+      args.add(action);
+    }
+    if (filter.from() != null) {
+      where.append(" and ev.happened_at>=?");
+      args.add(java.sql.Timestamp.from(filter.from().atStartOfDay(ZONE).toInstant()));
+    }
+    if (filter.to() != null) {
+      where.append(" and ev.happened_at<?");
+      args.add(java.sql.Timestamp.from(filter.to().plusDays(1).atStartOfDay(ZONE).toInstant()));
+    }
+    return where.toString();
+  }
+
+  private ApprovalWorkbenchRow workbenchRow(Record row, boolean pendingBox) {
+    var readAt = row.get("read_at", OffsetDateTime.class);
+    var roleName = row.get("current_role_name", String.class);
+    var accountName = row.get("current_account_name", String.class);
+    var approver = roleName == null ? accountName : roleName;
+    return new ApprovalWorkbenchRow(
+        row.get("id", UUID.class),
+        row.get("school_id", UUID.class),
+        row.get("action", String.class),
+        row.get("enrollment_id", UUID.class),
+        row.get("student_name", String.class),
+        money(row.get("amount", BigDecimal.class)),
+        row.get("reason", String.class),
+        row.get("status", String.class),
+        row.get("requested_by", UUID.class),
+        row.get("requested_by_name", String.class),
+        row.get("decided_by", UUID.class),
+        row.get("decided_by_name", String.class),
+        row.get("decision_note", String.class),
+        instant(row.get("used_at", OffsetDateTime.class)),
+        row.get("version", Long.class),
+        instant(row.get("created_at", OffsetDateTime.class)),
+        row.get("requested_until", LocalDate.class),
+        row.get("current_stage", Integer.class),
+        row.get("stage_count", Integer.class),
+        row.get("policy_version", Long.class),
+        row.get("promotion_id", UUID.class),
+        row.get("coupon_code", String.class),
+        approver,
+        pendingBox && readAt == null);
+  }
+
+  private List<ApprovalTimeline.Stage> stageViews(Record request) {
+    var handoffs = new HashMap<Integer, List<ApprovalTimeline.Handoff>>();
+    for (var row :
+        sql.fetch(
+            "select h.stage_number,pr.name as previous_role_name,pa.login as previous_account_name,"
+                + "nr.name as next_role_name,na.login as next_account_name,act.login as actor_name,"
+                + "h.reason,h.happened_at from approval.request_stage_handoff h"
+                + " left join identity.permission_role pr on pr.id=h.previous_role_id"
+                + " left join identity.account pa on pa.id=h.previous_account_id"
+                + " left join identity.permission_role nr on nr.id=h.next_role_id"
+                + " left join identity.account na on na.id=h.next_account_id"
+                + " left join identity.account act on act.id=h.actor_id"
+                + " where h.request_id=? order by h.happened_at,h.id",
+            request.get("id", UUID.class))) {
+      handoffs
+          .computeIfAbsent(row.get("stage_number", Integer.class), key -> new ArrayList<>())
+          .add(
+              new ApprovalTimeline.Handoff(
+                  row.get("previous_role_name", String.class),
+                  row.get("previous_account_name", String.class),
+                  row.get("next_role_name", String.class),
+                  row.get("next_account_name", String.class),
+                  row.get("actor_name", String.class),
+                  row.get("reason", String.class),
+                  instant(row.get("happened_at", OffsetDateTime.class))));
+    }
+    var previous = request.get("created_at", OffsetDateTime.class);
+    var stages = new ArrayList<ApprovalTimeline.Stage>();
+    for (var row :
+        sql.fetch(
+            "select st.stage_number,st.status,st.target_role_id,pr.name as target_role_name,"
+                + "st.target_account_id,pa.login as target_account_name,st.decided_by,"
+                + "da.login as decided_by_name,st.decision_note,st.decided_at"
+                + " from approval.request_stage st"
+                + " left join identity.permission_role pr on pr.id=st.target_role_id"
+                + " left join identity.account pa on pa.id=st.target_account_id"
+                + " left join identity.account da on da.id=st.decided_by"
+                + " where st.request_id=? order by st.stage_number",
+            request.get("id", UUID.class))) {
+      var decidedAt = row.get("decided_at", OffsetDateTime.class);
+      Long seconds = null;
+      if (decidedAt != null && previous != null) {
+        seconds = Math.max(0, ChronoUnit.SECONDS.between(previous, decidedAt));
+        previous = decidedAt;
+      }
+      var number = row.get("stage_number", Integer.class);
+      stages.add(
+          new ApprovalTimeline.Stage(
+              number,
+              row.get("status", String.class),
+              row.get("target_role_id", UUID.class),
+              row.get("target_role_name", String.class),
+              row.get("target_account_id", UUID.class),
+              row.get("target_account_name", String.class),
+              row.get("decided_by", UUID.class),
+              row.get("decided_by_name", String.class),
+              row.get("decision_note", String.class),
+              instant(decidedAt),
+              seconds,
+              handoffs.getOrDefault(number, List.of())));
+    }
+    return stages;
+  }
+
+  private List<ApprovalTimeline.Event> timelineEvents(UUID requestId) {
+    return sql.fetch(
+            "select ev.id,ev.action,a.login as actor_name,ev.amount,ev.changed_fields,ev.happened_at"
+                + " from audit.approval_event ev left join identity.account a on a.id=ev.actor_id"
+                + " where ev.resource_id=? order by ev.happened_at,ev.id limit 200",
+            requestId)
+        .map(
+            row ->
+                new ApprovalTimeline.Event(
+                    row.get("id", UUID.class),
+                    row.get("action", String.class),
+                    row.get("actor_name", String.class),
+                    money(row.get("amount", BigDecimal.class)),
+                    row.get("changed_fields", String.class),
+                    instant(row.get("happened_at", OffsetDateTime.class))));
+  }
+
+  private ApprovalEventRow eventRow(Record row) {
+    return new ApprovalEventRow(
+        row.get("id", UUID.class),
+        row.get("resource_id", UUID.class),
+        row.get("school_id", UUID.class),
+        row.get("action", String.class),
+        row.get("actor_id", UUID.class),
+        row.get("actor_name", String.class),
+        money(row.get("amount", BigDecimal.class)),
+        row.get("changed_fields", String.class),
+        row.get("trace_id", UUID.class) == null ? null : row.get("trace_id", UUID.class).toString(),
+        instant(row.get("happened_at", OffsetDateTime.class)));
+  }
+
+  private Actor requireAuditSchool(UUID schoolId) {
+    var auditor = actors.requireAction("APPROVAL_AUDIT");
+    if (schoolId == null) throw new IllegalArgumentException("需要学校");
+    if (!auditor.schools().contains(schoolId)) throw new AccessDeniedException("无该学校的审批审计权限");
+    return auditor;
+  }
+
+  private String inClause(Collection<UUID> ids, ArrayList<Object> args) {
+    var out = new StringBuilder();
+    for (var id : ids) {
+      if (out.length() > 0) out.append(',');
+      out.append('?');
+      args.add(id);
+    }
+    return out.toString();
+  }
+
+  private String likePrefix(String value) {
+    var text = text(value, 100, "申请人检索词");
+    if (text == null) return "%";
+    return text.replace("!", "!!").replace("%", "!%").replace("_", "!_") + "%";
+  }
+
+  private String couponCode(String value) {
+    var text = text(value, 40, "券码");
+    return text == null ? null : text.toUpperCase(Locale.ROOT);
+  }
+
+  private String instant(OffsetDateTime value) {
+    return value == null ? null : value.toInstant().toString();
+  }
+
+  private String csvLine(List<String> cells) {
+    var out = new StringBuilder();
+    for (int index = 0; index < cells.size(); index++) {
+      if (index > 0) out.append(',');
+      out.append(CsvExport.cell(cells.get(index)));
+    }
+    return out.append('\n').toString();
+  }
+
   // ---------------------------------------------------------------- 内部
 
   private Set<UUID> schoolsOf(String action) {
@@ -825,7 +1587,7 @@ public class ApprovalService
     var row =
         sql.fetchOne(
             "select id,tenant_id,school_id,action,enrollment_id,amount,reason,status,requested_by,"
-                + "decided_by,decision_note,used_at,version,created_at,requested_until,current_stage,stage_count,policy_version from approval.request where id=?",
+                + "decided_by,decision_note,used_at,version,created_at,requested_until,current_stage,stage_count,policy_version,promotion_id,coupon_code from approval.request where id=?",
             id);
     if (row == null) throw new AccessDeniedException("审批单不存在或不可访问");
     return row;
@@ -835,7 +1597,7 @@ public class ApprovalService
     var row =
         sql.fetchOne(
             "select id,tenant_id,school_id,action,enrollment_id,amount,reason,status,requested_by,"
-                + "decided_by,decision_note,used_at,version,created_at,requested_until,current_stage,stage_count,policy_version from approval.request"
+                + "decided_by,decision_note,used_at,version,created_at,requested_until,current_stage,stage_count,policy_version,promotion_id,coupon_code from approval.request"
                 + " where id=? for update",
             id);
     if (row == null) throw new AccessDeniedException("审批单不存在或不可访问");
@@ -973,7 +1735,9 @@ public class ApprovalService
         row.get("requested_until", LocalDate.class),
         row.get("current_stage", Integer.class),
         row.get("stage_count", Integer.class),
-        row.get("policy_version", Long.class));
+        row.get("policy_version", Long.class),
+        row.get("promotion_id", UUID.class),
+        row.get("coupon_code", String.class));
   }
 
   private void publishStageNotice(
@@ -1081,6 +1845,7 @@ public class ApprovalService
       case "ENROLLMENT_DEFER" -> "延期";
       case "ENROLLMENT_REDUCTION" -> "减课时";
       case "SERVICE_FEE_REDUCTION" -> "服务费减免";
+      case "PROMOTION_REDEMPTION" -> "优惠核销";
       default -> action;
     };
   }
@@ -1096,6 +1861,7 @@ public class ApprovalService
       case "ENROLLMENT_TRANSFER", "ENROLLMENT_WITHDRAWAL", "ENROLLMENT_DEFER" ->
           "ENROLLMENT_MAINTAIN";
       case "ENROLLMENT_DISCOUNT", "ENROLLMENT_REDUCTION" -> "ENROLLMENT_DISCOUNT";
+      case "PROMOTION_REDEMPTION" -> "PROMOTION_MAINTAIN";
       case "REFUND_HOURS",
           "CASH_REFUND",
           "SERVICE_FEE_REFUND",

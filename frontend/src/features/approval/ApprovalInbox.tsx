@@ -12,6 +12,7 @@ import {
   Space,
   Switch,
   Table,
+  Tabs,
   Typography,
 } from "antd";
 import { api, csrf } from "../../shared/http";
@@ -24,6 +25,7 @@ import {
   Toolbar,
 } from "../../shared/ui/Page";
 import { newRequestId } from "../../shared/ids";
+import { ApprovalWorkbenchPanel } from "./ApprovalWorkbenchPanel";
 
 type ApprovalRequestView = components["schemas"]["ApprovalRequestView"];
 type ApprovalPolicyView = components["schemas"]["ApprovalPolicyView"];
@@ -40,6 +42,7 @@ const ACTION_LABEL: Record<string, string> = {
   ENROLLMENT_DEFER: "延期",
   ENROLLMENT_REDUCTION: "报名减款",
   SERVICE_FEE_REDUCTION: "服务费减款",
+  PROMOTION_REDEMPTION: "优惠核销",
 };
 const STATUS_LABEL: Record<string, string> = {
   PENDING: "待审批",
@@ -67,6 +70,7 @@ export function ApprovalInbox({
     null,
   );
   const [error, setError] = useState("");
+  const [tab, setTab] = useState("records");
 
   const capabilities = useQuery({
     queryKey: ["approval-capabilities"],
@@ -304,6 +308,15 @@ export function ApprovalInbox({
         </Typography.Text>
       </Toolbar>
       {error ? <Alert title={error} type="error" showIcon /> : null}
+      <Tabs
+        activeKey={tab}
+        onChange={setTab}
+        items={[
+          {
+            key: "records",
+            label: "策略与记录",
+            children: (
+              <>
       <Card
         title="审批策略"
         size="small"
@@ -344,6 +357,23 @@ export function ApprovalInbox({
                   配置延期审批
                 </Button>
               ) : null}
+              {!(policies.data ?? []).some(
+                (policy) => policy.action === "PROMOTION_REDEMPTION",
+              ) ? (
+                <Button
+                  size="small"
+                  onClick={() =>
+                    setEditing({
+                      action: "PROMOTION_REDEMPTION",
+                      freeBelow: "0.00",
+                      active: true,
+                      version: 0,
+                    } as ApprovalPolicyView)
+                  }
+                >
+                  配置优惠核销审批
+                </Button>
+              ) : null}
             </Space>
           ) : null
         }
@@ -364,7 +394,11 @@ export function ApprovalInbox({
               title: "免批额度（元）",
               dataIndex: "freeBelow",
               render: (value: string, policy: ApprovalPolicyView) =>
-                policy.action === "ENROLLMENT_DEFER" ? "不适用" : value,
+                policy.action === "ENROLLMENT_DEFER"
+                  ? "不适用"
+                  : policy.action === "PROMOTION_REDEMPTION"
+                    ? "不适用（见优惠审批规则）"
+                    : value,
             },
             {
               title: "状态",
@@ -545,6 +579,24 @@ export function ApprovalInbox({
           locale={{ emptyText: "没有待审批单据" }}
         />
       </Card>
+              </>
+            ),
+          },
+          {
+            key: "workbench",
+            label: "审批工作台",
+            children: school ? (
+              <ApprovalWorkbenchPanel
+                school={school}
+                canManage={!!school.canManage}
+                canDecide={!!school.canDecide}
+                canAudit={!!capabilities.data?.canAudit}
+                onUnauthorized={onUnauthorized}
+              />
+            ) : null,
+          },
+        ]}
+      />
       {editing && current ? (
         <PolicyEditor
           schoolId={current}
@@ -883,7 +935,9 @@ export function PolicyEditor({
           label={
             policy.action === "ENROLLMENT_DEFER"
               ? "金额免批额度（不适用）"
-              : "免批额度（元）"
+              : policy.action === "PROMOTION_REDEMPTION"
+                ? "金额免批额度（见优惠审批规则）"
+                : "免批额度（元）"
           }
           name="freeBelow"
           rules={[{ required: true, message: "请输入额度" }]}
@@ -893,13 +947,18 @@ export function PolicyEditor({
             precision={2}
             style={{ width: "100%" }}
             disabled={busy}
-            readOnly={policy.action === "ENROLLMENT_DEFER"}
+            readOnly={
+              policy.action === "ENROLLMENT_DEFER" ||
+              policy.action === "PROMOTION_REDEMPTION"
+            }
           />
         </Form.Item>
         <Typography.Text type="secondary">
           {policy.action === "ENROLLMENT_DEFER"
             ? "延期不按金额免批，执行时始终要求匹配且未消耗的已批准申请。"
-            : "金额低于该额度免审批；填 0 表示所有金额都要审批。"}
+            : policy.action === "PROMOTION_REDEMPTION"
+              ? "优惠核销按“优惠审批规则”的金额阈值与指定类型决定是否审批，本页只配置审批节点与审批人。"
+              : "金额低于该额度免审批；填 0 表示所有金额都要审批。"}
         </Typography.Text>
         <Form.Item label="策略状态" name="active" valuePropName="checked">
           <Switch
