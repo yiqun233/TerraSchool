@@ -4166,8 +4166,8 @@ public class TeachingService implements TeachingQueries, TeachingCommands, Consu
           var lesson = requireLesson(scope, lessonId);
           var schoolId = classSchool(lesson.get("class_id", UUID.class));
           requireReadable(scope, schoolId);
-          var stamps = new ArrayList<TimelineStamp>();
-          // 课次重排记录：调课、互换与链式调课都写这张历史表；审计表只授 INSERT，业务侧读不到。
+          var business = new ArrayList<TimelineStamp>();
+          // 课次重排记录：调课、互换与链式调课都写这张历史表，是最准的时间改动来源。
           for (var record :
               sql.fetch(
                   "select r.created_at at,r.old_lesson_date,r.old_starts_at,r.old_ends_at,"
@@ -4182,12 +4182,13 @@ public class TeachingService implements TeachingQueries, TeachingCommands, Consu
                   scope.tenantId(),
                   lessonId,
                   take)) {
-            stamps.add(
+            business.add(
                 new TimelineStamp(
                     record.get("at", java.time.OffsetDateTime.class),
+                    "LESSON_RESCHEDULED",
                     new LessonTimelineEntry(
                         null,
-                        "LESSON_RESCHEDULED",
+                        teachingActionLabel("LESSON_RESCHEDULED"),
                         record.get("actor_name", String.class),
                         "从 "
                             + record.get("old_lesson_date", LocalDate.class)
@@ -4213,12 +4214,13 @@ public class TeachingService implements TeachingQueries, TeachingCommands, Consu
                   lessonId,
                   take)) {
             var student = record.get("student_name", String.class);
-            stamps.add(
+            business.add(
                 new TimelineStamp(
                     record.get("at", java.time.OffsetDateTime.class),
+                    "ATTENDANCE",
                     new LessonTimelineEntry(
                         null,
-                        "ATTENDANCE",
+                        teachingActionLabel("ATTENDANCE"),
                         null,
                         (student == null ? "学员" : student)
                             + " 记为 "
@@ -4232,12 +4234,13 @@ public class TeachingService implements TeachingQueries, TeachingCommands, Consu
                   scope.tenantId(),
                   lessonId,
                   take)) {
-            stamps.add(
+            business.add(
                 new TimelineStamp(
                     record.get("at", java.time.OffsetDateTime.class),
+                    "CONSUMPTION",
                     new LessonTimelineEntry(
                         null,
-                        "CONSUMPTION",
+                        teachingActionLabel("CONSUMPTION"),
                         null,
                         "结算 "
                             + record.get("hours", BigDecimal.class)
@@ -4258,16 +4261,68 @@ public class TeachingService implements TeachingQueries, TeachingCommands, Consu
                   scope.tenantId(),
                   lessonId,
                   take)) {
-            stamps.add(
+            business.add(
                 new TimelineStamp(
                     record.get("at", java.time.OffsetDateTime.class),
+                    "CORRECTION",
                     new LessonTimelineEntry(
                         null,
-                        "CORRECTION",
+                        teachingActionLabel("CORRECTION"),
                         record.get("actor_name", String.class),
                         correctionStatusLabel(record.get("status", String.class))
                             + "："
                             + record.get("request_reason", String.class))));
+          }
+          // 审计动作：创建、发布、改派、关闭、班级级变更等只在审计表留痕；读不到时不影响其余轨迹。
+          var audit = new ArrayList<TimelineStamp>();
+          try {
+            for (var record :
+                sql.fetch(
+                    "select e.happened_at at,e.action,e.changed_fields,"
+                        + " coalesce((select pr.name from identity.account_role ar"
+                        + "   join identity.permission_role pr on pr.id=ar.role_id and pr.tenant_id=ar.tenant_id"
+                        + "   where ar.account_id=e.actor_id and ar.tenant_id=e.tenant_id limit 1),"
+                        + " a.login,'系统') as actor_name"
+                        + " from audit.teaching_event e"
+                        + " left join identity.account a on a.tenant_id=e.tenant_id and a.id=e.actor_id"
+                        + " where e.tenant_id=?"
+                        + "   and ((e.resource_id=? and e.action = any("
+                        + LESSON_AUDIT_ACTION_ARRAY
+                        + "))"
+                        + "     or (e.resource_id=? and left(e.action,6)='CLASS_'))"
+                        + " order by e.happened_at desc limit ?",
+                    scope.tenantId(),
+                    lessonId,
+                    lesson.get("class_id", UUID.class),
+                    take)) {
+              var code = record.get("action", String.class);
+              var fields = record.get("changed_fields", String.class);
+              audit.add(
+                  new TimelineStamp(
+                      record.get("at", java.time.OffsetDateTime.class),
+                      teachingActionDedupeCode(code),
+                      new LessonTimelineEntry(
+                          null,
+                          teachingActionLabel(code),
+                          record.get("actor_name", String.class),
+                          auditDetail(code, fields))));
+            }
+          } catch (org.jooq.exception.DataAccessException
+              | org.springframework.dao.DataAccessException unavailable) {
+            // 审计表未授权或不可读时跳过审计来源，业务表轨迹照常返回。
+          }
+          // 业务表与审计表可能记录同一次操作：同一动作且时间相差 5 秒内只保留业务表那条。
+          var stamps = new ArrayList<>(business);
+          for (var stamp : audit) {
+            boolean duplicated =
+                business.stream()
+                    .anyMatch(
+                        row ->
+                            row.code().equals(stamp.code())
+                                && Math.abs(
+                                        java.time.Duration.between(row.at(), stamp.at()).toSeconds())
+                                    <= 5);
+            if (!duplicated) stamps.add(stamp);
           }
           stamps.sort(java.util.Comparator.comparing(TimelineStamp::at).reversed());
           var out = new ArrayList<LessonTimelineEntry>();
@@ -4284,8 +4339,87 @@ public class TeachingService implements TeachingQueries, TeachingCommands, Consu
         });
   }
 
-  /** 处理轨迹的一条记录及其时间戳，用于跨表统一倒序。 */
-  private record TimelineStamp(java.time.OffsetDateTime at, LessonTimelineEntry entry) {}
+  /** 处理轨迹的一条记录：时间戳、去重用动作码与展示条目。 */
+  private record TimelineStamp(java.time.OffsetDateTime at, String code, LessonTimelineEntry entry) {}
+
+  /** 课次级审计动作白名单：只把和课次本身相关的动作并进轨迹。 */
+  private static final List<String> LESSON_AUDIT_ACTIONS =
+      List.of(
+          "LESSON_CREATED",
+          "LESSON_PUBLISHED",
+          "LESSON_RESCHEDULED",
+          "LESSON_SWAPPED",
+          "SWAP_SCHEME_EXECUTED",
+          "LESSONS_REASSIGNED",
+          "TEACHER_REASSIGNED",
+          "LESSON_RESOURCES_ASSIGNED",
+          "LESSON_NOTE_UPDATED",
+          "LESSON_DELETED",
+          "LESSON_CLOSED",
+          "ATTENDANCE_CONFIRMED",
+          "ATTENDANCE_SAVED");
+
+  /** 同一份动作清单拼成 SQL 数组字面量：取值全部来自代码常量，不拼用户输入。 */
+  private static final String LESSON_AUDIT_ACTION_ARRAY =
+      "array["
+          + String.join(
+              ",", LESSON_AUDIT_ACTIONS.stream().map(code -> "'" + code + "'").toList())
+          + "]";
+
+  /** 轨迹动作的中文标签；表格里直接展示这一列。 */
+  private static String teachingActionLabel(String code) {
+    return switch (code == null ? "" : code) {
+      case "LESSON_CREATED" -> "创建课次";
+      case "LESSON_PUBLISHED" -> "发布课次";
+      case "LESSON_RESCHEDULED" -> "调整课次时间";
+      case "LESSON_SWAPPED" -> "互换课次";
+      case "SWAP_SCHEME_EXECUTED" -> "链式调课";
+      case "LESSONS_REASSIGNED", "TEACHER_REASSIGNED" -> "改派教师";
+      case "LESSON_RESOURCES_ASSIGNED" -> "调整上课资源";
+      case "LESSON_NOTE_UPDATED" -> "更新课次备注";
+      case "LESSON_DELETED" -> "删除课次";
+      case "LESSON_CLOSED" -> "关闭课次";
+      case "LESSON_MAKEUP_CREATED" -> "创建补课";
+      case "ATTENDANCE_CONFIRMED" -> "确认上课";
+      case "ATTENDANCE_SAVED", "ATTENDANCE" -> "登记考勤";
+      case "CONSUMPTION" -> "结算课时";
+      case "CORRECTION" -> "课时更正";
+      case "CLASS_CREATED" -> "创建班级";
+      case "CLASS_MEMBER_ADDED" -> "添加学员";
+      case "CLASS_CLOSED" -> "班级结课";
+      case "CLASS_CANCELED" -> "取消班级";
+      case "CLASS_REVIEWED" -> "审核班级";
+      case "CLASS_COPIED" -> "复制班级";
+      case "CLASS_SETTINGS_UPDATED" -> "更新班级设置";
+      case "CLASS_PLAN_EXTENDED" -> "延长班级计划";
+      case "CLASS_CURRICULUM_UPDATED" -> "调整班级课程";
+      case "CLASS_TEACHER_CANDIDATES_UPDATED" -> "更新班级教师候选";
+      case "CLASS_REOPENED" -> "恢复班级";
+      default -> code == null ? "" : code;
+    };
+  }
+
+  /** 去重用动作码：业务表登记考勤与审计表保存考勤是同一次操作，折算成同一个码。 */
+  private static String teachingActionDedupeCode(String code) {
+    return "ATTENDANCE_SAVED".equals(code) ? "ATTENDANCE" : code;
+  }
+
+  /** 审计记录的说明：把常见动作的机器字段翻成人话，其余原样展示。 */
+  private static String auditDetail(String code, String fields) {
+    if (fields == null || fields.isBlank()) return "审计记录";
+    if (code != null
+        && ("LESSONS_REASSIGNED".equals(code) || "TEACHER_REASSIGNED".equals(code))
+        && fields.startsWith("teacher=")) {
+      return "改派给 " + fields.substring("teacher=".length());
+    }
+    if ("LESSON_CLOSED".equals(code)) {
+      int slash = fields.indexOf('/');
+      if (slash > 0) {
+        return "课次 " + fields.substring(0, slash) + "，课时 " + fields.substring(slash + 1);
+      }
+    }
+    return fields;
+  }
 
   private static String attendanceStatusLabel(String status) {
     return switch (status == null ? "" : status) {

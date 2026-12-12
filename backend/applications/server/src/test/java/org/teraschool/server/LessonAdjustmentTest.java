@@ -485,9 +485,12 @@ class LessonAdjustmentTest {
     var timeline = asActor(OPS, () -> teachingQueries.lessonTimeline(lessonId, 50));
     assertThat(timeline).isNotEmpty();
     assertThat(timeline).allSatisfy(entry -> assertThat(entry.at()).isNotBlank());
-    assertThat(timeline.get(0).action()).isEqualTo("LESSON_RESCHEDULED");
+    assertThat(timeline.get(0).action()).isEqualTo("调整课次时间");
     assertThat(timeline.get(0).detail()).contains("11:00").contains("调课");
     assertThat(timeline.get(0).actor()).isNotBlank();
+    // 业务表与审计表记录同一次调课，5 秒内去重后只保留一条。
+    assertThat(timeline.stream().filter(entry -> "调整课次时间".equals(entry.action())).count())
+        .isEqualTo(1);
     for (int i = 1; i < timeline.size(); i++)
       assertThat(timeline.get(i - 1).at()).isGreaterThanOrEqualTo(timeline.get(i).at());
     assertThatThrownBy(
@@ -572,5 +575,30 @@ class LessonAdjustmentTest {
                     () -> teachingQueries.lessonMoveOptions(lessonId, day.toString(), day.toString(), 1)))
         .isInstanceOf(IllegalArgumentException.class)
         .hasMessageContaining("候选间隔需在 5 到 120 分钟之间");
+  }
+
+  @Test
+  void timelineIncludesPublishAndReassignAuditActions() {
+    var day = BASE.plusDays(8);
+    var classId = newClass(SCHOOL, CURRICULUM, CAMPUS_A, BASE, BASE.plusDays(30));
+    var lessonId = newLesson(classId, day, "09:00", "10:00", TEACHER, ROOM);
+    publish(lessonId);
+    asActor(
+        OPS,
+        () ->
+            teaching.reassignTeacher(
+                TEACHER, new ReassignTeacher(UUID.randomUUID(), day.toString(), day.toString(), TEACHER2)));
+    var timeline = asActor(OPS, () -> teachingQueries.lessonTimeline(lessonId, 100));
+    var actions = timeline.stream().map(entry -> entry.action()).toList();
+    // 创建、发布、改派都只在审计表留痕，轨迹要把它们翻成中文动作返回。
+    assertThat(actions).contains("创建课次", "发布课次", "改派教师");
+    assertThat(actions.indexOf("改派教师")).isLessThan(actions.indexOf("发布课次"));
+    assertThat(actions.indexOf("发布课次")).isLessThan(actions.indexOf("创建课次"));
+    for (int i = 1; i < timeline.size(); i++)
+      assertThat(timeline.get(i - 1).at()).isGreaterThanOrEqualTo(timeline.get(i).at());
+    var reassigned =
+        timeline.stream().filter(entry -> "改派教师".equals(entry.action())).findFirst().orElseThrow();
+    assertThat(reassigned.detail()).contains("李老师");
+    assertThat(reassigned.actor()).isNotBlank();
   }
 }
