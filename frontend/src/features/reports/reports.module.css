@@ -1,0 +1,65 @@
+/* 统计报表页样式：教室每日安排表的 A4 打印版式与日期块排版。颜色只用主题变量。 */
+
+.printArea {
+  display: flex;
+  flex-direction: column;
+  gap: var(--ts-space-4);
+}
+
+.dayBlock {
+  display: flex;
+  flex-direction: column;
+  gap: var(--ts-space-2);
+  padding: var(--ts-space-3) var(--ts-space-4);
+  border: 1px solid var(--ts-line);
+  border-radius: var(--ts-radius-card);
+  background: var(--ts-surface);
+}
+
+.dayBlock h5 {
+  margin: 0;
+}
+
+/*
+ * 打印：A4 纵向，只保留课表区域。用 visibility 隐藏其余界面，
+ * 避免依赖具体布局容器；每个日期块尽量不跨页断开。
+ */
+@media print {
+  @page {
+    size: A4 portrait;
+    margin: 12mm 10mm;
+  }
+
+  body {
+    background: var(--ts-surface);
+  }
+
+  body * {
+    visibility: hidden;
+  }
+
+  .printArea,
+  .printArea * {
+    visibility: visible;
+  }
+
+  .printArea {
+    position: absolute;
+    inset-block-start: 0;
+    inset-inline-start: 0;
+    width: 100%;
+    gap: 0;
+  }
+
+  .dayBlock {
+    border: none;
+    border-radius: 0;
+    padding: 0 0 6mm 0;
+    break-inside: avoid;
+    page-break-inside: avoid;
+  }
+
+  .dayBlock table {
+    font-size: 11px;
+  }
+}

@@ -182,7 +182,8 @@ final class PermissionRules {
             "PERIOD",
             "MIGRATION",
             "CHANNEL",
-            "CUSTOMER")
+            "CUSTOMER",
+            "REPORT")
         .contains(Objects.toString(kind, ""))) throw new IllegalArgumentException("无效资源类型");
     if (tenantAdmin) {
       var all = new LinkedHashSet<>(tenantSchoolIds);
@@ -252,7 +253,8 @@ final class PermissionRules {
             "PERIOD",
             "MIGRATION",
             "CHANNEL",
-            "CUSTOMER")
+            "CUSTOMER",
+            "REPORT")
         .contains(Objects.toString(kind, ""))) throw new IllegalArgumentException("无效资源类型");
     if (tenantAdmin)
       return new org.teraschool.identity.api.Actor(
