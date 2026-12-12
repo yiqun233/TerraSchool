@@ -177,6 +177,11 @@ const BalanceCheckPage = lazy(async () => {
   return { default: withUnauthorized(BalanceCheckPage) };
 });
 
+const ReportsPage = lazy(async () => {
+  const { ReportsPage } = await import("../features/reports/ReportsPage");
+  return { default: withUnauthorized(ReportsPage) };
+});
+
 const MigrationPage = lazy(async () => {
   const { MigrationConsole } =
     await import("../features/migration/MigrationConsole");
@@ -567,6 +572,7 @@ export const router = createBrowserRouter([
         path: "finance/settlement-preview",
         element: <SettlementPreviewPage />,
       },
+      { path: "reports", element: <ReportsPage /> },
       { path: "audit", element: <AuditPage /> },
       { path: "audit/login-events", element: <LoginEventsPage /> },
       {

@@ -811,7 +811,31 @@ public final class PermissionCatalog {
               "查看班级与学校收入下钻、学员消费明细和资金课时对账",
               List.of("结算"),
               Scope.SCHOOL,
-              Risk.NORMAL));
+              Risk.NORMAL),
+          new Action(
+              "REPORT_READ",
+              "统计报表",
+              "统计报表查看",
+              "查看每日运营概况、多维经营汇总、教务综合、上课签到与教室安排报表",
+              List.of("统计报表"),
+              Scope.SCHOOL,
+              Risk.NORMAL),
+          new Action(
+              "REPORT_EXPORT",
+              "统计报表",
+              "统计报表导出",
+              "导出统计报表并下载结果文件",
+              List.of("统计报表"),
+              Scope.SCHOOL,
+              Risk.NORMAL),
+          new Action(
+              "REPORT_TEMPLATE_MAINTAIN",
+              "统计报表",
+              "报表列模板维护",
+              "维护本校报表的列选择、别名与顺序",
+              List.of("统计报表"),
+              Scope.SCHOOL,
+              Risk.SENSITIVE));
 
   /** 全部动作码；授权校验只接受这里的取值。 */
   public static final Set<String> CODES =
@@ -916,7 +940,10 @@ public final class PermissionCatalog {
           "SERVICE_FEE_REVIEW",
           "EXTRA_CONSUMPTION_MAINTAIN",
           "DIFFERENCE_REVIEW",
-          "FINANCE_REPORT_READ");
+          "FINANCE_REPORT_READ",
+          "REPORT_READ",
+          "REPORT_EXPORT",
+          "REPORT_TEMPLATE_MAINTAIN");
 
   /** 明确不随建校铺开的按学校动作；租户级动作不随学校生效，不在此列。 */
   public static final Set<String> SCHOOL_PROVISION_EXCLUDED =

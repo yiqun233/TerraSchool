@@ -111,7 +111,10 @@ public final class StartingRoleTemplates {
                   "SERVICE_FEE_REVIEW",
                   "EXTRA_CONSUMPTION_MAINTAIN",
                   "DIFFERENCE_REVIEW",
-                  "FINANCE_REPORT_READ")),
+                  "FINANCE_REPORT_READ",
+                  "REPORT_READ",
+                  "REPORT_EXPORT",
+                  "REPORT_TEMPLATE_MAINTAIN")),
           new Template(
               "START_FRONT_DESK",
               "前台",
@@ -167,7 +170,9 @@ public final class StartingRoleTemplates {
                   "SERVICE_FEE_REVIEW",
                   "EXTRA_CONSUMPTION_MAINTAIN",
                   "DIFFERENCE_REVIEW",
-                  "FINANCE_REPORT_READ")),
+                  "FINANCE_REPORT_READ",
+                  "REPORT_READ",
+                  "REPORT_EXPORT")),
           new Template(
               "START_MARKETING",
               "市场",
@@ -186,7 +191,8 @@ public final class StartingRoleTemplates {
                   "CAMPAIGN_READ",
                   "CAMPAIGN_MAINTAIN",
                   "PROMOTION_READ",
-                  "PROMOTION_MAINTAIN")),
+                  "PROMOTION_MAINTAIN",
+                  "REPORT_READ")),
           new Template(
               "START_CONSULTANT",
               "课程顾问",
@@ -243,7 +249,8 @@ public final class StartingRoleTemplates {
                   "FUNDS_RECEIPT",
                   "BANK_ACCOUNT_READ",
                   "APPROVAL_READ",
-                  "APPROVAL_DECIDE")),
+                  "APPROVAL_DECIDE",
+                  "REPORT_READ")),
           new Template(
               "START_LEARNING_ADVISOR",
               "学习顾问",
@@ -291,7 +298,8 @@ public final class StartingRoleTemplates {
                   "DOCUMENT_READ",
                   "SURVEY_READ",
                   "SURVEY_MAINTAIN",
-                  "AUDIT_READ")),
+                  "AUDIT_READ",
+                  "REPORT_READ")),
           new Template("START_TEACHER", "教师", "本人课表和任课班级名册", List.of("TEACHING_SELF_READ")),
           new Template(
               "START_HR",

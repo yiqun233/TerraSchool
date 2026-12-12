@@ -14,7 +14,16 @@ import { csrf, saveBlob } from "../../shared/http";
 import { newRequestId } from "../../shared/ids";
 import { StatusTag, type StatusTone } from "../../shared/ui/Page";
 
-type ExportType = "STUDENT" | "ENROLLMENT" | "RECEIPTS" | "LESSONS";
+type ExportType =
+  | "STUDENT"
+  | "ENROLLMENT"
+  | "RECEIPTS"
+  | "LESSONS"
+  | "REPORT_DAILY"
+  | "REPORT_SUMMARY"
+  | "REPORT_ACADEMIC"
+  | "REPORT_ATTENDANCE"
+  | "REPORT_ROOM";
 type ExportFormat = "CSV" | "XLSX" | "PDF";
 type ExportTask = {
   id: string;
@@ -90,7 +99,25 @@ const LABEL: Record<ExportType, string> = {
   ENROLLMENT: "报名",
   RECEIPTS: "收款",
   LESSONS: "课次",
+  REPORT_DAILY: "每日运营概况",
+  REPORT_SUMMARY: "经营汇总表",
+  REPORT_ACADEMIC: "教务综合情况",
+  REPORT_ATTENDANCE: "考勤统计",
+  REPORT_ROOM: "教室每日安排",
 };
+
+/** 报表导出把筛选条件随任务快照保存，重试时不丢条件。 */
+const REPORT_TYPES = Object.keys(LABEL).filter((key) =>
+  key.startsWith("REPORT_"),
+);
+
+function isDated(exportType: ExportType) {
+  return (
+    exportType === "RECEIPTS" ||
+    exportType === "LESSONS" ||
+    exportType.startsWith("REPORT_")
+  );
+}
 
 const FORMATS: ExportFormat[] = ["XLSX", "CSV", "PDF"];
 const STATUS: Record<
@@ -113,6 +140,7 @@ type ExportProps = {
   search?: string;
   status?: string;
   selectedStudentIds?: string[];
+  reportParams?: string;
   disabled?: boolean;
   onUnauthorized?: () => void;
 };
@@ -122,7 +150,7 @@ export function PersistentCsvExportButton(props: ExportProps) {
   const requestIds = useRef(new Map<string, string>());
   return (
     <ExportDialog
-      key={`${props.exportType}:${props.schoolId ?? ""}`}
+      key={`${props.exportType}:${props.schoolId ?? ""}:${props.reportParams ?? ""}`}
       {...props}
       requestIds={requestIds}
     />
@@ -137,6 +165,7 @@ function ExportDialog({
   search = "",
   status = "",
   selectedStudentIds = [],
+  reportParams = "",
   disabled = false,
   onUnauthorized,
   requestIds,
@@ -177,20 +206,15 @@ function ExportDialog({
   const requestBody = {
     exportType,
     schoolId,
-    from:
-      exportType === "RECEIPTS" || exportType === "LESSONS"
-        ? dateRange.from
-        : undefined,
-    to:
-      exportType === "RECEIPTS" || exportType === "LESSONS"
-        ? dateRange.to
-        : undefined,
+    from: isDated(exportType) ? dateRange.from : undefined,
+    to: isDated(exportType) ? dateRange.to : undefined,
     search:
       exportType === "STUDENT" && selectionMode === "FILTERED" ? search : "",
     status:
       exportType === "STUDENT" && selectionMode === "FILTERED" ? status : "",
     studentIds: selectedIds,
     columns: visibleColumns.map((column) => column.key),
+    ...(exportType.startsWith("REPORT_") ? { reportParams } : {}),
   };
   const requestSignature = JSON.stringify(requestBody);
   const previewCurrent = preview?.signature === requestSignature;
@@ -581,9 +605,9 @@ function ExportDialog({
                 type="info"
                 showIcon
                 title="导出范围与字段权限"
-                description={`学校：${schoolId ?? "未选择"}${exportType === "STUDENT" ? `；搜索：${selectionMode === "FILTERED" ? search || "全部" : "不适用（按勾选名单）"}；状态：${selectionMode === "FILTERED" ? status || "全部" : "不适用（按勾选名单）"}` : ""}${exportType === "RECEIPTS" || exportType === "LESSONS" ? `；日期：${dateRange.from} 至 ${dateRange.to}` : ""}。任务会保存实际行数和取数时间，下载时重新检查权限。`}
+                description={`学校：${schoolId ?? "未选择"}${exportType === "STUDENT" ? `；搜索：${selectionMode === "FILTERED" ? search || "全部" : "不适用（按勾选名单）"}；状态：${selectionMode === "FILTERED" ? status || "全部" : "不适用（按勾选名单）"}` : ""}${isDated(exportType) ? `；日期：${dateRange.from} 至 ${dateRange.to}` : ""}。任务会保存实际行数和取数时间，下载时重新检查权限。`}
               />
-              {exportType === "RECEIPTS" || exportType === "LESSONS" ? (
+              {isDated(exportType) ? (
                 <Space wrap>
                   <label>
                     开始日期

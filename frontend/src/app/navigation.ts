@@ -398,10 +398,11 @@ export const TENANT_NAV: NavItem[] = [
   },
   {
     path: "/reports",
-    label: "报表",
+    label: "统计报表",
     group: "财务",
-    enabled: false,
-    title: "报表",
+    enabled: true,
+    title: "统计报表",
+    visible: (permissions) => granted(permissions, "REPORT_READ"),
   },
   {
     path: "/permissions",

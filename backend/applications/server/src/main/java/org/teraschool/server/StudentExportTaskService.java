@@ -20,6 +20,7 @@ import org.teraschool.identity.api.CurrentActor;
 import org.teraschool.identity.api.ListViewPreferences;
 import org.teraschool.identity.api.ResourceScope;
 import org.teraschool.platform.api.TenantTransactions;
+import org.teraschool.server.reports.ReportService;
 import org.teraschool.teaching.api.TeachingQueries;
 
 /** 持久任务控制面。任务事实保存在租户隔离表中，调度表不承载业务状态或结果。 */
@@ -36,6 +37,7 @@ class StudentExportTaskService {
   private final FundsQueries funds;
   private final TeachingQueries teaching;
   private final ListViewPreferences preferences;
+  private final ReportService reports;
   private final int retentionHours;
   private final String pdfChromiumPath;
 
@@ -49,6 +51,7 @@ class StudentExportTaskService {
       FundsQueries funds,
       TeachingQueries teaching,
       ListViewPreferences preferences,
+      ReportService reports,
       Environment environment) {
     this.actors = actors;
     this.tx = tx;
@@ -59,6 +62,7 @@ class StudentExportTaskService {
     this.funds = funds;
     this.teaching = teaching;
     this.preferences = preferences;
+    this.reports = reports;
     pdfChromiumPath = environment.getProperty("teraschool.export.pdf.chromium-path");
     retentionHours =
         environment.getProperty("teraschool.export.retention-hours", Integer.class, 24);
@@ -77,46 +81,54 @@ class StudentExportTaskService {
     String type = normalizeType(command.exportType());
     String format = normalizeFormat(command.format());
     var dates = normalizeDates(type, command.from(), command.to());
-    var columns = normalizeColumns(type, command.schoolId(), command.columns());
     var search = normalizeStudentSearch(type, command.search());
     var status = normalizeStudentStatus(type, command.status());
     var studentIds = normalizeStudentIds(type, command.studentIds());
+    var reportParams =
+        ReportService.isReportExportType(type)
+            ? ReportService.normalizeReportParams(command.reportParams())
+            : "";
     var principal = SecurityContextHolder.getContext().getAuthentication();
     if (principal == null || !principal.isAuthenticated())
       throw new AccessDeniedException("需要有效身份");
     var scope = actors.requireResourceScope(resource(type));
     requireSchool(scope, command.schoolId());
     authorize(type, command.schoolId(), false);
-    boolean legacyParameters =
-        command.columns() == null && search.isEmpty() && status.isEmpty() && studentIds.isEmpty();
-    var requestHash =
-        legacyParameters
-            ? legacyRequestHash(type, format, command.schoolId(), dates)
-            : hash(
-                String.join(
-                    "\n",
-                    type,
-                    command.schoolId().toString(),
-                    format,
-                    Objects.toString(dates.from(), ""),
-                    Objects.toString(dates.to(), ""),
-                    String.join("\u001f", columns),
-                    search,
-                    status,
-                    studentIds.stream()
-                        .map(UUID::toString)
-                        .collect(java.util.stream.Collectors.joining(","))));
     return tx.execute(
         scope.tenantId(),
         () -> {
           var verified = actors.requireResourceScopeInTransaction(resource(type));
           requireSchool(verified, command.schoolId());
           authorize(type, command.schoolId(), true);
+          var columns = normalizeColumns(type, command.schoolId(), command.columns());
           requireColumnsAvailable(type, command.schoolId(), columns);
+          boolean legacyParameters =
+              command.columns() == null
+                  && search.isEmpty()
+                  && status.isEmpty()
+                  && studentIds.isEmpty();
+          var requestHash =
+              legacyParameters
+                  ? legacyRequestHash(type, format, command.schoolId(), dates)
+                  : hash(
+                      String.join(
+                          "\n",
+                          type,
+                          command.schoolId().toString(),
+                          format,
+                          Objects.toString(dates.from(), ""),
+                          Objects.toString(dates.to(), ""),
+                          String.join("\u001f", columns),
+                          search,
+                          status,
+                          studentIds.stream()
+                              .map(UUID::toString)
+                              .collect(java.util.stream.Collectors.joining(",")),
+                          reportParams));
           var id = UUID.randomUUID();
           app.update(
-              "insert into infra.export_task(id,tenant_id,owner_account_id,school_id,principal_name,request_id,request_hash,status,expires_at,export_type,date_from,date_to,export_format,export_columns,student_search,student_status,selected_student_ids)"
-                  + " values (?,?,?,?,?,?,?,'PENDING',now()+(? * interval '1 hour'),?,?,?,?,?,?,?,?) on conflict (tenant_id,owner_account_id,request_id) do nothing",
+              "insert into infra.export_task(id,tenant_id,owner_account_id,school_id,principal_name,request_id,request_hash,status,expires_at,export_type,date_from,date_to,export_format,export_columns,student_search,student_status,selected_student_ids,report_params)"
+                  + " values (?,?,?,?,?,?,?,'PENDING',now()+(? * interval '1 hour'),?,?,?,?,?,?,?,?,?) on conflict (tenant_id,owner_account_id,request_id) do nothing",
               id,
               scope.tenantId(),
               scope.accountId(),
@@ -134,7 +146,8 @@ class StudentExportTaskService {
               status,
               studentIds.stream()
                   .map(UUID::toString)
-                  .collect(java.util.stream.Collectors.joining(",")));
+                  .collect(java.util.stream.Collectors.joining(",")),
+              reportParams);
           var row =
               app.queryForMap(
                   "select id,school_id,export_type,export_format,status,attempt_count,row_count,export_columns,snapshot_at,error_code,created_at,started_at,finished_at,request_hash"
@@ -169,22 +182,22 @@ class StudentExportTaskService {
     if (input == null || input.schoolId() == null) throw new IllegalArgumentException("学校与导出条件必填");
     String type = normalizeType(input.exportType());
     var dates = normalizeDates(type, input.from(), input.to());
-    var columns = normalizeColumns(type, input.schoolId(), input.columns());
     var search = normalizeStudentSearch(type, input.search());
     var status = normalizeStudentStatus(type, input.status());
     var studentIds = normalizeStudentIds(type, input.studentIds());
     var scope = actors.requireResourceScope(resource(type));
     requireSchool(scope, input.schoolId());
     authorize(type, input.schoolId(), false);
-    long count =
-        tx.execute(
-            scope.tenantId(),
-            () -> {
-              var verified = actors.requireResourceScopeInTransaction(resource(type));
-              requireSchool(verified, input.schoolId());
-              authorize(type, input.schoolId(), true);
-              requireColumnsAvailable(type, input.schoolId(), columns);
-              return switch (type) {
+    return tx.execute(
+        scope.tenantId(),
+        () -> {
+          var verified = actors.requireResourceScopeInTransaction(resource(type));
+          requireSchool(verified, input.schoolId());
+          authorize(type, input.schoolId(), true);
+          var columns = normalizeColumns(type, input.schoolId(), input.columns());
+          requireColumnsAvailable(type, input.schoolId(), columns);
+          long count =
+              switch (type) {
                 case "STUDENT" ->
                     students.countExportRows(input.schoolId(), search, status, studentIds);
                 case "ENROLLMENT" ->
@@ -201,14 +214,23 @@ class StudentExportTaskService {
                         input.schoolId(),
                         dates.from(),
                         dates.to());
-                default -> throw new IllegalArgumentException("不支持的导出类型");
+                default -> {
+                  if (!ReportService.isReportExportType(type))
+                    throw new IllegalArgumentException("不支持的导出类型");
+                  yield reports.rowCount(
+                      type,
+                      input.schoolId(),
+                      dates.from(),
+                      dates.to(),
+                      ReportService.normalizeReportParams(input.reportParams()));
+                }
               };
-            });
-    return new ExportPreview(
-        count,
-        columns.size(),
-        org.teraschool.platform.api.CsvExport.MAX_ROWS,
-        count > org.teraschool.platform.api.CsvExport.MAX_ROWS);
+          return new ExportPreview(
+              count,
+              columns.size(),
+              org.teraschool.platform.api.CsvExport.MAX_ROWS,
+              count > org.teraschool.platform.api.CsvExport.MAX_ROWS);
+        });
   }
 
   private long countReceiptExportRows(UUID schoolId, String from, String to) {
@@ -253,15 +275,28 @@ class StudentExportTaskService {
 
   private List<String> normalizeColumns(String type, UUID schoolId, List<String> requested) {
     var available = availableColumns(type, schoolId);
-    var selected =
-        requested == null
-            ? preferences.get(ExportColumnCatalog.viewKey(type)).effective().columns().stream()
-                .filter(ListViewPreferences.Column::visible)
-                .sorted(Comparator.comparingInt(ListViewPreferences.Column::order))
-                .map(ListViewPreferences.Column::key)
-                .filter(available::contains)
-                .toList()
-            : List.copyOf(requested);
+    List<String> selected;
+    if (requested != null) {
+      selected = List.copyOf(requested);
+    } else if (ReportService.isReportExportType(type)) {
+      selected =
+          reports.templateColumns(schoolId, ReportService.reportKeyOf(type)).stream()
+              .filter(org.teraschool.server.reports.Reports.TemplateColumn::visible)
+              .sorted(
+                  Comparator.comparingInt(
+                      org.teraschool.server.reports.Reports.TemplateColumn::order))
+              .map(org.teraschool.server.reports.Reports.TemplateColumn::key)
+              .filter(available::contains)
+              .toList();
+    } else {
+      selected =
+          preferences.get(ExportColumnCatalog.viewKey(type)).effective().columns().stream()
+              .filter(ListViewPreferences.Column::visible)
+              .sorted(Comparator.comparingInt(ListViewPreferences.Column::order))
+              .map(ListViewPreferences.Column::key)
+              .filter(available::contains)
+              .toList();
+    }
     if (requested == null && selected.isEmpty())
       selected =
           ExportColumnCatalog.columns(type).stream()
@@ -521,7 +556,7 @@ class StudentExportTaskService {
         MAX_AUTOMATIC_ATTEMPTS);
     var rows =
         app.query(
-            "select id,owner_account_id,school_id,principal_name,attempt_count,export_type,export_format,date_from,date_to,export_columns,student_search,student_status,selected_student_ids from infra.export_task"
+            "select id,owner_account_id,school_id,principal_name,attempt_count,export_type,export_format,date_from,date_to,export_columns,student_search,student_status,selected_student_ids,report_params from infra.export_task"
                 + " where tenant_id=? and ((status='PENDING' and next_attempt_at<=now()) or (status='RUNNING' and lease_until<now())) and attempt_count<?"
                 + " order by created_at limit 1 for update skip locked",
             (r, n) ->
@@ -540,6 +575,7 @@ class StudentExportTaskService {
                     r.getString(11),
                     r.getString(12),
                     r.getString(13),
+                    r.getString(14),
                     UUID.randomUUID()),
             tenant,
             MAX_AUTOMATIC_ATTEMPTS);
@@ -576,7 +612,17 @@ class StudentExportTaskService {
       String exposedFields;
       int rowCount;
       String csv;
-      if ("STUDENT".equals(task.exportType())) {
+      if (ReportService.isReportExportType(task.exportType())) {
+        csv =
+            reports.exportCsv(
+                task.exportType(),
+                task.schoolId(),
+                task.from(),
+                task.to(),
+                task.reportParams(),
+                columns);
+        exposedFields = "";
+      } else if ("STUDENT".equals(task.exportType())) {
         StudentCsvExport export =
             students.exportCsvArtifact(
                 task.schoolId(),
@@ -600,7 +646,9 @@ class StudentExportTaskService {
       }
       // 记录数据取完的数据库时点，避免把后续 XLSX/PDF 编码时间误报为取数时间。
       var snapshotAt = app.queryForObject("select clock_timestamp()", java.sql.Timestamp.class);
-      csv = ExportColumnCatalog.project(task.exportType(), csv, columns);
+      // 报表 CSV 的表头已按列模板别名生成，不能再按固定列定义重排。
+      if (!ReportService.isReportExportType(task.exportType()))
+        csv = ExportColumnCatalog.project(task.exportType(), csv, columns);
       rowCount = ExportWorkbook.dataRowCount(csv);
       byte[] content =
           switch (task.format()) {
@@ -683,6 +731,7 @@ class StudentExportTaskService {
       String search,
       String status,
       String studentIds,
+      String reportParams,
       UUID runToken) {}
 
   private static List<UUID> parseStudentIds(String value) {
@@ -693,19 +742,24 @@ class StudentExportTaskService {
   private record DateRange(String from, String to) {}
 
   private void authorize(String type, UUID schoolId, boolean inTransaction) {
-    if ("STUDENT".equals(type)
-        && !(inTransaction
-                ? actors.requireActionInTransaction("STUDENT_EXPORT").schools()
-                : actors.requireAction("STUDENT_EXPORT").schools())
-            .contains(schoolId)) throw new AccessDeniedException("无该学校的导出权限");
+    String action =
+        ReportService.isReportExportType(type)
+            ? "REPORT_EXPORT"
+            : "STUDENT".equals(type) ? "STUDENT_EXPORT" : "";
+    if (action.isEmpty()) return;
+    var schools =
+        inTransaction
+            ? actors.requireActionInTransaction(action).schools()
+            : actors.requireAction(action).schools();
+    if (!schools.contains(schoolId)) throw new AccessDeniedException("无该学校的导出权限");
   }
 
   private static String normalizeType(String type) {
     if (type == null) throw new IllegalArgumentException("导出类型必填");
     String value = type.trim().toUpperCase(Locale.ROOT);
-    if (!Set.of("STUDENT", "ENROLLMENT", "RECEIPTS", "LESSONS").contains(value))
-      throw new IllegalArgumentException("不支持的导出类型");
-    return value;
+    if (Set.of("STUDENT", "ENROLLMENT", "RECEIPTS", "LESSONS").contains(value)) return value;
+    if (ReportService.isReportExportType(value)) return value;
+    throw new IllegalArgumentException("不支持的导出类型");
   }
 
   private static String normalizeFormat(String format) {
@@ -722,6 +776,17 @@ class StudentExportTaskService {
       if ((from != null && !from.isBlank()) || (to != null && !to.isBlank()))
         throw new IllegalArgumentException("该导出类型暂不支持日期筛选");
       return new DateRange(null, null);
+    }
+    if (ReportService.isReportExportType(type)) {
+      boolean room = "REPORT_ROOM".equals(type);
+      LocalDate start =
+          from == null || from.isBlank()
+              ? (room ? today : today.minusDays(29))
+              : LocalDate.parse(from);
+      LocalDate end =
+          to == null || to.isBlank() ? (room ? start.plusDays(6) : today) : LocalDate.parse(to);
+      if (end.isBefore(start)) throw new IllegalArgumentException("结束日期不能早于开始日期");
+      return new DateRange(start.toString(), end.toString());
     }
     LocalDate start =
         from == null || from.isBlank()
@@ -741,12 +806,15 @@ class StudentExportTaskService {
       case "ENROLLMENT" -> "ENROLLMENT";
       case "RECEIPTS" -> "FUNDS";
       case "LESSONS" -> "TEACHING";
-      default -> throw new IllegalArgumentException("不支持的导出类型");
+      default -> {
+        if (ReportService.isReportExportType(type)) yield "REPORT";
+        throw new IllegalArgumentException("不支持的导出类型");
+      }
     };
   }
 
   private ResourceScope findScope(UUID id) {
-    for (String kind : List.of("STUDENT", "ENROLLMENT", "FUNDS", "TEACHING")) {
+    for (String kind : List.of("STUDENT", "ENROLLMENT", "FUNDS", "TEACHING", "REPORT")) {
       try {
         var scope = actors.requireResourceScope(kind);
         var exists =
