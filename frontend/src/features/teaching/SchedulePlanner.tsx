@@ -16,7 +16,9 @@ import {
   Typography,
 } from "antd";
 import { api, csrf } from "../../shared/http";
+import { newRequestId } from "../../shared/ids";
 import type { components } from "../../shared/generated/api";
+import { ScheduledTasksDrawer } from "./ScheduledTasksDrawer";
 
 type SchedulePreview = components["schemas"]["SchedulePreview"];
 type ScheduleSlot = components["schemas"]["ScheduleSlot"];
@@ -96,8 +98,15 @@ const REASON_LABEL: Record<string, string> = {
   NO_TEACHER_CANDIDATE: "学校内没有可用教师",
   NO_ROOM_CANDIDATE: "没有容量足够的可用教室",
   ROOM_CAPACITY_INSUFFICIENT: "所选教室容量不足以容纳当前班级学员",
+  ROOM_CAPACITY_UNKNOWN: "教室容量未维护（提示）",
   NO_FEASIBLE_RESOURCE_PAIR: "所选日期范围内无可行的教师与教室组合",
 };
+
+/** 保存任务时记录的优化目标：默认选可用天数最多的组合，紧凑模式选日期跨度最小的组合。 */
+const OBJECTIVES = [
+  { value: "MAXIMIZE_DAYS", label: "优先可用天数最多（默认）" },
+  { value: "COMPACT", label: "优先日期跨度最小（紧凑）" },
+];
 
 /**
  * 自动排课：按周几与固定时段生成课次。
@@ -106,11 +115,14 @@ const REASON_LABEL: Record<string, string> = {
  */
 export function SchedulePlanner({
   classId,
+  schoolId,
   onClose,
   onScheduled,
   onUnauthorized,
 }: {
   classId: string;
+  /** 保存任务与最近任务按学校隔离；未传时只做即时预览与确认。 */
+  schoolId?: string | null;
   onClose: () => void;
   onScheduled: () => void;
   onUnauthorized: () => void;
@@ -122,10 +134,13 @@ export function SchedulePlanner({
     rule: ScheduleRule;
   } | null>(null);
   const [busy, setBusy] = useState(false);
+  const [tasksOpen, setTasksOpen] = useState(false);
+  const [saving, setSaving] = useState(false);
   const [error, setError] = useState("");
   const [message, setMessage] = useState("");
   const [form] = Form.useForm();
   const startDate = Form.useWatch("startDate", form);
+  const objectiveValue = Form.useWatch("objective", form);
   const startsAtValue = Form.useWatch("startsAt", form);
   const endsAtValue = Form.useWatch("endsAt", form);
   const roomQuery = roomQueryForm({
@@ -287,6 +302,59 @@ export function SchedulePlanner({
       setError("无法获取安全令牌或网络中断，请重试。");
     } finally {
       setBusy(false);
+    }
+  }
+
+  /**
+   * 保存任务：把当前规则存成带预览快照的排课任务，供稍后在「最近任务」里重跑或确认。
+   *
+   * 保存不会写课次；确认仍要走任务的确认动作，写入的是当时的规则快照。
+   */
+  async function saveTask() {
+    const rule = await buildRule();
+    if (!rule) return;
+    setSaving(true);
+    setError("");
+    setMessage("");
+    try {
+      const token = await csrf();
+      const response = await fetch("/api/teaching/scheduling-tasks", {
+        method: "POST",
+        credentials: "same-origin",
+        headers: {
+          "Content-Type": "application/json",
+          [token.headerName!]: token.token!,
+        },
+        body: JSON.stringify({
+          requestId: newRequestId(),
+          kind: "SINGLE",
+          schoolId: schoolId ?? undefined,
+          classId,
+          rule: { ...rule, objective: objectiveValue ?? "MAXIMIZE_DAYS" },
+        }),
+      });
+      if (response.status === 401) {
+        onUnauthorized();
+        return;
+      }
+      if (response.status === 403) {
+        setError("当前账号没有保存排课任务的权限。");
+        return;
+      }
+      if (!response.ok) {
+        setError("保存排课任务失败，请核对班级状态与规则后重试。");
+        return;
+      }
+      const task = (await response.json()) as { status?: string };
+      setMessage(
+        task.status === "FAILED"
+          ? "任务已保存，但当前数据排不出可用时段；请在「最近任务」里查看失败解释。"
+          : "任务已保存，可在「最近任务」里打开、重跑或确认。",
+      );
+    } catch {
+      setError("无法获取安全令牌或网络中断，请重试。");
+    } finally {
+      setSaving(false);
     }
   }
 
@@ -458,6 +526,14 @@ export function SchedulePlanner({
         >
           <Switch disabled={busy} />
         </Form.Item>
+        <Form.Item
+          label="优化目标"
+          name="objective"
+          initialValue="MAXIMIZE_DAYS"
+          extra="自动选择教师与教室时使用；紧凑模式会让整组课尽量落在更短的日期跨度内。"
+        >
+          <Select options={OBJECTIVES} style={{ width: 260 }} disabled={busy} />
+        </Form.Item>
         <Form.Item label="主题" name="topic">
           <Input maxLength={100} disabled={busy} />
         </Form.Item>
@@ -477,12 +553,33 @@ export function SchedulePlanner({
           >
             确认生成
           </Button>
+          <Button
+            onClick={() => void saveTask()}
+            loading={saving}
+            disabled={busy || saving || !schoolId}
+          >
+            保存任务
+          </Button>
+          <Button
+            onClick={() => setTasksOpen(true)}
+            disabled={busy || !schoolId}
+          >
+            最近任务
+          </Button>
           <Typography.Text type="secondary">
             确认后生成的是草稿课次，发布仍走原流程
           </Typography.Text>
         </Space>
       </Form>
       {preview ? <SchedulePreviewCard preview={preview} /> : null}
+      {tasksOpen ? (
+        <ScheduledTasksDrawer
+          schoolId={schoolId ?? null}
+          onClose={() => setTasksOpen(false)}
+          onUnauthorized={onUnauthorized}
+          onChanged={onScheduled}
+        />
+      ) : null}
     </Modal>
   );
 }

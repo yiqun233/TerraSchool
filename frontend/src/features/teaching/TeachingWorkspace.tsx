@@ -1942,6 +1942,7 @@ export function TeachingWorkspace({
       {scheduling && classId ? (
         <SchedulePlanner
           classId={classId}
+          schoolId={current}
           onClose={() => setScheduling(false)}
           onScheduled={() => void lessons.refetch()}
           onUnauthorized={() => void onUnauthorized()}
@@ -1950,6 +1951,7 @@ export function TeachingWorkspace({
       {batchScheduling ? (
         <BatchSchedulePlanner
           classes={classes.data ?? []}
+          schoolId={current}
           onClose={() => setBatchScheduling(false)}
           onScheduled={() => {
             void classes.refetch();

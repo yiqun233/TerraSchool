@@ -48,12 +48,13 @@ final class TeachingRoomScope implements RoomTeachingAccess {
     String scopeSql = read.sql() + (maintain == null ? "" : maintain.sql());
     return sql.fetch(
             "select r.id,r.name,r.code,r.capacity,r.active,r.effective_from,r.effective_to,"
-                + "c.name as campus_name from organization.room r"
+                + "r.priority,c.name as campus_name from organization.room r"
                 + " left join organization.unit c on c.id=r.campus_id and c.kind='CAMPUS'"
                 + " where r.school_id=? and r.active and (?::uuid is null or r.campus_id=?)"
                 + " and (?::integer is null or r.capacity is null or r.capacity>=?)"
                 + scopeSql
-                + " order by c.name nulls last,r.name,r.id limit ?",
+                // 优先序由教务维护：同优先级再按名称稳定排序，保证自动选室结果可复现。
+                + " order by r.priority,r.name,r.id limit ?",
             args.toArray())
         .map(
             row ->
@@ -65,7 +66,8 @@ final class TeachingRoomScope implements RoomTeachingAccess {
                     row.get("capacity", Integer.class),
                     Boolean.TRUE.equals(row.get("active", Boolean.class)),
                     row.get("effective_from", java.time.LocalDate.class),
-                    row.get("effective_to", java.time.LocalDate.class)));
+                    row.get("effective_to", java.time.LocalDate.class),
+                    row.get("priority", Integer.class)));
   }
 
   @Override

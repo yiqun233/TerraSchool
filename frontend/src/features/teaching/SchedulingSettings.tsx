@@ -23,6 +23,7 @@ import { api, csrf } from "../../shared/http";
 import { newRequestId } from "../../shared/ids";
 import type { components } from "../../shared/generated/api";
 import { RoomAdjustmentsTab } from "./RoomAdjustmentsTab";
+import { RoomPriorityTab } from "./RoomPriorityTab";
 import { TeacherAvailabilityTab } from "./TeacherAvailabilityTab";
 
 type ResourceBlockView = components["schemas"]["ResourceBlockView"];
@@ -323,6 +324,19 @@ export function SchedulingSettings({
                 onError={setError}
                 onMessage={setMessage}
                 onUnauthorized={onUnauthorized}
+              />
+            ),
+          },
+          {
+            key: "roomPriority",
+            label: "教室优先序",
+            children: (
+              <RoomPriorityTab
+                key={schoolId}
+                schoolId={schoolId}
+                canMaintain={canMaintain}
+                onError={setError}
+                onMessage={setMessage}
               />
             ),
           },

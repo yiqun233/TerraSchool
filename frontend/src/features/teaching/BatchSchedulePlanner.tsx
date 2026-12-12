@@ -11,8 +11,10 @@ import {
   Typography,
 } from "antd";
 import { api, csrf } from "../../shared/http";
+import { newRequestId } from "../../shared/ids";
 import type { components } from "../../shared/generated/api";
 import { SchedulePreviewCard } from "./SchedulePlanner";
+import { ScheduledTasksDrawer } from "./ScheduledTasksDrawer";
 import { isSchedulableClassStatus } from "./teachingTypes";
 
 type ClassView = components["schemas"]["ClassView"];
@@ -31,17 +33,22 @@ const WEEKDAYS = [
 
 export function BatchSchedulePlanner({
   classes,
+  schoolId,
   onClose,
   onScheduled,
   onUnauthorized,
 }: {
   classes: ClassView[];
+  /** 保存任务与最近任务按学校隔离；未传时只做联合预览与确认。 */
+  schoolId?: string | null;
   onClose: () => void;
   onScheduled: () => void;
   onUnauthorized: () => void;
 }) {
   const [form] = Form.useForm();
   const [busy, setBusy] = useState(false);
+  const [tasksOpen, setTasksOpen] = useState(false);
+  const [saving, setSaving] = useState(false);
   const [error, setError] = useState("");
   const [message, setMessage] = useState("");
   const [request, setRequest] = useState<BatchRequest | null>(null);
@@ -140,6 +147,54 @@ export function BatchSchedulePlanner({
       setError("网络中断，联合排课结果未确认，请刷新各班课次核对。");
     } finally {
       setBusy(false);
+    }
+  }
+
+  /** 保存任务：把整批规则存成带预览快照的多班任务，稍后可重跑或整批确认。 */
+  async function saveTask() {
+    const body = await buildRequest();
+    if (!body) return;
+    setSaving(true);
+    setError("");
+    setMessage("");
+    try {
+      const token = await csrf();
+      const response = await fetch("/api/teaching/scheduling-tasks", {
+        method: "POST",
+        credentials: "same-origin",
+        headers: {
+          "Content-Type": "application/json",
+          [token.headerName!]: token.token!,
+        },
+        body: JSON.stringify({
+          requestId: newRequestId(),
+          kind: "BATCH",
+          schoolId: schoolId ?? undefined,
+          items: body.items,
+        }),
+      });
+      if (response.status === 401) {
+        onUnauthorized();
+        return;
+      }
+      if (response.status === 403) {
+        setError("当前账号没有保存排课任务的权限。");
+        return;
+      }
+      if (!response.ok) {
+        setError("保存排课任务失败，请核对班级状态与规则后重试。");
+        return;
+      }
+      const task = (await response.json()) as { status?: string };
+      setMessage(
+        task.status === "FAILED"
+          ? "任务已保存，但当前数据排不出可用时段；请在「最近任务」里查看失败解释。"
+          : "任务已保存，可在「最近任务」里打开、重跑或整批确认。",
+      );
+    } catch {
+      setError("无法获取安全令牌或网络中断，请重试。");
+    } finally {
+      setSaving(false);
     }
   }
 
@@ -265,6 +320,19 @@ export function BatchSchedulePlanner({
           >
             确认整批排课
           </Button>
+          <Button
+            onClick={() => void saveTask()}
+            loading={saving}
+            disabled={busy || saving || !schoolId}
+          >
+            保存任务
+          </Button>
+          <Button
+            onClick={() => setTasksOpen(true)}
+            disabled={busy || !schoolId}
+          >
+            最近任务
+          </Button>
           <Typography.Text type="secondary">
             系统按班级顺序协调资源；冲突日期按预览跳过，写入异常时整批回滚。
           </Typography.Text>
@@ -282,6 +350,14 @@ export function BatchSchedulePlanner({
           </div>
         );
       })}
+      {tasksOpen ? (
+        <ScheduledTasksDrawer
+          schoolId={schoolId ?? null}
+          onClose={() => setTasksOpen(false)}
+          onUnauthorized={onUnauthorized}
+          onChanged={onScheduled}
+        />
+      ) : null}
     </Modal>
   );
 }
