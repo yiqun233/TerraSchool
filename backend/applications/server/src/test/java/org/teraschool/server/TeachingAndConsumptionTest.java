@@ -684,9 +684,7 @@ class TeachingAndConsumptionTest {
                                 + " and recipient_account_id=? and event_key=?",
                             TENANT,
                             TEACHER,
-                            "teaching:LESSON_RESCHEDULED:"
-                                + TEACHER
-                                + ":"
+                            "teaching:school:LESSON_RESCHEDULED:"
                                 + lesson.id()
                                 + ":"
                                 + requestId)

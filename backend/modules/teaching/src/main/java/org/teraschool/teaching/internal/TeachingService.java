@@ -2567,15 +2567,7 @@ public class TeachingService implements TeachingQueries, TeachingCommands, Consu
             audit(verified, "LESSON_RESCHEDULED", id, schoolId, "schedule");
             var noticeBody =
                 "课次 " + oldDate + " " + oldStartsAt + " 已调整到 " + date + " " + startsAt;
-            notices.send(
-                verified,
-                schoolId,
-                "LESSON_RESCHEDULED",
-                "课次调课",
-                noticeBody,
-                id,
-                command.requestId().toString());
-            // 学校教务侧同步一条：操作人、课次教师与校内教务都该知道课表变了。
+            // 操作人、课次教师与校内教务都该知道课表变了；一次投递按收件人去重。
             notices.sendToSchoolStaff(
                 verified,
                 schoolId,
@@ -3943,7 +3935,7 @@ public class TeachingService implements TeachingQueries, TeachingCommands, Consu
                     + warnings.size()
                     + " 节（通勤不足已留空教师）";
             if (!done.isEmpty()) {
-              notices.send(
+              notices.sendToSchoolStaff(
                   verified,
                   school,
                   "TEACHER_REASSIGNED",
@@ -3952,14 +3944,6 @@ public class TeachingService implements TeachingQueries, TeachingCommands, Consu
                   done.get(0),
                   command.requestId().toString(),
                   teacherId);
-              notices.sendToSchoolStaff(
-                  verified,
-                  school,
-                  "TEACHER_REASSIGNED",
-                  "教师课次改派",
-                  summary + "，改派给 " + target.name(),
-                  done.get(0),
-                  command.requestId().toString());
             }
             return new BatchLessonOutcome(
                 done.size(),

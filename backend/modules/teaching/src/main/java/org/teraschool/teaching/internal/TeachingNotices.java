@@ -102,6 +102,22 @@ class TeachingNotices implements BusinessNotificationPublisher {
       String body,
       UUID lesson,
       String operationKey) {
+    sendToSchoolStaff(actor, school, kind, title, body, lesson, operationKey, null);
+  }
+
+  /**
+   * 学校教务通知（可携带原教师）：一次投递完成「操作人 + 课次教师 + 原教师 + 校内教务」，
+   * 收件人先去重再落库，避免同一事件对同一个人重复生成消息。
+   */
+  void sendToSchoolStaff(
+      Actor actor,
+      UUID school,
+      String kind,
+      String title,
+      String body,
+      UUID lesson,
+      String operationKey,
+      UUID previousTeacherId) {
     var accounts = new LinkedHashSet<UUID>();
     accounts.add(actor.accountId());
     sql.fetch(
@@ -113,6 +129,8 @@ class TeachingNotices implements BusinessNotificationPublisher {
             actor.tenantId(),
             school)
         .forEach(row -> accounts.add(row.get("id", UUID.class)));
+    // 课次教师通常只有 TEACHING_SELF_READ，必须放进 selfReadRecipients 才不会被权限过滤掉。
+    var teachers = new LinkedHashSet<UUID>();
     var teacherAccount =
         lesson == null
             ? null
@@ -123,7 +141,19 @@ class TeachingNotices implements BusinessNotificationPublisher {
                     + " where l.id=?",
                 lesson);
     if (teacherAccount != null && teacherAccount.get("account_id", UUID.class) != null)
-      accounts.add(teacherAccount.get("account_id", UUID.class));
+      teachers.add(teacherAccount.get("account_id", UUID.class));
+    if (previousTeacherId != null) {
+      var previous =
+          sql.fetchOne(
+              "select e.account_id from organization.teacher t"
+                  + " join organization.employee e on e.tenant_id=t.tenant_id and e.id=t.employee_id"
+                  + " where t.tenant_id=? and t.id=?",
+              actor.tenantId(),
+              previousTeacherId);
+      if (previous != null && previous.get("account_id", UUID.class) != null)
+        teachers.add(previous.get("account_id", UUID.class));
+    }
+    accounts.addAll(teachers);
     publish(
         new BusinessNotice(
             actor.tenantId(),
@@ -140,7 +170,7 @@ class TeachingNotices implements BusinessNotificationPublisher {
             null,
             List.of(),
             List.of(),
-            List.of(),
+            List.copyOf(teachers),
             List.copyOf(accounts),
             List.of(),
             Map.of("title", title, "summary", body)));

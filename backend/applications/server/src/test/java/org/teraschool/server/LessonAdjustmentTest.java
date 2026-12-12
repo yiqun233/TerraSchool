@@ -517,11 +517,12 @@ class LessonAdjustmentTest {
         rows(
             "select recipient_account_id,event_key from teaching.notification where ref_id=? and kind='LESSON_RESCHEDULED'",
             lessonId);
-    assertThat(notices).hasSize(3);
+    // 一次调课只投递一条事件键：操作人与校内教务各一条，不再重复生成旧键消息。
+    assertThat(notices).hasSize(2);
     assertThat(notices).anySatisfy(
             row -> {
               assertThat(row.get("recipient_account_id")).isEqualTo(OPS);
-              assertThat((String) row.get("event_key")).contains("teaching:LESSON_RESCHEDULED:");
+              assertThat((String) row.get("event_key")).contains("teaching:school:LESSON_RESCHEDULED:");
             });
     assertThat(notices).anySatisfy(
             row -> {
@@ -540,7 +541,7 @@ class LessonAdjustmentTest {
         rows(
             "select count(*) as total from teaching.notification where ref_id=? and kind='LESSON_RESCHEDULED'",
             lessonId);
-    assertThat(((Number) afterReplay.get(0).get("total")).intValue()).isEqualTo(3);
+    assertThat(((Number) afterReplay.get(0).get("total")).intValue()).isEqualTo(2);
     assertThatThrownBy(
             () ->
                 asActor(
