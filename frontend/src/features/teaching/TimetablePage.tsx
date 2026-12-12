@@ -40,6 +40,12 @@ import type { DailyResourceSchedule } from "./teachingTypes";
 type Slot = NonNullable<DailyResourceSchedule["lessons"]>[number];
 type ClassRow = components["schemas"]["ClassView"];
 type MinuteSpace = components["schemas"]["MinuteSpace"];
+/** 学校上课时段模板接口：GET 返回整表、说明与版本号（生成契约尚未包含该对象）。 */
+type MinuteSpaceTemplate = {
+  items: MinuteSpace[];
+  note?: string | null;
+  version?: number;
+};
 type LessonRow = components["schemas"]["LessonView"];
 type ClassCurriculum = components["schemas"]["ClassCurriculumView"];
 type TeacherOption = components["schemas"]["TeacherOption"];
@@ -1286,7 +1292,7 @@ export function TimetablePage({
         throw new Error("登录已失效，请重新登录");
       }
       if (!response.ok || !data) throw new Error("无法读取学校时段");
-      return data;
+      return (data as unknown as MinuteSpaceTemplate).items;
     },
   });
 

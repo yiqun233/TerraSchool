@@ -602,24 +602,6 @@ public class TeachingService implements TeachingQueries, TeachingCommands, Consu
   }
 
   @Override
-  public List<MinuteSpace> schoolMinuteSpaces(UUID schoolId) {
-    var scope = actors.requireResourceScope("TEACHING");
-    requireReadable(scope, schoolId);
-    return tx.execute(
-        scope.tenantId(),
-        () ->
-            sql.fetch(
-                    "select begin_minute,end_minute from teaching.school_minute_space"
-                        + " where school_id=? order by begin_minute, end_minute",
-                    schoolId)
-                .map(
-                    row ->
-                        new MinuteSpace(
-                            row.get("begin_minute", Integer.class),
-                            row.get("end_minute", Integer.class))));
-  }
-
-  @Override
   public List<ClassMemberView> members(UUID classId) {
     var scope = actors.requireResourceScope("TEACHING");
     return tx.execute(
@@ -5534,6 +5516,23 @@ public class TeachingService implements TeachingQueries, TeachingCommands, Consu
    */
   private record SlotPlan(UUID teacherId, String teacherName, String clashFlags) {}
 
+  /** 学校上课时段模板非空时校验课次被单段模板完整包含；模板为空直接放行。 */
+  private void requireInsideMinuteSpace(UUID schoolId, LocalTime startsAt, LocalTime endsAt) {
+    var spaces =
+        sql.fetch(
+            "select begin_minute,end_minute from teaching.school_minute_space where school_id=?",
+            schoolId);
+    if (spaces.isEmpty()) return;
+    var start = startsAt.toSecondOfDay();
+    var end = endsAt.toSecondOfDay();
+    for (var row : spaces) {
+      var begin = row.get("begin_minute", Short.class).intValue() * 60;
+      var finish = row.get("end_minute", Short.class).intValue() * 60;
+      if (start >= begin && end <= finish) return;
+    }
+    throw new TeachingConflict("LESSON_OUTSIDE_MINUTE_SPACE");
+  }
+
   /** 同一套时段校验供"改时间"和"批量建课次"共用；excludeLessonId 为空表示新建。 */
   private SlotPlan assertSlotFree(
       UUID classId,
@@ -5554,6 +5553,8 @@ public class TeachingService implements TeachingQueries, TeachingCommands, Consu
     if (lookups.schoolClosed(schoolId, date)) throw new TeachingConflict("SCHOOL_CLOSED");
     // 班级休息日与学校停课叠加：单班休息日同样拒绝新增、调课、换资源和补课写入。
     if (lookups.classRestDay(classId, date)) throw new TeachingConflict("CLASS_REST_DAY_CONFLICT");
+    // 学校维护了上课时段模板后，课次必须整段落在某一段模板内；模板为空表示不限制，行为保持不变。
+    requireInsideMinuteSpace(schoolId, startsAt, endsAt);
     var self =
         excludeLessonId == null
             ? UUID.fromString("00000000-0000-0000-0000-000000000000")

@@ -207,8 +207,6 @@ public interface TeachingQueries {
   /** 指定时段的可选教室，默认限定在班级所在校区。 */
   List<RoomOption> roomOptions(UUID classId, String day, String startsAt, String endsAt);
 
-  /** 学校级时段模板；未配置时返回空列表，课表按实际课次时间兜底。 */
-  List<MinuteSpace> schoolMinuteSpaces(UUID schoolId);
 
   /** 一节课的冲突明细（班级/教师/教室/学员/停课）。 */
   List<LessonConflict> lessonConflicts(UUID lessonId);

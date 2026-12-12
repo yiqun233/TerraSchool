@@ -51,6 +51,8 @@ const problems: Record<string, string> = {
   FREE_SLOT_RESULT_TOO_LARGE:
     "空闲查询结果过多，请缩小日期范围或指定教师/教室。",
   LESSON_OUTSIDE_CLASS_PLAN: "该日期超出班级的计划开课范围。",
+  LESSON_OUTSIDE_MINUTE_SPACE: "课次时间不在学校上课时段模板内。",
+  TIME_OUTSIDE_MINUTE_SPACE: "该时段不在学校上课时段模板内。",
   CLASS_PLAN_EXCLUDES_PENDING_LESSON:
     "新计划日期未覆盖现有待上课的课次，请先调整课次。",
   STUDENT_DISTANCE_CLASH: "学员两节课之间的跨校区通勤时间不足。",

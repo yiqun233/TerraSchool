@@ -22,6 +22,7 @@ import {
 import { api, csrf } from "../../shared/http";
 import { newRequestId } from "../../shared/ids";
 import type { components } from "../../shared/generated/api";
+import { MinuteSpaceTab } from "./MinuteSpaceTab";
 import { RoomAdjustmentsTab } from "./RoomAdjustmentsTab";
 import { RoomPriorityTab } from "./RoomPriorityTab";
 import { TeacherActivityTab } from "./TeacherActivityTab";
@@ -286,6 +287,21 @@ export function SchedulingSettings({
                 canMaintain={canMaintain}
                 onError={setError}
                 onMessage={setMessage}
+              />
+            ),
+          },
+          {
+            key: "minute-spaces",
+            label: "上课时段模板",
+            children: (
+              <MinuteSpaceTab
+                key={schoolId}
+                schoolId={schoolId}
+                canMaintain={canMaintain}
+                minutesPerHour={policy.data?.minutesPerHour}
+                onError={setError}
+                onMessage={setMessage}
+                onUnauthorized={onUnauthorized}
               />
             ),
           },

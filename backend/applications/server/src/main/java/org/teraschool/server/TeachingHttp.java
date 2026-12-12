@@ -136,10 +136,20 @@ class TeachingHttp {
     return queries.roomOptions(id, day, startsAt, endsAt);
   }
 
-  /** 学校级时段模板，课表按它切行。 */
+  /** 学校级时段模板，课表按它切行；同时带回说明与版本号。 */
   @GetMapping("/api/teaching/schools/{schoolId}/minute-spaces")
-  List<MinuteSpace> minuteSpaces(@PathVariable UUID schoolId) {
-    return queries.schoolMinuteSpaces(schoolId);
+  SchedulingSettingsOperations.MinuteSpaceSettingsView minuteSpaces(@PathVariable UUID schoolId) {
+    return schedulingSettings.minuteSpaces(schoolId);
+  }
+
+  /** 整表替换学校级时段模板；请求号用于原样重试幂等。 */
+  @PutMapping(
+      value = "/api/teaching/schools/{schoolId}/minute-spaces",
+      consumes = "application/json")
+  SchedulingSettingsOperations.MinuteSpaceSettingsView updateMinuteSpaces(
+      @PathVariable UUID schoolId,
+      @RequestBody SchedulingSettingsOperations.UpdateMinuteSpaces command) {
+    return schedulingSettings.updateMinuteSpaces(schoolId, command);
   }
 
   @PostMapping(value = "/api/teaching/lessons/{id}/resources", consumes = "application/json")
