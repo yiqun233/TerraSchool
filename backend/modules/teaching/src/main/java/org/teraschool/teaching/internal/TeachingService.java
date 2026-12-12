@@ -62,6 +62,7 @@ public class TeachingService implements TeachingQueries, TeachingCommands, Consu
   private final TeachingNotices notices;
   private final TeacherCourseEligibility eligibility;
   private final SchedulingConstraints schedulingConstraints;
+  private final TeachingClock clock;
 
   public TeachingService(
       CurrentActor actors,
@@ -83,7 +84,8 @@ public class TeachingService implements TeachingQueries, TeachingCommands, Consu
       LessonPricing pricing,
       TeachingNotices notices,
       TeacherCourseEligibility eligibility,
-      SchedulingConstraints schedulingConstraints) {
+      SchedulingConstraints schedulingConstraints,
+      TeachingClock clock) {
     this.actors = actors;
     this.tx = tx;
     this.sql = sql;
@@ -104,6 +106,7 @@ public class TeachingService implements TeachingQueries, TeachingCommands, Consu
     this.notices = notices;
     this.eligibility = eligibility;
     this.schedulingConstraints = schedulingConstraints;
+    this.clock = clock;
   } // ---------------------------------------------------------------- 查询
 
   @Override
@@ -479,9 +482,15 @@ public class TeachingService implements TeachingQueries, TeachingCommands, Consu
                   .intoSet(row -> row.get("teacher_id", UUID.class));
           var rows =
               sql.fetch(
-                  "select id,name from organization.teacher where school_id=? and active"
-                      + " order by name, id limit 200",
-                  schoolId);
+                  "select t.id,t.name from organization.teacher t where t.school_id=? and t.active"
+                      // 班级已设置教师候选时，下拉只列候选教师
+                      + " and (not exists (select 1 from teaching.class_teacher_candidate c"
+                      + " where c.class_id=?) or exists (select 1 from"
+                      + " teaching.class_teacher_candidate c where c.class_id=? and c.teacher_id=t.id))"
+                      + " order by t.name, t.id limit 200",
+                  schoolId,
+                  classId,
+                  classId);
           var options = new ArrayList<TeacherOption>();
           for (var row : rows) {
             var id = row.get("id", UUID.class);
@@ -1326,11 +1335,7 @@ public class TeachingService implements TeachingQueries, TeachingCommands, Consu
             for (var item : migrated) {
               var enrollmentId = (UUID) item[0];
               var joinedOn = (LocalDate) item[1];
-              sql.execute(
-                  "update teaching.enrollment_class set active=false"
-                      + " where class_id=? and enrollment_id=? and active",
-                  sourceClassId,
-                  enrollmentId);
+              endMembership(enrollmentId, sourceClassId, "MERGED", "整班合并");
               sql.execute(
                   "insert into teaching.enrollment_class(tenant_id,enrollment_id,class_id,joined_on,active)"
                       + " values (?,?,?,?,true)"
@@ -1341,9 +1346,7 @@ public class TeachingService implements TeachingQueries, TeachingCommands, Consu
                   joinedOn);
               admission.joined(targetId, enrollmentId, verified.accountId());
             }
-            sql.execute(
-                "update teaching.enrollment_class set active=false where class_id=? and active",
-                sourceClassId);
+            endClassMemberships(sourceClassId, "MERGED", "整班合并");
             admission.endClassHolds(sourceClassId, verified.accountId());
             var migratedLessons =
                 sql.execute(
@@ -1456,9 +1459,7 @@ public class TeachingService implements TeachingQueries, TeachingCommands, Consu
                     classId,
                     command.expectedVersion());
             if (changed != 1) throw new TeachingConflict("VERSION_CONFLICT");
-            sql.execute(
-                "update teaching.enrollment_class set active=false where class_id=? and active",
-                classId);
+            endClassMemberships(classId, "CLASS_CLOSED", "班级结班");
             admission.endClassHolds(classId, verified.accountId());
             rememberRequest(scope, command.requestId(), "CLASS_CLOSE", classId, digest);
             audit(
@@ -1581,9 +1582,7 @@ public class TeachingService implements TeachingQueries, TeachingCommands, Consu
                     classId,
                     command.expectedVersion());
             if (changed != 1) throw new TeachingConflict("VERSION_CONFLICT");
-            sql.execute(
-                "update teaching.enrollment_class set active=false where class_id=? and active",
-                classId);
+            endClassMemberships(classId, "CLASS_CANCELED", reason);
             rememberRequest(scope, command.requestId(), kind, classId, fingerprint);
             admission.endClassHolds(classId, verified.accountId());
             audit(verified, "CLASS_CANCELED", classId, schoolId, "reason=" + reason);
@@ -2229,11 +2228,7 @@ public class TeachingService implements TeachingQueries, TeachingCommands, Consu
                 BigDecimal.ZERO,
                 command.approvalId());
             admission.joined(command.toClassId(), enrollmentId, verified.accountId());
-            sql.execute(
-                "update teaching.enrollment_class set active=false where enrollment_id=?"
-                    + " and class_id=? and active",
-                enrollmentId,
-                command.expectedFromClassId());
+            endMembership(enrollmentId, command.expectedFromClassId(), "TRANSFERRED", reason);
             int joined =
                 sql.execute(
                     "insert into teaching.enrollment_class(tenant_id,enrollment_id,class_id,joined_on)"
@@ -2337,12 +2332,7 @@ public class TeachingService implements TeachingQueries, TeachingCommands, Consu
                 enrollmentId,
                 BigDecimal.ZERO,
                 command.approvalId());
-            int ended =
-                sql.execute(
-                    "update teaching.enrollment_class set active=false where enrollment_id=?"
-                        + " and class_id=? and active",
-                    enrollmentId,
-                    command.classId());
+            int ended = endMembership(enrollmentId, command.classId(), "WITHDRAWN", reason);
             if (ended != 1) throw new TeachingConflict("CLASS_MEMBERSHIP_CHANGED");
             sql.execute(
                 "insert into teaching.class_withdrawal(tenant_id,enrollment_id,class_id,approval_id,reason,reason_code,actor_id)"
@@ -6399,6 +6389,33 @@ public class TeachingService implements TeachingQueries, TeachingCommands, Consu
         school,
         fields,
         RequestTrace.id());
+  }
+
+  /**
+   * 结束单个报名在班关系，并同时写入退出证据（上海业务日期、退出类型、原因）。
+   *
+   * @return 受影响行数，调用方可据此判断在班关系是否被并发改变
+   */
+  private int endMembership(UUID enrollmentId, UUID classId, String leftKind, String leftReason) {
+    return sql.execute(
+        "update teaching.enrollment_class set active=false,left_on=?,left_kind=?,left_reason=?"
+            + " where enrollment_id=? and class_id=? and active",
+        clock.today(),
+        leftKind,
+        leftReason,
+        enrollmentId,
+        classId);
+  }
+
+  /** 结束整班全部在班关系，并写入共同的退出证据。 */
+  private void endClassMemberships(UUID classId, String leftKind, String leftReason) {
+    sql.execute(
+        "update teaching.enrollment_class set active=false,left_on=?,left_kind=?,left_reason=?"
+            + " where class_id=? and active",
+        clock.today(),
+        leftKind,
+        leftReason,
+        classId);
   }
 
   private PreassignmentView preassignmentView(UUID id, UUID tenantId) {

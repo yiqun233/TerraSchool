@@ -58,6 +58,7 @@ import {
 import { LESSON_STATUS, TeacherWorkbenchPanel } from "./TeachingPanels";
 import { storedClashNotes } from "./clashNotes";
 import { ClassRestDayTab } from "./ClassRestDayTab";
+import { ClassSettingsPanel } from "./ClassSettingsPanel";
 import {
   AttendanceReportPanel,
   ResourceDailyPanel,
@@ -1693,6 +1694,18 @@ export function TeachingWorkspace({
                 label: "休息日",
                 children: (
                   <ClassRestDayTab
+                    classId={classId}
+                    canMaintain={Boolean(school?.maintainable)}
+                    onError={setError}
+                    onUnauthorized={onUnauthorized}
+                  />
+                ),
+              },
+              {
+                key: "class-settings",
+                label: "班级设置",
+                children: (
+                  <ClassSettingsPanel
                     classId={classId}
                     canMaintain={Boolean(school?.maintainable)}
                     onError={setError}

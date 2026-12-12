@@ -1228,9 +1228,15 @@ public class SchedulingService implements org.teraschool.teaching.api.Scheduling
                     "select t.id,t.name from organization.teacher t where t.active and"
                         + " (t.school_id=? or exists (select 1 from organization.teacher_school_share s"
                         + " where s.teacher_id=t.id and s.target_school_id=?))"
+                        // 班级已设置教师候选时，自动排课只在候选内挑选（可授课程仍由下方 eligible 校验）
+                        + " and (not exists (select 1 from teaching.class_teacher_candidate c"
+                        + " where c.class_id=?) or exists (select 1 from"
+                        + " teaching.class_teacher_candidate c where c.class_id=? and c.teacher_id=t.id))"
                         + " order by t.name,t.id",
                     schoolId,
-                    schoolId)
+                    schoolId,
+                    classId,
+                    classId)
                 .stream()
                 .filter(row -> eligible == null || eligible.contains(row.get("id", UUID.class)))
                 .map(
