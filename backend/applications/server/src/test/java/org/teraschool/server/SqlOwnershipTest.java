@@ -54,6 +54,9 @@ class SqlOwnershipTest {
               "finance/DifferenceLedgerService.java",
               Set.of("audit.funds_event")), // 差额台账审批结论写入资金审计流
           Map.entry(
+              "finance/ExpenseService.java",
+              Set.of("audit.funds_event")), // 成本支出登记/作废/导出写入资金审计流
+          Map.entry(
               "teaching/SchedulingTaskService.java", Set.of("organization.room")), // 教室优先序由排课界面维护
           Map.entry(
               "teaching/TeachingReporting.java",
@@ -211,6 +214,17 @@ class SqlOwnershipTest {
                   "organization.unit",
                   "teaching.consumption",
                   "teaching.lesson")),
+          Map.entry(
+              "finance/MonthSettlementService.java",
+              Set.of(
+                  // 月结快照按自然月归集应收、实收、退费与课时三项
+                  "enrollment.charge",
+                  "enrollment.enrollment",
+                  "enrollment.hours_cancellation",
+                  "funds.cash_refund",
+                  "funds.receipt",
+                  "teaching.consumption")),
+          Map.entry("finance/ExpenseService.java", Set.of("organization.unit")),
           Map.entry(
               "finance/FundsReconciliationService.java",
               Set.of(
@@ -565,6 +579,8 @@ class SqlOwnershipTest {
               Set.of(
                   "archive.student",
                   "audit.funds_event",
+                  // 月结应收按报名费用流水归集（含服务费与调整）
+                  "enrollment.charge",
                   "enrollment.enrollment",
                   "enrollment.enrollment_course",
                   "enrollment.extra_consumption",

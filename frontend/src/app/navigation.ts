@@ -461,6 +461,22 @@ export const TENANT_NAV: NavItem[] = [
       granted(permissions, "FUNDS_READ"),
   },
   {
+    path: "/finance/month-settlements",
+    label: "月结与预结算",
+    group: "财务",
+    enabled: true,
+    title: "月结与预结算",
+    visible: (permissions) => granted(permissions, "FINANCE_SETTLEMENT_READ"),
+  },
+  {
+    path: "/finance/expenses",
+    label: "成本与支出",
+    group: "财务",
+    enabled: true,
+    title: "成本与支出",
+    visible: (permissions) => granted(permissions, "EXPENSE_READ"),
+  },
+  {
     path: "/reports",
     label: "统计报表",
     group: "财务",

@@ -230,6 +230,17 @@ const BalanceCheckPage = lazy(async () => {
   return { default: withUnauthorized(BalanceCheckPage) };
 });
 
+const MonthSettlementPage = lazy(async () => {
+  const { MonthSettlementPage } =
+    await import("../features/finance/MonthSettlementPage");
+  return { default: withUnauthorized(MonthSettlementPage) };
+});
+
+const ExpensePage = lazy(async () => {
+  const { ExpensePage } = await import("../features/finance/ExpensePage");
+  return { default: withUnauthorized(ExpensePage) };
+});
+
 const ReportsPage = lazy(async () => {
   const { ReportsPage } = await import("../features/reports/ReportsPage");
   return { default: withUnauthorized(ReportsPage) };
@@ -650,6 +661,11 @@ export const router = createBrowserRouter([
         path: "finance/settlement-preview",
         element: <SettlementPreviewPage />,
       },
+      {
+        path: "finance/month-settlements",
+        element: <MonthSettlementPage />,
+      },
+      { path: "finance/expenses", element: <ExpensePage /> },
       { path: "reports", element: <ReportsPage /> },
       { path: "audit", element: <AuditPage /> },
       { path: "audit/login-events", element: <LoginEventsPage /> },
