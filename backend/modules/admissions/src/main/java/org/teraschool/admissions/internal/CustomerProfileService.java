@@ -123,14 +123,25 @@ class CustomerProfileService implements CustomerProfiles {
                   customerId,
                   version);
           if (changed != 1) throw new CustomerConflict("VERSION_CONFLICT");
+          var change =
+              AuditChangeJson.create()
+                  .field(
+                      "customer_type_code", row.get("customer_type_code", String.class), typeCode)
+                  .field("student_status", currentStatus, status)
+                  .field(
+                      "no_sign_reason_code",
+                      row.get("no_sign_reason_code", String.class),
+                      reasonCode)
+                  .json();
           sql.execute(
-              "insert into audit.customer_event(tenant_id,actor_id,school_id,customer_id,action,detail,trace_id)"
-                  + " values (?,?,?,?,'PROFILE_UPDATED',?,?)",
+              "insert into audit.customer_event(tenant_id,actor_id,school_id,customer_id,action,detail,change_detail,trace_id)"
+                  + " values (?,?,?,?,'PROFILE_UPDATED',?,cast(? as jsonb),?)",
               actor.tenantId(),
               verified.accountId(),
               schoolId,
               customerId,
               trimDetail(command.reason()),
+              change,
               RequestTrace.id());
           var fresh = sql.fetchOne(ROW_SELECT, customerId);
           return view(fresh, schoolId, types, reasons);

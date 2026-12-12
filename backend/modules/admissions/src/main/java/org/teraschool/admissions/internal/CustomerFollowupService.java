@@ -420,13 +420,22 @@ class CustomerFollowupService implements CustomerFollowupQueries {
               customerId,
               id,
               fingerprint);
+          var change =
+              AuditChangeJson.create()
+                  .field("content", null, content)
+                  .field("outcome", null, outcome)
+                  .field("duration", null, duration)
+                  .field("occurred", null, occurred)
+                  .field("next_followup_at", null, nextFollowup)
+                  .json();
           sql.execute(
-              "insert into audit.customer_event(tenant_id,actor_id,school_id,customer_id,request_id,action,trace_id) values (?,?,?,?,?,'FOLLOWUP_ADDED',?)",
+              "insert into audit.customer_event(tenant_id,actor_id,school_id,customer_id,request_id,action,change_detail,trace_id) values (?,?,?,?,?,'FOLLOWUP_ADDED',cast(? as jsonb),?)",
               verified.tenantId(),
               verified.accountId(),
               school,
               customerId,
               command.requestId(),
+              change,
               RequestTrace.id());
           notifications.closeTodo(verified.tenantId(), "customer-followup:" + customerId);
           if (next != null) {

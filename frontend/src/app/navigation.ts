@@ -435,6 +435,14 @@ export const TENANT_NAV: NavItem[] = [
     title: "外部回写日志",
     visible: (permissions) => granted(permissions, "AUDIT_READ"),
   },
+{
+    path: "/audit",
+    label: "审计中心",
+    group: "审计",
+    enabled: true,
+    title: "审计中心",
+    visible: (permissions) => granted(permissions, "AUDIT_READ"),
+  },
   {
     path: "/migration",
     label: "数据迁移",

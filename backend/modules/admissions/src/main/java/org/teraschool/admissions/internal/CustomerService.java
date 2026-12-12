@@ -1389,10 +1389,7 @@ class CustomerService implements CustomerQueries, CustomerCommands, CustomerDupl
                       ? DuplicateScope.SAME_SCHOOL
                       : duplicateLookup.scope(scope.tenantId(), command.schoolId(), normalized);
               return new CustomerCreateResult(
-                  "CREATED",
-                  view(existing, canReadChannel(command.schoolId())),
-                  null,
-                  replayScope);
+                  "CREATED", view(existing, canReadChannel(command.schoolId())), null, replayScope);
             }
             if (command.channelId() != null) {
               var channelScope = actors.requireResourceScopeInTransaction("CHANNEL");
@@ -1752,7 +1749,17 @@ class CustomerService implements CustomerQueries, CustomerCommands, CustomerDupl
                   id,
                   expectedVersion);
           if (changed != 1) throw new CustomerConflict("VERSION_CONFLICT");
-          audit(verified, schoolId, id, null, "POOL_RELEASED", false);
+          audit(
+              verified,
+              schoolId,
+              id,
+              null,
+              "POOL_RELEASED",
+              false,
+              AuditChangeJson.create()
+                  .field("owner_id", ownerDisplay(row.get("owner_id", UUID.class)), "（未分配）")
+                  .field("in_pool", false, true)
+                  .json());
           return view(
               sql.fetchOne(
                   "select id,school_id,name,phone,normalized_phone,channel_id,"
@@ -1925,6 +1932,7 @@ class CustomerService implements CustomerQueries, CustomerCommands, CustomerDupl
               id,
               digest,
               reason);
+          var ownerBefore = row.get("owner_id", UUID.class);
           audit(
               actor.tenantId(),
               actor.accountId(),
@@ -1932,7 +1940,11 @@ class CustomerService implements CustomerQueries, CustomerCommands, CustomerDupl
               id,
               command.requestId(),
               "OWNER_ASSIGNED",
-              false);
+              false,
+              AuditChangeJson.create()
+                  .field(
+                      "owner_id", ownerDisplay(ownerBefore), ownerDisplay(command.ownerAccountId()))
+                  .json());
           return view(
               sql.fetchOne(
                   "select id,school_id,name,phone,normalized_phone,channel_id,"
@@ -2021,6 +2033,7 @@ class CustomerService implements CustomerQueries, CustomerCommands, CustomerDupl
           var versions = new HashMap<UUID, Long>();
           sortedTargets.forEach(
               target -> versions.put(target.customerId(), target.expectedVersion()));
+          var ownersBefore = new HashMap<UUID, UUID>();
           for (var row : rows) {
             var customerId = row.get("id", UUID.class);
             if (!command.schoolId().equals(row.get("school_id", UUID.class)))
@@ -2039,6 +2052,7 @@ class CustomerService implements CustomerQueries, CustomerCommands, CustomerDupl
               throw new CustomerConflict("VERSION_CONFLICT");
             if (command.ownerAccountId().equals(row.get("owner_id", UUID.class)))
               throw new CustomerConflict("CUSTOMER_ALREADY_ASSIGNED");
+            ownersBefore.put(customerId, row.get("owner_id", UUID.class));
             if (sql.fetchExists(
                 sql.selectOne().from("admissions.customer").where("merged_into_id=?", customerId)))
               throw new CustomerConflict("CUSTOMER_HAS_MERGED_RECORDS");
@@ -2063,6 +2077,7 @@ class CustomerService implements CustomerQueries, CustomerCommands, CustomerDupl
               digest,
               sortedTargets.size(),
               reason);
+          var assignedOwner = ownerDisplay(command.ownerAccountId());
           for (var target : sortedTargets)
             auditCustomerEvent(
                 actor.tenantId(),
@@ -2071,7 +2086,13 @@ class CustomerService implements CustomerQueries, CustomerCommands, CustomerDupl
                 target.customerId(),
                 command.requestId(),
                 "BATCH_OWNER_ASSIGNED",
-                "批次=" + command.requestId());
+                "批次=" + command.requestId(),
+                AuditChangeJson.create()
+                    .field(
+                        "owner_id",
+                        ownerDisplay(ownersBefore.get(target.customerId())),
+                        assignedOwner)
+                    .json());
           return new CustomerBatchAssignResult(
               sortedTargets.size(), targets.stream().map(CustomerVersion::customerId).toList());
         });
@@ -3089,5 +3110,69 @@ class CustomerService implements CustomerQueries, CustomerCommands, CustomerDupl
         action,
         detail,
         RequestTrace.id());
+  }
+
+  /** 带字段级变前变后的审计写入；change_detail 只含真正变化的字段。 */
+  private void audit(
+      Actor actor,
+      UUID school,
+      UUID id,
+      UUID request,
+      String action,
+      boolean duplicate,
+      String changeDetail) {
+    audit(
+        actor.tenantId(), actor.accountId(), school, id, request, action, duplicate, changeDetail);
+  }
+
+  private void audit(
+      UUID tenantId,
+      UUID actorId,
+      UUID school,
+      UUID id,
+      UUID request,
+      String action,
+      boolean duplicate,
+      String changeDetail) {
+    sql.execute(
+        "insert into audit.customer_event(tenant_id,actor_id,school_id,customer_id,request_id,action,duplicate_confirmed,change_detail,trace_id) values (?,?,?,?,?,?,?,cast(? as jsonb),?)",
+        tenantId,
+        actorId,
+        school,
+        id,
+        request,
+        action,
+        duplicate,
+        changeDetail,
+        RequestTrace.id());
+  }
+
+  private void auditCustomerEvent(
+      UUID tenantId,
+      UUID actorId,
+      UUID schoolId,
+      UUID customerId,
+      UUID requestId,
+      String action,
+      String detail,
+      String changeDetail) {
+    sql.execute(
+        "insert into audit.customer_event(tenant_id,actor_id,school_id,customer_id,request_id,action,detail,change_detail,trace_id) values (?,?,?,?,?,?,?,cast(? as jsonb),?)",
+        tenantId,
+        actorId,
+        schoolId,
+        customerId,
+        requestId,
+        action,
+        detail,
+        changeDetail,
+        RequestTrace.id());
+  }
+
+  /** 审计展示用的负责人名称；未分配显示占位，查不到姓名时退回账号标识。 */
+  private String ownerDisplay(UUID accountId) {
+    if (accountId == null) return "（未分配）";
+    var name = organization.employeeDisplayName(accountId);
+    return name == null || name.isBlank() ? accountId.toString() : name;
   }
 }

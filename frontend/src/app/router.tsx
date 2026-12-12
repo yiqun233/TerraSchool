@@ -137,6 +137,11 @@ const ExternalWritebacksPage = lazy(async () => {
   return { default: withUnauthorized(ExternalWritebacksPage) };
 });
 
+const AuditPage = lazy(async () => {
+  const { AuditCenter } = await import("../features/audit/AuditCenter");
+  return { default: withUnauthorized(AuditCenter) };
+});
+
 const ClassRevenuePage = lazy(async () => {
   const { ClassRevenuePage } = await import("../features/finance/ClassRevenuePage");
   return { default: withUnauthorized(ClassRevenuePage) };
@@ -537,6 +542,7 @@ export const router = createBrowserRouter([
       { path: "finance/school-revenue", element: <SchoolRevenuePage /> },
       { path: "finance/settlement", element: <SettlementWorkspacePage /> },
       { path: "finance/settlement-preview", element: <SettlementPreviewPage /> },
+      { path: "audit", element: <AuditPage /> },
       { path: "audit/login-events", element: <LoginEventsPage /> },
       {
         path: "audit/external-writebacks",
