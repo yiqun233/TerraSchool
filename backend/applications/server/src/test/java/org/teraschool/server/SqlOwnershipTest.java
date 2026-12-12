@@ -48,6 +48,9 @@ class SqlOwnershipTest {
               "finance/FundsReconciliationService.java",
               Set.of("audit.funds_event")), // 对账结论写入资金审计流
           Map.entry(
+              "finance/DifferenceLedgerService.java",
+              Set.of("audit.funds_event")), // 差额审核结论写入资金审计流
+          Map.entry(
               "teaching/SchedulingTaskService.java", Set.of("organization.room"))); // 教室优先序由排课界面维护
 
   /**
@@ -58,6 +61,14 @@ class SqlOwnershipTest {
   static final Map<String, Set<String>> READ_EXCEPTIONS =
       Map.ofEntries(
           Map.entry("admissions/AdmissionSourceService.java", Set.of("organization.unit")),
+          Map.entry(
+              "enrollment/EnrollmentSettlementService.java",
+              Set.of("teaching.class", "teaching.lesson")),
+          Map.entry("finance/DifferenceLedgerService.java", Set.of("audit.funds_event")),
+          Map.entry("identity/LoginEventService.java", Set.of("organization.unit")),
+          Map.entry(
+              "teaching/ExternalWritebacks.java",
+              Set.of("identity.account", "organization.unit")),
           Map.entry(
               "admissions/CampaignService.java",
               Set.of("identity.account", "organization.employee")),
@@ -441,7 +452,8 @@ class SqlOwnershipTest {
                   "product.product_composition",
                   "teaching.class",
                   "teaching.consumption",
-                  "teaching.enrollment_class")),
+                  "teaching.enrollment_class",
+                  "teaching.lesson")),
           Map.entry(
               "finance",
               Set.of(

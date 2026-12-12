@@ -49,7 +49,11 @@ class PermissionCatalogTest {
           Map.entry(
               "CONTRACT_TEMPLATE_PUBLISH", "由 ContractService 的私有常量 TEMPLATE_PUBLISH 传入，正则扫不到字面量"),
           Map.entry("CONTRACT_USE", "由 ContractService 的私有常量 CONTRACT_USE 传入，正则扫不到字面量"),
-          Map.entry("PAYMENT_EXCEPTION_GRANT", "由 SchoolAdmissionRules 的私有常量 GRANT 传入，正则扫不到字面量"));
+          Map.entry("PAYMENT_EXCEPTION_GRANT", "由 SchoolAdmissionRules 的私有常量 GRANT 传入，正则扫不到字面量"),
+          Map.entry("SERVICE_FEE_REVIEW", "由 EnrollmentSettlementService 的私有常量传入，正则扫不到字面量"),
+          Map.entry(
+              "EXTRA_CONSUMPTION_MAINTAIN", "由 EnrollmentSettlementService 的私有常量传入，正则扫不到字面量"),
+          Map.entry("DIFFERENCE_REVIEW", "由 DifferenceLedgerService 的私有常量 REVIEW 传入，正则扫不到字面量"));
 
   /**
    * 目录里存在、但当前没有任何校验入口的动作。
