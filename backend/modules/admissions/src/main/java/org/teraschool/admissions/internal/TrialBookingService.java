@@ -47,7 +47,8 @@ class TrialBookingService implements TrialBookingCommands, TrialBookingQueries {
       "select b.id,b.school_id,b.customer_id,c.name as customer_name,c.version as customer_version,"
           + "b.trial_course_id,"
           + "tc.name as course_name,b.scheduled_at,b.advisor_id,b.status,b.result_note,"
-          + "b.enrollment_id,b.version from admissions.trial_booking b"
+          + "b.checked_in_at,b.checked_in_by,b.outcome_note,b.enrollment_id,b.version"
+          + " from admissions.trial_booking b"
           + " join admissions.customer c on c.tenant_id=b.tenant_id and c.id=b.customer_id"
           + " join admissions.trial_course tc on tc.tenant_id=b.tenant_id"
           + " and tc.id=b.trial_course_id";
@@ -264,6 +265,92 @@ class TrialBookingService implements TrialBookingCommands, TrialBookingQueries {
   }
 
   @Override
+  public TrialBooking checkIn(UUID id, TrialCheckIn command) {
+    return recordOutcome(id, command, "ATTENDED", true);
+  }
+
+  @Override
+  public TrialBooking noShow(UUID id, TrialCheckIn command) {
+    return recordOutcome(id, command, "NO_SHOW", false);
+  }
+
+  /**
+   * 签到与爽约共用的写入口：幂等键沿用预约的 status_request_id/status_fingerprint，终态只允许写一次。
+   *
+   * <p>签到额外写 checked_in_at/checked_in_by；爽约只写 outcome_note，不伪造签到事实。
+   */
+  private TrialBooking recordOutcome(
+      UUID id, TrialCheckIn command, String status, boolean checkingIn) {
+    if (id == null) throw new IllegalArgumentException("缺少预约标识");
+    if (command == null || command.requestId() == null) {
+      throw new IllegalArgumentException("缺少请求标识");
+    }
+    if (command.expectedVersion() == null) throw new IllegalArgumentException("需要预约版本号");
+    var note = normalizeNote(command.note());
+    var fingerprint = TrialFingerprints.of(id, status, note);
+    try (var trace = RequestTrace.open(RequestTrace.Source.APPLICATION)) {
+      var scope = actors.requireAction("TRIAL_MAINTAIN");
+      return tx.execute(
+          scope.tenantId(),
+          () -> {
+            var verified = actors.requireActionInTransaction("TRIAL_MAINTAIN");
+            var row = lockBooking(id);
+            var schoolId = row.get("school_id", UUID.class);
+            requireMaintainable(verified, schoolId);
+            if (command.requestId().equals(row.get("status_request_id", UUID.class))) {
+              if (!fingerprint.equals(row.get("status_fingerprint", String.class))) {
+                throw new TrialConflict("IDEMPOTENCY_MISMATCH");
+              }
+              return view(id);
+            }
+            if (row.get("version", Long.class) != command.expectedVersion()) {
+              throw new TrialConflict("VERSION_CONFLICT");
+            }
+            if (!"BOOKED".equals(row.get("status", String.class))) {
+              throw new TrialConflict("TRIAL_BOOKING_STATE_INVALID");
+            }
+            int updated =
+                checkingIn
+                    ? sql.execute(
+                        "update admissions.trial_booking"
+                            + " set status=?,outcome_note=?,checked_in_at=CURRENT_TIMESTAMP,"
+                            + "checked_in_by=?,status_request_id=?,status_fingerprint=?,"
+                            + "version=version+1,updated_at=CURRENT_TIMESTAMP"
+                            + " where id=? and version=?",
+                        status,
+                        note,
+                        verified.accountId(),
+                        command.requestId(),
+                        fingerprint,
+                        id,
+                        command.expectedVersion())
+                    : sql.execute(
+                        "update admissions.trial_booking"
+                            + " set status=?,outcome_note=?,status_request_id=?,status_fingerprint=?,"
+                            + "version=version+1,updated_at=CURRENT_TIMESTAMP"
+                            + " where id=? and version=?",
+                        status,
+                        note,
+                        command.requestId(),
+                        fingerprint,
+                        id,
+                        command.expectedVersion());
+            if (updated != 1) throw new TrialConflict("VERSION_CONFLICT");
+            audit(
+                verified,
+                schoolId,
+                null,
+                id,
+                checkingIn ? "CHECKED_IN" : "NO_SHOW",
+                checkingIn ? "status,checkedInAt,checkedInBy,outcomeNote" : "status,outcomeNote",
+                note,
+                command.requestId());
+            return view(id);
+          });
+    }
+  }
+
+  @Override
   public TrialConversionState prepareConversion(UUID id, Long expectedVersion, String fingerprint) {
     if (id == null) throw new IllegalArgumentException("缺少预约标识");
     if (expectedVersion == null) throw new IllegalArgumentException("需要预约版本号");
@@ -434,6 +521,7 @@ class TrialBookingService implements TrialBookingCommands, TrialBookingQueries {
 
   private TrialBooking view(Record row, Function<UUID, String> advisorNames) {
     var scheduledAt = row.get("scheduled_at", OffsetDateTime.class);
+    var checkedInAt = row.get("checked_in_at", OffsetDateTime.class);
     var advisorId = row.get("advisor_id", UUID.class);
     return new TrialBooking(
         row.get("id", UUID.class),
@@ -448,6 +536,9 @@ class TrialBookingService implements TrialBookingCommands, TrialBookingQueries {
         advisorNames.apply(advisorId),
         row.get("status", String.class),
         row.get("result_note", String.class),
+        checkedInAt == null ? null : checkedInAt.atZoneSameInstant(LOCAL_ZONE).format(ISO),
+        row.get("checked_in_by", UUID.class),
+        row.get("outcome_note", String.class),
         row.get("enrollment_id", UUID.class),
         row.get("version", Long.class));
   }

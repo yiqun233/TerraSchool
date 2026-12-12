@@ -18,6 +18,13 @@ public interface TrialBookingCommands {
       UUID requestId, Long expectedVersion, String status, String resultNote) {}
 
   /**
+   * 试听到课签到或爽约：只允许 BOOKED 流转一次，note 是可选的到课/爽约说明。
+   *
+   * <p>requestId 命中同一预约的上一次签到请求时按指纹幂等；expectedVersion 不匹配报版本冲突。
+   */
+  record TrialCheckIn(UUID requestId, Long expectedVersion, String note) {}
+
+  /**
    * 转报名前的预约状态快照。
    *
    * <p>enrollmentId 非空表示该预约已经转化过，调用方按 convertFingerprint 判定是否为同一请求重放。
@@ -36,6 +43,12 @@ public interface TrialBookingCommands {
   TrialBooking book(CreateTrialBooking command);
 
   TrialBooking changeStatus(UUID id, UpdateTrialStatus command);
+
+  /** 到课签到：状态置 ATTENDED，同时记录签到时间与签到账号。 */
+  TrialBooking checkIn(UUID id, TrialCheckIn command);
+
+  /** 爽约登记：状态置 NO_SHOW，不记录签到时间。 */
+  TrialBooking noShow(UUID id, TrialCheckIn command);
 
   /** 锁定预约行并校验转化前置条件；已转化时直接返回既有报名。 */
   TrialConversionState prepareConversion(UUID id, Long expectedVersion, String fingerprint);

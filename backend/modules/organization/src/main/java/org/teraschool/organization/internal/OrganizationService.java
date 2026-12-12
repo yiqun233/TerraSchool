@@ -252,7 +252,9 @@ public class OrganizationService implements OrganizationQueries {
     return tx.execute(
         actor.tenantId(),
         () -> {
-          var where = new StringBuilder(" where d.kind='DEPARTMENT' and d.school_id=?");
+          var where =
+              new StringBuilder(
+                  " where d.kind='DEPARTMENT' and d.deleted_at is null and d.school_id=?");
           var args = new java.util.ArrayList<Object>();
           args.add(schoolId);
           if (!keyword.isEmpty()) {

@@ -207,6 +207,7 @@ public class DepartmentMaintenance implements DepartmentManagement {
           schoolGuard.lock(actor.tenantId());
           var current = actors.requireOrganizationMaintainerInTransaction();
           var row = departmentRowForUpdate(id, current);
+          requireNotDeleted(row);
           UUID schoolId = row.get("school_id", UUID.class);
           requireSchool(current, schoolId);
           schoolGuard.requireActive(schoolId);
@@ -305,6 +306,7 @@ public class DepartmentMaintenance implements DepartmentManagement {
         requiredSchoolId == null
             ? departmentRowForUpdate(id, current)
             : departmentRowForUpdateInSchool(id, current, requiredSchoolId);
+    requireNotDeleted(row);
     UUID schoolId = row.get("school_id", UUID.class);
     requireSchool(current, schoolId);
     schoolGuard.requireActive(schoolId);
@@ -372,6 +374,7 @@ public class DepartmentMaintenance implements DepartmentManagement {
         requiredSchoolId == null
             ? departmentRowForUpdate(id, current)
             : departmentRowForUpdateInSchool(id, current, requiredSchoolId);
+    requireNotDeleted(row);
     UUID schoolId = row.get("school_id", UUID.class);
     requireSchool(current, schoolId);
     schoolGuard.requireActive(schoolId);
@@ -409,6 +412,76 @@ public class DepartmentMaintenance implements DepartmentManagement {
         statusJson(row),
         JSON.writeValueAsString(Map.of("active", input.active(), "version", version + 1)),
         requestId);
+    return after;
+  }
+
+  @Override
+  public DepartmentBlockers deletionBlockers(UUID id) {
+    var actor = actors.requireOrganizationMaintainer();
+    if (id == null) throw new IllegalArgumentException("需要部门身份");
+    return tx.execute(
+        actor.tenantId(),
+        () -> {
+          var current = actors.requireOrganizationMaintainerInTransaction();
+          var row = departmentRow(id, current);
+          return stateChecks.deletionBlockers(row.get("school_id", UUID.class), id);
+        });
+  }
+
+  @Override
+  public DepartmentView delete(UUID id, DeleteDepartment input) {
+    var actor = actors.requireOrganizationMaintainer();
+    if (id == null || input == null || input.expectedVersion() == null) {
+      throw new IllegalArgumentException("需要部门身份、版本和删除原因");
+    }
+    var reason = deleteReason(input.reason());
+    return tx.execute(
+        actor.tenantId(),
+        () -> {
+          schoolGuard.lock(actor.tenantId());
+          var current = actors.requireOrganizationMaintainerInTransaction();
+          return deleteLocked(current, id, input, reason);
+        });
+  }
+
+  /**
+   * 调用方已取得机构写锁；本方法复查版本与引用后只写删除标记。
+   *
+   * <p>已删除的部门按幂等处理：同版本重放返回当前视图，不重复报冲突，也不改写删除原因。
+   */
+  private DepartmentView deleteLocked(
+      Actor current, UUID id, DeleteDepartment input, String reason) {
+    var row = departmentRowForUpdate(id, current);
+    UUID schoolId = row.get("school_id", UUID.class);
+    requireSchool(current, schoolId);
+    schoolGuard.requireActive(schoolId);
+    long version = row.get("version", Long.class);
+    if (version != input.expectedVersion()) throw new OrganizationConflict("VERSION_CONFLICT");
+    if (row.get("deleted_at") != null) return viewById(id);
+    var blockers = stateChecks.deletionBlockers(schoolId, id);
+    if (!blockers.items().isEmpty())
+      throw new OrganizationBlocked("DEPARTMENT_HAS_REFERENCES", blockers.items());
+    var changed =
+        sql.fetchOne(
+            "update organization.unit set deleted_at=CURRENT_TIMESTAMP,deleted_by=?,"
+                + "delete_reason=?,version=version+1"
+                + " where id=? and version=? and kind='DEPARTMENT' and deleted_at is null"
+                + " returning id",
+            current.accountId(),
+            reason,
+            id,
+            version);
+    if (changed == null) throw new OrganizationConflict("VERSION_CONFLICT");
+    DepartmentView after = viewById(id);
+    audit(
+        current,
+        "ORGANIZATION_DEPARTMENT_DELETE",
+        id,
+        schoolId,
+        row.get("name", String.class),
+        row.get("name", String.class),
+        profileJson(row),
+        deletionJson(reason, version + 1));
     return after;
   }
 
@@ -969,7 +1042,7 @@ public class DepartmentMaintenance implements DepartmentManagement {
   private Record requireParent(Actor actor, UUID schoolId, UUID parentId, boolean requireActive) {
     var row =
         sql.fetchOne(
-            "select id,school_id,kind,active,name,code from organization.unit"
+            "select id,school_id,kind,active,name,code,deleted_at from organization.unit"
                 + " where id=? and school_id=? for update",
             parentId,
             schoolId);
@@ -977,6 +1050,7 @@ public class DepartmentMaintenance implements DepartmentManagement {
       throw new AccessDeniedException("父部门不可访问");
     if (!"DEPARTMENT".equals(row.get("kind", String.class)))
       throw new OrganizationConflict("PARENT_NOT_DEPARTMENT");
+    if (row.get("deleted_at") != null) throw new OrganizationConflict("PARENT_DELETED");
     if (requireActive) {
       if (!Boolean.TRUE.equals(row.get("active", Boolean.class)))
         throw new OrganizationConflict("PARENT_INACTIVE");
@@ -1049,7 +1123,7 @@ public class DepartmentMaintenance implements DepartmentManagement {
         sql.fetchOne(
             "select id,school_id,name,code,remark,active,version,parent_id,leader_employee_id,"
                 + "leader_name,legacy_code,legacy_school_code,legacy_parent_code,legacy_leader_code,"
-                + "legacy_active,legacy_teaching_item_code,legacy_pr_distribution"
+                + "legacy_active,legacy_teaching_item_code,legacy_pr_distribution,deleted_at"
                 + " from organization.unit where id=? and kind='DEPARTMENT' for update",
             id);
     if (row == null || !actor.schools().contains(row.get("school_id", UUID.class)))
@@ -1068,7 +1142,7 @@ public class DepartmentMaintenance implements DepartmentManagement {
         sql.fetchOne(
             "select id,school_id,name,code,remark,active,version,parent_id,leader_employee_id,"
                 + "leader_name,legacy_code,legacy_school_code,legacy_parent_code,legacy_leader_code,"
-                + "legacy_active,legacy_teaching_item_code,legacy_pr_distribution"
+                + "legacy_active,legacy_teaching_item_code,legacy_pr_distribution,deleted_at"
                 + " from organization.unit"
                 + " where id=? and school_id=? and kind='DEPARTMENT' for update",
             id,
@@ -1133,6 +1207,11 @@ public class DepartmentMaintenance implements DepartmentManagement {
         row.get("legacy_active", Boolean.class),
         row.get("legacy_teaching_item_code", String.class),
         row.get("legacy_pr_distribution", Boolean.class));
+  }
+
+  /** 已软删的部门不再接受改名、换上级或启停，只有删除本身保持幂等返回。 */
+  private static void requireNotDeleted(Record row) {
+    if (row.get("deleted_at") != null) throw new OrganizationConflict("DEPARTMENT_DELETED");
   }
 
   private static String validName(String name) {
@@ -1231,6 +1310,21 @@ public class DepartmentMaintenance implements DepartmentManagement {
         Map.of(
             "active", row.get("active", Boolean.class),
             "version", row.get("version", Long.class)));
+  }
+
+  /** 删除原因必填、限长并拒绝控制字符；保存去掉首尾空白后的原文。 */
+  private static String deleteReason(String value) {
+    var trimmed = value == null ? "" : value.strip();
+    if (trimmed.isEmpty()
+        || trimmed.length() > 200
+        || trimmed.codePoints().anyMatch(Character::isISOControl)) {
+      throw new IllegalArgumentException("删除原因必填且不得超过200字符");
+    }
+    return trimmed;
+  }
+
+  private static String deletionJson(String reason, long version) {
+    return JSON.writeValueAsString(Map.of("deleted", true, "reason", reason, "version", version));
   }
 
   /** 批量动作把持久 requestId 合并进 after JSON，保留原有业务快照且不占用名称列。 */

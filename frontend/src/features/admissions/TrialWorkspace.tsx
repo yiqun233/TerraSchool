@@ -158,23 +158,43 @@ export function TrialWorkspace({
     void queryClient.invalidateQueries({ queryKey: ["trial-bookings"] });
   }
 
+  /** 签到与爽约走独立端点，登记到课时间；取消仍走通用状态端点。 */
   async function changeStatus(booking: Booking, next: string) {
     setError("");
     setNotice("");
     try {
       const token = await csrf();
-      checked(
-        await api.POST("/api/admissions/trial-bookings/{id}/status", {
-          params: { path: { id: booking.id! } },
-          headers: { [token.headerName!]: token.token! },
-          body: {
-            requestId: newRequestId(),
-            expectedVersion: booking.version,
-            status: next,
-          },
-        }),
-        "更新签到状态失败",
-      );
+      const headers = { [token.headerName!]: token.token! };
+      if (next === "ATTENDED" || next === "NO_SHOW") {
+        const path =
+          next === "ATTENDED"
+            ? "/api/admissions/trial-bookings/{id}/check-in"
+            : "/api/admissions/trial-bookings/{id}/no-show";
+        checked(
+          await api.POST(path, {
+            params: { path: { id: booking.id! } },
+            headers,
+            body: {
+              requestId: newRequestId(),
+              expectedVersion: booking.version,
+            },
+          }),
+          next === "ATTENDED" ? "登记到课失败" : "登记缺席失败",
+        );
+      } else {
+        checked(
+          await api.POST("/api/admissions/trial-bookings/{id}/status", {
+            params: { path: { id: booking.id! } },
+            headers,
+            body: {
+              requestId: newRequestId(),
+              expectedVersion: booking.version,
+              status: next,
+            },
+          }),
+          "更新签到状态失败",
+        );
+      }
       setNotice("预约已登记为" + (statusLabels[next] ?? next) + "。");
       await queryClient.invalidateQueries({ queryKey: ["trial-bookings"] });
     } catch (failure) {
@@ -406,9 +426,16 @@ export function TrialWorkspace({
                         ),
                       },
                       {
-                        title: "报名单号",
+                        title: "转化状态",
                         dataIndex: "enrollmentId",
-                        render: (value?: string) => (value ? "已生成" : "-"),
+                        render: (value?: string) =>
+                          value ? (
+                            <Tag color="purple">已转化</Tag>
+                          ) : (
+                            <span style={{ color: "var(--ts-muted, #666)" }}>
+                              未转化
+                            </span>
+                          ),
                       },
                       {
                         title: "操作",

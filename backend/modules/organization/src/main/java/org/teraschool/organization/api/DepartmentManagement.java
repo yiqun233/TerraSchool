@@ -8,7 +8,7 @@ import java.util.UUID;
  *
  * <p>部门与校区平行直属学校：{@code parentId} 为空表示学校直属部门，非空时必须是同校且可用的部门，不能是校区，
  * 也不能形成自指或循环。所有写入都在学校级组织锁内重新检查权限、学校状态、版本和父级；并发修改不能拿旧版本
- * 静默覆盖，冲突返回稳定业务码。部门不提供删除动作，停用只改自身状态，不级联下级、成员或历史关系。
+ * 静默覆盖，冲突返回稳定业务码。停用只改自身状态，不级联下级、成员或历史关系。删除是软删，只在部门已无下级、 无员工归属、无角色部门范围引用时允许，删除原因必填并写审计；不做物理删除。
  *
  * <p>新建使用持久请求身份：同一账号同一 requestId 只创建一次，换参数重放拒绝；结果未确认时可原样重试并返回
  * 首次创建结果。负责人优先关联同校员工并保存姓名快照；未匹配的历史姓名仍保留在快照字段中，供迁移对照和展示。
@@ -45,6 +45,9 @@ public interface DepartmentManagement {
 
   /** 调整上级；parentId 为空表示移回学校直属。上级必须同校、为可用部门且不形成循环。 */
   record MoveDepartment(Long expectedVersion, UUID parentId) {}
+
+  /** 删除部门（软删）：只打删除标记，不物理删除；reason 必填，用于审计与事后追溯。 */
+  record DeleteDepartment(Long expectedVersion, String reason) {}
 
   /** 停用/恢复；停用前在机构锁内复检活跃下级与在职成员，恢复要求父级仍可用。 */
   record UpdateDepartmentStatus(Long expectedVersion, Boolean active) {}
@@ -121,6 +124,12 @@ public interface DepartmentManagement {
 
   /** 只读停用预览；不持写锁，真正停用时会在机构锁内重新检查。 */
   DepartmentBlockers departmentBlockers(UUID id);
+
+  /** 只读删除预览：列出仍挡住删除的下级、员工归属和角色部门范围。 */
+  DepartmentBlockers deletionBlockers(UUID id);
+
+  /** 删除部门；无引用时打删除标记，版本冲突或仍有引用返回稳定业务码。 */
+  DepartmentView delete(UUID id, DeleteDepartment input);
 
   DepartmentBatchResult batchParent(BatchDepartmentParent input);
 

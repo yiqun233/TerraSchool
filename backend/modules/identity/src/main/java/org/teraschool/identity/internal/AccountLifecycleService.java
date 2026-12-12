@@ -1,6 +1,9 @@
 package org.teraschool.identity.internal;
 
 import java.nio.charset.StandardCharsets;
+import java.time.Instant;
+import java.time.ZoneOffset;
+import java.time.format.DateTimeFormatter;
 import java.util.ArrayList;
 import java.util.HashSet;
 import java.util.List;
@@ -17,6 +20,10 @@ import org.teraschool.platform.api.RequestTrace;
 @Service
 public class AccountLifecycleService {
   private static final String LOGIN_HISTORY_LOCK = "identity:account-login-history";
+  private static final String REVOKED_MARKER = "#revoked-";
+  private static final int LOGIN_LIMIT = 150;
+  private static final DateTimeFormatter REVOKED_STAMP =
+      DateTimeFormatter.ofPattern("yyyyMMddHHmmss").withZone(ZoneOffset.UTC);
   private final AccountAuthorizations authorization;
   private final DSLContext sql;
   private final PasswordEncoder passwords;
@@ -270,6 +277,82 @@ public class AccountLifecycleService {
           audit(actor, "ACCOUNT_PASSWORD_RESET", before, after);
           return after;
         });
+  }
+
+  public AccountView revoke(UUID id, RevokeAccount input) {
+    return authorization.managed(
+        actor -> {
+          if (input == null) throw new IllegalArgumentException("需要版本和撤销原因");
+          var current = load(id, actor);
+          // 已撤销的账号保留停用与归档登录名，重复调用直接返回当前状态。
+          if (revoked(current)) return current;
+          lockLoginHistory();
+          // 等锁期间可能有并发改名或撤销，重读后再比较版本。
+          var before = load(id, actor);
+          if (revoked(before)) return before;
+          check(input.expectedVersion(), before);
+          String reason = reason(input.reason());
+          String archived = archivedLogin(before.login());
+          try {
+            if (sql.execute(
+                    "update identity.account set active=false,login=?,"
+                        + "credential_version=credential_version+1 where id=? and credential_version=?",
+                    archived,
+                    id,
+                    input.expectedVersion())
+                != 1) throw new AuthorizationConflict("ACCOUNT_VERSION_CONFLICT");
+          } catch (DuplicateKeyException duplicate) {
+            throw new AuthorizationConflict("ACCOUNT_LOGIN_UNAVAILABLE");
+          }
+          // 原登录名转入可复用状态：归档行不再占用历史名，新账号可以重新申请。
+          sql.execute(
+              "update identity.account_login_history set released_at=CURRENT_TIMESTAMP,released_by=? where login=? and released_at is null",
+              actor.accountId(),
+              before.login());
+          if (!authorization.hasFullAdministrator())
+            throw new AuthorizationConflict("LAST_AUTHORIZATION_ADMINISTRATOR");
+          var after = load(id, actor);
+          auditRevoked(actor, before, after, reason);
+          return after;
+        });
+  }
+
+  private static boolean revoked(AccountView account) {
+    return !account.active() && account.login().contains(REVOKED_MARKER);
+  }
+
+  private static String archivedLogin(String login) {
+    String suffix = REVOKED_MARKER + REVOKED_STAMP.format(Instant.now());
+    String kept =
+        login.length() + suffix.length() <= LOGIN_LIMIT
+            ? login
+            : login.substring(0, LOGIN_LIMIT - suffix.length());
+    return kept + suffix;
+  }
+
+  private static String reason(String value) {
+    if (value == null || value.isBlank()) return null;
+    String text = value.strip();
+    if (text.length() > 200 || text.codePoints().anyMatch(Character::isISOControl))
+      throw new IllegalArgumentException("撤销原因不得超过200字符且不含控制字符");
+    return text;
+  }
+
+  private void auditRevoked(
+      CurrentPermissions actor, AccountView before, AccountView after, String reason) {
+    sql.execute(
+        "insert into audit.account_lifecycle_event(tenant_id,actor_id,account_id,action,previous_version,next_version,active,trace_id,previous_login,next_login,reason) values (?,?,?,?,?,?,?,?,?,?,?)",
+        actor.tenantId(),
+        actor.accountId(),
+        after.id(),
+        "ACCOUNT_REVOKE",
+        before.version(),
+        after.version(),
+        after.active(),
+        RequestTrace.id(),
+        before.login(),
+        after.login(),
+        reason);
   }
 
   public AccountView revokeSessions(UUID id, RevokeAccountSessions input) {

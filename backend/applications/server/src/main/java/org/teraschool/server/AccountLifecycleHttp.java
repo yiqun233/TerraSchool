@@ -54,4 +54,9 @@ class AccountLifecycleHttp {
   AccountView revoke(@PathVariable UUID id, @RequestBody RevokeAccountSessions input) {
     return accounts.revokeSessions(id, input);
   }
+
+  @PostMapping(value = "/{id}/revoke", consumes = "application/json")
+  AccountView revokeAccount(@PathVariable UUID id, @RequestBody RevokeAccount input) {
+    return accounts.revoke(id, input);
+  }
 }

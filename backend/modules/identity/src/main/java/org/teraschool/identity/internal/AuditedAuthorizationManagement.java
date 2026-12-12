@@ -193,6 +193,10 @@ public class AuditedAuthorizationManagement
         FailureAudit.Action.ACCOUNT_SESSIONS_REVOKE, id, () -> lifecycle.revokeSessions(id, input));
   }
 
+  public AccountLifecycle.AccountView revoke(UUID id, AccountLifecycle.RevokeAccount input) {
+    return invoke(FailureAudit.Action.ACCOUNT_REVOKE, id, () -> lifecycle.revoke(id, input));
+  }
+
   private <T> T invoke(
       FailureAudit.Action action, UUID account, java.util.function.Supplier<T> work) {
     try (var scope = RequestTrace.open(RequestTrace.Source.APPLICATION)) {

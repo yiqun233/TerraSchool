@@ -253,6 +253,20 @@ class OrganizationHttp {
     return departmentCommands.departmentBlockers(id);
   }
 
+  /** 删除预览：仍挡住删除的下级、员工归属和角色部门范围。 */
+  @GetMapping("/api/organization/departments/{id}/delete-blockers")
+  DepartmentManagement.DepartmentBlockers departmentDeleteBlockers(
+      @PathVariable java.util.UUID id) {
+    return departmentCommands.deletionBlockers(id);
+  }
+
+  /** 删除部门：只在无下级、无员工归属、无角色范围引用时软删；原因必填。 */
+  @PostMapping(value = "/api/organization/departments/{id}/delete", consumes = "application/json")
+  DepartmentView deleteDepartment(
+      @PathVariable java.util.UUID id, @RequestBody DepartmentManagement.DeleteDepartment input) {
+    return departmentCommands.delete(id, input);
+  }
+
   /** 批量调整上级；逐项返回成功、冲突或阻断，不把整批合并成一个事务。 */
   @PostMapping(value = "/api/organization/departments/batch-parent", consumes = "application/json")
   DepartmentManagement.DepartmentBatchResult batchDepartmentParent(
