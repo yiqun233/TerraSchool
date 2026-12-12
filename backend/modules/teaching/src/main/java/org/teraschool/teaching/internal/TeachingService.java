@@ -323,8 +323,43 @@ public class TeachingService implements TeachingQueries, TeachingCommands, Consu
   }
 
   @Override
-  public StudentConsumptionPage studentConsumption(UUID schoolId, int page, int size) {
-    return reporting.studentConsumption(schoolId, page, size);
+  public StudentConsumptionPage studentConsumption(
+      UUID schoolId,
+      String from,
+      String to,
+      UUID studentId,
+      UUID enrollmentId,
+      UUID classId,
+      Integer settlementMode,
+      int page,
+      int size) {
+    return reporting.studentConsumption(
+        schoolId, from, to, studentId, enrollmentId, classId, settlementMode, page, size);
+  }
+
+  @Override
+  public StudentConsumptionSummary studentConsumptionSummary(
+      UUID schoolId, String from, String to, String groupBy) {
+    return reporting.studentConsumptionSummary(schoolId, from, to, groupBy);
+  }
+
+  @Override
+  public String exportStudentConsumptionCsv(
+      UUID schoolId,
+      String from,
+      String to,
+      UUID studentId,
+      UUID enrollmentId,
+      UUID classId,
+      Integer settlementMode) {
+    return reporting.exportStudentConsumptionCsv(
+        schoolId, from, to, studentId, enrollmentId, classId, settlementMode);
+  }
+
+  @Override
+  public String exportStudentConsumptionSummaryCsv(
+      UUID schoolId, String from, String to, String groupBy) {
+    return reporting.exportStudentConsumptionSummaryCsv(schoolId, from, to, groupBy);
   }
 
   @Override

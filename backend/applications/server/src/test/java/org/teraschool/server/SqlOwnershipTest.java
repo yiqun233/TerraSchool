@@ -48,8 +48,11 @@ class SqlOwnershipTest {
               "finance/FundsReconciliationService.java",
               Set.of("audit.funds_event")), // 对账结论写入资金审计流
           Map.entry(
+              "finance/BalanceCheckService.java",
+              Set.of("audit.funds_event")), // 资金课时对账导出写入资金审计流
+          Map.entry(
               "finance/DifferenceLedgerService.java",
-              Set.of("audit.funds_event")), // 差额审核结论写入资金审计流
+              Set.of("audit.funds_event")), // 差额台账审批结论写入资金审计流
           Map.entry(
               "teaching/SchedulingTaskService.java", Set.of("organization.room"))); // 教室优先序由排课界面维护
 
@@ -153,7 +156,12 @@ class SqlOwnershipTest {
                   "organization.unit",
                   "product.curriculum",
                   "product.product_campus",
-                  "product.product_composition")),
+                  "product.product_composition",
+                  // 学员消费报表按班级过滤报名，班级成员表归属教务域（H12-01）。
+                  "teaching.enrollment_class")),
+          Map.entry(
+              "enrollment/EnrollmentSettlementService.java",
+              Set.of("teaching.class", "teaching.lesson")), // 服务费/额外消费核账读取课次归属
           Map.entry(
               "enrollment/GroupTrainingService.java",
               Set.of(
@@ -168,6 +176,26 @@ class SqlOwnershipTest {
               "enrollment/SettlementService.java",
               Set.of("product.curriculum", "teaching.consumption")),
           Map.entry("enrollment/SchoolAdmissionRules.java", Set.of("organization.unit")),
+          Map.entry(
+              "finance/DifferenceLedgerService.java",
+              Set.of("audit.funds_event")), // 差额台账审批写资金审计流并回读该表
+          Map.entry(
+              "finance/BalanceCheckService.java",
+              Set.of(
+                  "archive.student",
+                  "audit.funds_event",
+                  "enrollment.enrollment",
+                  "enrollment.enrollment_course",
+                  "enrollment.extra_consumption",
+                  "enrollment.hours_cancellation",
+                  "enrollment.service_fee_consumption",
+                  "funds.account_entry",
+                  "funds.allocation",
+                  "funds.cash_refund",
+                  "funds.receipt",
+                  "organization.unit",
+                  "teaching.consumption",
+                  "teaching.lesson")),
           Map.entry(
               "finance/FundsReconciliationService.java",
               Set.of(
@@ -219,6 +247,8 @@ class SqlOwnershipTest {
           Map.entry("identity/AccountAuthorizations.java", Set.of("organization.unit")),
           Map.entry("identity/DatabaseIdentity.java", Set.of("organization.unit")),
           Map.entry("identity/ListViewPreferencesService.java", Set.of("archive.students")),
+          // 登录事件按学校展示，需读取学校档案（既有实现，同步登记）。
+          Map.entry("identity/LoginEventService.java", Set.of("organization.unit")),
           Map.entry(
               "identity/RoleTemplates.java",
               Set.of(
@@ -321,6 +351,10 @@ class SqlOwnershipTest {
               "teaching/SchedulingSettingsService.java",
               Set.of("organization.room", "organization.teacher", "organization.unit")),
           Map.entry("teaching/SchedulingTaskService.java", Set.of("organization.room")),
+          // 外部写入回执需要读取操作账号与学校档案（既有实现，同步登记）。
+          Map.entry(
+              "teaching/ExternalWritebacks.java",
+              Set.of("identity.account", "organization.unit")),
           Map.entry(
               "teaching/TeacherCourseEligibility.java",
               Set.of(
@@ -346,9 +380,17 @@ class SqlOwnershipTest {
           Map.entry(
               "teaching/TeachingNotificationSettings.java",
               Set.of("identity.account", "identity.permission_role", "identity.role_action")),
+          // 学员消费明细与汇总按报名聚合五类消费事件，需要只读资金退款与差额台账（H12-01）。
           Map.entry(
               "teaching/TeachingReporting.java",
               Set.of(
+                  "archive.student",
+                  "enrollment.enrollment",
+                  "enrollment.enrollment_course",
+                  "enrollment.extra_consumption",
+                  "enrollment.service_fee_consumption",
+                  "finance.difference_ledger",
+                  "funds.cash_refund",
                   "organization.employee",
                   "organization.room",
                   "organization.teacher",
@@ -460,8 +502,12 @@ class SqlOwnershipTest {
                   "archive.student",
                   "audit.funds_event",
                   "enrollment.enrollment",
+                  "enrollment.enrollment_course",
+                  "enrollment.extra_consumption",
                   "enrollment.group_training_allocation",
                   "enrollment.group_training_payment",
+                  "enrollment.hours_cancellation",
+                  "enrollment.service_fee_consumption",
                   "funds.account_entry",
                   "funds.allocation",
                   "funds.cash_refund",
@@ -469,6 +515,7 @@ class SqlOwnershipTest {
                   "organization.unit",
                   "teaching.attendance",
                   "teaching.class",
+                  "teaching.consumption",
                   "teaching.enrollment_class",
                   "teaching.lesson",
                   "teaching.lesson_correction")),
@@ -528,8 +575,12 @@ class SqlOwnershipTest {
                   "enrollment.charge",
                   "enrollment.enrollment",
                   "enrollment.enrollment_course",
+                  "enrollment.extra_consumption",
                   "enrollment.hours_cancellation",
+                  "enrollment.service_fee_consumption",
+                  "finance.difference_ledger",
                   "funds.allocation",
+                  "funds.cash_refund",
                   "funds.receipt",
                   "identity.account",
                   "identity.account_permission",

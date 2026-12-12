@@ -75,12 +75,65 @@ class TeachingHttp {
     return queries.timetableRows(schoolId, from, to, view);
   }
 
+  /** 学员消费明细：可按消费发生日期、学员、报名、班级与结算方式筛选。 */
   @GetMapping("/api/teaching/reports/student-consumption")
   TeachingQueries.StudentConsumptionPage studentConsumption(
       @RequestParam UUID schoolId,
+      @RequestParam(defaultValue = "") String from,
+      @RequestParam(defaultValue = "") String to,
+      @RequestParam(required = false) UUID studentId,
+      @RequestParam(required = false) UUID enrollmentId,
+      @RequestParam(required = false) UUID classId,
+      @RequestParam(required = false) Integer settlementMode,
       @RequestParam(defaultValue = "0") int page,
       @RequestParam(defaultValue = "50") int size) {
-    return queries.studentConsumption(schoolId, page, size);
+    return queries.studentConsumption(
+        schoolId, from, to, studentId, enrollmentId, classId, settlementMode, page, size);
+  }
+
+  /** 学员消费汇总：groupBy 取 ENROLLMENT、STUDENT、MODE 或 MONTH。 */
+  @GetMapping("/api/teaching/reports/student-consumption/summary")
+  TeachingQueries.StudentConsumptionSummary studentConsumptionSummary(
+      @RequestParam UUID schoolId,
+      @RequestParam(defaultValue = "") String from,
+      @RequestParam(defaultValue = "") String to,
+      @RequestParam(defaultValue = "ENROLLMENT") String groupBy) {
+    return queries.studentConsumptionSummary(schoolId, from, to, groupBy);
+  }
+
+  /** 学员消费明细 CSV：UTF-8 BOM、单次最多 5000 行，导出写审计。 */
+  @GetMapping(
+      value = "/api/teaching/reports/student-consumption/export",
+      produces = "text/csv; charset=UTF-8")
+  org.springframework.http.ResponseEntity<String> exportStudentConsumption(
+      @RequestParam UUID schoolId,
+      @RequestParam(defaultValue = "") String from,
+      @RequestParam(defaultValue = "") String to,
+      @RequestParam(required = false) UUID studentId,
+      @RequestParam(required = false) UUID enrollmentId,
+      @RequestParam(required = false) UUID classId,
+      @RequestParam(required = false) Integer settlementMode) {
+    return org.springframework.http.ResponseEntity.ok()
+        .header("Content-Disposition", "attachment; filename=\"student-consumption.csv\"")
+        .body(
+            queries.exportStudentConsumptionCsv(
+                schoolId, from, to, studentId, enrollmentId, classId, settlementMode));
+  }
+
+  /** 学员消费汇总 CSV：内容与汇总接口一致，末行合计，导出写审计。 */
+  @GetMapping(
+      value = "/api/teaching/reports/student-consumption/export-summary",
+      produces = "text/csv; charset=UTF-8")
+  org.springframework.http.ResponseEntity<String> exportStudentConsumptionSummary(
+      @RequestParam UUID schoolId,
+      @RequestParam(defaultValue = "") String from,
+      @RequestParam(defaultValue = "") String to,
+      @RequestParam(defaultValue = "ENROLLMENT") String groupBy) {
+    return org.springframework.http.ResponseEntity.ok()
+        .header(
+            "Content-Disposition",
+            "attachment; filename=\"student-consumption-summary.csv\"")
+        .body(queries.exportStudentConsumptionSummaryCsv(schoolId, from, to, groupBy));
   }
 
   @GetMapping("/api/teaching/reports/attendance")

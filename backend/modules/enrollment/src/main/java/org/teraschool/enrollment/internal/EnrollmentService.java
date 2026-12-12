@@ -165,13 +165,12 @@ public class EnrollmentService implements EnrollmentQueries, EnrollmentCommands,
   }
 
   @Override
-  public ConsumptionBasePage consumptionBase(UUID schoolId, int page, int size) {
-    return consumptionBase(schoolId, null, page, size);
-  }
-
-  @Override
   public ConsumptionBasePage consumptionBase(
-      UUID schoolId, List<UUID> curriculumIds, int page, int size) {
+      UUID schoolId,
+      List<UUID> curriculumIds,
+      ConsumptionFilter filter,
+      int page,
+      int size) {
     if (schoolId == null) throw new IllegalArgumentException("需要学校");
     if (page < 0 || page > 100000 || size < 1 || size > 100)
       throw new IllegalArgumentException("分页超出范围");
@@ -180,6 +179,9 @@ public class EnrollmentService implements EnrollmentQueries, EnrollmentCommands,
             || curriculumIds.stream().anyMatch(Objects::isNull)
             || new HashSet<>(curriculumIds).size() != curriculumIds.size()))
       throw new IllegalArgumentException("教学项目范围无效");
+    if (filter != null && filter.settlementMode() != null
+        && (filter.settlementMode() < 0 || filter.settlementMode() > 5))
+      throw new IllegalArgumentException("结算方式无效");
     var scope = actors.requireResourceScope("ENROLLMENT");
     requireReadable(scope, schoolId);
     return tx.execute(
@@ -187,32 +189,52 @@ public class EnrollmentService implements EnrollmentQueries, EnrollmentCommands,
         () -> {
           var verified = actors.requireResourceScopeInTransaction("ENROLLMENT");
           requireReadable(verified, schoolId);
-          var coursePredicate = "";
+          var predicates = new StringBuilder();
           var args = new ArrayList<Object>();
           args.add(schoolId);
           if (curriculumIds != null) {
             if (curriculumIds.isEmpty()) {
-              coursePredicate = " and false";
+              predicates.append(" and false");
             } else {
               var marks = String.join(",", Collections.nCopies(curriculumIds.size(), "?"));
-              coursePredicate =
+              predicates.append(
                   " and exists(select 1 from enrollment.enrollment_course visible_course"
                       + " where visible_course.enrollment_id=e.id and visible_course.curriculum_id in ("
                       + marks
                       + ")) and not exists(select 1 from enrollment.enrollment_course hidden_course"
                       + " where hidden_course.enrollment_id=e.id and hidden_course.curriculum_id not in ("
                       + marks
-                      + "))";
+                      + "))");
               args.addAll(curriculumIds);
               args.addAll(curriculumIds);
             }
           }
-          var filterArgs = args.toArray();
+          if (filter != null) {
+            if (filter.studentId() != null) {
+              predicates.append(" and e.student_id=?");
+              args.add(filter.studentId());
+            }
+            if (filter.enrollmentId() != null) {
+              predicates.append(" and e.id=?");
+              args.add(filter.enrollmentId());
+            }
+            if (filter.settlementMode() != null) {
+              predicates.append(" and e.settlement_mode=?");
+              args.add(filter.settlementMode());
+            }
+            if (filter.classId() != null) {
+              // 有效进班才算该班成员：退班后历史课次仍算消费，但班级筛选不再命中该报名。
+              predicates.append(
+                  " and exists(select 1 from teaching.enrollment_class x"
+                      + " where x.enrollment_id=e.id and x.class_id=? and x.active)");
+              args.add(filter.classId());
+            }
+          }
+          var predicate = predicates.toString();
           var total =
               sql.fetchOne(
-                      "select count(*) from enrollment.enrollment e where e.school_id=?"
-                          + coursePredicate,
-                      filterArgs)
+                      "select count(*) from enrollment.enrollment e where e.school_id=?" + predicate,
+                      args.toArray())
                   .get(0, Long.class);
           args.add(size);
           args.add((long) page * size);
@@ -224,7 +246,7 @@ public class EnrollmentService implements EnrollmentQueries, EnrollmentCommands,
                       + " left join lateral (select sum(h.hours) as cancelled_hours"
                       + " from enrollment.hours_cancellation h where h.enrollment_id=e.id) c on true"
                       + " where e.school_id=?"
-                      + coursePredicate
+                      + predicate
                       + " order by e.created_at desc,e.id limit ? offset ?",
                   args.toArray());
           return new ConsumptionBasePage(

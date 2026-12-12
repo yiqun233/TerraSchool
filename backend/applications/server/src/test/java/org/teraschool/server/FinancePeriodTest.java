@@ -117,7 +117,9 @@ class FinancePeriodTest {
           "REFUND_PAY",
           "PERIOD_READ",
           "PERIOD_UNLOCK",
-          "APPROVAL_READ"
+          "APPROVAL_READ",
+          // 学员消费报表在资金读取之上还要求财务报表查看动作（H12-01）。
+          "FINANCE_REPORT_READ"
         })
       update(
           "insert into identity.account_permission(tenant_id,account_id,school_id,action,effect)"
@@ -488,7 +490,13 @@ class FinancePeriodTest {
                             "2.00",
                             "200.00",
                             "1.00",
-                            "7.00")));
+                            "7.00",
+                            "0.00",
+                            "0.00",
+                            "0.00",
+                            "0.00",
+                            "200.00",
+                            "800.00")));
     assertThatThrownBy(
             () -> asActor(READER, () -> teachingQueries.studentConsumption(SCHOOL, 0, 50)))
         .isInstanceOf(org.springframework.security.access.AccessDeniedException.class);

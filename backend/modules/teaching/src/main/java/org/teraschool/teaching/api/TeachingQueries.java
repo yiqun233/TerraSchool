@@ -64,6 +64,13 @@ public interface TeachingQueries {
     }
   }
 
+  /**
+   * 学员消费明细的一行。
+   *
+   * <p>金额一律是十进制字符串、课时一位小数，缺数据返回 "0.00" 而不是 null，前端无需再补空值判断。
+   * 净消费合计 = 课次 + 服务费 + 额外 + 差额；差额本身带符号（课时更正可能冲减消费）。
+   * 剩余应收 = 应收 − 已退 − 净消费合计：已退回学员的钱不能再算应收。
+   */
   record StudentConsumptionRow(
       UUID enrollmentId,
       UUID studentId,
@@ -75,11 +82,42 @@ public interface TeachingQueries {
       String consumedHours,
       String consumedAmount,
       String cancelledHours,
-      String remainingHours) {}
+      String remainingHours,
+      String refundedAmount,
+      String serviceFeeAmount,
+      String extraAmount,
+      String differenceAmount,
+      String netConsumption,
+      String remainingReceivable) {}
 
   record StudentConsumptionPage(List<StudentConsumptionRow> items, int page, int size, long total) {
     public StudentConsumptionPage {
       items = List.copyOf(items);
+    }
+  }
+
+  /** 消费汇总的一行；groupKey 是分组键（报名/学员 UUID、结算方式序号或 YYYY-MM），total 行 groupKey 为 "TOTAL"。 */
+  record StudentConsumptionSummaryRow(
+      String groupKey,
+      String groupLabel,
+      long studentCount,
+      long enrollmentCount,
+      String consumedHours,
+      String lessonAmount,
+      String serviceFeeAmount,
+      String extraAmount,
+      String refundedAmount,
+      String differenceAmount,
+      String netConsumption) {}
+
+  record StudentConsumptionSummary(
+      String from,
+      String to,
+      String groupBy,
+      List<StudentConsumptionSummaryRow> rows,
+      StudentConsumptionSummaryRow total) {
+    public StudentConsumptionSummary {
+      rows = List.copyOf(rows);
     }
   }
 
@@ -179,8 +217,44 @@ public interface TeachingQueries {
   /** 教师/学员视角的周课表：行按 teacher|student 聚合，列由前端按日期铺。 */
   List<TimetableGroupRow> timetableRows(UUID schoolId, String from, String to, String view);
 
-  /** 学校范围内逐报名的累计消费/退课/剩余课时，需同时具备报名、教务和资金读取权限。 */
-  StudentConsumptionPage studentConsumption(UUID schoolId, int page, int size);
+  /**
+   * 学员消费明细：学校范围内逐报名的累计消费、退款、差额与剩余课时/应收。
+   *
+   * <p>日期区间按各组件的发生日归属（课次消费取课次日期，服务费/额外取各自发生日，差额取台账期间首日，
+   * 退款取 Asia/Shanghai 的支付日期）；不传日期即全部历史。需教务、资金与学生消费报表三类权限。
+   */
+  StudentConsumptionPage studentConsumption(
+      UUID schoolId,
+      String from,
+      String to,
+      UUID studentId,
+      UUID enrollmentId,
+      UUID classId,
+      Integer settlementMode,
+      int page,
+      int size);
+
+  default StudentConsumptionPage studentConsumption(UUID schoolId, int page, int size) {
+    return studentConsumption(schoolId, null, null, null, null, null, null, page, size);
+  }
+
+  /** 学员消费汇总：groupBy 取 ENROLLMENT、STUDENT、MODE 或 MONTH，末行合计由 total 字段给出。 */
+  StudentConsumptionSummary studentConsumptionSummary(
+      UUID schoolId, String from, String to, String groupBy);
+
+  /** 学员消费明细 CSV：UTF-8 BOM、防公式注入、单次最多 5000 行，导出写审计。 */
+  String exportStudentConsumptionCsv(
+      UUID schoolId,
+      String from,
+      String to,
+      UUID studentId,
+      UUID enrollmentId,
+      UUID classId,
+      Integer settlementMode);
+
+  /** 学员消费汇总 CSV：内容与汇总接口一致，末行合计，导出写审计。 */
+  String exportStudentConsumptionSummaryCsv(
+      UUID schoolId, String from, String to, String groupBy);
 
   /** 按课次日期和班级汇总已固化课次消费；金额是消费额，不代表现金实收或班级收入。 */
   ClassConsumptionReport classConsumptionReport(UUID schoolId, String from, String to);
