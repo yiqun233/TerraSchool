@@ -435,6 +435,9 @@ class SqlOwnershipTest {
           Map.entry(
               "teaching/TeachingNotificationSettings.java",
               Set.of("identity.account", "identity.permission_role", "identity.role_action")),
+          Map.entry(
+              "teaching/RoomBookingService.java",
+              Set.of("identity.account", "organization.room", "organization.unit")),
           // 学员消费明细与汇总按报名聚合五类消费事件，需要只读资金退款与差额台账（H12-01）。
           Map.entry(
               "teaching/TeachingReporting.java",

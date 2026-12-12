@@ -90,7 +90,10 @@ class RoomBookingTest {
           TENANT,
           entry[1],
           encoder.encode(UUID.randomUUID().toString()));
-    for (var action : new String[] {"TEACHING_READ", "TEACHING_MAINTAIN"})
+    for (var action :
+        new String[] {
+          "TEACHING_READ", "TEACHING_MAINTAIN", "ROOM_BOOKING_READ", "ROOM_BOOKING_MAINTAIN"
+        })
       update(
           "insert into identity.account_permission(tenant_id,account_id,school_id,action,effect)"
               + " values (?,?,?,?,'ALLOW')",
@@ -105,6 +108,13 @@ class RoomBookingTest {
         VIEWER,
         SCHOOL,
         "TEACHING_READ");
+    update(
+        "insert into identity.account_permission(tenant_id,account_id,school_id,action,effect)"
+            + " values (?,?,?,?,'ALLOW')",
+        TENANT,
+        VIEWER,
+        SCHOOL,
+        "ROOM_BOOKING_READ");
   }
 
   <T> T asActor(UUID account, Supplier<T> work) {

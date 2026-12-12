@@ -58,7 +58,10 @@ function timeOfText(value?: string | null) {
   return value.slice(0, 16).replace("T", " ");
 }
 
-function sameBody(left: Record<string, unknown>, right: Record<string, unknown>) {
+function sameBody(
+  left: Record<string, unknown>,
+  right: Record<string, unknown>,
+) {
   return JSON.stringify(left) === JSON.stringify(right);
 }
 
@@ -415,7 +418,11 @@ export function RoomBookingWorkspace({
           <Button type="primary" onClick={search}>
             查询
           </Button>
-          <Button disabled={!current} onClick={() => void exportCsv()} loading={exporting}>
+          <Button
+            disabled={!current}
+            onClick={() => void exportCsv()}
+            loading={exporting}
+          >
             导出 CSV
           </Button>
           {canMaintain ? (
@@ -448,10 +455,7 @@ export function RoomBookingWorkspace({
         ) : bookings.isLoading ? (
           <LoadingBlock>正在读取教室预订</LoadingBlock>
         ) : bookings.isError ? (
-          <StateBlock
-            title="查询失败"
-            hint={problemMessage(bookings.error)}
-          />
+          <StateBlock title="查询失败" hint={problemMessage(bookings.error)} />
         ) : rows.length === 0 ? (
           <StateBlock
             title="该条件下没有预订"
@@ -488,7 +492,11 @@ export function RoomBookingWorkspace({
             >
               取消
             </Button>
-            <Button type="primary" loading={saving} onClick={() => void submit()}>
+            <Button
+              type="primary"
+              loading={saving}
+              onClick={() => void submit()}
+            >
               登记
             </Button>
           </Space>

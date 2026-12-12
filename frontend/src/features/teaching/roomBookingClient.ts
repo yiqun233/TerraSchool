@@ -70,9 +70,12 @@ export class RoomBookingProblem extends Error {
 }
 
 const PROBLEM_TEXT: Record<string, string> = {
-  ROOM_BOOKING_OVERLAP: "该教室当天这段时间已有有效预订，请换时段或先撤销原预订。",
-  ROOM_BOOKING_LESSON_CONFLICT: "该教室这段时间已排了课次，请先调整课次再登记预订。",
-  ROOM_BOOKING_BLOCK_CONFLICT: "该教室这段时间已登记不可用时间，请先撤销不可用再预订。",
+  ROOM_BOOKING_OVERLAP:
+    "该教室当天这段时间已有有效预订，请换时段或先撤销原预订。",
+  ROOM_BOOKING_LESSON_CONFLICT:
+    "该教室这段时间已排了课次，请先调整课次再登记预订。",
+  ROOM_BOOKING_BLOCK_CONFLICT:
+    "该教室这段时间已登记不可用时间，请先撤销不可用再预订。",
   ROOM_BOOKED: "该教室这段时间已被预订，排课需先撤销预订。",
   ROOM_BOOKING_CONFLICT: "该教室这段时间已有预订，请先撤销预订再登记不可用。",
   ROOM_BOOKING_NOT_FOUND: "找不到这条预订，请刷新后重试。",

@@ -49,8 +49,8 @@ class RoomBookingService implements RoomBookingOperations {
   private static final int MAX_MEMO = 200;
   private static final List<String> STATUSES = List.of("ACTIVE", "CANCELED");
   private static final Map<String, String> STATUS_LABELS = Map.of("ACTIVE", "有效", "CANCELED", "已撤销");
-  private static final String MAINTAIN = "TEACHING_MAINTAIN";
-  private static final String READ = "TEACHING_READ";
+  private static final String MAINTAIN = "ROOM_BOOKING_MAINTAIN";
+  private static final String READ = "ROOM_BOOKING_READ";
   private static final String RESOURCE = "TEACHING";
   private static final String ALL = "ALL";
 
@@ -73,10 +73,13 @@ class RoomBookingService implements RoomBookingOperations {
   public List<RoomBookingView> bookings(UUID schoolId, String from, String to, UUID roomId, String status) {
     try (var trace = RequestTrace.open(RequestTrace.Source.APPLICATION)) {
       var scope = actors.requireResourceScope(RESOURCE);
+      actors.requireAction(READ);
       return tx.execute(
           scope.tenantId(),
           () -> {
-            requireReadable(actors.requireResourceScopeInTransaction(RESOURCE), schoolId);
+            var readable = actors.requireResourceScopeInTransaction(RESOURCE);
+            actors.requireActionInTransaction(READ);
+            requireReadable(readable, schoolId);
             var window = window(from, to);
             return list(scope.tenantId(), schoolId, window, roomId, status, MAX_LIST);
           });
@@ -226,10 +229,12 @@ class RoomBookingService implements RoomBookingOperations {
   public String exportCsv(UUID schoolId, String from, String to, UUID roomId, String status) {
     try (var trace = RequestTrace.open(RequestTrace.Source.APPLICATION)) {
       var scope = actors.requireResourceScope(RESOURCE);
+      actors.requireAction(READ);
       return tx.execute(
           scope.tenantId(),
           () -> {
             var verified = actors.requireResourceScopeInTransaction(RESOURCE);
+            actors.requireActionInTransaction(READ);
             requireReadable(verified, schoolId);
             var window = window(from, to);
             var rows = load(scope.tenantId(), schoolId, window, roomId, status, CsvExport.MAX_ROWS + 1);
