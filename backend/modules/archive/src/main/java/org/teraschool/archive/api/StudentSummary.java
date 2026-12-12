@@ -20,4 +20,6 @@ public record StudentSummary(
     String status,
     long version,
     int contactCount,
-    boolean sensitiveFieldsMasked) {}
+    boolean sensitiveFieldsMasked,
+    String reviewStatus,
+    long reviewVersion) {}

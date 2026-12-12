@@ -17,7 +17,8 @@ public record StudentCapabilities(
     List<StudentSchoolOption> maintainableSchools,
     boolean canExport,
     List<StudentSchoolOption> exportableSchools,
-    List<StudentSchoolOption> readableSchools) {
+    List<StudentSchoolOption> readableSchools,
+    boolean canReview) {
   public StudentCapabilities {
     maintainableSchools = List.copyOf(maintainableSchools);
     exportableSchools = List.copyOf(exportableSchools);

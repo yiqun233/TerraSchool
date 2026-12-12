@@ -3,9 +3,24 @@ package org.teraschool.archive.api;
 import java.util.UUID;
 
 public interface StudentQueries {
-  StudentPage list(int page, int size, String search, String status, java.util.UUID schoolId);
+  /** 学员目录按审核状态过滤并按指定字段排序；审核状态为空表示不筛选。 */
+  StudentPage list(
+      int page,
+      int size,
+      String search,
+      String status,
+      java.util.UUID schoolId,
+      String reviewStatus,
+      String sort,
+      String direction);
 
-  /** 学员目录排序在服务端执行，兼容旧调用者仍按学员号升序。 */
+  /** 兼容旧调用：不按审核状态筛选，学员号升序。 */
+  default StudentPage list(
+      int page, int size, String search, String status, java.util.UUID schoolId) {
+    return list(page, size, search, status, schoolId, null, "studentNo", "ASC");
+  }
+
+  /** 兼容旧调用：不按审核状态筛选。 */
   default StudentPage list(
       int page,
       int size,
@@ -14,7 +29,7 @@ public interface StudentQueries {
       java.util.UUID schoolId,
       String sort,
       String direction) {
-    return list(page, size, search, status, schoolId);
+    return list(page, size, search, status, schoolId, null, sort, direction);
   }
 
   /** 兼容既有调用：不按状态、学校过滤。 */

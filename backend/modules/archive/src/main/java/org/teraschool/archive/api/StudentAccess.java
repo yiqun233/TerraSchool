@@ -11,7 +11,7 @@ import java.util.UUID;
  * <p>只解决“这个学员是否存在、属于哪个学校”，不做功能授权：调用方必须先完成自己的权限与数据范围检查， 本契约依赖连接上的租户 RLS 保证不跨租户读取。
  */
 public interface StudentAccess {
-  record StudentRef(UUID id, UUID schoolId, String studentNo, String name) {}
+  record StudentRef(UUID id, UUID schoolId, String studentNo, String name, String reviewStatus) {}
 
   StudentRef require(UUID studentId);
 

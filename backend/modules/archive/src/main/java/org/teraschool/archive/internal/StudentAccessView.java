@@ -26,7 +26,7 @@ public class StudentAccessView implements StudentAccess {
     if (studentId == null) throw new IllegalArgumentException("需要学员");
     var row =
         sql.fetchOne(
-            "select id,school_id,student_no,name from archive.student"
+            "select id,school_id,student_no,name,review_status from archive.student"
                 + " where id=? and merged_into_id is null",
             studentId);
     if (row == null) throw new AccessDeniedException("学员档案不存在或不可访问");
@@ -34,7 +34,8 @@ public class StudentAccessView implements StudentAccess {
         row.get("id", UUID.class),
         row.get("school_id", UUID.class),
         row.get("student_no", String.class),
-        row.get("name", String.class));
+        row.get("name", String.class),
+        row.get("review_status", String.class));
   }
 
   @Override

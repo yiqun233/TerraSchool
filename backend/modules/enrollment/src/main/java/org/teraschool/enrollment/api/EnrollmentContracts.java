@@ -104,10 +104,14 @@ public interface EnrollmentContracts {
       List<ContractEnrollmentOption> covered,
       String layout,
       int printCount,
-      String lastPrintedAt) {}
+      String lastPrintedAt,
+      String kind,
+      UUID convertedFrom,
+      UUID convertedContractId) {}
 
   record ContractContext(
       boolean canWrite,
+      boolean canPrecontract,
       List<ContractEnrollmentOption> options,
       List<ContractSummary> contracts,
       List<ContractTemplateOption> templates,
@@ -115,6 +119,40 @@ public interface EnrollmentContracts {
 
   record CreateContract(
       UUID requestId, List<UUID> enrollmentIds, UUID templateId, Long templateRevision) {}
+
+  /** 预合同生成：覆盖报名与模板要求同正式合同，但不占用正式合同号段。 */
+  record CreatePrecontract(
+      UUID requestId, List<UUID> enrollmentIds, UUID templateId, Long templateRevision) {}
+
+  /** 预合同转正式：同一 requestId 重放返回首次转换结果，一份预合同只能转一次。 */
+  record ConvertPrecontract(UUID requestId) {}
+
+  record ContractArchiveItem(
+      UUID id,
+      String number,
+      String kind,
+      String status,
+      UUID schoolId,
+      String schoolName,
+      UUID studentId,
+      String studentName,
+      String campusName,
+      String totalAmount,
+      String signedOn,
+      String layout,
+      int printCount,
+      String lastPrintedAt,
+      UUID convertedFrom,
+      UUID convertedContractId,
+      String createdAt,
+      String createdBy,
+      Long templateRevision) {}
+
+  record ContractArchivePage(List<ContractArchiveItem> items, int page, int size, long total) {
+    public ContractArchivePage {
+      items = List.copyOf(items);
+    }
+  }
 
   record ContractOriginal(String fileName, byte[] content) {}
 
@@ -149,6 +187,14 @@ public interface EnrollmentContracts {
   ContractContext context(UUID enrollmentId);
 
   ContractSummary generate(UUID enrollmentId, CreateContract input);
+
+  ContractSummary precontract(UUID enrollmentId, CreatePrecontract input);
+
+  ContractSummary convert(UUID contractId, ConvertPrecontract input);
+
+  /** 合同档案：按学校、kind 与派生状态筛选，含预合同的转换关系。 */
+  ContractArchivePage archive(
+      UUID schoolId, String kind, String status, String search, int page, int size);
 
   ContractSummary importSigned(
       UUID enrollmentId,

@@ -229,6 +229,14 @@ export const TENANT_NAV: NavItem[] = [
     visible: (permissions) => granted(permissions, "ENROLLMENT_READ"),
   },
   {
+    path: "/enrollment/contracts",
+    label: "合同档案",
+    group: "教务",
+    enabled: true,
+    title: "合同档案与预合同",
+    visible: (permissions) => granted(permissions, "CONTRACT_ARCHIVE_READ"),
+  },
+  {
     path: "/teaching",
     label: "教务与考勤",
     group: "教务",

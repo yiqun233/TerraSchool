@@ -32,6 +32,8 @@ public class StudentDirectory implements StudentQueries, StudentCommands {
   private static final Set<String> CERT_TYPES = Set.of("ID_CARD", "PASSPORT", "OTHER");
   private static final Set<String> RELATIONS = Set.of("FATHER", "MOTHER", "GUARDIAN", "OTHER");
   private static final Set<String> STATUS = Set.of("ACTIVE", "INACTIVE");
+  private static final Set<String> REVIEW_STATUS = Set.of("PENDING", "APPROVED", "INVALID");
+  private static final Set<String> REVIEW_DECISIONS = Set.of("APPROVE", "REJECT", "RESET");
   private static final Pattern PHONE = Pattern.compile("[0-9+()\\- ]{5,30}");
   private static final Pattern EMAIL = Pattern.compile("[^@\\s]{1,64}@[^@\\s]{1,60}");
   private static final Pattern CERT_CODE = Pattern.compile("[0-9A-Z]{4,40}");
@@ -47,6 +49,7 @@ public class StudentDirectory implements StudentQueries, StudentCommands {
   private final org.teraschool.identity.api.FieldAccess fieldAccess;
   private final StudentProfileFormPolicyService formPolicies;
   private final List<StudentMergeGuard> mergeGuards;
+  private final List<StudentReviewGuard> reviewGuards;
 
   public StudentDirectory(
       CurrentActor actors,
@@ -57,7 +60,8 @@ public class StudentDirectory implements StudentQueries, StudentCommands {
       org.teraschool.organization.api.OrganizationQueries organizationQueries,
       org.teraschool.identity.api.FieldAccess fieldAccess,
       StudentProfileFormPolicyService formPolicies,
-      List<StudentMergeGuard> mergeGuards) {
+      List<StudentMergeGuard> mergeGuards,
+      List<StudentReviewGuard> reviewGuards) {
     this.actors = actors;
     this.tx = tx;
     this.sql = sql;
@@ -67,14 +71,10 @@ public class StudentDirectory implements StudentQueries, StudentCommands {
     this.fieldAccess = fieldAccess;
     this.formPolicies = formPolicies;
     this.mergeGuards = List.copyOf(mergeGuards);
+    this.reviewGuards = List.copyOf(reviewGuards);
   }
 
   // ---------------------------------------------------------------- 查询
-
-  @Override
-  public StudentPage list(int page, int size, String search, String status, UUID schoolId) {
-    return list(page, size, search, status, schoolId, "studentNo", "ASC");
-  }
 
   @Override
   public StudentPage list(
@@ -83,6 +83,7 @@ public class StudentDirectory implements StudentQueries, StudentCommands {
       String search,
       String status,
       UUID schoolId,
+      String reviewStatus,
       String sort,
       String direction) {
     if (page < 0 || page > 100000 || size < 1 || size > 100)
@@ -101,6 +102,9 @@ public class StudentDirectory implements StudentQueries, StudentCommands {
     var cleanStatus = status == null ? "" : status.strip().toUpperCase(Locale.ROOT);
     if (!cleanStatus.isEmpty() && !STATUS.contains(cleanStatus))
       throw new IllegalArgumentException("学员状态无效");
+    var cleanReview = reviewStatus == null ? "" : reviewStatus.strip().toUpperCase(Locale.ROOT);
+    if (!cleanReview.isEmpty() && !REVIEW_STATUS.contains(cleanReview))
+      throw new IllegalArgumentException("学员审核状态无效");
     var scope = actors.requireResourceScope("STUDENT");
     if (scope.readableSchoolIds().isEmpty()) return new StudentPage(List.of(), page, size, 0);
     var selectedSchools = selectedSchools(scope, schoolId);
@@ -114,6 +118,11 @@ public class StudentDirectory implements StudentQueries, StudentCommands {
             statusArgs.add(cleanStatus);
             filter = new Filter(filter.where() + " and s.status=?", statusArgs);
           }
+          if (!cleanReview.isEmpty()) {
+            var reviewArgs = new ArrayList<>(filter.args());
+            reviewArgs.add(cleanReview);
+            filter = new Filter(filter.where() + " and s.review_status=?", reviewArgs);
+          }
           long total =
               sql.fetchOne("select count(*)" + filter.where(), filter.args().toArray())
                   .get(0, Long.class);
@@ -124,7 +133,7 @@ public class StudentDirectory implements StudentQueries, StudentCommands {
           var items =
               sql.fetch(
                       "select s.id,s.student_no,s.name,s.sex,s.phone,s.school_id,s.campus_id,"
-                          + "s.owner_id,s.status,s.version,"
+                          + "s.owner_id,s.status,s.version,s.review_status,s.review_version,"
                           + "(select count(*) from archive.student_contact c where c.student_id=s.id)"
                           + " as contact_count"
                           + filter.where()
@@ -368,7 +377,8 @@ public class StudentDirectory implements StudentQueries, StudentCommands {
           List.of(),
           false,
           List.of(),
-          List.of());
+          List.of(),
+          false);
     return tx.execute(
         scope.tenantId(),
         () -> {
@@ -389,8 +399,18 @@ public class StudentDirectory implements StudentQueries, StudentCommands {
               options,
               !exportOptions.isEmpty(),
               exportOptions,
-              readableOptions);
+              readableOptions,
+              hasReviewAction());
         });
+  }
+
+  private boolean hasReviewAction() {
+    try {
+      actors.requireActionInTransaction("STUDENT_REVIEW");
+      return true;
+    } catch (AccessDeniedException denied) {
+      return false;
+    }
   }
 
   private org.teraschool.identity.api.Actor fieldPolicyScope() {
@@ -661,6 +681,13 @@ public class StudentDirectory implements StudentQueries, StudentCommands {
   public StudentProfile changeStatus(UUID id, ChangeStudentStatus command) {
     try (var trace = RequestTrace.open(RequestTrace.Source.APPLICATION)) {
       return changeStatusWithTrace(id, command);
+    }
+  }
+
+  @Override
+  public StudentProfile reviewStudent(UUID id, StudentReview command) {
+    try (var trace = RequestTrace.open(RequestTrace.Source.APPLICATION)) {
+      return reviewWithTrace(id, command);
     }
   }
 
@@ -1360,6 +1387,102 @@ public class StudentDirectory implements StudentQueries, StudentCommands {
         });
   }
 
+  /**
+   * 学员档案审核。
+   *
+   * <p>审核版本与资料版本分开：审核只推进 {@code review_version}，不改资料内容，因此同一份资料可以在多次审核之间保持
+   * 清晰的历史。撤销已通过结论前先问各域是否有报名等业务事实，避免历史报名与“未审核”状态互相矛盾。
+   */
+  private StudentProfile reviewWithTrace(UUID id, StudentReview command) {
+    if (id == null || command == null) throw new IllegalArgumentException("需要学员和审核命令");
+    if (command.requestId() == null) throw new IllegalArgumentException("需要请求编号");
+    if (command.expectedVersion() == null || command.expectedVersion() < 0)
+      throw new IllegalArgumentException("审核版本无效");
+    var decision =
+        command.decision() == null ? "" : command.decision().strip().toUpperCase(Locale.ROOT);
+    if (!REVIEW_DECISIONS.contains(decision)) throw new IllegalArgumentException("审核结论无效");
+    var reason = text(command.reason());
+    if (reason != null) {
+      reason = reason.strip();
+      if (reason.isEmpty()) reason = null;
+    }
+    if (reason != null && reason.length() > 500) throw new IllegalArgumentException("无效原因过长");
+    if ("REJECT".equals(decision) && reason == null)
+      throw new IllegalArgumentException("标记无效必须填写原因");
+    var target =
+        switch (decision) {
+          case "APPROVE" -> "APPROVED";
+          case "REJECT" -> "INVALID";
+          default -> "PENDING";
+        };
+    var reviewReason = "INVALID".equals(target) ? reason : null;
+    var scope = actors.requireResourceScope("STUDENT");
+    return tx.execute(
+        scope.tenantId(),
+        () -> {
+          schools.lockTenant(scope.tenantId());
+          var verified = actors.requireResourceScopeInTransaction("STUDENT");
+          var permission = actors.requireActionInTransaction("STUDENT_REVIEW");
+          var current = requireReadable(verified, id, false);
+          requireUnmerged(current);
+          var schoolId = current.get("school_id", UUID.class);
+          if (!permission.schools().contains(schoolId))
+            throw new AccessDeniedException("无学员档案审核权限");
+          if (!schools.require(schoolId).active())
+            throw new AccessDeniedException("学校已停用，不能审核学员档案");
+          var fingerprint =
+              fingerprint(
+                  id.toString(), decision, reviewReason, String.valueOf(command.expectedVersion()));
+          var previous =
+              sql.fetchOne(
+                  "select student_id,fingerprint from archive.student_review_request"
+                      + " where tenant_id=? and request_id=?",
+                  scope.tenantId(),
+                  command.requestId());
+          if (previous != null) {
+            if (!id.equals(previous.get("student_id", UUID.class))
+                || !fingerprint.equals(previous.get("fingerprint", String.class)))
+              throw new StudentConflict("IDEMPOTENCY_MISMATCH");
+            return profile(verified, id, requireReadable(verified, id));
+          }
+          var currentStatus = text(current.get("review_status"));
+          if (target.equals(currentStatus)) throw new StudentConflict("INVALID_REVIEW_TRANSITION");
+          if ("APPROVED".equals(currentStatus)) {
+            for (var guard : reviewGuards)
+              if (guard.blockReason(id) != null)
+                throw new StudentConflict("STUDENT_HAS_ENROLLMENTS");
+          }
+          int updated =
+              sql.execute(
+                  "update archive.student set review_status=?,reviewed_at=CURRENT_TIMESTAMP,"
+                      + "reviewed_by=?,invalid_reason=?,review_version=review_version+1,"
+                      + "updated_at=CURRENT_TIMESTAMP where id=? and review_version=?",
+                  target,
+                  verified.accountId(),
+                  reviewReason,
+                  id,
+                  command.expectedVersion());
+          if (updated != 1) throw new StudentConflict("VERSION_CONFLICT");
+          sql.execute(
+              "insert into archive.student_review_request"
+                  + "(tenant_id,request_id,student_id,actor_id,fingerprint)"
+                  + " values (?,?,?,?,?)",
+              scope.tenantId(),
+              command.requestId(),
+              id,
+              verified.accountId(),
+              fingerprint);
+          audit(
+              scope,
+              "STUDENT_REVIEWED",
+              id,
+              schoolId,
+              "review_status",
+              changeDetail("review_status", currentStatus, target));
+          return profile(verified, id, requireReadable(verified, id));
+        });
+  }
+
   private record Normalised(
       UUID campusId,
       String name,
@@ -1675,7 +1798,9 @@ public class StudentDirectory implements StudentQueries, StudentCommands {
     var row =
         sql.fetchOne(
             "select id,student_no,name,name_english,sex,birthday,cert_type,cert_code,phone,email,"
-                + "school_id,campus_id,owner_id,status,version,merged_into_id,merged_at from archive.student s"
+                + "school_id,campus_id,owner_id,status,version,merged_into_id,merged_at,"
+                + "review_status,review_version,invalid_reason,reviewed_at,reviewed_by"
+                + " from archive.student s"
                 + " where s.id=? and s.school_id in ("
                 + marks(scope.readableSchoolIds().size())
                 + ")"
@@ -1795,7 +1920,14 @@ public class StudentDirectory implements StudentQueries, StudentCommands {
         row.get("merged_into_id", UUID.class),
         row.get("merged_at", java.time.OffsetDateTime.class) == null
             ? null
-            : row.get("merged_at", java.time.OffsetDateTime.class).toString());
+            : row.get("merged_at", java.time.OffsetDateTime.class).toString(),
+        row.get("review_status", String.class),
+        row.get("review_version", Long.class),
+        row.get("invalid_reason", String.class),
+        row.get("reviewed_at", java.time.OffsetDateTime.class) == null
+            ? null
+            : row.get("reviewed_at", java.time.OffsetDateTime.class).toString(),
+        row.get("reviewed_by", UUID.class));
   }
 
   private String masked(boolean full, java.util.function.UnaryOperator<String> mask, String value) {
@@ -1816,7 +1948,9 @@ public class StudentDirectory implements StudentQueries, StudentCommands {
         row.get("status", String.class),
         row.get("version", Long.class),
         row.get("contact_count", Integer.class),
-        masked);
+        masked,
+        row.get("review_status", String.class),
+        row.get("review_version", Long.class));
   }
 
   private void insertStudent(
@@ -1824,8 +1958,9 @@ public class StudentDirectory implements StudentQueries, StudentCommands {
     try {
       sql.execute(
           "insert into archive.student(id,tenant_id,student_no,name,name_english,sex,birthday,"
-              + "cert_type,cert_code,phone,email,school_id,campus_id,campus_kind,status)"
-              + " values (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
+              + "cert_type,cert_code,phone,email,school_id,campus_id,campus_kind,status,"
+              + "review_status)"
+              + " values (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,'PENDING')",
           studentId,
           scope.tenantId(),
           studentNo,

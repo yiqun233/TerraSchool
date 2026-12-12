@@ -78,9 +78,10 @@ class StudentHttp {
       @RequestParam(defaultValue = "") String search,
       @RequestParam(defaultValue = "") String status,
       @RequestParam(required = false) java.util.UUID schoolId,
+      @RequestParam(defaultValue = "") String reviewStatus,
       @RequestParam(defaultValue = "studentNo") String sort,
       @RequestParam(defaultValue = "ASC") String direction) {
-    return queries.list(page, size, search, status, schoolId, sort, direction);
+    return queries.list(page, size, search, status, schoolId, reviewStatus, sort, direction);
   }
 
   @GetMapping("/api/archive/students/counts")
@@ -139,6 +140,12 @@ class StudentHttp {
   @PostMapping(value = "/api/archive/students/{id}/status", consumes = "application/json")
   StudentProfile changeStatus(@PathVariable UUID id, @RequestBody ChangeStudentStatus command) {
     return commands.changeStatus(id, command);
+  }
+
+  /** 学员档案审核：通过、驳回或退回待审；驳回必须给出原因，退回待审须无报名事实。 */
+  @PostMapping(value = "/api/archive/students/{id}/review", consumes = "application/json")
+  StudentProfile reviewStudent(@PathVariable UUID id, @RequestBody StudentReview command) {
+    return commands.reviewStudent(id, command);
   }
 
   @PostMapping(value = "/api/archive/students/{id}/owner", consumes = "application/json")

@@ -90,30 +90,49 @@ public class EnrollmentService implements EnrollmentQueries, EnrollmentCommands,
     var scope = actors.requireResourceScope("ENROLLMENT");
     boolean canApprove = hasAction("ENROLLMENT_APPROVE");
     boolean canDiscount = hasAction("ENROLLMENT_DISCOUNT");
-    if (scope.readableSchoolIds().isEmpty())
-      return new EnrollmentCapabilities(true, false, canDiscount, canApprove, List.of());
+    // 合同档案与预合同是分开的动作：只有报名读权限的账号不能凭此看见合同档案学校。
+    var archiveSchoolIds = actionSchools("CONTRACT_ARCHIVE_READ");
+    boolean canPrecontract = !actionSchools("CONTRACT_PRECONTRACT_USE").isEmpty();
     return tx.execute(
         scope.tenantId(),
         () -> {
-          var names = schools.names(scope.readableSchoolIds());
+          var allSchoolIds = new LinkedHashSet<UUID>(scope.readableSchoolIds());
+          allSchoolIds.addAll(archiveSchoolIds);
+          var names = schools.names(allSchoolIds);
           var options =
-              scope.readableSchoolIds().stream()
-                  .filter(names::containsKey)
-                  .sorted(
-                      Comparator.comparing((UUID key) -> names.get(key)).thenComparing(key -> key))
-                  .map(
-                      key ->
-                          new EnrollmentCapabilities.EnrollmentSchoolOption(
-                              key, names.get(key), scope.maintainableSchoolIds().contains(key)))
-                  .toList();
+              schoolOptions(scope.readableSchoolIds(), scope.maintainableSchoolIds(), names);
+          var archiveOptions = schoolOptions(archiveSchoolIds, Set.of(), names);
           return new EnrollmentCapabilities(
               true,
               options.stream()
                   .anyMatch(EnrollmentCapabilities.EnrollmentSchoolOption::maintainable),
               canDiscount,
               canApprove,
-              options);
+              options,
+              !archiveSchoolIds.isEmpty(),
+              canPrecontract,
+              archiveOptions);
         });
+  }
+
+  private Set<UUID> actionSchools(String action) {
+    try {
+      return Set.copyOf(actors.requireAction(action).schools());
+    } catch (AccessDeniedException denied) {
+      return Set.of();
+    }
+  }
+
+  private List<EnrollmentCapabilities.EnrollmentSchoolOption> schoolOptions(
+      Set<UUID> readable, Set<UUID> maintainable, Map<UUID, String> names) {
+    return readable.stream()
+        .filter(names::containsKey)
+        .sorted(Comparator.comparing((UUID key) -> names.get(key)).thenComparing(key -> key))
+        .map(
+            key ->
+                new EnrollmentCapabilities.EnrollmentSchoolOption(
+                    key, names.get(key), maintainable.contains(key)))
+        .toList();
   }
 
   @Override
@@ -432,6 +451,9 @@ public class EnrollmentService implements EnrollmentQueries, EnrollmentCommands,
           var previous = previousRequest(scope, command.requestId(), fingerprint);
           // 已登记的报名重试返回原快照，后续停售或产品课程变更只约束新报名。
           if (previous != null) return view(requireEnrollment(verified, previous), student.name());
+          // 档案必须先通过审核才能产生报名事实；重放不受此检查影响。
+          if (!"APPROVED".equals(student.reviewStatus()))
+            throw new EnrollmentConflict("STUDENT_NOT_APPROVED");
           requireSellable(snapshot, on, campusId);
           var lines = coursesForPrice(snapshot, command.courses());
           var id = UUID.randomUUID();

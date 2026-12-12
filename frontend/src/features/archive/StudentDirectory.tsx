@@ -10,6 +10,7 @@ import {
   Input,
   InputNumber,
   Modal,
+  Radio,
   Select,
   Space,
   Switch,
@@ -106,6 +107,11 @@ const RELATION_LABEL: Record<string, string> = {
   GUARDIAN: "监护人",
   OTHER: "其他",
 };
+const REVIEW_LABEL: Record<string, string> = {
+  PENDING: "待审核",
+  APPROVED: "已通过",
+  INVALID: "已驳回",
+};
 const STUDENT_COLUMN_LABELS: Record<string, string> = {
   student: "学员",
   sex: "性别",
@@ -119,7 +125,9 @@ const STUDENT_COLUMN_LABELS: Record<string, string> = {
 function studentColumns(
   preference: ListPreference | undefined,
   canReadSensitive: boolean,
+  canReview: boolean,
   onOpen: (id: string | null) => void,
+  onReview: (row: StudentSummary) => void,
 ): ColumnsType<StudentSummary> {
   const columns: Record<string, ColumnsType<StudentSummary>[number]> = {
     student: {
@@ -180,21 +188,53 @@ function studentColumns(
   return [
     ...configured,
     {
+      title: "审核状态",
+      key: "review",
+      width: 100,
+      render: (_: unknown, row: StudentSummary) => (
+        <StatusTag
+          tone={
+            row.reviewStatus === "APPROVED"
+              ? "ok"
+              : row.reviewStatus === "INVALID"
+                ? "danger"
+                : "neutral"
+          }
+        >
+          {REVIEW_LABEL[row.reviewStatus ?? ""] ?? row.reviewStatus ?? "—"}
+        </StatusTag>
+      ),
+    },
+    {
       title: "操作",
       key: "actions",
-      width: 80,
+      width: 140,
       fixed: "right",
       render: (_: unknown, row: StudentSummary) => (
-        <Button
-          type="link"
-          size="small"
-          onClick={(event) => {
-            event.stopPropagation();
-            onOpen(row.id ?? null);
-          }}
-        >
-          详情
-        </Button>
+        <Space size={0}>
+          <Button
+            type="link"
+            size="small"
+            onClick={(event) => {
+              event.stopPropagation();
+              onOpen(row.id ?? null);
+            }}
+          >
+            详情
+          </Button>
+          {canReview ? (
+            <Button
+              type="link"
+              size="small"
+              onClick={(event) => {
+                event.stopPropagation();
+                onReview(row);
+              }}
+            >
+              审核
+            </Button>
+          ) : null}
+        </Space>
       ),
     },
   ];
@@ -268,7 +308,9 @@ export function StudentDirectory({
   const [search, setSearch] = useState("");
   const [keyword, setKeyword] = useState("");
   const [status, setStatus] = useState("");
+  const [reviewStatus, setReviewStatus] = useState("");
   const [schoolId, setSchoolId] = useState<string>();
+  const [reviewTarget, setReviewTarget] = useState<StudentSummary | null>(null);
   useEffect(() => setSelectedStudentIds([]), [schoolId]);
   const [detailId, setDetailId] = useState<string | null>(null);
   const [creating, setCreating] = useState(false);
@@ -321,6 +363,7 @@ export function StudentDirectory({
       page,
       keyword,
       status,
+      reviewStatus,
       schoolId,
       sortField,
       sortDirection,
@@ -334,6 +377,7 @@ export function StudentDirectory({
             size: 20,
             search: keyword,
             status,
+            reviewStatus,
             schoolId,
             sort: sortField,
             direction: sortDirection,
@@ -586,7 +630,7 @@ export function StudentDirectory({
     );
   };
 
-  const filtered = !!keyword || !!status || !!schoolId;
+  const filtered = !!keyword || !!status || !!reviewStatus || !!schoolId;
   const summary = counts.data;
   const totalForPage = students.data?.total ?? 0;
   const preferenceColumns = [...(listPreferenceDraft?.columns ?? [])]
@@ -763,11 +807,28 @@ export function StudentDirectory({
                 setPage(0);
               }}
             />
+            <Select
+              aria-label="审核状态"
+              allowClear
+              placeholder="全部审核状态"
+              style={{ width: 150 }}
+              value={reviewStatus || undefined}
+              options={[
+                { value: "PENDING", label: "待审核" },
+                { value: "APPROVED", label: "已通过" },
+                { value: "INVALID", label: "已驳回" },
+              ]}
+              onChange={(value) => {
+                setReviewStatus(value ?? "");
+                setPage(0);
+              }}
+            />
             <Button
               onClick={() => {
                 setSearch("");
                 setKeyword("");
                 setStatus("");
+                setReviewStatus("");
                 setSchoolId(undefined);
                 setPage(0);
               }}
@@ -812,6 +873,7 @@ export function StudentDirectory({
                     setSearch("");
                     setKeyword("");
                     setStatus("");
+                    setReviewStatus("");
                     setSchoolId(undefined);
                     setPage(0);
                   }}
@@ -862,7 +924,9 @@ export function StudentDirectory({
             columns={studentColumns(
               listPreferences.data?.effective,
               !!capabilities.data.canReadSensitive,
+              !!capabilities.data.canReview,
               setDetailId,
+              setReviewTarget,
             )}
             pagination={false}
           />
@@ -1070,6 +1134,18 @@ export function StudentDirectory({
             capabilities.data.canManageTenantFormPolicy ?? false
           }
           onClose={() => setFormPolicyOpen(false)}
+          onUnauthorized={onUnauthorized}
+        />
+      ) : null}
+      {reviewTarget ? (
+        <StudentReviewDialog
+          student={reviewTarget}
+          onClose={() => setReviewTarget(null)}
+          onReviewed={() => {
+            setReviewTarget(null);
+            void students.refetch();
+            void counts.refetch();
+          }}
           onUnauthorized={onUnauthorized}
         />
       ) : null}
@@ -1671,6 +1747,148 @@ export function StudentCreator({
 }
 
 /** 详情抽屉：展示脱敏状态，并只允许改姓名与状态（带版本，冲突需重新读取）。 */
+/**
+ * 学员档案审核：通过后才能报名；驳回必须写原因；退回待审只在没有报名事实时可用。
+ * 结果不确定（5xx/网络）时保留同一个 requestId 重试，换内容会被服务端拒绝。
+ */
+function StudentReviewDialog({
+  student,
+  onClose,
+  onReviewed,
+  onUnauthorized,
+}: {
+  student: StudentSummary;
+  onClose: () => void;
+  onReviewed: () => void;
+  onUnauthorized: () => void;
+}) {
+  const [decision, setDecision] = useState<"APPROVE" | "REJECT" | "RESET">(
+    "APPROVE",
+  );
+  const [reason, setReason] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState("");
+  const pending = useRef<string | null>(null);
+
+  async function submit() {
+    if (busy) return;
+    const trimmed = reason.trim();
+    if (decision === "REJECT" && !trimmed) {
+      setError("驳回必须填写原因。");
+      return;
+    }
+    setBusy(true);
+    setError("");
+    try {
+      const token = await csrf();
+      const requestId = pending.current ?? newRequestId();
+      pending.current = requestId;
+      const { response } = await api.POST("/api/archive/students/{id}/review", {
+        params: { path: { id: student.id! } },
+        headers: { [token.headerName!]: token.token! },
+        body: {
+          requestId,
+          decision,
+          reason: trimmed || undefined,
+          expectedVersion: student.reviewVersion ?? 0,
+        },
+      });
+      if (response.status === 401) {
+        onUnauthorized();
+        return;
+      }
+      if (response.status === 409) {
+        pending.current = null;
+        setError(
+          "审核未保存：档案已被他人修改，或该学员已有报名事实、不能退回待审。",
+        );
+        return;
+      }
+      if (!response.ok) {
+        pending.current = null;
+        setError(
+          response.status >= 500
+            ? "结果尚未确认，请使用相同内容重试。"
+            : "审核失败，请核对权限与审核状态。",
+        );
+        return;
+      }
+      pending.current = null;
+      onReviewed();
+    } catch {
+      setError("无法获取安全令牌或网络中断，请重试。");
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  return (
+    <Modal
+      open
+      title="学员档案审核"
+      onCancel={onClose}
+      mask={{ closable: !busy }}
+      keyboard={!busy}
+      footer={
+        <Space>
+          <Button onClick={onClose} disabled={busy}>
+            取消
+          </Button>
+          <Button type="primary" loading={busy} onClick={() => void submit()}>
+            提交审核
+          </Button>
+        </Space>
+      }
+    >
+      <Space orientation="vertical" size="middle" style={{ width: "100%" }}>
+        {error ? <Alert title={error} type="error" showIcon /> : null}
+        <Descriptions column={1} size="small">
+          <Descriptions.Item label="学员">
+            {student.name}（{student.studentNo}）
+          </Descriptions.Item>
+          <Descriptions.Item label="当前审核状态">
+            {REVIEW_LABEL[student.reviewStatus ?? ""] ??
+              student.reviewStatus ??
+              "—"}
+          </Descriptions.Item>
+        </Descriptions>
+        <div>
+          <Typography.Text strong>审核结论</Typography.Text>
+          <Radio.Group
+            style={{ display: "flex", marginTop: 8 }}
+            value={decision}
+            onChange={(event) =>
+              setDecision(event.target.value as "APPROVE" | "REJECT" | "RESET")
+            }
+          >
+            <Radio value="APPROVE">通过（可报名）</Radio>
+            <Radio value="REJECT">驳回（需原因）</Radio>
+            <Radio value="RESET">退回待审（须无报名）</Radio>
+          </Radio.Group>
+        </div>
+        <div>
+          <Typography.Text strong>审核意见</Typography.Text>
+          <Input.TextArea
+            aria-label="审核意见"
+            style={{ marginTop: 8 }}
+            rows={3}
+            maxLength={500}
+            showCount
+            value={reason}
+            placeholder={
+              decision === "REJECT" ? "驳回原因（必填）" : "可选备注"
+            }
+            onChange={(event) => setReason(event.target.value)}
+          />
+        </div>
+        <Typography.Text type="secondary">
+          审核通过后学员才能创建报名；退回待审只允许在没有任何报名记录时操作。
+        </Typography.Text>
+      </Space>
+    </Modal>
+  );
+}
+
 export function StudentDetail({
   id,
   canMaintain,

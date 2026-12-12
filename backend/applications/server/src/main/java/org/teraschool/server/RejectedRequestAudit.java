@@ -477,13 +477,17 @@ class RejectedRequestAudit {
       } catch (IllegalArgumentException invalid) {
         /* 不保存原始路径文本。 */
       }
-    } else if (path.matches("/api/archive/students/[^/]+/(update|status|owner)")) {
+    } else if (path.matches("/api/archive/students/[^/]+/(update|status|owner|review)")) {
       action =
           path.endsWith("/owner")
               ? FailureAudit.Action.STUDENT_ASSIGN
               : FailureAudit.Action.STUDENT_UPDATE;
       String suffix =
-          path.endsWith("/update") ? "/update" : path.endsWith("/owner") ? "/owner" : "/status";
+          path.endsWith("/update")
+              ? "/update"
+              : path.endsWith("/owner")
+                  ? "/owner"
+                  : path.endsWith("/review") ? "/review" : "/status";
       try {
         resource =
             UUID.fromString(
