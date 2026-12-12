@@ -83,9 +83,7 @@ async function request<T>(
     const code = problem?.code ?? "OPERATION_FAILED";
     throw new PortalProblem(
       code,
-      problem?.detail ||
-        MESSAGES[code] ||
-        "操作没有完成，请稍后重试。",
+      problem?.detail || MESSAGES[code] || "操作没有完成，请稍后重试。",
       response.status,
     );
   }

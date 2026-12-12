@@ -176,11 +176,9 @@ export function bindGuardian(
 }
 
 export function unbindGuardian(bindingId: string, requestId: string) {
-  return request<void>(
-    "POST",
-    `/api/archive/bindings/${bindingId}/unbind`,
-    { requestId },
-  );
+  return request<void>("POST", `/api/archive/bindings/${bindingId}/unbind`, {
+    requestId,
+  });
 }
 
 export function listStudentFollowups(studentId: string, limit = 50) {

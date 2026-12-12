@@ -19,7 +19,6 @@ import { checked, errorMessage } from "../shared/commercial";
 import type { LessonView } from "./teachingTypes";
 
 type FeedbackView = components["schemas"]["FeedbackView"];
-type FeedbackTemplate = components["schemas"]["FeedbackTemplate"];
 
 const KIND: Record<string, string> = {
   LESSON: "授课反馈",

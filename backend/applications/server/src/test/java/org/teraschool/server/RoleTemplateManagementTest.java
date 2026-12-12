@@ -647,13 +647,14 @@ class RoleTemplateManagementTest {
             "START_HR");
     assertThat(templates)
         .extracting(StartingTemplate::actionCount)
-        .containsExactly(93, 17, 32, 15, 20, 28, 11, 33, 4, 8);
+        .containsExactly(98, 19, 32, 15, 23, 31, 14, 35, 5, 8);
     var byCode =
         templates.stream()
             .collect(java.util.stream.Collectors.toMap(StartingTemplate::code, item -> item));
     assertThat(byCode.get("START_TEACHER").actions())
         .containsExactly(
             "TEACHING_SELF_READ",
+            "TEACHING_CHECK_IN",
             "TEACHING_CONTENT_MAINTAIN",
             "HOMEWORK_MAINTAIN",
             "FEEDBACK_MAINTAIN");

@@ -38,7 +38,8 @@ const OrganizationPage = lazy(async () => {
 });
 
 const PortalTimetablePage = lazy(async () => {
-  const { PortalTimetable } = await import("../features/portal/PortalTimetable");
+  const { PortalTimetable } =
+    await import("../features/portal/PortalTimetable");
   return { default: withUnauthorized(PortalTimetable) };
 });
 

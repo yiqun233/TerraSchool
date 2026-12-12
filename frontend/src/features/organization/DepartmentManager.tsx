@@ -455,10 +455,7 @@ export function DepartmentManager({
     }
   }
 
-  async function deleteDepartment(
-    department: DepartmentView,
-    reason: string,
-  ) {
+  async function deleteDepartment(department: DepartmentView, reason: string) {
     try {
       const token = await csrf();
       const { data, error, response } = await api.POST(
@@ -1131,9 +1128,7 @@ export function DepartmentManager({
       <Modal
         open={!!deleteState}
         title={
-          deleteState
-            ? `删除部门 · ${deleteState.department.name}`
-            : "删除部门"
+          deleteState ? `删除部门 · ${deleteState.department.name}` : "删除部门"
         }
         onCancel={() => {
           setDeleteState(null);
@@ -1189,18 +1184,16 @@ export function DepartmentManager({
                 title="存在下级部门、员工归属或角色部门范围引用，不能删除"
                 description={
                   <ul style={{ margin: 0, paddingLeft: 18 }}>
-                    {(deleteState.data.items ?? []).map(
-                      (blocker, index) => (
-                        <li
-                          key={`${blocker.category}-${blocker.resourceId}-${index}`}
-                        >
-                          <strong>{blocker.summary ?? blocker.code}</strong>
-                          <div className={styles.shortName}>
-                            {blocker.reference ?? blocker.resourceId ?? ""}
-                          </div>
-                        </li>
-                      ),
-                    )}
+                    {(deleteState.data.items ?? []).map((blocker, index) => (
+                      <li
+                        key={`${blocker.category}-${blocker.resourceId}-${index}`}
+                      >
+                        <strong>{blocker.summary ?? blocker.code}</strong>
+                        <div className={styles.shortName}>
+                          {blocker.reference ?? blocker.resourceId ?? ""}
+                        </div>
+                      </li>
+                    ))}
                   </ul>
                 }
               />

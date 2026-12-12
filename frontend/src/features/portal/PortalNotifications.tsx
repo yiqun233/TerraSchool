@@ -96,7 +96,9 @@ export function PortalNotifications({
                     )}
                   </Space>
                   {item.body ? (
-                    <Typography.Text type="secondary">{item.body}</Typography.Text>
+                    <Typography.Text type="secondary">
+                      {item.body}
+                    </Typography.Text>
                   ) : null}
                   <Space size={12} wrap>
                     <Typography.Text type="secondary">

@@ -12,6 +12,7 @@ const { get, post, csrf } = vi.hoisted(() => ({
 vi.mock("../../shared/http", () => ({
   api: { GET: get, POST: post },
   csrf,
+  SessionExpired: class SessionExpired extends Error {},
 }));
 
 beforeEach(() => {

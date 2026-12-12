@@ -92,7 +92,9 @@ export function StudentPortalPanel({
 
   if (portal.isPending) {
     return (
-      <Typography.Text type="secondary">正在读取账号与家长信息…</Typography.Text>
+      <Typography.Text type="secondary">
+        正在读取账号与家长信息…
+      </Typography.Text>
     );
   }
   if (portal.error) {
@@ -165,7 +167,10 @@ export function StudentPortalPanel({
               cancelText="取消"
               disabled={busy || account.status !== "ACTIVE"}
               onConfirm={() =>
-                void run(() => unbindStudentAccount(studentId), () => undefined)
+                void run(
+                  () => unbindStudentAccount(studentId),
+                  () => undefined,
+                )
               }
             >
               <Button danger disabled={busy || account.status !== "ACTIVE"}>
@@ -208,7 +213,11 @@ export function StudentPortalPanel({
             render: (relation: string) => RELATION_LABELS[relation] ?? relation,
           },
           { title: "电话", dataIndex: "phone" },
-          { title: "邮箱", dataIndex: "email", render: (v: string | null) => v ?? "—" },
+          {
+            title: "邮箱",
+            dataIndex: "email",
+            render: (v: string | null) => v ?? "—",
+          },
           {
             title: "主联系人",
             dataIndex: "primary",
@@ -338,23 +347,28 @@ export function StudentPortalPanel({
         onCancel={() => setGuardianOpen(false)}
         onOk={() => {
           void guardianForm.validateFields().then((values) => {
-            void run(async () => {
-              const guardian = await createGuardian({
-                schoolId: schoolId!,
-                name: String(values.name).trim(),
-                relation: String(values.relation),
-                phone: String(values.phone).trim(),
-                email: values.email ? String(values.email).trim() : undefined,
-                login: values.login ? String(values.login).trim() : undefined,
-                password: values.password ? String(values.password) : undefined,
-                requestId: newRequestId(),
-              });
-              await bindGuardian(guardian.guardianId, {
-                studentId,
-                primary: Boolean(values.primary),
-                requestId: newRequestId(),
-              });
-            }, () => setGuardianOpen(false));
+            void run(
+              async () => {
+                const guardian = await createGuardian({
+                  schoolId: schoolId!,
+                  name: String(values.name).trim(),
+                  relation: String(values.relation),
+                  phone: String(values.phone).trim(),
+                  email: values.email ? String(values.email).trim() : undefined,
+                  login: values.login ? String(values.login).trim() : undefined,
+                  password: values.password
+                    ? String(values.password)
+                    : undefined,
+                  requestId: newRequestId(),
+                });
+                await bindGuardian(guardian.guardianId, {
+                  studentId,
+                  primary: Boolean(values.primary),
+                  requestId: newRequestId(),
+                });
+              },
+              () => setGuardianOpen(false),
+            );
           });
         }}
       >
@@ -373,10 +387,12 @@ export function StudentPortalPanel({
             rules={[{ required: true, message: "请选择关系" }]}
           >
             <Select
-              options={Object.entries(RELATION_LABELS).map(([value, label]) => ({
-                value,
-                label,
-              }))}
+              options={Object.entries(RELATION_LABELS).map(
+                ([value, label]) => ({
+                  value,
+                  label,
+                }),
+              )}
             />
           </Form.Item>
           <Form.Item
@@ -390,12 +406,19 @@ export function StudentPortalPanel({
             <Input maxLength={100} />
           </Form.Item>
           <Form.Item label="家长登录名（可选）" name="login">
-            <Input maxLength={150} placeholder="填写后可开通家长门户，需同时填初始密码" />
+            <Input
+              maxLength={150}
+              placeholder="填写后可开通家长门户，需同时填初始密码"
+            />
           </Form.Item>
           <Form.Item label="家长初始密码（可选）" name="password">
             <Input.Password placeholder="至少 12 位" />
           </Form.Item>
-          <Form.Item label="设为主要联系人" name="primary" valuePropName="checked">
+          <Form.Item
+            label="设为主要联系人"
+            name="primary"
+            valuePropName="checked"
+          >
             <Checkbox>同时作为该学员的主联系人</Checkbox>
           </Form.Item>
         </Form>

@@ -1,5 +1,16 @@
 import { useEffect, useState } from "react";
-import { Alert, Button, Form, Input, Modal, Select, Space, Table, Tag, Typography } from "antd";
+import {
+  Alert,
+  Button,
+  Form,
+  Input,
+  Modal,
+  Select,
+  Space,
+  Table,
+  Tag,
+  Typography,
+} from "antd";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { SessionExpired } from "../../shared/http";
 import { newRequestId } from "../../shared/ids";
@@ -132,7 +143,11 @@ export function StudentFollowupPanel({
             dataIndex: "nextFollowUpOn",
             render: (date: string | null) =>
               date ? (
-                date <= today() ? <Tag color="orange">{date} 已到期</Tag> : date
+                date <= today() ? (
+                  <Tag color="orange">{date} 已到期</Tag>
+                ) : (
+                  date
+                )
               ) : (
                 "—"
               ),
@@ -168,10 +183,12 @@ export function StudentFollowupPanel({
             rules={[{ required: true, message: "请选择跟进方式" }]}
           >
             <Select
-              options={Object.entries(FOLLOWUP_KIND_LABELS).map(([value, label]) => ({
-                value,
-                label,
-              }))}
+              options={Object.entries(FOLLOWUP_KIND_LABELS).map(
+                ([value, label]) => ({
+                  value,
+                  label,
+                }),
+              )}
             />
           </Form.Item>
           <Form.Item

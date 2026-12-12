@@ -58,13 +58,24 @@ export function PortalTimetable({
     {
       title: "时间",
       width: 120,
-      render: (_, row) => `${row.startsAt.slice(0, 5)}–${row.endsAt.slice(0, 5)}`,
+      render: (_, row) =>
+        `${row.startsAt.slice(0, 5)}–${row.endsAt.slice(0, 5)}`,
     },
     { title: "班级", dataIndex: "className", width: 160 },
     { title: "学员", dataIndex: "studentName", width: 120 },
     { title: "主题", dataIndex: "topic", render: (value) => value || "—" },
-    { title: "教师", dataIndex: "teacherName", width: 120, render: (v) => v || "—" },
-    { title: "教室", dataIndex: "roomName", width: 120, render: (v) => v || "—" },
+    {
+      title: "教师",
+      dataIndex: "teacherName",
+      width: 120,
+      render: (v) => v || "—",
+    },
+    {
+      title: "教室",
+      dataIndex: "roomName",
+      width: 120,
+      render: (v) => v || "—",
+    },
     {
       title: "状态",
       dataIndex: "status",
@@ -141,19 +152,21 @@ export function PortalTimetable({
         headEnd={<span>共 {lessons.data?.length ?? 0} 节课</span>}
       >
         {!rangeValid ? (
-          <Alert
-            type="warning"
-            showIcon
-            message="结束日期不能早于开始日期"
-          />
+          <Alert type="warning" showIcon message="结束日期不能早于开始日期" />
         ) : lessons.isError ? (
           <StateBlock
             title="课表没有加载出来"
-            hint={lessons.error instanceof Error ? lessons.error.message : "请稍后重试。"}
+            hint={
+              lessons.error instanceof Error
+                ? lessons.error.message
+                : "请稍后重试。"
+            }
           />
         ) : (
           <Table<PortalLesson>
-            rowKey={(row) => `${row.studentId}-${row.classId}-${row.lessonDate}-${row.startsAt}`}
+            rowKey={(row) =>
+              `${row.studentId}-${row.classId}-${row.lessonDate}-${row.startsAt}`
+            }
             size="middle"
             columns={columns}
             dataSource={lessons.data ?? []}
