@@ -119,6 +119,7 @@ class EnrollmentHttp {
         .header("Content-Disposition", "attachment; filename=\"enrollment-trace.csv\"")
         .body(insights.traceCsv(id, from, to));
   }
+
   @GetMapping("/api/enrollment/capabilities")
   EnrollmentCapabilities capabilities() {
     return queries.capabilities();

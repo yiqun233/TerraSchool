@@ -162,7 +162,8 @@ function when(value?: string | null) {
 function duration(seconds?: number | null) {
   if (seconds === null || seconds === undefined) return "—";
   if (seconds < 60) return `${seconds} 秒`;
-  if (seconds < 3600) return `${Math.floor(seconds / 60)} 分 ${seconds % 60} 秒`;
+  if (seconds < 3600)
+    return `${Math.floor(seconds / 60)} 分 ${seconds % 60} 秒`;
   return `${Math.floor(seconds / 3600)} 小时 ${Math.floor((seconds % 3600) / 60)} 分`;
 }
 
@@ -184,9 +185,10 @@ async function getJson<T>(
     throw new Error("登录已失效，请重新登录。");
   }
   if (!response.ok) {
-    const detail = (await response.json().catch(() => null)) as
-      | { code?: string; message?: string }
-      | null;
+    const detail = (await response.json().catch(() => null)) as {
+      code?: string;
+      message?: string;
+    } | null;
     throw new Error(
       detail?.message ??
         (response.status === 403
@@ -225,7 +227,11 @@ export function ApprovalWorkbenchPanel({
     queryKey: ["approval-unread", school.id],
     enabled: canDecide,
     queryFn: ({ signal }) =>
-      getJson<{ pending: number }>("/api/approval/unread", signal, onUnauthorized),
+      getJson<{ pending: number }>(
+        "/api/approval/unread",
+        signal,
+        onUnauthorized,
+      ),
   });
 
   const rows = useQuery({
@@ -249,7 +255,14 @@ export function ApprovalWorkbenchPanel({
   });
 
   const events = useQuery({
-    queryKey: ["approval-events", school.id, eventAction, applied.from, applied.to, eventPage],
+    queryKey: [
+      "approval-events",
+      school.id,
+      eventAction,
+      applied.from,
+      applied.to,
+      eventPage,
+    ],
     enabled: box === "ALL" && canAudit,
     queryFn: ({ signal }) =>
       getJson<EventPage>(
@@ -626,13 +639,47 @@ export function ApprovalWorkbenchPanel({
               size="small"
               column={2}
               items={[
-                { key: "action", label: "类型", children: ACTION_LABEL[timeline.data.request.action] ?? timeline.data.request.action },
-                { key: "amount", label: "金额", children: timeline.data.request.amount },
-                { key: "student", label: "学员", children: timeline.data.request.studentName ?? "—" },
-                { key: "applicant", label: "申请人", children: timeline.data.request.requestedByName ?? "—" },
-                { key: "status", label: "状态", children: STATUS_LABEL[timeline.data.request.status] ?? timeline.data.request.status },
-                { key: "reason", label: "原因", children: timeline.data.request.reason ?? "—" },
-                { key: "promotion", label: "优惠活动/券", children: timeline.data.request.promotionId ? `${timeline.data.request.promotionId}${timeline.data.request.couponCode ? ` / ${timeline.data.request.couponCode}` : ""}` : "—" },
+                {
+                  key: "action",
+                  label: "类型",
+                  children:
+                    ACTION_LABEL[timeline.data.request.action] ??
+                    timeline.data.request.action,
+                },
+                {
+                  key: "amount",
+                  label: "金额",
+                  children: timeline.data.request.amount,
+                },
+                {
+                  key: "student",
+                  label: "学员",
+                  children: timeline.data.request.studentName ?? "—",
+                },
+                {
+                  key: "applicant",
+                  label: "申请人",
+                  children: timeline.data.request.requestedByName ?? "—",
+                },
+                {
+                  key: "status",
+                  label: "状态",
+                  children:
+                    STATUS_LABEL[timeline.data.request.status] ??
+                    timeline.data.request.status,
+                },
+                {
+                  key: "reason",
+                  label: "原因",
+                  children: timeline.data.request.reason ?? "—",
+                },
+                {
+                  key: "promotion",
+                  label: "优惠活动/券",
+                  children: timeline.data.request.promotionId
+                    ? `${timeline.data.request.promotionId}${timeline.data.request.couponCode ? ` / ${timeline.data.request.couponCode}` : ""}`
+                    : "—",
+                },
               ]}
             />
             <Table
@@ -641,17 +688,36 @@ export function ApprovalWorkbenchPanel({
               pagination={false}
               dataSource={timeline.data.stages}
               columns={[
-                { title: "级别", dataIndex: "stageNumber", width: 70, render: (value: number) => `第 ${value} 级` },
+                {
+                  title: "级别",
+                  dataIndex: "stageNumber",
+                  width: 70,
+                  render: (value: number) => `第 ${value} 级`,
+                },
                 {
                   title: "审批节点",
                   key: "target",
                   render: (_: unknown, stage: Stage) =>
-                    stage.targetAccountName ?? stage.targetRoleName ?? "通用节点",
+                    stage.targetAccountName ??
+                    stage.targetRoleName ??
+                    "通用节点",
                 },
-                { title: "状态", dataIndex: "status", render: (value: string) => STATUS_LABEL[value] ?? value },
-                { title: "决定人", dataIndex: "decidedByName", render: (value: string | null) => value ?? "—" },
+                {
+                  title: "状态",
+                  dataIndex: "status",
+                  render: (value: string) => STATUS_LABEL[value] ?? value,
+                },
+                {
+                  title: "决定人",
+                  dataIndex: "decidedByName",
+                  render: (value: string | null) => value ?? "—",
+                },
                 { title: "决定时间", dataIndex: "decidedAt", render: when },
-                { title: "耗时", dataIndex: "durationSeconds", render: duration },
+                {
+                  title: "耗时",
+                  dataIndex: "durationSeconds",
+                  render: duration,
+                },
                 {
                   title: "转交",
                   key: "handoffs",
@@ -660,7 +726,13 @@ export function ApprovalWorkbenchPanel({
                       ? "—"
                       : (stage.handoffs ?? []).map((item, index) => (
                           <div key={index}>
-                            {(item.previousAccountName ?? item.previousRoleName ?? "原节点") + " → " + (item.nextAccountName ?? item.nextRoleName ?? "新节点")}
+                            {(item.previousAccountName ??
+                              item.previousRoleName ??
+                              "原节点") +
+                              " → " +
+                              (item.nextAccountName ??
+                                item.nextRoleName ??
+                                "新节点")}
                             {item.reason ? `（${item.reason}）` : ""}
                           </div>
                         )),
@@ -682,8 +754,16 @@ export function ApprovalWorkbenchPanel({
                   dataIndex: "action",
                   render: (value: string) => AUDIT_LABEL[value] ?? value,
                 },
-                { title: "操作人", dataIndex: "actorName", render: (value: string | null) => value ?? "—" },
-                { title: "变更内容", dataIndex: "changedFields", render: (value: string | null) => value ?? "—" },
+                {
+                  title: "操作人",
+                  dataIndex: "actorName",
+                  render: (value: string | null) => value ?? "—",
+                },
+                {
+                  title: "变更内容",
+                  dataIndex: "changedFields",
+                  render: (value: string | null) => value ?? "—",
+                },
               ]}
             />
           </Space>
@@ -760,9 +840,10 @@ function PromotionApprovalRuleCard({
         return;
       }
       if (!response.ok) {
-        const detail = (await response.json().catch(() => null)) as
-          | { code?: string; message?: string }
-          | null;
+        const detail = (await response.json().catch(() => null)) as {
+          code?: string;
+          message?: string;
+        } | null;
         throw new Error(
           detail?.code === "VERSION_CONFLICT"
             ? "规则已被他人修改，请刷新后重新提交。"
@@ -775,9 +856,13 @@ function PromotionApprovalRuleCard({
       await client.invalidateQueries({
         queryKey: ["approval-promotion-rule", schoolId],
       });
-      onNotice("优惠审批规则已保存：优惠额达到阈值或命中指定条件时，须审批通过后才能核销。");
+      onNotice(
+        "优惠审批规则已保存：优惠额达到阈值或命中指定条件时，须审批通过后才能核销。",
+      );
     } catch (failure) {
-      setError(failure instanceof Error ? failure.message : "保存失败，请重试。");
+      setError(
+        failure instanceof Error ? failure.message : "保存失败，请重试。",
+      );
     } finally {
       setBusy(false);
     }
@@ -794,7 +879,12 @@ function PromotionApprovalRuleCard({
       }
     >
       {error ? (
-        <Alert type="error" title={error} showIcon style={{ marginBottom: 12 }} />
+        <Alert
+          type="error"
+          title={error}
+          showIcon
+          style={{ marginBottom: 12 }}
+        />
       ) : null}
       {rule.error ? (
         <Alert
@@ -817,7 +907,9 @@ function PromotionApprovalRuleCard({
               precision={2}
               style={{ width: 140 }}
               value={Number(minDiscountAmount)}
-              onChange={(value) => setMinDiscountAmount(value == null ? "0.00" : String(value))}
+              onChange={(value) =>
+                setMinDiscountAmount(value == null ? "0.00" : String(value))
+              }
               addonAfter="元"
             />
             <span>时须审批</span>
@@ -835,7 +927,8 @@ function PromotionApprovalRuleCard({
               保存规则
             </Button>
             <Typography.Text type="secondary">
-              当前版本 {version}；审批节点与审批人在“审批策略”中按“优惠核销”配置。
+              当前版本 {version}
+              ；审批节点与审批人在“审批策略”中按“优惠核销”配置。
             </Typography.Text>
           </Space>
         </Space>

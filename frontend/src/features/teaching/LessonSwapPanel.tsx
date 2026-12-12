@@ -1,6 +1,15 @@
 import { useState } from "react";
 import { useQuery } from "@tanstack/react-query";
-import { Alert, Button, Card, Input, Space, Table, Tag, Typography } from "antd";
+import {
+  Alert,
+  Button,
+  Card,
+  Input,
+  Space,
+  Table,
+  Tag,
+  Typography,
+} from "antd";
 import { api, saveBlob } from "../../shared/http";
 import { checked, errorMessage } from "../shared/commercial";
 import type { components } from "../../shared/generated/api";
@@ -51,7 +60,8 @@ export function LessonSwapPanel({
         onUnauthorized();
         return;
       }
-      if (!response.ok) throw new Error("导出换课记录失败，请检查权限与日期范围。");
+      if (!response.ok)
+        throw new Error("导出换课记录失败，请检查权限与日期范围。");
       saveBlob(await response.blob(), `换课记录-${from}_${to}.csv`);
     } catch (failure) {
       setError(errorMessage(failure, onUnauthorized));
@@ -76,7 +86,10 @@ export function LessonSwapPanel({
           onChange={(event) => setTo(event.target.value)}
           style={{ width: 170 }}
         />
-        <Button onClick={() => void journal.refetch()} loading={journal.isFetching}>
+        <Button
+          onClick={() => void journal.refetch()}
+          loading={journal.isFetching}
+        >
           刷新换课记录
         </Button>
         <Button

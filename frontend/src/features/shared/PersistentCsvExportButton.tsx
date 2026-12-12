@@ -106,11 +106,6 @@ const LABEL: Record<ExportType, string> = {
   REPORT_ROOM: "教室每日安排",
 };
 
-/** 报表导出把筛选条件随任务快照保存，重试时不丢条件。 */
-const REPORT_TYPES = Object.keys(LABEL).filter((key) =>
-  key.startsWith("REPORT_"),
-);
-
 function isDated(exportType: ExportType) {
   return (
     exportType === "RECEIPTS" ||

@@ -317,268 +317,295 @@ export function ApprovalInbox({
             label: "策略与记录",
             children: (
               <>
-      <Card
-        title="审批策略"
-        size="small"
-        extra={
-          school?.canManage ? (
-            <Space>
-              {!(policies.data ?? []).some(
-                (policy) => policy.action === "ENROLLMENT_DISCOUNT",
-              ) ? (
-                <Button
+                <Card
+                  title="审批策略"
                   size="small"
-                  onClick={() =>
-                    setEditing({
-                      action: "ENROLLMENT_DISCOUNT",
-                      freeBelow: "0.00",
-                      active: true,
-                      version: 0,
-                    } as ApprovalPolicyView)
+                  extra={
+                    school?.canManage ? (
+                      <Space>
+                        {!(policies.data ?? []).some(
+                          (policy) => policy.action === "ENROLLMENT_DISCOUNT",
+                        ) ? (
+                          <Button
+                            size="small"
+                            onClick={() =>
+                              setEditing({
+                                action: "ENROLLMENT_DISCOUNT",
+                                freeBelow: "0.00",
+                                active: true,
+                                version: 0,
+                              } as ApprovalPolicyView)
+                            }
+                          >
+                            配置优惠审批
+                          </Button>
+                        ) : null}
+                        {!(policies.data ?? []).some(
+                          (policy) => policy.action === "ENROLLMENT_DEFER",
+                        ) ? (
+                          <Button
+                            size="small"
+                            onClick={() =>
+                              setEditing({
+                                action: "ENROLLMENT_DEFER",
+                                freeBelow: "0.00",
+                                active: true,
+                                version: 0,
+                              } as ApprovalPolicyView)
+                            }
+                          >
+                            配置延期审批
+                          </Button>
+                        ) : null}
+                        {!(policies.data ?? []).some(
+                          (policy) => policy.action === "PROMOTION_REDEMPTION",
+                        ) ? (
+                          <Button
+                            size="small"
+                            onClick={() =>
+                              setEditing({
+                                action: "PROMOTION_REDEMPTION",
+                                freeBelow: "0.00",
+                                active: true,
+                                version: 0,
+                              } as ApprovalPolicyView)
+                            }
+                          >
+                            配置优惠核销审批
+                          </Button>
+                        ) : null}
+                      </Space>
+                    ) : null
                   }
                 >
-                  配置优惠审批
-                </Button>
-              ) : null}
-              {!(policies.data ?? []).some(
-                (policy) => policy.action === "ENROLLMENT_DEFER",
-              ) ? (
-                <Button
-                  size="small"
-                  onClick={() =>
-                    setEditing({
-                      action: "ENROLLMENT_DEFER",
-                      freeBelow: "0.00",
-                      active: true,
-                      version: 0,
-                    } as ApprovalPolicyView)
-                  }
-                >
-                  配置延期审批
-                </Button>
-              ) : null}
-              {!(policies.data ?? []).some(
-                (policy) => policy.action === "PROMOTION_REDEMPTION",
-              ) ? (
-                <Button
-                  size="small"
-                  onClick={() =>
-                    setEditing({
-                      action: "PROMOTION_REDEMPTION",
-                      freeBelow: "0.00",
-                      active: true,
-                      version: 0,
-                    } as ApprovalPolicyView)
-                  }
-                >
-                  配置优惠核销审批
-                </Button>
-              ) : null}
-            </Space>
-          ) : null
-        }
-      >
-        <Table
-          rowKey="action"
-          size="small"
-          loading={policies.isPending || policies.isFetching}
-          dataSource={policies.error ? [] : (policies.data ?? [])}
-          pagination={false}
-          columns={[
-            {
-              title: "动作",
-              dataIndex: "action",
-              render: (action: string) => ACTION_LABEL[action] ?? action,
-            },
-            {
-              title: "免批额度（元）",
-              dataIndex: "freeBelow",
-              render: (value: string, policy: ApprovalPolicyView) =>
-                policy.action === "ENROLLMENT_DEFER"
-                  ? "不适用"
-                  : policy.action === "PROMOTION_REDEMPTION"
-                    ? "不适用（见优惠审批规则）"
-                    : value,
-            },
-            {
-              title: "状态",
-              dataIndex: "active",
-              render: (active: boolean) =>
-                active ? (
-                  <StatusTag tone="ok">生效</StatusTag>
-                ) : (
-                  <StatusTag tone="neutral">停用</StatusTag>
-                ),
-            },
-            {
-              title: "顺序节点",
-              dataIndex: "stages",
-              render: (stages: ApprovalPolicyView["stages"]) =>
-                stages?.length ? `${stages.length} 级` : "通用审批权限",
-            },
-            {
-              title: "操作",
-              key: "actions",
-              render: (_: unknown, policy: ApprovalPolicyView) =>
-                school?.canManage ? (
-                  <Button size="small" onClick={() => setEditing(policy)}>
-                    调整规则
-                  </Button>
-                ) : null,
-            },
-          ]}
-          locale={{ emptyText: "未配置策略：相关业务操作将被拒绝" }}
-        />
-        {policies.error ? (
-          <Alert
-            type="error"
-            title={policies.error.message}
-            showIcon
-            action={
-              <Button size="small" onClick={() => void policies.refetch()}>
-                重试
-              </Button>
-            }
-          />
-        ) : null}
-      </Card>
-      <Card title="审批记录" size="small" style={{ marginTop: 16 }}>
-        {requests.error ? (
-          <Alert
-            type="error"
-            title={requests.error.message}
-            showIcon
-            style={{ marginBottom: 12 }}
-            action={
-              <Button size="small" onClick={() => void requests.refetch()}>
-                重试
-              </Button>
-            }
-          />
-        ) : null}
-        <Table
-          rowKey="id"
-          size="small"
-          loading={requests.isPending || requests.isFetching}
-          dataSource={requests.error ? [] : (requests.data ?? [])}
-          pagination={false}
-          columns={[
-            {
-              title: "动作",
-              dataIndex: "action",
-              render: (action: string) => ACTION_LABEL[action] ?? action,
-            },
-            { title: "金额", dataIndex: "amount" },
-            {
-              title: "新有效截止日",
-              dataIndex: "requestedUntil",
-              render: (value: string | null) => value ?? "—",
-            },
-            { title: "原因", dataIndex: "reason" },
-            {
-              title: "状态",
-              dataIndex: "status",
-              render: (status: string, request: ApprovalRequestView) => (
-                <StatusTag
-                  tone={
-                    status === "PENDING"
-                      ? "info"
-                      : status === "APPROVED"
-                        ? "ok"
-                        : status === "REJECTED"
-                          ? "danger"
-                          : "neutral"
-                  }
-                >
-                  {status === "PENDING" && (request.stageCount ?? 1) > 1
-                    ? `待第 ${request.currentStage ?? 1}/${request.stageCount} 级审批`
-                    : (STATUS_LABEL[status] ?? status)}
-                </StatusTag>
-              ),
-            },
-            {
-              title: "操作",
-              key: "actions",
-              render: (_: unknown, request: ApprovalRequestView) => {
-                const actions: ReactNode[] = [];
-                if (
-                  request.status === "PENDING" &&
-                  request.requestedBy === capabilities.data?.currentAccountId
-                )
-                  actions.push(
-                    <Button
-                      key="withdraw"
-                      size="small"
-                      danger
-                      disabled={acting}
-                      onClick={() => void withdraw(request)}
-                    >
-                      撤回
-                    </Button>,
-                  );
-                else if (school?.canDecide && request.status === "PENDING")
-                  actions.push(
-                    <Space key="decisions">
-                      <Button
-                        key="expire"
-                        size="small"
-                        disabled={acting}
-                        onClick={() => setExpiring(request)}
-                      >
-                        设为失效
-                      </Button>
-                      <Button
-                        key="approve"
-                        size="small"
-                        disabled={acting}
-                        onClick={() => void decide(request, "APPROVED")}
-                      >
-                        通过
-                      </Button>
-                      <Button
-                        key="reject"
-                        size="small"
-                        danger
-                        disabled={acting}
-                        onClick={() => void decide(request, "REJECTED")}
-                      >
-                        驳回
-                      </Button>
-                    </Space>,
-                  );
-                if (school?.canManage && request.status === "PENDING")
-                  actions.push(
-                    <Button
-                      key="reassign"
-                      size="small"
-                      disabled={acting}
-                      onClick={() => setReassigning(request)}
-                    >
-                      转交节点
-                    </Button>,
-                  );
-                if (
-                  request.action === "ENROLLMENT_DEFER" &&
-                  request.status === "APPROVED" &&
-                  !request.usedAt
-                )
-                  actions.push(
-                    <Button
-                      key="execute-defer"
-                      size="small"
-                      disabled={acting}
-                      onClick={() => void executeDefer(request)}
-                    >
-                      执行延期
-                    </Button>,
-                  );
-                return actions.length ? <Space>{actions}</Space> : null;
-              },
-            },
-          ]}
-          locale={{ emptyText: "没有待审批单据" }}
-        />
-      </Card>
+                  <Table
+                    rowKey="action"
+                    size="small"
+                    loading={policies.isPending || policies.isFetching}
+                    dataSource={policies.error ? [] : (policies.data ?? [])}
+                    pagination={false}
+                    columns={[
+                      {
+                        title: "动作",
+                        dataIndex: "action",
+                        render: (action: string) =>
+                          ACTION_LABEL[action] ?? action,
+                      },
+                      {
+                        title: "免批额度（元）",
+                        dataIndex: "freeBelow",
+                        render: (value: string, policy: ApprovalPolicyView) =>
+                          policy.action === "ENROLLMENT_DEFER"
+                            ? "不适用"
+                            : policy.action === "PROMOTION_REDEMPTION"
+                              ? "不适用（见优惠审批规则）"
+                              : value,
+                      },
+                      {
+                        title: "状态",
+                        dataIndex: "active",
+                        render: (active: boolean) =>
+                          active ? (
+                            <StatusTag tone="ok">生效</StatusTag>
+                          ) : (
+                            <StatusTag tone="neutral">停用</StatusTag>
+                          ),
+                      },
+                      {
+                        title: "顺序节点",
+                        dataIndex: "stages",
+                        render: (stages: ApprovalPolicyView["stages"]) =>
+                          stages?.length
+                            ? `${stages.length} 级`
+                            : "通用审批权限",
+                      },
+                      {
+                        title: "操作",
+                        key: "actions",
+                        render: (_: unknown, policy: ApprovalPolicyView) =>
+                          school?.canManage ? (
+                            <Button
+                              size="small"
+                              onClick={() => setEditing(policy)}
+                            >
+                              调整规则
+                            </Button>
+                          ) : null,
+                      },
+                    ]}
+                    locale={{ emptyText: "未配置策略：相关业务操作将被拒绝" }}
+                  />
+                  {policies.error ? (
+                    <Alert
+                      type="error"
+                      title={policies.error.message}
+                      showIcon
+                      action={
+                        <Button
+                          size="small"
+                          onClick={() => void policies.refetch()}
+                        >
+                          重试
+                        </Button>
+                      }
+                    />
+                  ) : null}
+                </Card>
+                <Card title="审批记录" size="small" style={{ marginTop: 16 }}>
+                  {requests.error ? (
+                    <Alert
+                      type="error"
+                      title={requests.error.message}
+                      showIcon
+                      style={{ marginBottom: 12 }}
+                      action={
+                        <Button
+                          size="small"
+                          onClick={() => void requests.refetch()}
+                        >
+                          重试
+                        </Button>
+                      }
+                    />
+                  ) : null}
+                  <Table
+                    rowKey="id"
+                    size="small"
+                    loading={requests.isPending || requests.isFetching}
+                    dataSource={requests.error ? [] : (requests.data ?? [])}
+                    pagination={false}
+                    columns={[
+                      {
+                        title: "动作",
+                        dataIndex: "action",
+                        render: (action: string) =>
+                          ACTION_LABEL[action] ?? action,
+                      },
+                      { title: "金额", dataIndex: "amount" },
+                      {
+                        title: "新有效截止日",
+                        dataIndex: "requestedUntil",
+                        render: (value: string | null) => value ?? "—",
+                      },
+                      { title: "原因", dataIndex: "reason" },
+                      {
+                        title: "状态",
+                        dataIndex: "status",
+                        render: (
+                          status: string,
+                          request: ApprovalRequestView,
+                        ) => (
+                          <StatusTag
+                            tone={
+                              status === "PENDING"
+                                ? "info"
+                                : status === "APPROVED"
+                                  ? "ok"
+                                  : status === "REJECTED"
+                                    ? "danger"
+                                    : "neutral"
+                            }
+                          >
+                            {status === "PENDING" &&
+                            (request.stageCount ?? 1) > 1
+                              ? `待第 ${request.currentStage ?? 1}/${request.stageCount} 级审批`
+                              : (STATUS_LABEL[status] ?? status)}
+                          </StatusTag>
+                        ),
+                      },
+                      {
+                        title: "操作",
+                        key: "actions",
+                        render: (_: unknown, request: ApprovalRequestView) => {
+                          const actions: ReactNode[] = [];
+                          if (
+                            request.status === "PENDING" &&
+                            request.requestedBy ===
+                              capabilities.data?.currentAccountId
+                          )
+                            actions.push(
+                              <Button
+                                key="withdraw"
+                                size="small"
+                                danger
+                                disabled={acting}
+                                onClick={() => void withdraw(request)}
+                              >
+                                撤回
+                              </Button>,
+                            );
+                          else if (
+                            school?.canDecide &&
+                            request.status === "PENDING"
+                          )
+                            actions.push(
+                              <Space key="decisions">
+                                <Button
+                                  key="expire"
+                                  size="small"
+                                  disabled={acting}
+                                  onClick={() => setExpiring(request)}
+                                >
+                                  设为失效
+                                </Button>
+                                <Button
+                                  key="approve"
+                                  size="small"
+                                  disabled={acting}
+                                  onClick={() =>
+                                    void decide(request, "APPROVED")
+                                  }
+                                >
+                                  通过
+                                </Button>
+                                <Button
+                                  key="reject"
+                                  size="small"
+                                  danger
+                                  disabled={acting}
+                                  onClick={() =>
+                                    void decide(request, "REJECTED")
+                                  }
+                                >
+                                  驳回
+                                </Button>
+                              </Space>,
+                            );
+                          if (school?.canManage && request.status === "PENDING")
+                            actions.push(
+                              <Button
+                                key="reassign"
+                                size="small"
+                                disabled={acting}
+                                onClick={() => setReassigning(request)}
+                              >
+                                转交节点
+                              </Button>,
+                            );
+                          if (
+                            request.action === "ENROLLMENT_DEFER" &&
+                            request.status === "APPROVED" &&
+                            !request.usedAt
+                          )
+                            actions.push(
+                              <Button
+                                key="execute-defer"
+                                size="small"
+                                disabled={acting}
+                                onClick={() => void executeDefer(request)}
+                              >
+                                执行延期
+                              </Button>,
+                            );
+                          return actions.length ? (
+                            <Space>{actions}</Space>
+                          ) : null;
+                        },
+                      },
+                    ]}
+                    locale={{ emptyText: "没有待审批单据" }}
+                  />
+                </Card>
               </>
             ),
           },
@@ -587,7 +614,7 @@ export function ApprovalInbox({
             label: "审批工作台",
             children: school ? (
               <ApprovalWorkbenchPanel
-                school={school}
+                school={{ id: school.id!, name: school.name! }}
                 canManage={!!school.canManage}
                 canDecide={!!school.canDecide}
                 canAudit={!!capabilities.data?.canAudit}

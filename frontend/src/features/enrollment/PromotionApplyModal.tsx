@@ -46,7 +46,8 @@ const CONFLICT_REASON: Record<string, string> = {
   VERSION_CONFLICT: "报名已被他人修改，请关闭后重新打开。",
   PROMOTION_APPROVAL_REQUIRED:
     "该优惠需要先提交审批，审批通过后才能核销；券与活动当前保持未使用。",
-  APPROVAL_ALREADY_PENDING: "该报名已有同类型的待审批申请，请到审批工作台查看。",
+  APPROVAL_ALREADY_PENDING:
+    "该报名已有同类型的待审批申请，请到审批工作台查看。",
 };
 
 /**
@@ -175,7 +176,8 @@ export function PromotionApplyModal({
     try {
       // 先按核销规则预校验：需要审批时只提交审批单，不写优惠、不动券。
       const quoteQuery = new URLSearchParams();
-      if (request.promotionId) quoteQuery.set("promotionId", request.promotionId);
+      if (request.promotionId)
+        quoteQuery.set("promotionId", request.promotionId);
       if (request.couponCode) quoteQuery.set("couponCode", request.couponCode);
       const quoteResponse = await fetch(
         `/api/enrollment/enrollments/${enrollmentId}/promotions/quote?${quoteQuery.toString()}`,
@@ -186,9 +188,9 @@ export function PromotionApplyModal({
         return;
       }
       if (!quoteResponse.ok) {
-        const failure = (await quoteResponse.json().catch(() => null)) as
-          | { code?: string }
-          | null;
+        const failure = (await quoteResponse.json().catch(() => null)) as {
+          code?: string;
+        } | null;
         setError(
           failure?.code
             ? (CONFLICT_REASON[failure.code] ?? `无法核销（${failure.code}）。`)
@@ -228,9 +230,9 @@ export function PromotionApplyModal({
           return;
         }
         if (!submitted.ok) {
-          const failure = (await submitted.json().catch(() => null)) as
-            | { code?: string }
-            | null;
+          const failure = (await submitted.json().catch(() => null)) as {
+            code?: string;
+          } | null;
           setError(
             failure?.code
               ? (CONFLICT_REASON[failure.code] ??

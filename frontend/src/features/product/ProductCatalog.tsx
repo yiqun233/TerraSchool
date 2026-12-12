@@ -401,8 +401,8 @@ export function ProductCatalogWorkspace({
           <CampusPricePanel
             schoolId={current}
             products={(catalog.data?.products ?? []).map((item) => ({
-              id: item.id,
-              name: item.name,
+              id: item.id!,
+              name: item.name!,
             }))}
             canMaintain={!!school?.maintainable}
             onUnauthorized={onUnauthorized}

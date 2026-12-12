@@ -86,8 +86,16 @@ it("目录展示服务端返回的字符串价格，不参与本地计算", asyn
       return { response: { ok: true, status: 200 }, data: catalog };
     throw new Error("unexpected path " + path);
   });
+  // 班型、校区差异价与商品目录面板用原生 fetch 读取，这里统一给空列表。
+  vi.stubGlobal(
+    "fetch",
+    vi.fn(async () => ({ ok: true, status: 200, json: async () => [] })),
+  );
   renderWithClient(<ProductCatalogWorkspace onUnauthorized={vi.fn()} />);
-  expect(await screen.findByText("少儿英语年卡")).toBeTruthy();
+  // 产品名在“产品与价格”表和“校区差异价”面板各出现一次，用 findAll 断言存在即可。
+  expect((await screen.findAllByText("少儿英语年卡")).length).toBeGreaterThan(
+    0,
+  );
   expect(screen.getByText("1000.00 元 / 10.00 课时")).toBeTruthy();
   expect(screen.getByText("平均价格")).toBeTruthy();
   expect(screen.getAllByText("秋季班")).toHaveLength(2);

@@ -62,7 +62,12 @@ type CampusPrice = {
   price: string;
   hours: string;
   serviceFee?: string | null;
-  courses: { curriculumId: string; curriculumName: string; hours: string; amount: string }[];
+  courses: {
+    curriculumId: string;
+    curriculumName: string;
+    hours: string;
+    amount: string;
+  }[];
 };
 type CampusOption = { id: string; name: string; active: boolean };
 type PriceVersionView = {
@@ -120,8 +125,18 @@ const LEGACY_CLASS_MODELS = [
   { code: "LARGE", name: "大班", defaultCapacity: 0, settlementMode: 2 },
   { code: "NORMAL", name: "普通班", defaultCapacity: 0, settlementMode: 2 },
   { code: "ONE_ON_ONE", name: "一对一", defaultCapacity: 1, settlementMode: 1 },
-  { code: "ONE_TO_FOUR", name: "一对四", defaultCapacity: 4, settlementMode: 2 },
-  { code: "ONE_TO_EIGHT", name: "一对八", defaultCapacity: 8, settlementMode: 2 },
+  {
+    code: "ONE_TO_FOUR",
+    name: "一对四",
+    defaultCapacity: 4,
+    settlementMode: 2,
+  },
+  {
+    code: "ONE_TO_EIGHT",
+    name: "一对八",
+    defaultCapacity: 8,
+    settlementMode: 2,
+  },
 ];
 
 /** 班型目录：名称、默认容量、结算模式映射与状态；被班级引用后不可删。 */
@@ -143,11 +158,17 @@ export function ClassModelPanel({
     queryKey: ["class-models", schoolId],
     enabled: !!schoolId,
     queryFn: () =>
-      send<ClassModel[]>("GET", `/api/product/class-models?schoolId=${schoolId}`),
+      send<ClassModel[]>(
+        "GET",
+        `/api/product/class-models?schoolId=${schoolId}`,
+      ),
   });
 
   async function remove(model: ClassModel) {
-    if (!window.confirm(`确认删除班型「${model.name}」？被班级引用时会被拒绝。`)) return;
+    if (
+      !window.confirm(`确认删除班型「${model.name}」？被班级引用时会被拒绝。`)
+    )
+      return;
     setError("");
     setNotice("");
     try {
@@ -206,7 +227,10 @@ export function ClassModelPanel({
             <Button onClick={() => void importLegacy()}>导入旧值</Button>
           </>
         ) : null}
-        <Button onClick={() => void models.refetch()} loading={models.isFetching}>
+        <Button
+          onClick={() => void models.refetch()}
+          loading={models.isFetching}
+        >
           刷新
         </Button>
       </Space>
@@ -242,7 +266,11 @@ export function ClassModelPanel({
                 <StatusTag tone="neutral">停用</StatusTag>
               ),
           },
-          { title: "说明", dataIndex: "memo", render: (memo?: string) => memo || "—" },
+          {
+            title: "说明",
+            dataIndex: "memo",
+            render: (memo?: string) => memo || "—",
+          },
           {
             title: "操作",
             width: 150,
@@ -252,7 +280,11 @@ export function ClassModelPanel({
                   <Button size="small" onClick={() => setEditing(model)}>
                     编辑
                   </Button>
-                  <Button size="small" danger onClick={() => void remove(model)}>
+                  <Button
+                    size="small"
+                    danger
+                    onClick={() => void remove(model)}
+                  >
                     删除
                   </Button>
                 </Space>
@@ -308,10 +340,14 @@ function ClassModelEditor({
     setError("");
     try {
       if (model) {
-        await send<ClassModel>("POST", `/api/product/class-models/${model.id}/update`, {
-          expectedVersion: model.version,
-          ...values,
-        });
+        await send<ClassModel>(
+          "POST",
+          `/api/product/class-models/${model.id}/update`,
+          {
+            expectedVersion: model.version,
+            ...values,
+          },
+        );
       } else {
         await send<ClassModel>("POST", "/api/product/class-models", {
           requestId: newRequestId(),
@@ -391,7 +427,6 @@ function ClassModelEditor({
 export function GoodsPanel({
   schoolId,
   canMaintain,
-  onUnauthorized,
 }: {
   schoolId: string;
   canMaintain: boolean;
@@ -404,7 +439,8 @@ export function GoodsPanel({
   const goods = useQuery({
     queryKey: ["goods", schoolId],
     enabled: !!schoolId,
-    queryFn: () => send<Goods[]>("GET", `/api/product/goods?schoolId=${schoolId}`),
+    queryFn: () =>
+      send<Goods[]>("GET", `/api/product/goods?schoolId=${schoolId}`),
   });
 
   return (
@@ -459,7 +495,11 @@ export function GoodsPanel({
             render: (refundable: boolean) =>
               refundable ? <Tag color="green">可退</Tag> : <Tag>不可退</Tag>,
           },
-          { title: "可退规则", dataIndex: "refundNote", render: (v?: string) => v || "—" },
+          {
+            title: "可退规则",
+            dataIndex: "refundNote",
+            render: (v?: string) => v || "—",
+          },
           {
             title: "状态",
             dataIndex: "active",
@@ -574,7 +614,13 @@ function GoodsEditor({
                 active: goods.active,
                 memo: goods.memo ?? "",
               }
-            : { kind: "MATERIAL", refundable: true, active: true, refundNote: "", memo: "" }
+            : {
+                kind: "MATERIAL",
+                refundable: true,
+                active: true,
+                refundNote: "",
+                memo: "",
+              }
         }
       >
         {goods ? null : (
@@ -666,11 +712,14 @@ export function CampusPricePanel({
     versionId ??
     (versions.data ?? []).find((item) => item.status === "DRAFT")?.id ??
     (versions.data ?? [])[0]?.id;
-  const version = (versions.data ?? []).find((item) => item.id === currentVersion);
+  const version = (versions.data ?? []).find(
+    (item) => item.id === currentVersion,
+  );
   const campuses = useQuery({
     queryKey: ["product-campuses", schoolId],
     enabled: !!schoolId,
-    queryFn: () => send<CampusOption[]>("GET", `/api/product/schools/${schoolId}/campuses`),
+    queryFn: () =>
+      send<CampusOption[]>("GET", `/api/product/schools/${schoolId}/campuses`),
   });
   const prices = useQuery({
     queryKey: ["campus-prices", currentVersion],
@@ -683,7 +732,10 @@ export function CampusPricePanel({
   });
 
   useEffect(() => {
-    const next: Record<string, { price: string; hours: string; serviceFee: string }> = {};
+    const next: Record<
+      string,
+      { price: string; hours: string; serviceFee: string }
+    > = {};
     for (const row of prices.data ?? []) {
       next[row.campusId] = {
         price: row.price,
@@ -694,7 +746,11 @@ export function CampusPricePanel({
     setEdits(next);
   }, [prices.data]);
 
-  function patch(campusId: string, field: "price" | "hours" | "serviceFee", value: string) {
+  function patch(
+    campusId: string,
+    field: "price" | "hours" | "serviceFee",
+    value: string,
+  ) {
     setEdits((prev) => ({
       ...prev,
       [campusId]: {
@@ -724,7 +780,11 @@ export function CampusPricePanel({
       await send<CampusPrice[]>(
         "POST",
         `/api/product/price-versions/${version.id}/campus-prices`,
-        { requestId: newRequestId(), expectedVersion: version.version, campusPrices: overrides },
+        {
+          requestId: newRequestId(),
+          expectedVersion: version.version,
+          campusPrices: overrides,
+        },
       );
       setNotice("已保存本版本校区差异价。");
       await queryClient.invalidateQueries({ queryKey: ["campus-prices"] });
@@ -758,7 +818,10 @@ export function CampusPricePanel({
           style={{ width: 240 }}
           value={currentProduct}
           placeholder="选择产品"
-          options={products.map((item) => ({ value: item.id, label: item.name }))}
+          options={products.map((item) => ({
+            value: item.id,
+            label: item.name,
+          }))}
           onChange={(value) => {
             setProductId(value);
             setVersionId(undefined);
@@ -776,7 +839,9 @@ export function CampusPricePanel({
           onChange={(value) => setVersionId(value)}
         />
         <Typography.Text type="secondary">
-          {version ? `基准价 ${version.price} 元 / ${version.hours} 课时` : "先选择产品与版本"}
+          {version
+            ? `基准价 ${version.price} 元 / ${version.hours} 课时`
+            : "先选择产品与版本"}
         </Typography.Text>
       </Space>
       <Table
@@ -795,7 +860,9 @@ export function CampusPricePanel({
                 value={edits[campus.id]?.price ?? ""}
                 disabled={!editable}
                 placeholder={version?.price ?? ""}
-                onChange={(event) => patch(campus.id, "price", event.target.value)}
+                onChange={(event) =>
+                  patch(campus.id, "price", event.target.value)
+                }
               />
             ),
           },
@@ -807,7 +874,9 @@ export function CampusPricePanel({
                 value={edits[campus.id]?.hours ?? ""}
                 disabled={!editable}
                 placeholder={version?.hours ?? ""}
-                onChange={(event) => patch(campus.id, "hours", event.target.value)}
+                onChange={(event) =>
+                  patch(campus.id, "hours", event.target.value)
+                }
               />
             ),
           },
@@ -819,7 +888,9 @@ export function CampusPricePanel({
                 value={edits[campus.id]?.serviceFee ?? ""}
                 disabled={!editable}
                 placeholder={version?.serviceFee ?? ""}
-                onChange={(event) => patch(campus.id, "serviceFee", event.target.value)}
+                onChange={(event) =>
+                  patch(campus.id, "serviceFee", event.target.value)
+                }
               />
             ),
           },

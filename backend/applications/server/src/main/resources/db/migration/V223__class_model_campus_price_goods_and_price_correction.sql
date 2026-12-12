@@ -297,7 +297,7 @@ COMMENT ON COLUMN enrollment.enrollment.campus_price_applied IS '报名是否按
 
 -- 差额台账新增原售价纠错来源。
 ALTER TABLE finance.difference_ledger DROP CONSTRAINT difference_ledger_source_type_check;
-ALTER TABLE finance.difference_ledger ADD CONSTRAINT difference_ledger_source_type_check CHECK (source_type IN ('LESSON_CORRECTION','SERVICE_FEE','PRICE_CORRECTION'));
+ALTER TABLE finance.difference_ledger ADD CONSTRAINT difference_ledger_source_type_check CHECK (source_type IN ('LESSON_CORRECTION','SERVICE_FEE','PRICE_CORRECTION','CLASS_TRANSFER'));
 
 -- 课程与产品审计新增班型、校区差异价与商品动作。
 DO $$

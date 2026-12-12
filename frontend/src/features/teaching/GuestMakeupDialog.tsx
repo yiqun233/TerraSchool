@@ -12,18 +12,20 @@ type Reservation = {
 };
 
 function lessonLabel(item: {
-  className: string;
-  lessonDate: string;
-  startsAt: string;
-  endsAt: string;
+  className?: string;
+  lessonDate?: string;
+  startsAt?: string;
+  endsAt?: string;
   hours?: number;
   capacity?: number | null;
   rosterSize?: number | null;
 }) {
-  const head = `${item.className} · ${item.lessonDate} ${item.startsAt}–${item.endsAt} · ${item.hours ?? 0}h`;
+  const head = `${item.className ?? ""} · ${item.lessonDate ?? ""} ${item.startsAt ?? ""}–${item.endsAt ?? ""} · ${item.hours ?? 0}h`;
   if (item.capacity == null) return head;
   const size = `${item.rosterSize ?? 0}/${item.capacity}人`;
-  return (item.rosterSize ?? 0) >= item.capacity ? `${head} · ${size}（满员）` : `${head} · ${size}`;
+  return (item.rosterSize ?? 0) >= item.capacity
+    ? `${head} · ${size}（满员）`
+    : `${head} · ${size}`;
 }
 
 export function GuestMakeupDialog({
@@ -56,12 +58,18 @@ export function GuestMakeupDialog({
       ),
   });
   const allowed = options.data?.overCapacityAllowed === true;
-  const chosen = options.data?.lessons?.find((item) => item.lessonId === target);
-  const full = chosen?.capacity != null && (chosen.rosterSize ?? 0) >= chosen.capacity;
+  const chosen = options.data?.lessons?.find(
+    (item) => item.lessonId === target,
+  );
+  const full =
+    chosen?.capacity != null && (chosen.rosterSize ?? 0) >= chosen.capacity;
   const hours = Number(result?.hoursDelta ?? 0);
   const amount = Number(result?.amountDelta ?? 0);
   const hoursText = `${hours > 0 ? "+" : ""}${hours}`;
-  const amountText = amount === 0 ? "无需补收" : `${amount > 0 ? "补收" : "退差"} ${Math.abs(amount).toFixed(2)} 元`;
+  const amountText =
+    amount === 0
+      ? "无需补收"
+      : `${amount > 0 ? "补收" : "退差"} ${Math.abs(amount).toFixed(2)} 元`;
   async function submit() {
     if (!member || !target || !reason.trim()) return;
     setBusy(true);
@@ -133,10 +141,16 @@ export function GuestMakeupDialog({
           <Alert type="info" title="暂无同校、同课程的已发布班课可供选择。" />
         ) : null}
         {!result && full && !allowed ? (
-          <Alert type="warning" title="目标课次已满员，当前账号没有满员换入例外权限。" />
+          <Alert
+            type="warning"
+            title="目标课次已满员，当前账号没有满员换入例外权限。"
+          />
         ) : null}
         {!result && full && allowed ? (
-          <Alert type="warning" title="目标课次已满员，本次为超额换入，将记录原因与操作人审计。" />
+          <Alert
+            type="warning"
+            title="目标课次已满员，本次为超额换入，将记录原因与操作人审计。"
+          />
         ) : null}
         <Select
           aria-label="换课学员"

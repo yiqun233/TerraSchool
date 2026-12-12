@@ -125,7 +125,7 @@ async function send<T>(
   const options: RequestInit = { method, credentials: "include", headers };
   if (method === "POST") {
     const token = await csrf();
-    headers[token.headerName] = token.token;
+    headers[token.headerName!] = token.token!;
     headers["Content-Type"] = "application/json";
     options.body = JSON.stringify(body ?? {});
   }
@@ -182,7 +182,14 @@ export function SettlementDetailPanels({
   onUnauthorized?: () => void;
   /** 商品目录按学校读取；缺省时不显示添加商品入口。 */
   schoolId?: string;
-  courses?: { curriculumId: string; curriculumName: string; amount: string }[];
+  courses?: {
+    curriculumId?: string;
+    curriculumName?: string;
+    amount?: string;
+    hours?: string;
+    cancelledHours?: string;
+    cancelledAmount?: string;
+  }[];
   /** 报名当前版本号，改价纠错以此防并发覆盖。 */
   version?: number;
   canMaintainGoods?: boolean;
@@ -256,7 +263,9 @@ export function SettlementDetailPanels({
 
   const feeRows = serviceFees.data ?? [];
   const extraRows = extras.data ?? [];
-  const catalogRows = (catalog.data ?? []).filter((row) => row.active !== false);
+  const catalogRows = (catalog.data ?? []).filter(
+    (row) => row.active !== false,
+  );
   const goodsRows = goods.data ?? [];
   const consumptionRows = goodsConsumptions.data ?? [];
   const correctionRows = corrections.data ?? [];
@@ -276,7 +285,11 @@ export function SettlementDetailPanels({
     setAction(next);
   }
 
-  async function addGoods(values: { goodsId: string; quantity: number; memo?: string }) {
+  async function addGoods(values: {
+    goodsId: string;
+    quantity: number;
+    memo?: string;
+  }) {
     setSubmitting(true);
     setError("");
     try {
@@ -337,7 +350,7 @@ export function SettlementDetailPanels({
           },
           onUnauthorized,
         );
-      } else {
+      } else if (action.kind === "CONSUME") {
         await send(
           "POST",
           "/api/enrollment/enrollments/" + enrollmentId + "/goods-consumptions",
@@ -395,13 +408,20 @@ export function SettlementDetailPanels({
     }
   }
 
-  async function review(row: GoodsConsumptionRow, decision: "APPROVE" | "REJECT") {
+  async function review(
+    row: GoodsConsumptionRow,
+    decision: "APPROVE" | "REJECT",
+  ) {
     setError("");
     try {
       await send(
         "POST",
         "/api/enrollment/goods-consumptions/" + row.id + "/review",
-        { decision, reason: decision === "APPROVE" ? "确认消费" : "驳回消费", version: row.version },
+        {
+          decision,
+          reason: decision === "APPROVE" ? "确认消费" : "驳回消费",
+          version: row.version,
+        },
         onUnauthorized,
       );
       refresh();
@@ -413,7 +433,12 @@ export function SettlementDetailPanels({
   return (
     <>
       {error && !action ? (
-        <Alert type="error" showIcon message={error} style={{ marginTop: 12 }} />
+        <Alert
+          type="error"
+          showIcon
+          message={error}
+          style={{ marginTop: 12 }}
+        />
       ) : null}
       {goodsRows.length || (canMaintainGoods && !!schoolId) ? (
         <Table<GoodsItemRow>
@@ -426,7 +451,11 @@ export function SettlementDetailPanels({
             <Space>
               <span>报名商品明细</span>
               {canMaintainGoods && schoolId ? (
-                <Button size="small" type="link" onClick={() => open({ kind: "ADD" })}>
+                <Button
+                  size="small"
+                  type="link"
+                  onClick={() => open({ kind: "ADD" })}
+                >
                   添加商品
                 </Button>
               ) : null}
@@ -440,16 +469,42 @@ export function SettlementDetailPanels({
               dataIndex: "kind",
               render: (value: string) => GOODS_KIND_LABEL[value] ?? value,
             },
-            { title: "单价", dataIndex: "unitPrice", align: "right", className: "ts-numeric" },
+            {
+              title: "单价",
+              dataIndex: "unitPrice",
+              align: "right",
+              className: "ts-numeric",
+            },
             { title: "数量", dataIndex: "quantity", align: "right" },
-            { title: "金额", dataIndex: "amount", align: "right", className: "ts-numeric" },
-            { title: "已收款", dataIndex: "paidAmount", align: "right", className: "ts-numeric" },
-            { title: "已退款", dataIndex: "refundedAmount", align: "right", className: "ts-numeric" },
-            { title: "已消费", dataIndex: "consumedAmount", align: "right", className: "ts-numeric" },
+            {
+              title: "金额",
+              dataIndex: "amount",
+              align: "right",
+              className: "ts-numeric",
+            },
+            {
+              title: "已收款",
+              dataIndex: "paidAmount",
+              align: "right",
+              className: "ts-numeric",
+            },
+            {
+              title: "已退款",
+              dataIndex: "refundedAmount",
+              align: "right",
+              className: "ts-numeric",
+            },
+            {
+              title: "已消费",
+              dataIndex: "consumedAmount",
+              align: "right",
+              className: "ts-numeric",
+            },
             {
               title: "可退",
               dataIndex: "refundable",
-              render: (value: boolean) => (value ? <Tag color="green">可退</Tag> : <Tag>不可退</Tag>),
+              render: (value: boolean) =>
+                value ? <Tag color="green">可退</Tag> : <Tag>不可退</Tag>,
             },
             {
               title: "状态",
@@ -461,17 +516,27 @@ export function SettlementDetailPanels({
               render: (_: unknown, item: GoodsItemRow) => (
                 <Space size="small">
                   {canMaintainGoods ? (
-                    <Button size="small" onClick={() => open({ kind: "PAY", item })}>
+                    <Button
+                      size="small"
+                      onClick={() => open({ kind: "PAY", item })}
+                    >
                       收款
                     </Button>
                   ) : null}
                   {canMaintainGoods ? (
-                    <Button size="small" onClick={() => open({ kind: "CONSUME", item })}>
+                    <Button
+                      size="small"
+                      onClick={() => open({ kind: "CONSUME", item })}
+                    >
                       消费登记
                     </Button>
                   ) : null}
                   {canRefundGoods && item.refundable ? (
-                    <Button size="small" danger onClick={() => open({ kind: "REFUND", item })}>
+                    <Button
+                      size="small"
+                      danger
+                      onClick={() => open({ kind: "REFUND", item })}
+                    >
                       退款
                     </Button>
                   ) : null}
@@ -491,14 +556,25 @@ export function SettlementDetailPanels({
           pagination={false}
           title={() => "商品消费记录"}
           columns={[
-            { title: "金额", dataIndex: "amount", align: "right", className: "ts-numeric" },
+            {
+              title: "金额",
+              dataIndex: "amount",
+              align: "right",
+              className: "ts-numeric",
+            },
             { title: "消费日期", dataIndex: "consumedOn" },
             {
               title: "状态",
               dataIndex: "status",
               render: (value: string) => (
                 <StatusTag
-                  tone={value === "APPROVED" ? "ok" : value === "REJECTED" ? "danger" : "warn"}
+                  tone={
+                    value === "APPROVED"
+                      ? "ok"
+                      : value === "REJECTED"
+                        ? "danger"
+                        : "warn"
+                  }
                 >
                   {STATUS_LABEL[value] ?? value}
                 </StatusTag>
@@ -519,10 +595,17 @@ export function SettlementDetailPanels({
               render: (_: unknown, row: GoodsConsumptionRow) =>
                 canReviewGoods && row.status === "PENDING" ? (
                   <Space size="small">
-                    <Button size="small" onClick={() => void review(row, "APPROVE")}>
+                    <Button
+                      size="small"
+                      onClick={() => void review(row, "APPROVE")}
+                    >
                       通过
                     </Button>
-                    <Button size="small" danger onClick={() => void review(row, "REJECT")}>
+                    <Button
+                      size="small"
+                      danger
+                      onClick={() => void review(row, "REJECT")}
+                    >
                       驳回
                     </Button>
                   </Space>
@@ -544,7 +627,11 @@ export function SettlementDetailPanels({
               <Space>
                 <span>原售价纠错记录</span>
                 {canCorrectPrice ? (
-                  <Button size="small" type="link" onClick={() => open({ kind: "CORRECT" })}>
+                  <Button
+                    size="small"
+                    type="link"
+                    onClick={() => open({ kind: "CORRECT" })}
+                  >
                     更正原售价
                   </Button>
                 ) : null}
@@ -556,9 +643,22 @@ export function SettlementDetailPanels({
                 dataIndex: "courseName",
                 render: (value: string | null | undefined) => value || "—",
               },
-              { title: "原价（前→后）", render: (_: unknown, row: PriceCorrectionRow) => `${row.previousAmount} → ${row.correctedAmount}` },
-              { title: "优惠（前→后）", render: (_: unknown, row: PriceCorrectionRow) => `${row.previousDiscount} → ${row.correctedDiscount}` },
-              { title: "差额", dataIndex: "differenceAmount", align: "right", className: "ts-numeric" },
+              {
+                title: "原价（前→后）",
+                render: (_: unknown, row: PriceCorrectionRow) =>
+                  `${row.previousAmount} → ${row.correctedAmount}`,
+              },
+              {
+                title: "优惠（前→后）",
+                render: (_: unknown, row: PriceCorrectionRow) =>
+                  `${row.previousDiscount} → ${row.correctedDiscount}`,
+              },
+              {
+                title: "差额",
+                dataIndex: "differenceAmount",
+                align: "right",
+                className: "ts-numeric",
+              },
               { title: "差额期间", dataIndex: "differencePeriod" },
               { title: "原因", dataIndex: "reason" },
               {
@@ -585,14 +685,25 @@ export function SettlementDetailPanels({
               dataIndex: "itemName",
               render: (value: string | null | undefined) => value || "服务费",
             },
-            { title: "金额", dataIndex: "amount", align: "right", className: "ts-numeric" },
+            {
+              title: "金额",
+              dataIndex: "amount",
+              align: "right",
+              className: "ts-numeric",
+            },
             { title: "消费日期", dataIndex: "consumedOn" },
             {
               title: "状态",
               dataIndex: "status",
               render: (value: string) => (
                 <StatusTag
-                  tone={value === "APPROVED" ? "ok" : value === "REJECTED" ? "danger" : "warn"}
+                  tone={
+                    value === "APPROVED"
+                      ? "ok"
+                      : value === "REJECTED"
+                        ? "danger"
+                        : "warn"
+                  }
                 >
                   {STATUS_LABEL[value] ?? value}
                 </StatusTag>
@@ -626,14 +737,25 @@ export function SettlementDetailPanels({
               dataIndex: "category",
               render: (value: string) => CATEGORY_LABEL[value] ?? value,
             },
-            { title: "金额", dataIndex: "amount", align: "right", className: "ts-numeric" },
+            {
+              title: "金额",
+              dataIndex: "amount",
+              align: "right",
+              className: "ts-numeric",
+            },
             { title: "发生日期", dataIndex: "occurredOn" },
             {
               title: "状态",
               dataIndex: "status",
               render: (value: string) => (
                 <StatusTag
-                  tone={value === "APPROVED" ? "ok" : value === "REJECTED" ? "danger" : "warn"}
+                  tone={
+                    value === "APPROVED"
+                      ? "ok"
+                      : value === "REJECTED"
+                        ? "danger"
+                        : "warn"
+                  }
                 >
                   {STATUS_LABEL[value] ?? value}
                 </StatusTag>
@@ -670,11 +792,11 @@ export function SettlementDetailPanels({
             ? "添加商品"
             : action?.kind === "PAY"
               ? "商品收款"
-            : action?.kind === "REFUND"
-              ? "商品退款"
-              : action?.kind === "CONSUME"
-                ? "商品消费登记"
-                    : "更正原售价"
+              : action?.kind === "REFUND"
+                ? "商品退款"
+                : action?.kind === "CONSUME"
+                  ? "商品消费登记"
+                  : "更正原售价"
         }
         onCancel={() => setAction(null)}
         onOk={() => form.submit()}
@@ -683,10 +805,25 @@ export function SettlementDetailPanels({
         cancelText="取消"
         destroyOnClose
       >
-        {error ? <Alert type="error" showIcon message={error} style={{ marginBottom: 12 }} /> : null}
+        {error ? (
+          <Alert
+            type="error"
+            showIcon
+            message={error}
+            style={{ marginBottom: 12 }}
+          />
+        ) : null}
         {action?.kind === "CORRECT" ? (
-          <Form form={form} layout="vertical" onFinish={(values) => void submitCorrection(values)}>
-            <Form.Item name="courseId" label="课程" rules={[{ required: true, message: "请选择课程" }]}>
+          <Form
+            form={form}
+            layout="vertical"
+            onFinish={(values) => void submitCorrection(values)}
+          >
+            <Form.Item
+              name="courseId"
+              label="课程"
+              rules={[{ required: true, message: "请选择课程" }]}
+            >
               <Select
                 options={courses.map((course) => ({
                   value: course.curriculumId,
@@ -694,18 +831,30 @@ export function SettlementDetailPanels({
                 }))}
               />
             </Form.Item>
-            <Form.Item name="correctedAmount" label="更正后原价" rules={[{ required: true, message: "请填更正后原价" }]}>
+            <Form.Item
+              name="correctedAmount"
+              label="更正后原价"
+              rules={[{ required: true, message: "请填更正后原价" }]}
+            >
               <InputNumber min={0} precision={2} style={{ width: "100%" }} />
             </Form.Item>
             <Form.Item name="correctedDiscount" label="更正后优惠（留空按 0）">
               <InputNumber min={0} precision={2} style={{ width: "100%" }} />
             </Form.Item>
-            <Form.Item name="reason" label="纠错原因" rules={[{ required: true, message: "请填纠错原因" }]}>
+            <Form.Item
+              name="reason"
+              label="纠错原因"
+              rules={[{ required: true, message: "请填纠错原因" }]}
+            >
               <Input.TextArea rows={2} maxLength={200} />
             </Form.Item>
           </Form>
         ) : action?.kind === "ADD" ? (
-          <Form form={form} layout="vertical" onFinish={(values) => void addGoods(values)}>
+          <Form
+            form={form}
+            layout="vertical"
+            onFinish={(values) => void addGoods(values)}
+          >
             <Form.Item
               name="goodsId"
               label="商品"
@@ -726,15 +875,28 @@ export function SettlementDetailPanels({
               initialValue={1}
               rules={[{ required: true, message: "请填数量" }]}
             >
-              <InputNumber min={1} max={999} precision={0} style={{ width: "100%" }} />
+              <InputNumber
+                min={1}
+                max={999}
+                precision={0}
+                style={{ width: "100%" }}
+              />
             </Form.Item>
             <Form.Item name="memo" label="说明">
               <Input.TextArea rows={2} maxLength={200} />
             </Form.Item>
           </Form>
         ) : (
-          <Form form={form} layout="vertical" onFinish={(values) => void submitGoods(values)}>
-            <Form.Item name="amount" label="金额" rules={[{ required: true, message: "请填金额" }]}>
+          <Form
+            form={form}
+            layout="vertical"
+            onFinish={(values) => void submitGoods(values)}
+          >
+            <Form.Item
+              name="amount"
+              label="金额"
+              rules={[{ required: true, message: "请填金额" }]}
+            >
               <InputNumber min={0.01} precision={2} style={{ width: "100%" }} />
             </Form.Item>
             {action?.kind === "PAY" ? (
@@ -752,7 +914,10 @@ export function SettlementDetailPanels({
                 <Input placeholder="YYYY-MM-DD" />
               </Form.Item>
             ) : null}
-            <Form.Item name="memo" label={action?.kind === "REFUND" ? "退款原因" : "说明"}>
+            <Form.Item
+              name="memo"
+              label={action?.kind === "REFUND" ? "退款原因" : "说明"}
+            >
               <Input.TextArea rows={2} maxLength={200} />
             </Form.Item>
           </Form>

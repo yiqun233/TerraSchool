@@ -108,7 +108,11 @@ class SqlOwnershipTest {
           Map.entry(
               "approval/ApprovalService.java",
               Set.of(
+                  // 审批工作台回显学员与报名摘要，并核验审批人动作权限
+                  "archive.student",
+                  "enrollment.enrollment",
                   "identity.account",
+                  "identity.account_permission",
                   "identity.account_role",
                   "identity.permission_role",
                   "identity.role_action")),
@@ -176,6 +180,9 @@ class SqlOwnershipTest {
           Map.entry(
               "enrollment/PromotionService.java",
               Set.of("admissions.customer", "admissions.customer_student_link")),
+          Map.entry(
+              "enrollment/PriceCorrectionService.java",
+              Set.of("product.curriculum")), // 原售价纠错要读课程目录
           Map.entry(
               "enrollment/SettlementService.java",
               Set.of("product.curriculum", "teaching.consumption")),
@@ -319,6 +326,12 @@ class SqlOwnershipTest {
                   "identity.permission_role",
                   "identity.role_action",
                   "identity.role_campus_scope")),
+          Map.entry("product/CampusPriceService.java", Set.of("organization.unit")),
+          Map.entry(
+              "product/ClassModelService.java",
+              Set.of("organization.unit", "teaching.class")), // 班型目录要核验班级类型
+          Map.entry("product/GoodsCatalogService.java", Set.of("organization.unit")),
+          Map.entry("product/PriceAccessView.java", Set.of("organization.unit")),
           Map.entry("product/ProductCatalogService.java", Set.of("organization.unit")),
           Map.entry(
               "teaching/ClassSettingsService.java",
@@ -464,8 +477,10 @@ class SqlOwnershipTest {
           Map.entry(
               "approval",
               Set.of(
+                  "archive.student",
                   "enrollment.enrollment",
                   "identity.account",
+                  "identity.account_permission",
                   "identity.account_role",
                   "identity.permission_role",
                   "identity.role_action")),
@@ -576,7 +591,10 @@ class SqlOwnershipTest {
                   "product.curriculum",
                   "teaching.class",
                   "teaching.lesson")),
-          Map.entry("product", Set.of("organization.unit")),
+          Map.entry(
+              "product",
+              // 班型目录要核验班级类型，其余产品文件只读组织单元
+              Set.of("organization.unit", "teaching.class")),
           Map.entry(
               "teaching",
               Set.of(

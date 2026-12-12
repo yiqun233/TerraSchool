@@ -188,8 +188,6 @@ type RoomSchedule = {
   days: { day: string; campusName: string; rooms: RoomRow[] }[];
 };
 
-type DailyRowView = { day: string; metrics: Metrics };
-type CampusRowView = { campusName: string; metrics: Metrics };
 type SummaryRowView = {
   groupKey: string;
   groupLabel: string;
