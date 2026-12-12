@@ -1011,6 +1011,14 @@ public final class PermissionCatalog {
               "维护本校报表的列选择、别名与顺序",
               List.of("统计报表"),
               Scope.SCHOOL,
+              Risk.SENSITIVE),
+          new Action(
+              "REPORT_MONTHLY_FINALIZE",
+              "统计报表",
+              "月度报告定稿",
+              "定稿月度运营报告并保存当期快照",
+              List.of("统计报表"),
+              Scope.SCHOOL,
               Risk.SENSITIVE));
 
   /** 全部动作码；授权校验只接受这里的取值。 */
@@ -1129,6 +1137,7 @@ public final class PermissionCatalog {
           "REPORT_READ",
           "REPORT_EXPORT",
           "REPORT_TEMPLATE_MAINTAIN",
+          "REPORT_MONTHLY_FINALIZE",
           "TEACHING_CONTENT_MAINTAIN",
           "HOMEWORK_MAINTAIN",
           "FEEDBACK_MAINTAIN",

@@ -241,6 +241,18 @@ const ReportsPage = lazy(async () => {
   return { default: withUnauthorized(ReportsPage) };
 });
 
+const MonthlyReportPage = lazy(async () => {
+  const { MonthlyReportPage } =
+    await import("../features/reports/MonthlyReportPage");
+  return { default: withUnauthorized(MonthlyReportPage) };
+});
+
+const SalesReportPage = lazy(async () => {
+  const { SalesReportPage } =
+    await import("../features/reports/SalesReportPage");
+  return { default: withUnauthorized(SalesReportPage) };
+});
+
 const MigrationPage = lazy(async () => {
   const { MigrationConsole } =
     await import("../features/migration/MigrationConsole");
@@ -658,6 +670,8 @@ export const router = createBrowserRouter([
         element: <SettlementPreviewPage />,
       },
       { path: "reports", element: <ReportsPage /> },
+      { path: "reports/monthly", element: <MonthlyReportPage /> },
+      { path: "reports/sales", element: <SalesReportPage /> },
       { path: "audit", element: <AuditPage /> },
       { path: "audit/login-events", element: <LoginEventsPage /> },
       {
