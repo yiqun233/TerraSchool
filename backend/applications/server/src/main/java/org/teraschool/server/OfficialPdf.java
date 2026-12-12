@@ -21,6 +21,22 @@ class OfficialPdf implements BusinessPdf {
       List<List<String>> fields,
       List<List<String>> rows,
       String terms) {
+    return renderHtml(title, number, fields, rows, terms, true);
+  }
+
+  @Override
+  public byte[] renderNotice(
+      String title, String number, List<List<String>> fields, String body) {
+    return renderHtml(title, number, fields, List.of(), body, false);
+  }
+
+  private byte[] renderHtml(
+      String title,
+      String number,
+      List<List<String>> fields,
+      List<List<String>> rows,
+      String terms,
+      boolean signature) {
     var html =
         new StringBuilder(
             """
@@ -62,10 +78,10 @@ class OfficialPdf implements BusinessPdf {
       html.append("</tbody></table>");
     }
     if (terms != null) {
-      html.append("<div class='terms'>")
-          .append(ExportPdf.escape(terms))
-          .append("</div><footer><span>培训机构签章 ____________________</span>")
-          .append("<span>学员或监护人签字 ____________________</span></footer>");
+      html.append("<div class='terms'>").append(ExportPdf.escape(terms)).append("</div>");
+      if (signature)
+        html.append("<footer><span>培训机构签章 ____________________</span>")
+            .append("<span>学员或监护人签字 ____________________</span></footer>");
     }
     html.append("</body></html>");
     try {

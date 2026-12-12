@@ -515,6 +515,22 @@ public final class PermissionCatalog {
               List.of("报名与收款"),
               Scope.SCHOOL,
               Risk.SENSITIVE),
+          new Action(
+              "ATTENDANCE_CARD_READ",
+              "报名与收款",
+              "听课证查看",
+              "查看报名已签发的听课证并下载 PDF",
+              List.of("报名与收款"),
+              Scope.SCHOOL,
+              Risk.NORMAL),
+          new Action(
+              "ATTENDANCE_CARD_MAINTAIN",
+              "报名与收款",
+              "听课证维护",
+              "维护听课证模板、按报名签发听课证与作废",
+              List.of("报名与收款"),
+              Scope.SCHOOL,
+              Risk.SENSITIVE),
           // 退款
           new Action(
               "REFUND_READ",
@@ -808,6 +824,8 @@ public final class PermissionCatalog {
           "PROMOTION_MAINTAIN",
           "ENROLLMENT_UNAPPROVE",
           "RECEIPT_REVERSE",
+          "ATTENDANCE_CARD_READ",
+          "ATTENDANCE_CARD_MAINTAIN",
           "REFUND_READ",
           "REFUND_APPLY",
           "REFUND_PAY",

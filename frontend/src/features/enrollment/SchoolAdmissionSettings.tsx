@@ -19,6 +19,7 @@ import { api, csrf } from "../../shared/http";
 import type { components } from "../../shared/generated/api";
 import { newRequestId } from "../../shared/ids";
 import { checked, errorMessage } from "../shared/commercial";
+import { AttendanceCardTemplateWorkspace } from "./AttendanceCardTemplateWorkspace";
 
 const checkpoints = [
   { value: "HOLD", label: "留班位或占预约时段" },
@@ -163,6 +164,21 @@ export function SchoolAdmissionSettings({
                       <ContractTemplateWorkspace
                         school={school}
                         catalog={templates.data}
+                        onSaved={() => void templates.refetch()}
+                        onUnauthorized={onUnauthorized}
+                      />
+                    ),
+                  },
+                ]
+              : []),
+            ...(templates.data
+              ? [
+                  {
+                    key: "attendance-card",
+                    label: "听课证模板",
+                    children: (
+                      <AttendanceCardTemplateWorkspace
+                        school={school}
                         onSaved={() => void templates.refetch()}
                         onUnauthorized={onUnauthorized}
                       />
