@@ -16,6 +16,7 @@ import org.jooq.Record;
 import org.springframework.security.access.AccessDeniedException;
 import org.springframework.stereotype.Service;
 import org.teraschool.enrollment.api.EnrollmentAccess;
+import org.teraschool.finance.api.DifferenceLedger;
 import org.teraschool.finance.api.PeriodGate;
 import org.teraschool.identity.api.Actor;
 import org.teraschool.identity.api.CurrentActor;
@@ -40,6 +41,7 @@ class LessonCorrectionService implements LessonCorrections {
   private final CurrentActor actors;
   private final SchoolAccess schools;
   private final PeriodGate periods;
+  private final DifferenceLedger differences;
   private final EnrollmentAccess enrollments;
   private final TeachingLookups lookups;
   private final LessonExceptions exceptions;
@@ -52,6 +54,7 @@ class LessonCorrectionService implements LessonCorrections {
       CurrentActor actors,
       SchoolAccess schools,
       PeriodGate periods,
+      DifferenceLedger differences,
       EnrollmentAccess enrollments,
       TeachingLookups lookups,
       LessonExceptions exceptions,
@@ -62,6 +65,7 @@ class LessonCorrectionService implements LessonCorrections {
     this.actors = actors;
     this.schools = schools;
     this.periods = periods;
+    this.differences = differences;
     this.enrollments = enrollments;
     this.lookups = lookups;
     this.exceptions = exceptions;
@@ -241,6 +245,23 @@ class LessonCorrectionService implements LessonCorrections {
                 impact.afterMakeup(),
                 impact.ruleRevision(),
                 impact.pricingSource());
+            // 课次更正提交即登记财务差额（DEC-036）：财务独立复核后按原月追加金额与课时。
+            var amountDelta =
+                new BigDecimal(impact.afterAmount()).subtract(new BigDecimal(impact.beforeAmount()));
+            var hoursDelta =
+                new BigDecimal(impact.afterHours()).subtract(new BigDecimal(impact.beforeHours()));
+            if (amountDelta.signum() != 0 || hoursDelta.signum() != 0)
+              differences.record(
+                  new DifferenceLedger.RecordDifference(
+                      school(lesson),
+                      DifferenceLedger.LESSON_CORRECTION,
+                      id,
+                      command.change().enrollmentId(),
+                      lesson.get("class_id", UUID.class),
+                      period(lesson).toString(),
+                      amountDelta,
+                      hoursDelta,
+                      "课次更正：" + reason));
             audit(actor, school(lesson), id, "LESSON_CORRECTION_REQUESTED", reason);
             return result(id, lesson, actor, false);
           });
@@ -281,6 +302,8 @@ class LessonCorrectionService implements LessonCorrections {
                 actor.accountId(),
                 reason,
                 requestId);
+            if ("REJECTED".equals(next))
+              differences.cancelPending(DifferenceLedger.LESSON_CORRECTION, requestId);
             audit(actor, school(lesson), requestId, "LESSON_CORRECTION_" + next, reason);
             return result(requestId, lesson, actor, false);
           });

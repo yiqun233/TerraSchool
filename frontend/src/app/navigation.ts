@@ -338,6 +338,18 @@ export const TENANT_NAV: NavItem[] = [
     visible: (permissions) => granted(permissions, "FUNDS_READ"),
   },
   {
+    path: "/finance/settlement",
+    label: "结算工作台",
+    group: "财务",
+    enabled: true,
+    title: "结算工作台",
+    visible: (permissions) =>
+      granted(permissions, "SERVICE_FEE_REVIEW") ||
+      granted(permissions, "EXTRA_CONSUMPTION_MAINTAIN") ||
+      granted(permissions, "DIFFERENCE_REVIEW") ||
+      granted(permissions, "FUNDS_READ"),
+  },
+  {
     path: "/reports",
     label: "报表",
     group: "财务",

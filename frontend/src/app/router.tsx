@@ -126,6 +126,12 @@ const CollectionPage = lazy(async () => {
   return { default: withUnauthorized(CollectionSummaryPage) };
 });
 
+const SettlementPage = lazy(async () => {
+  const { SettlementWorkspace } =
+    await import("../features/finance/SettlementWorkspace");
+  return { default: withUnauthorized(SettlementWorkspace) };
+});
+
 const MigrationPage = lazy(async () => {
   const { MigrationConsole } =
     await import("../features/migration/MigrationConsole");
@@ -501,6 +507,7 @@ export const router = createBrowserRouter([
         path: "finance/collection-summary",
         element: <CollectionPage />,
       },
+      { path: "finance/settlement", element: <SettlementPage /> },
       { path: "migration", element: <MigrationPage /> },
       { path: "dictionaries", element: <DictionariesPage /> },
       { path: "business-numbers", element: <BusinessNumbersPage /> },
