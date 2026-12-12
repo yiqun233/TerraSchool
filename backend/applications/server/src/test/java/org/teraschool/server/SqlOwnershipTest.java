@@ -455,6 +455,14 @@ class SqlOwnershipTest {
                   "organization.teacher",
                   "product.curriculum")),
           Map.entry("teaching/TeachingRoomAdjustments.java", Set.of("organization.room")),
+          // 课酬核算按教师、员工绑定、学校与登录账号回显名称并校验归属（H10-01）。
+          Map.entry(
+              "teaching/PayrollService.java",
+              Set.of(
+                  "identity.account",
+                  "organization.employee",
+                  "organization.teacher",
+                  "organization.unit")),
           Map.entry(
               "teaching/TeachingService.java",
               Set.of(

@@ -129,7 +129,10 @@ public final class StartingRoleTemplates {
                   "FINANCE_REPORT_READ",
                   "REPORT_READ",
                   "REPORT_EXPORT",
-                  "REPORT_TEMPLATE_MAINTAIN")),
+                  "REPORT_TEMPLATE_MAINTAIN",
+                  "PAYROLL_READ",
+                  "PAYROLL_MAINTAIN",
+                  "COMMISSION_RULE_MAINTAIN")),
           new Template(
               "START_FRONT_DESK",
               "前台",
@@ -190,6 +193,8 @@ public final class StartingRoleTemplates {
                   "DIFFERENCE_REVIEW",
                   "ENROLLMENT_PRICE_CORRECT",
                   "FINANCE_REPORT_READ",
+                  "PAYROLL_READ",
+                  "PAYROLL_MAINTAIN",
                   "REPORT_READ",
                   "REPORT_EXPORT")),
           new Template(
@@ -211,6 +216,7 @@ public final class StartingRoleTemplates {
                   "CAMPAIGN_MAINTAIN",
                   "PROMOTION_READ",
                   "PROMOTION_MAINTAIN",
+                  "COMMISSION_RULE_MAINTAIN",
                   "REPORT_READ")),
           new Template(
               "START_CONSULTANT",
@@ -275,6 +281,7 @@ public final class StartingRoleTemplates {
                   "BANK_ACCOUNT_READ",
                   "APPROVAL_READ",
                   "APPROVAL_DECIDE",
+                  "COMMISSION_RULE_MAINTAIN",
                   "REPORT_READ")),
           new Template(
               "START_LEARNING_ADVISOR",
@@ -331,6 +338,8 @@ public final class StartingRoleTemplates {
                   "ROOM_BOOKING_MAINTAIN",
                   "TEACHER_REPORT_READ",
                   "TEACHER_REPORT_EXPORT",
+                  "PAYROLL_READ",
+                  "PAYROLL_MAINTAIN",
                   "ENROLLMENT_APPROVE",
                   "ENROLLMENT_UNAPPROVE",
                   "APPROVAL_READ",

@@ -56,7 +56,14 @@ class PermissionCatalogTest {
           Map.entry("GOODS_MAINTAIN", "由 GoodsCatalogService 的私有常量 GOODS_MAINTAIN 传入，正则扫不到字面量"),
           Map.entry(
               "ENROLLMENT_PRICE_CORRECT",
-              "由 PriceCorrectionService 的私有常量 PRICE_CORRECT 传入，正则扫不到字面量"));
+              "由 PriceCorrectionService 的私有常量 PRICE_CORRECT 传入，正则扫不到字面量"),
+          Map.entry("ROOM_BOOKING_READ", "由 RoomBookingService 的私有常量 READ 传入，正则扫不到字面量"),
+          Map.entry("ROOM_BOOKING_MAINTAIN", "由 RoomBookingService 的私有常量 MAINTAIN 传入，正则扫不到字面量"),
+          Map.entry("PAYROLL_READ", "由 PayrollService 的私有常量 READ 传入，正则扫不到字面量"),
+          Map.entry("PAYROLL_MAINTAIN", "由 PayrollService 的私有常量 MAINTAIN 传入，正则扫不到字面量"),
+          Map.entry(
+              "COMMISSION_RULE_MAINTAIN",
+              "由 AdvisorPerformanceService 的私有常量 RULE 传入，正则扫不到字面量"));
 
   /**
    * 目录里存在、但当前没有任何校验入口的动作。

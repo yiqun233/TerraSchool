@@ -139,6 +139,17 @@ const TeacherReportsPage = lazy(async () => {
   return { default: withUnauthorized(TeacherReportWorkspace) };
 });
 
+const PayrollPage = lazy(async () => {
+  const { PayrollWorkspace } =
+    await import("../features/payroll/PayrollWorkspace");
+  return { default: withUnauthorized(PayrollWorkspace) };
+});
+
+const MyPayrollPage = lazy(async () => {
+  const { MyPayrollPage } = await import("../features/payroll/MyPayrollPage");
+  return { default: withUnauthorized(MyPayrollPage) };
+});
+
 const PortalPage = lazy(async () => {
   const { PortalPlaceholder } =
     await import("../features/portal/PortalPlaceholder");
@@ -233,6 +244,12 @@ const BalanceCheckPage = lazy(async () => {
 const ReportsPage = lazy(async () => {
   const { ReportsPage } = await import("../features/reports/ReportsPage");
   return { default: withUnauthorized(ReportsPage) };
+});
+
+const AdvisorPerformancePage = lazy(async () => {
+  const { AdvisorPerformancePage } =
+    await import("../features/reports/AdvisorPerformancePage");
+  return { default: withUnauthorized(AdvisorPerformancePage) };
 });
 
 const MigrationPage = lazy(async () => {
@@ -620,6 +637,8 @@ export const router = createBrowserRouter([
       { path: "free-slots", element: <FreeSlotPage /> },
       { path: "progress", element: <StudentProgressPage /> },
       { path: "teaching/reports", element: <TeacherReportsPage /> },
+      { path: "teaching/payroll", element: <PayrollPage /> },
+      { path: "teaching/my-payroll", element: <MyPayrollPage /> },
       { path: "conflicts", element: <ConflictsPage /> },
       {
         path: "teaching/room-bookings",
@@ -651,6 +670,10 @@ export const router = createBrowserRouter([
         element: <SettlementPreviewPage />,
       },
       { path: "reports", element: <ReportsPage /> },
+      {
+        path: "reports/advisor-performance",
+        element: <AdvisorPerformancePage />,
+      },
       { path: "audit", element: <AuditPage /> },
       { path: "audit/login-events", element: <LoginEventsPage /> },
       {
