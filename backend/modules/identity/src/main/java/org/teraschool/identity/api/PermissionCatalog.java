@@ -797,6 +797,22 @@ public final class PermissionCatalog {
               List.of("教务与考勤"),
               Scope.SCHOOL,
               Risk.NORMAL),
+          new Action(
+              "TEACHER_REPORT_READ",
+              "教务",
+              "教师报表查看",
+              "查看教师业绩、工作量与每日安排报表",
+              List.of("教务与考勤"),
+              Scope.SCHOOL,
+              Risk.NORMAL),
+          new Action(
+              "TEACHER_REPORT_EXPORT",
+              "教务",
+              "教师报表导出",
+              "导出教师业绩、工作量与每日安排报表",
+              List.of("教务与考勤"),
+              Scope.SCHOOL,
+              Risk.NORMAL),
           // 审批
           new Action(
               "APPROVAL_READ",
@@ -1076,7 +1092,9 @@ public final class PermissionCatalog {
           "TEACHING_CONTENT_MAINTAIN",
           "HOMEWORK_MAINTAIN",
           "FEEDBACK_MAINTAIN",
-          "FEEDBACK_READ");
+          "FEEDBACK_READ",
+          "TEACHER_REPORT_READ",
+          "TEACHER_REPORT_EXPORT");
 
   /** 明确不随建校铺开的按学校动作；租户级动作不随学校生效，不在此列。 */
   public static final Set<String> SCHOOL_PROVISION_EXCLUDED =

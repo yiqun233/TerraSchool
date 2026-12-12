@@ -155,6 +155,48 @@ class TeachingHttp {
     return queries.classConsumptionReport(schoolId, from, to);
   }
 
+  /** 教师业绩报表：课次、课时、去重学员、出勤率、课消金额与活动酬劳（只读）。 */
+  @GetMapping("/api/teaching/reports/teacher-achievement")
+  TeachingQueries.TeacherAchievementReport teacherAchievementReport(
+      @RequestParam UUID schoolId,
+      @RequestParam String from,
+      @RequestParam String to,
+      @RequestParam(required = false) UUID teacherId) {
+    return queries.teacherAchievementReport(schoolId, from, to, teacherId);
+  }
+
+  /** 教师工作量报表：课次、课时、活动时长与酬劳、已批准请假时长（只读，时长按小时折算）。 */
+  @GetMapping("/api/teaching/reports/teacher-workload")
+  TeachingQueries.TeacherWorkloadReport teacherWorkloadReport(
+      @RequestParam UUID schoolId,
+      @RequestParam String from,
+      @RequestParam String to,
+      @RequestParam(required = false) UUID teacherId) {
+    return queries.teacherWorkloadReport(schoolId, from, to, teacherId);
+  }
+
+  /** 教师每日安排：某天各教师课次的时间、班级、教室、状态与在班学员数。 */
+  @GetMapping("/api/teaching/reports/teacher-daily")
+  TeachingQueries.TeacherDailySchedule teacherDailySchedule(
+      @RequestParam UUID schoolId,
+      @RequestParam String date,
+      @RequestParam(required = false) UUID teacherId) {
+    return queries.teacherDailySchedule(schoolId, date, teacherId);
+  }
+
+  /** 教师每日安排 CSV：UTF-8 BOM，用于打印版式导出，导出写审计。 */
+  @GetMapping(
+      value = "/api/teaching/reports/teacher-daily/export",
+      produces = "text/csv; charset=UTF-8")
+  org.springframework.http.ResponseEntity<String> exportTeacherDaily(
+      @RequestParam UUID schoolId,
+      @RequestParam String date,
+      @RequestParam(required = false) UUID teacherId) {
+    return org.springframework.http.ResponseEntity.ok()
+        .header("Content-Disposition", "attachment; filename=\"teacher-daily.csv\"")
+        .body(queries.exportTeacherDailyCsv(schoolId, date, teacherId));
+  }
+
   @GetMapping("/api/teaching/classes")
   List<ClassView> classes(@RequestParam UUID schoolId) {
     return queries.classes(schoolId);

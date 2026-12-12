@@ -386,6 +386,28 @@ public class TeachingService implements TeachingQueries, TeachingCommands, Consu
   }
 
   @Override
+  public TeacherAchievementReport teacherAchievementReport(
+      UUID schoolId, String fromText, String toText, UUID teacherId) {
+    return reporting.teacherAchievementReport(schoolId, fromText, toText, teacherId);
+  }
+
+  @Override
+  public TeacherWorkloadReport teacherWorkloadReport(
+      UUID schoolId, String fromText, String toText, UUID teacherId) {
+    return reporting.teacherWorkloadReport(schoolId, fromText, toText, teacherId);
+  }
+
+  @Override
+  public TeacherDailySchedule teacherDailySchedule(UUID schoolId, String dayText, UUID teacherId) {
+    return reporting.teacherDailySchedule(schoolId, dayText, teacherId);
+  }
+
+  @Override
+  public String exportTeacherDailyCsv(UUID schoolId, String dayText, UUID teacherId) {
+    return reporting.exportTeacherDailyCsv(schoolId, dayText, teacherId);
+  }
+
+  @Override
   public AttendanceReport attendanceReport(
       UUID schoolId, String fromText, String toText, String reasonCode) {
     return reporting.attendanceReport(schoolId, fromText, toText, reasonCode);
