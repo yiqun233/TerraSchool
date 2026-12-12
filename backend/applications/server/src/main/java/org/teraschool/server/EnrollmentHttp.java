@@ -17,12 +17,23 @@ class EnrollmentHttp {
   private final EnrollmentQueries queries;
   private final EnrollmentCommands commands;
   private final TeachingCommands teaching;
+  private final SettlementQueries settlement;
+  private final GroupTrainingQueries groupQueries;
+  private final GroupTrainingCommands groupCommands;
 
   EnrollmentHttp(
-      EnrollmentQueries queries, EnrollmentCommands commands, TeachingCommands teaching) {
+      EnrollmentQueries queries,
+      EnrollmentCommands commands,
+      TeachingCommands teaching,
+      SettlementQueries settlement,
+      GroupTrainingQueries groupQueries,
+      GroupTrainingCommands groupCommands) {
     this.queries = queries;
     this.commands = commands;
     this.teaching = teaching;
+    this.settlement = settlement;
+    this.groupQueries = groupQueries;
+    this.groupCommands = groupCommands;
   }
 
   @GetMapping("/api/enrollment/capabilities")
@@ -122,6 +133,53 @@ class EnrollmentHttp {
     return view;
   }
 
+  /** 结算试算：只读预览模式 4/5 的实际单价、实际费用、剩余应收与尾差，不落任何账。 */
+  @GetMapping("/api/enrollment/enrollments/{id}/settlement-preview")
+  SettlementPreview settlementPreview(
+      @PathVariable UUID id, @RequestParam(defaultValue = "4") String mode) {
+    return settlement.settlementPreview(id, mode);
+  }
+
+  /** 退课时后留下的结算调整流水：一次退款一条，用于追溯调整前后金额与尾差。 */
+  @GetMapping("/api/enrollment/enrollments/{id}/settlement-adjustments")
+  java.util.List<SettlementAdjustmentView> settlementAdjustments(@PathVariable UUID id) {
+    return settlement.settlementAdjustments(id);
+  }
+
+  /** 团培付款单列表：默认不带分摊明细，避免班级页一次拉全量。 */
+  @GetMapping("/api/enrollment/classes/{id}/group-payments")
+  java.util.List<GroupPaymentView> groupPayments(@PathVariable UUID id) {
+    return groupQueries.groupPayments(id);
+  }
+
+  /** 登记团体付款：金额必须大于零，可选关联收款单；分摊按人数或课时立即生成。 */
+  @PostMapping(value = "/api/enrollment/classes/{id}/group-payments", consumes = "application/json")
+  @ResponseStatus(org.springframework.http.HttpStatus.CREATED)
+  GroupPaymentView recordGroupPayment(
+      @PathVariable UUID id, @RequestBody RecordGroupPayment command) {
+    return groupCommands.recordGroupPayment(id, command);
+  }
+
+  /** 成员变动后手工重算分摊：整体替换旧明细，不自动改账。 */
+  @PostMapping(
+      value = "/api/enrollment/group-payments/{paymentId}/reallocate",
+      consumes = "application/json")
+  GroupPaymentView reallocateGroupPayment(
+      @PathVariable UUID paymentId, @RequestBody ReallocateGroupPayment command) {
+    return groupCommands.reallocateGroupPayment(paymentId, command);
+  }
+
+  @GetMapping("/api/enrollment/group-payments/{paymentId}/allocations")
+  java.util.List<GroupAllocationView> groupAllocations(@PathVariable UUID paymentId) {
+    return groupQueries.groupAllocations(paymentId);
+  }
+
+  /** 影响预览：只看重算后每人多少，不写库；成员退出或转入时先看再决定。 */
+  @GetMapping("/api/enrollment/group-payments/{paymentId}/impact")
+  GroupImpactPreview groupImpact(
+      @PathVariable UUID paymentId, @RequestParam(defaultValue = "HEADCOUNT") String method) {
+    return groupQueries.groupImpact(paymentId, method);
+  }
   /** 反审核：仅未产生资金占用、预占、进班与课次消费的报名可回退到待审核。 */
   @PostMapping(value = "/api/enrollment/enrollments/{id}/unapprove", consumes = "application/json")
   EnrollmentView unapprove(@PathVariable UUID id, @RequestBody UnapproveEnrollment command) {

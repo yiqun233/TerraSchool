@@ -14,16 +14,19 @@ class FinanceHttp {
   private final PeriodLockPreviewQueries previews;
   private final PeriodCommands commands;
   private final FinancialReportQueries reports;
+  private final RevenueReportQueries revenue;
 
   FinanceHttp(
       PeriodQueries queries,
       PeriodLockPreviewQueries previews,
       PeriodCommands commands,
-      FinancialReportQueries reports) {
+      FinancialReportQueries reports,
+      RevenueReportQueries revenue) {
     this.queries = queries;
     this.previews = previews;
     this.commands = commands;
     this.reports = reports;
+    this.revenue = revenue;
   }
 
   @GetMapping("/api/finance/capabilities")
@@ -65,6 +68,53 @@ class FinanceHttp {
             "Content-Disposition",
             "attachment; filename=\"collection-summary.csv\"")
         .body(reports.exportCollectionSummaryCsv(schoolId, from, to, groupBy));
+  }
+
+
+  /** 班级收入：四类收入汇总 + 逐笔明细；权限为 FINANCE_REPORT_READ 与 PERIOD_READ。 */
+  @GetMapping("/api/finance/reports/class-revenue")
+  ClassRevenueReport classRevenue(
+      @RequestParam UUID schoolId,
+      @RequestParam UUID classId,
+      @RequestParam String from,
+      @RequestParam String to) {
+    return revenue.classRevenue(schoolId, classId, from, to);
+  }
+
+  @GetMapping(
+      value = "/api/finance/reports/class-revenue/export",
+      produces = "text/csv; charset=UTF-8")
+  ResponseEntity<String> exportClassRevenue(
+      @RequestParam UUID schoolId,
+      @RequestParam UUID classId,
+      @RequestParam String from,
+      @RequestParam String to) {
+    return ResponseEntity.ok()
+        .header("Content-Disposition", "attachment; filename=\"class-revenue.csv\"")
+        .body(revenue.exportClassRevenueCsv(schoolId, classId, from, to));
+  }
+
+  /** 学校收入：groupBy=MONTH/CAMPUS/CLASS，分组小计 + 下钻明细。 */
+  @GetMapping("/api/finance/reports/school-revenue")
+  SchoolRevenueReport schoolRevenue(
+      @RequestParam UUID schoolId,
+      @RequestParam String from,
+      @RequestParam String to,
+      @RequestParam(defaultValue = "CLASS") String groupBy) {
+    return revenue.schoolRevenue(schoolId, from, to, groupBy);
+  }
+
+  @GetMapping(
+      value = "/api/finance/reports/school-revenue/export",
+      produces = "text/csv; charset=UTF-8")
+  ResponseEntity<String> exportSchoolRevenue(
+      @RequestParam UUID schoolId,
+      @RequestParam String from,
+      @RequestParam String to,
+      @RequestParam(defaultValue = "CLASS") String groupBy) {
+    return ResponseEntity.ok()
+        .header("Content-Disposition", "attachment; filename=\"school-revenue.csv\"")
+        .body(revenue.exportSchoolRevenueCsv(schoolId, from, to, groupBy));
   }
 
   @GetMapping("/api/finance/reports/daily-overview")

@@ -137,10 +137,25 @@ const ExternalWritebacksPage = lazy(async () => {
   return { default: withUnauthorized(ExternalWritebacksPage) };
 });
 
-const SettlementPage = lazy(async () => {
+const ClassRevenuePage = lazy(async () => {
+  const { ClassRevenuePage } = await import("../features/finance/ClassRevenuePage");
+  return { default: withUnauthorized(ClassRevenuePage) };
+});
+
+const SchoolRevenuePage = lazy(async () => {
+  const { SchoolRevenuePage } = await import("../features/finance/SchoolRevenuePage");
+  return { default: withUnauthorized(SchoolRevenuePage) };
+});
+
+const SettlementWorkspacePage = lazy(async () => {
   const { SettlementWorkspace } =
     await import("../features/finance/SettlementWorkspace");
   return { default: withUnauthorized(SettlementWorkspace) };
+});
+
+const SettlementPreviewPage = lazy(async () => {
+  const { SettlementPage } = await import("../features/finance/SettlementPage");
+  return { default: withUnauthorized(SettlementPage) };
 });
 
 const MigrationPage = lazy(async () => {
@@ -518,7 +533,10 @@ export const router = createBrowserRouter([
         path: "finance/collection-summary",
         element: <CollectionPage />,
       },
-      { path: "finance/settlement", element: <SettlementPage /> },
+      { path: "finance/class-revenue", element: <ClassRevenuePage /> },
+      { path: "finance/school-revenue", element: <SchoolRevenuePage /> },
+      { path: "finance/settlement", element: <SettlementWorkspacePage /> },
+      { path: "finance/settlement-preview", element: <SettlementPreviewPage /> },
       { path: "audit/login-events", element: <LoginEventsPage /> },
       {
         path: "audit/external-writebacks",

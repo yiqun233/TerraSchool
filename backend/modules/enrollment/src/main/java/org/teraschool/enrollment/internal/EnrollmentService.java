@@ -50,6 +50,7 @@ public class EnrollmentService implements EnrollmentQueries, EnrollmentCommands,
   private final List<DiscountGuard> discountGuards;
   private final DiscountApproval discountApproval;
   private final List<UnapproveGuard> unapproveGuards;
+  private final SettlementService settlement;
 
   public EnrollmentService(
       CurrentActor actors,
@@ -64,7 +65,8 @@ public class EnrollmentService implements EnrollmentQueries, EnrollmentCommands,
       org.teraschool.finance.api.DifferenceLedger differences,
       List<DiscountGuard> discountGuards,
       @Lazy DiscountApproval discountApproval,
-      List<UnapproveGuard> unapproveGuards) {
+      List<UnapproveGuard> unapproveGuards,
+      SettlementService settlement) {
     this.actors = actors;
     this.tx = tx;
     this.sql = sql;
@@ -78,6 +80,7 @@ public class EnrollmentService implements EnrollmentQueries, EnrollmentCommands,
     this.discountGuards = List.copyOf(discountGuards);
     this.discountApproval = discountApproval;
     this.unapproveGuards = List.copyOf(unapproveGuards);
+    this.settlement = settlement;
   }
 
   // ---------------------------------------------------------------- 查询
@@ -729,6 +732,15 @@ public class EnrollmentService implements EnrollmentQueries, EnrollmentCommands,
               id,
               schoolId,
               hours.toPlainString() + "课时/" + amount.toPlainString());
+          // 模式 4/5 退课后立即留一条结算调整：调整前后实际费用、折算单价与尾差。
+          settlement.recordAdjustment(
+              verified.accountId(),
+              schoolId,
+              id,
+              mode == null ? 0 : mode,
+              cancellationId,
+              hours,
+              amount);
           return new CancellationView(
               cancellationId,
               id,
