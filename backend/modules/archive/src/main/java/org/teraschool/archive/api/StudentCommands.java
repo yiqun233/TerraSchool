@@ -13,6 +13,14 @@ public interface StudentCommands {
   /** 客户转化专用。已核实来源和校级开关后，可继承本校有效的当前客户负责人。 */
   StudentCreation createForOwnedCustomer(CreateStudent command);
 
+  /**
+   * 客户转化专用：客户资料已由员工核实，建档即为已审核通过，可直接报名。
+   *
+   * <p>普通新建档案仍为待审；只有经过客户记录核实并建立客户-学员关联的转化，才免去二次审核。
+   */
+  StudentCreation createApprovedForCustomerConversion(
+      CreateStudent command, boolean inheritCustomerOwner);
+
   StudentProfile update(UUID id, UpdateStudent command);
 
   /** 只改状态，避免把脱敏值当成权威字段写回。 */

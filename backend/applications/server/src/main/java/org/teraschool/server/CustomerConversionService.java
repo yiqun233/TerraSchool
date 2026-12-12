@@ -172,9 +172,8 @@ class CustomerConversionService {
                     List.of(contact),
                     command.confirmDuplicate());
             var created =
-                customers.studentConversionPolicy(schoolId).inheritOwner()
-                    ? students.createForOwnedCustomer(student)
-                    : students.create(student);
+                students.createApprovedForCustomerConversion(
+                    student, customers.studentConversionPolicy(schoolId).inheritOwner());
 
             sql.execute(
                 "insert into admissions.customer_student_link(tenant_id,customer_id,student_id,school_id,owner_id,request_id,fingerprint)"

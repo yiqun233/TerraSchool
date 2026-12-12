@@ -461,28 +461,41 @@ public class StudentDirectory implements StudentQueries, StudentCommands {
   public StudentCreation create(CreateStudent command) {
     // 页面之外的第二入口也要有追踪号：没有入口上下文时在这里建立应用级追踪。
     try (var trace = RequestTrace.open(RequestTrace.Source.APPLICATION)) {
-      return createWithTrace(command, false);
+      return createWithTrace(command, false, false);
     }
   }
 
   @Override
   public StudentCreation createForOwnedCustomer(CreateStudent command) {
     try (var trace = RequestTrace.open(RequestTrace.Source.APPLICATION)) {
-      return createWithTrace(command, true);
+      return createWithTrace(command, true, false);
     }
   }
 
-  private StudentCreation createWithTrace(CreateStudent command, boolean inheritCustomerOwner) {
+  @Override
+  public StudentCreation createApprovedForCustomerConversion(
+      CreateStudent command, boolean inheritCustomerOwner) {
+    try (var trace = RequestTrace.open(RequestTrace.Source.APPLICATION)) {
+      return createWithTrace(command, inheritCustomerOwner, true);
+    }
+  }
+
+  private StudentCreation createWithTrace(
+      CreateStudent command, boolean inheritCustomerOwner, boolean approvedByConversion) {
     if (command == null || command.requestId() == null || command.schoolId() == null)
       throw new IllegalArgumentException("需要请求身份和学校");
     var input = normalise(command);
     var scope = actors.requireResourceScope("STUDENT");
     requireMaintainable(scope, command.schoolId());
     var creationFingerprint = fingerprint(input);
-    var fingerprint =
+    var baseFingerprint =
         inheritCustomerOwner
             ? fingerprint(creationFingerprint, "INHERIT_CUSTOMER_OWNER")
             : creationFingerprint;
+    var fingerprint =
+        approvedByConversion
+            ? fingerprint(baseFingerprint, "CUSTOMER_CONVERSION_APPROVED")
+            : baseFingerprint;
     return tx.execute(
         scope.tenantId(),
         () -> {
@@ -521,7 +534,13 @@ public class StudentDirectory implements StudentQueries, StudentCommands {
           var studentNo =
               businessNumbering.next(
                   studentId, "STUDENT", command.schoolId(), input.campusId(), LocalDate.now());
-          insertStudent(scope, studentId, studentNo, command.schoolId(), input);
+          insertStudent(
+              scope,
+              studentId,
+              studentNo,
+              command.schoolId(),
+              input,
+              approvedByConversion ? scope.accountId() : null);
           if (inheritCustomerOwner
               && organizationQueries.isActiveCustomerConversionOwner(command.schoolId())) {
             sql.execute(
@@ -1954,28 +1973,47 @@ public class StudentDirectory implements StudentQueries, StudentCommands {
   }
 
   private void insertStudent(
-      ResourceScope scope, UUID studentId, String studentNo, UUID schoolId, Normalised input) {
+      ResourceScope scope,
+      UUID studentId,
+      String studentNo,
+      UUID schoolId,
+      Normalised input,
+      UUID reviewerId) {
     try {
-      sql.execute(
+      // 审核通过时间用数据库 CURRENT_TIMESTAMP，避免把 OffsetDateTime 经纯 SQL 绑定传到 timestamptz 列上。
+      var columns =
           "insert into archive.student(id,tenant_id,student_no,name,name_english,sex,birthday,"
               + "cert_type,cert_code,phone,email,school_id,campus_id,campus_kind,status,"
-              + "review_status)"
-              + " values (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,'PENDING')",
-          studentId,
-          scope.tenantId(),
-          studentNo,
-          input.name(),
-          input.nameEnglish(),
-          input.sex(),
-          dateOf(input.birthday()),
-          input.certType(),
-          input.certCode(),
-          input.phone(),
-          input.email(),
-          schoolId,
-          input.campusId(),
-          input.campusId() == null ? null : "CAMPUS",
-          input.status());
+              + "review_status,reviewed_at,reviewed_by)";
+      var common =
+          new Object[] {
+            studentId,
+            scope.tenantId(),
+            studentNo,
+            input.name(),
+            input.nameEnglish(),
+            input.sex(),
+            dateOf(input.birthday()),
+            input.certType(),
+            input.certCode(),
+            input.phone(),
+            input.email(),
+            schoolId,
+            input.campusId(),
+            input.campusId() == null ? null : "CAMPUS",
+            input.status()
+          };
+      if (reviewerId == null) {
+        var values = java.util.Arrays.copyOf(common, common.length + 1);
+        values[common.length] = null;
+        sql.execute(columns + " values (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,'PENDING',NULL,?)", values);
+      } else {
+        var values = java.util.Arrays.copyOf(common, common.length + 1);
+        values[common.length] = reviewerId;
+        sql.execute(
+            columns + " values (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,'APPROVED',CURRENT_TIMESTAMP,?)",
+            values);
+      }
     } catch (RuntimeException error) {
       // 证件号是硬重复：靠数据库唯一索引兜底，避免并发创建出两份同证件档案。
       // Spring 的 jOOQ 异常翻译会包装成 DataIntegrityViolationException，因此按原因链判断 SQLState。
