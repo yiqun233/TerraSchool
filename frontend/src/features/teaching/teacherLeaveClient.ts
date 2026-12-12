@@ -158,6 +158,11 @@ const PROBLEM_TEXT: Record<string, string> = {
   TEACHER_ACTIVITY_OCCUPIED: "该时段已有不可用时间，请调整时间后再登记。",
   TEACHER_ACTIVITY_NOT_FOUND: "找不到这条活动，请刷新后重试。",
   ACCESS_DENIED: "当前账号没有该学校的教务维护权限。",
+  TEACHER_SELF_NOT_LINKED:
+    "当前账号未关联教师档案，不能登记或查看本人休假；请联系教务代录。",
+  TEACHER_SELF_ONLY: "只能登记或查看本人休假；代其他教师登记请由教务操作。",
+  TEACHING_BLOCK_DERIVED_BY_LEAVE:
+    "该不可用时间由教师休假或活动生成，请在休假/活动页撤销。",
 };
 
 /** 把任意异常转成页面可直接展示的中文提示。 */
@@ -265,9 +270,10 @@ export function decideLeave(
   );
 }
 
+/** 余额：教师本人可省略 teacherId，由服务端按登录账号解析。 */
 export function leaveBalance(
   schoolId: string,
-  teacherId: string,
+  teacherId: string | undefined,
   year: number,
 ) {
   return request<LeaveBalanceView>(

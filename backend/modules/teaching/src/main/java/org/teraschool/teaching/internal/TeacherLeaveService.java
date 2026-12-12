@@ -33,6 +33,7 @@ import org.teraschool.organization.api.SchoolAccess;
 import org.teraschool.platform.api.RequestTrace;
 import org.teraschool.platform.api.TenantTransactions;
 import org.teraschool.teaching.api.TeacherLeaveOperations;
+import org.teraschool.teaching.api.TeacherSelfUnavailableException;
 import org.teraschool.teaching.api.TeachingConflict;
 
 /**
@@ -42,8 +43,12 @@ import org.teraschool.teaching.api.TeachingConflict;
  * 阻断或告警，审批撤销时把这些占用逐条软撤销，状态与占用始终同进同退。额度按教师+年度+类型维护，
  * 未维护额度时不校验余额。活动与非教务课时登记时同样形成占用，并按小时或固定额计算酬劳与有效课时。
  *
- * <p>读用 TEACHING_READ 的学校范围；写用 TEACHING_MAINTAIN，先取机构锁再复核。所有写入按“请求号 +
- * 完整指纹”幂等：原样重试返回首次结果，同一请求号换了事实直接报 IDEMPOTENCY_MISMATCH。
+ * <p>教务读用 TEACHING_READ 的学校范围，写用 TEACHING_MAINTAIN，先取机构锁再复核。教师本人只持
+ * TEACHING_SELF_READ 时，可以登记和查看自己的休假与余额：teacherId 省略即取当前账号关联的教师档案，
+ * 显式指定别的教师必须另有 TEACHING_MAINTAIN；账号没有关联教师时直接 403。审批与额度维护仍只对教务开放。
+ *
+ * <p>所有写入按“请求号 + 完整指纹”幂等：原样重试返回首次结果，同一请求号换了事实直接报
+ * IDEMPOTENCY_MISMATCH。
  */
 @Service
 class TeacherLeaveService implements TeacherLeaveOperations {
@@ -65,6 +70,8 @@ class TeacherLeaveService implements TeacherLeaveOperations {
   private static final LocalTime DAY_START = LocalTime.MIDNIGHT;
   private static final LocalTime DAY_END = LocalTime.of(23, 59);
   private static final String MAINTAIN = "TEACHING_MAINTAIN";
+  private static final String READ = "TEACHING_READ";
+  private static final String SELF = "TEACHING_SELF_READ";
   private static final String RESOURCE = "TEACHING";
 
   private final CurrentActor actors;
@@ -90,53 +97,74 @@ class TeacherLeaveService implements TeacherLeaveOperations {
   public List<TeacherLeaveView> leaves(
       UUID schoolId, String fromText, String toText, String statusText, UUID teacherId) {
     try (var trace = RequestTrace.open(RequestTrace.Source.APPLICATION)) {
-      var scope = actors.requireResourceScope(RESOURCE);
+      if (schoolWideRead()) {
+        var scope = actors.requireResourceScope(RESOURCE);
+        return tx.execute(
+            scope.tenantId(),
+            () -> {
+              requireReadable(actors.requireResourceScopeInTransaction(RESOURCE), schoolId);
+              return leavesOf(scope.tenantId(), schoolId, teacherId, fromText, toText, statusText);
+            });
+      }
+      // 只有 TEACHING_SELF_READ 的教师本人：只能看自己的休假，teacherId 省略即本人。
+      var self = actors.requireAction(SELF);
       return tx.execute(
-          scope.tenantId(),
+          self.tenantId(),
           () -> {
-            requireReadable(actors.requireResourceScopeInTransaction(RESOURCE), schoolId);
-            var from = fromText == null || fromText.isBlank() ? clock.today() : date(fromText, "开始日期");
-            var to =
-                toText == null || toText.isBlank() ? from.plusDays(60) : date(toText, "结束日期");
-            requireRange(from, to);
-            var status = statusText == null || statusText.isBlank() ? null : statusText.strip().toUpperCase(Locale.ROOT);
-            if (status != null && !LEAVE_STATUSES.contains(status))
-              throw new IllegalArgumentException("休假状态无效");
-            var sqlText =
-                new StringBuilder(
-                    "select l.id,l.school_id,l.teacher_id,t.name as teacher_name,l.leave_type,")
-                    .append("l.starts_on,l.ends_on,l.starts_at,l.ends_at,l.reason,l.status,")
-                    .append("l.decided_by,l.decided_at,l.decision_note,l.occupancy_block_ids,")
-                    .append("l.created_at,l.version from teaching.teacher_leave_request l")
-                    .append(" join organization.teacher t on t.id=l.teacher_id")
-                    .append(" where l.tenant_id=? and l.school_id=? and l.ends_on>=? and l.starts_on<=?");
-            var params = new ArrayList<Object>();
-            params.add(scope.tenantId());
-            params.add(schoolId);
-            params.add(from);
-            params.add(to);
-            if (status != null) {
-              sqlText.append(" and l.status=?");
-              params.add(status);
-            }
-            if (teacherId != null) {
-              sqlText.append(" and l.teacher_id=?");
-              params.add(teacherId);
-            }
-            sqlText.append(" order by l.starts_on desc,l.created_at desc,l.id limit ?");
-            params.add(MAX_LIST);
-            var out = new ArrayList<TeacherLeaveView>();
-            for (var row : sql.fetch(sqlText.toString(), params.toArray())) out.add(leaveView(row));
-            return List.copyOf(out);
+            var own = selfTeacherId(actors.requireActionInTransaction(SELF), schoolId, teacherId);
+            return leavesOf(self.tenantId(), schoolId, own, fromText, toText, statusText);
           });
     }
+  }
+
+  /** 按教师过滤的休假列表；学校范围由调用方先校验。 */
+  private List<TeacherLeaveView> leavesOf(
+      UUID tenantId,
+      UUID schoolId,
+      UUID teacherId,
+      String fromText,
+      String toText,
+      String statusText) {
+    var from = fromText == null || fromText.isBlank() ? clock.today() : date(fromText, "开始日期");
+    var to = toText == null || toText.isBlank() ? from.plusDays(60) : date(toText, "结束日期");
+    requireRange(from, to);
+    var status =
+        statusText == null || statusText.isBlank()
+            ? null
+            : statusText.strip().toUpperCase(Locale.ROOT);
+    if (status != null && !LEAVE_STATUSES.contains(status)) throw new IllegalArgumentException("休假状态无效");
+    var sqlText =
+        new StringBuilder(
+                "select l.id,l.school_id,l.teacher_id,t.name as teacher_name,l.leave_type,")
+            .append("l.starts_on,l.ends_on,l.starts_at,l.ends_at,l.reason,l.status,")
+            .append("l.decided_by,l.decided_at,l.decision_note,l.occupancy_block_ids,")
+            .append("l.created_at,l.version from teaching.teacher_leave_request l")
+            .append(" join organization.teacher t on t.id=l.teacher_id")
+            .append(" where l.tenant_id=? and l.school_id=? and l.ends_on>=? and l.starts_on<=?");
+    var params = new ArrayList<Object>();
+    params.add(tenantId);
+    params.add(schoolId);
+    params.add(from);
+    params.add(to);
+    if (status != null) {
+      sqlText.append(" and l.status=?");
+      params.add(status);
+    }
+    if (teacherId != null) {
+      sqlText.append(" and l.teacher_id=?");
+      params.add(teacherId);
+    }
+    sqlText.append(" order by l.starts_on desc,l.created_at desc,l.id limit ?");
+    params.add(MAX_LIST);
+    var out = new ArrayList<TeacherLeaveView>();
+    for (var row : sql.fetch(sqlText.toString(), params.toArray())) out.add(leaveView(row));
+    return List.copyOf(out);
   }
 
   @Override
   public TeacherLeaveView submitLeave(CreateTeacherLeave command) {
     if (command == null) throw new IllegalArgumentException("需要休假申请");
     if (command.schoolId() == null) throw new IllegalArgumentException("需要学校");
-    if (command.teacherId() == null) throw new IllegalArgumentException("需要教师");
     if (command.requestId() == null) throw new IllegalArgumentException("需要请求号");
     var leaveType = leaveType(command.leaveType());
     var startsOn = date(command.startsOn(), "开始日期");
@@ -156,19 +184,35 @@ class TeacherLeaveService implements TeacherLeaveOperations {
       throw new IllegalArgumentException("结束时间必须晚于开始时间");
     var reason = requiredTrim(command.reason(), MAX_REASON, "休假原因");
     try (var trace = RequestTrace.open(RequestTrace.Source.APPLICATION)) {
-      var scope = actors.requireAction(MAINTAIN);
+      // teacherId 省略时取当前账号关联的教师；显式指定别人必须另有教务维护权限。
+      var maintainer = actors.permissions().grantedActions().contains(MAINTAIN);
+      var scope = maintainer ? actors.requireAction(MAINTAIN) : actors.requireAction(SELF);
       return tx.execute(
           scope.tenantId(),
           () -> {
             schools.lockTenant(scope.tenantId());
-            var verified = actors.requireActionInTransaction(MAINTAIN);
-            requireWritableSchool(verified, command.schoolId());
-            requireTeacherInSchool(command.schoolId(), command.teacherId());
+            var verified =
+                maintainer
+                    ? actors.requireActionInTransaction(MAINTAIN)
+                    : actors.requireActionInTransaction(SELF);
+            final UUID teacherId;
+            if (maintainer) {
+              requireWritableSchool(verified, command.schoolId());
+              teacherId =
+                  command.teacherId() == null
+                      ? selfTeacherId(verified, command.schoolId(), null)
+                      : command.teacherId();
+            } else {
+              teacherId = selfTeacherId(verified, command.schoolId(), command.teacherId());
+              if (!schools.require(command.schoolId()).active())
+                throw new AccessDeniedException("学校已停用，不能登记本人休假");
+            }
+            requireTeacherInSchool(command.schoolId(), teacherId);
             var fingerprint =
                 fingerprint(
                     "teacher-leave",
                     command.schoolId(),
-                    command.teacherId(),
+                    teacherId,
                     leaveType,
                     startsOn,
                     endsOn,
@@ -187,7 +231,7 @@ class TeacherLeaveService implements TeacherLeaveOperations {
                 throw new TeachingConflict("IDEMPOTENCY_MISMATCH");
               return leaveView(leaveRow(replayed.get("id", UUID.class)));
             }
-            requireNoLeaveOverlap(verified.tenantId(), command.teacherId(), startsOn, endsOn);
+            requireNoLeaveOverlap(verified.tenantId(), teacherId, startsOn, endsOn);
             var id = UUID.randomUUID();
             sql.execute(
                 "insert into teaching.teacher_leave_request"
@@ -197,7 +241,7 @@ class TeacherLeaveService implements TeacherLeaveOperations {
                 id,
                 verified.tenantId(),
                 command.schoolId(),
-                command.teacherId(),
+                teacherId,
                 leaveType,
                 startsOn,
                 endsOn,
@@ -282,62 +326,81 @@ class TeacherLeaveService implements TeacherLeaveOperations {
   @Override
   public LeaveBalanceView leaveBalance(UUID schoolId, UUID teacherId, Integer leaveYear) {
     try (var trace = RequestTrace.open(RequestTrace.Source.APPLICATION)) {
-      var scope = actors.requireResourceScope(RESOURCE);
+      if (schoolWideRead()) {
+        var scope = actors.requireResourceScope(RESOURCE);
+        return tx.execute(
+            scope.tenantId(),
+            () -> {
+              var verified = actors.requireResourceScopeInTransaction(RESOURCE);
+              requireReadable(verified, schoolId);
+              if (teacherId == null) throw new IllegalArgumentException("需要教师");
+              return balanceOf(scope.tenantId(), schoolId, teacherId, leaveYear);
+            });
+      }
+      // 教师本人：teacherId 省略即本人，指定别人必须另有教务维护权限。
+      var self = actors.requireAction(SELF);
       return tx.execute(
-          scope.tenantId(),
+          self.tenantId(),
           () -> {
-            var verified = actors.requireResourceScopeInTransaction(RESOURCE);
-            requireReadable(verified, schoolId);
-            var teacher = readableTeacherInSchool(verified, schoolId, teacherId);
-            var year = yearOf(leaveYear);
-            var yearStart = LocalDate.of(year, 1, 1);
-            var yearEnd = yearStart.plusYears(1).minusDays(1);
-            var allotted = new HashMap<String, BigDecimal>();
-            for (var row :
-                sql.fetch(
-                    "select leave_type,allotted_days from teaching.teacher_leave_entitlement"
-                        + " where tenant_id=? and school_id=? and teacher_id=? and leave_year=?",
-                    verified.tenantId(),
-                    schoolId,
-                    teacherId,
-                    year))
-              allotted.put(row.get("leave_type", String.class), row.get("allotted_days", BigDecimal.class));
-            var approved = new HashMap<String, BigDecimal>();
-            var pending = new HashMap<String, BigDecimal>();
-            for (var row :
-                sql.fetch(
-                    "select leave_type,starts_on,ends_on,starts_at,status from teaching.teacher_leave_request"
-                        + " where tenant_id=? and school_id=? and teacher_id=? and status in ('APPROVED','PENDING')"
-                        + " and starts_on<=? and ends_on>=?",
-                    verified.tenantId(),
-                    schoolId,
-                    teacherId,
-                    yearEnd,
-                    yearStart)) {
-              var days = clippedLeaveDays(row, yearStart, yearEnd);
-              if (days.signum() <= 0) continue;
-              if ("APPROVED".equals(row.get("status", String.class)))
-                approved.merge(row.get("leave_type", String.class), days, BigDecimal::add);
-              else pending.merge(row.get("leave_type", String.class), days, BigDecimal::add);
-            }
-            var rows = new ArrayList<LeaveBalanceRow>(LEAVE_TYPES.size());
-            for (var type : LEAVE_TYPES) {
-              var quota = allotted.get(type);
-              var used = approved.getOrDefault(type, BigDecimal.ZERO);
-              var waiting = pending.getOrDefault(type, BigDecimal.ZERO);
-              rows.add(
-                  new LeaveBalanceRow(
-                      type,
-                      quota != null,
-                      quota == null ? null : quota.setScale(1, RoundingMode.HALF_UP),
-                      used.setScale(1, RoundingMode.HALF_UP),
-                      waiting.setScale(1, RoundingMode.HALF_UP),
-                      quota == null ? null : quota.subtract(used).subtract(waiting).setScale(1, RoundingMode.HALF_UP)));
-            }
-            return new LeaveBalanceView(
-                teacherId, teacher.get("name", String.class), year, List.copyOf(rows));
+            var own = selfTeacherId(actors.requireActionInTransaction(SELF), schoolId, teacherId);
+            return balanceOf(self.tenantId(), schoolId, own, leaveYear);
           });
     }
+  }
+
+  /** 某教师某年度的额度与已批、待批、结余；学校范围由调用方先校验。 */
+  private LeaveBalanceView balanceOf(
+      UUID tenantId, UUID schoolId, UUID teacherId, Integer leaveYear) {
+    var teacher = requireTeacherInSchool(schoolId, teacherId);
+    var year = yearOf(leaveYear);
+    var yearStart = LocalDate.of(year, 1, 1);
+    var yearEnd = yearStart.plusYears(1).minusDays(1);
+    var allotted = new HashMap<String, BigDecimal>();
+    for (var row :
+        sql.fetch(
+            "select leave_type,allotted_days from teaching.teacher_leave_entitlement"
+                + " where tenant_id=? and school_id=? and teacher_id=? and leave_year=?",
+            tenantId,
+            schoolId,
+            teacherId,
+            year))
+      allotted.put(row.get("leave_type", String.class), row.get("allotted_days", BigDecimal.class));
+    var approved = new HashMap<String, BigDecimal>();
+    var pending = new HashMap<String, BigDecimal>();
+    for (var row :
+        sql.fetch(
+            "select leave_type,starts_on,ends_on,starts_at,status from teaching.teacher_leave_request"
+                + " where tenant_id=? and school_id=? and teacher_id=? and status in ('APPROVED','PENDING')"
+                + " and starts_on<=? and ends_on>=?",
+            tenantId,
+            schoolId,
+            teacherId,
+            yearEnd,
+            yearStart)) {
+      var days = clippedLeaveDays(row, yearStart, yearEnd);
+      if (days.signum() <= 0) continue;
+      if ("APPROVED".equals(row.get("status", String.class)))
+        approved.merge(row.get("leave_type", String.class), days, BigDecimal::add);
+      else pending.merge(row.get("leave_type", String.class), days, BigDecimal::add);
+    }
+    var rows = new ArrayList<LeaveBalanceRow>(LEAVE_TYPES.size());
+    for (var type : LEAVE_TYPES) {
+      var quota = allotted.get(type);
+      var used = approved.getOrDefault(type, BigDecimal.ZERO);
+      var waiting = pending.getOrDefault(type, BigDecimal.ZERO);
+      rows.add(
+          new LeaveBalanceRow(
+              type,
+              quota != null,
+              quota == null ? null : quota.setScale(1, RoundingMode.HALF_UP),
+              used.setScale(1, RoundingMode.HALF_UP),
+              waiting.setScale(1, RoundingMode.HALF_UP),
+              quota == null
+                  ? null
+                  : quota.subtract(used).subtract(waiting).setScale(1, RoundingMode.HALF_UP)));
+    }
+    return new LeaveBalanceView(
+        teacherId, teacher.get("name", String.class), year, List.copyOf(rows));
   }
 
   @Override
@@ -1018,16 +1081,36 @@ class TeacherLeaveService implements TeacherLeaveOperations {
     return BigDecimal.valueOf(minutes).divide(BigDecimal.valueOf(60), 2, RoundingMode.HALF_UP);
   }
 
-  private Record readableTeacherInSchool(ResourceScope scope, UUID schoolId, UUID teacherId) {
-    if (teacherId == null) throw new IllegalArgumentException("需要教师");
+  /** 当前账号是否具备教务读取功能；具备则按学校范围查看全校教师休假。 */
+  private boolean schoolWideRead() {
+    return actors.permissions().grantedActions().contains(READ);
+  }
+
+  /**
+   * 解析「本人」教师档案：仅允许教师账号查看或登记自己的休假。
+   *
+   * <p>账号与教师的关联走 organization.employee.account_id；账号未关联该学校在用教师档案时按无权限处理，
+   * 显式指定其他教师同样拒绝（代其他教师登记需要教务维护权限）。
+   */
+  private UUID selfTeacherId(Actor verified, UUID schoolId, UUID requestedTeacherId) {
+    if (schoolId == null || !verified.schools().contains(schoolId))
+      throw new AccessDeniedException("无该学校的教务权限");
     var row =
         sql.fetchOne(
-            "select id,school_id,name,active from organization.teacher where id=? and school_id=?",
-            teacherId,
-            schoolId);
-    if (row == null || !scope.readableSchoolIds().contains(schoolId))
-      throw new TeachingConflict("TEACHER_NOT_FOUND");
-    return row;
+            "select t.id from organization.teacher t"
+                + " join organization.employee e on e.tenant_id=t.tenant_id and e.id=t.employee_id"
+                + " where t.tenant_id=? and t.school_id=? and e.account_id=? and t.active",
+            verified.tenantId(),
+            schoolId,
+            actors.permissions().accountId());
+    if (row == null)
+      throw new TeacherSelfUnavailableException(
+          "TEACHER_SELF_NOT_LINKED", "当前账号未关联该学校的教师档案，不能登记或查看本人休假");
+    var own = row.get("id", UUID.class);
+    if (requestedTeacherId != null && !requestedTeacherId.equals(own))
+      throw new TeacherSelfUnavailableException(
+          "TEACHER_SELF_ONLY", "只能登记或查看本人休假；代其他教师登记需要教务维护权限");
+    return own;
   }
 
   private Record requireTeacherInSchool(UUID schoolId, UUID teacherId) {

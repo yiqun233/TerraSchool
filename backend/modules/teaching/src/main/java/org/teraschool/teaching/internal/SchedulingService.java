@@ -797,6 +797,7 @@ public class SchedulingService implements org.teraschool.teaching.api.Scheduling
             if (!schools.require(schoolId).active())
               throw new AccessDeniedException("学校已停用，不能撤销不可用时间");
             if (row.get("revoked_at", java.time.OffsetDateTime.class) != null) return true;
+            requireNotDerived(id);
             sql.execute(
                 "update teaching.resource_block set revoked_at=CURRENT_TIMESTAMP,revoked_by=?,"
                     + "version=version+1 where id=? and revoked_at is null",
@@ -806,6 +807,24 @@ public class SchedulingService implements org.teraschool.teaching.api.Scheduling
             return true;
           });
     }
+  }
+
+  /**
+   * 拒绝手工撤销由教师休假或活动派生的占用。
+   *
+   * <p>派生占用与休假/活动记录共享状态，若在这里直接撤销，休假仍显示已批准而排课已不占用，两侧事实会分叉；
+   * 因此只能回到休假或活动入口撤销，由那里同步撤销记录与占用。
+   */
+  private void requireNotDerived(UUID blockId) {
+    var row =
+        sql.fetchOne(
+            "select 1 as derived from teaching.teacher_leave_request"
+                + " where ?=any(occupancy_block_ids)"
+                + " union all select 1 from teaching.teacher_activity where occupancy_block_id=?"
+                + " limit 1",
+            blockId,
+            blockId);
+    if (row != null) throw new ScheduleConflict("TEACHING_BLOCK_DERIVED_BY_LEAVE");
   }
 
   private void blockAudit(Actor actor, String action, UUID id, UUID schoolId, String fields) {

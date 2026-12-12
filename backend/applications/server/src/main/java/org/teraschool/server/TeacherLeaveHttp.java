@@ -1,9 +1,12 @@
 package org.teraschool.server;
 
 import java.util.List;
+import java.util.Map;
 import java.util.UUID;
 import org.springframework.http.HttpStatus;
+import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.DeleteMapping;
+import org.springframework.web.bind.annotation.ExceptionHandler;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.PostMapping;
@@ -14,6 +17,7 @@ import org.springframework.web.bind.annotation.ResponseStatus;
 import org.springframework.web.bind.annotation.RestController;
 import org.teraschool.teaching.api.TeacherLeaveOperations;
 import org.teraschool.teaching.api.TeacherLeaveOperations.*;
+import org.teraschool.teaching.api.TeacherSelfUnavailableException;
 
 /** 教师休假审批、年度额度与活动酬劳（F16-01/F16-02）的 HTTP 端点。 */
 @RestController
@@ -23,6 +27,17 @@ class TeacherLeaveHttp {
 
   TeacherLeaveHttp(TeacherLeaveOperations operations) {
     this.operations = operations;
+  }
+
+  /**
+   * 教师本人自助入口不可用：按 403 返回，并带上区分「未关联教师」与「只能操作本人」的码与中文说明。
+   *
+   * <p>教务维护权限不足仍走全局的 ACCESS_DENIED，两类拒绝在前端提示不同。
+   */
+  @ExceptionHandler(TeacherSelfUnavailableException.class)
+  ResponseEntity<Map<String, String>> selfUnavailable(TeacherSelfUnavailableException error) {
+    return ResponseEntity.status(HttpStatus.FORBIDDEN)
+        .body(Map.of("code", error.code(), "detail", error.getMessage()));
   }
 
   /** 休假申请列表：默认只查今天起 60 天，status 留空表示全部状态。 */
@@ -49,11 +64,11 @@ class TeacherLeaveHttp {
     return operations.decideLeave(id, command);
   }
 
-  /** 某教师某年度的休假额度、已批天数、待批天数与结余。 */
+  /** 某教师某年度的休假额度、已批天数、待批天数与结余；教师本人可省略 teacherId。 */
   @GetMapping("/teacher-leave-balance")
   LeaveBalanceView leaveBalance(
       @RequestParam UUID schoolId,
-      @RequestParam UUID teacherId,
+      @RequestParam(required = false) UUID teacherId,
       @RequestParam(required = false) Integer year) {
     return operations.leaveBalance(schoolId, teacherId, year);
   }
