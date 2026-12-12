@@ -2,10 +2,10 @@ import { useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { Alert, Button, Input, Select, Space, Table } from "antd";
 import type { ColumnsType } from "antd/es/table";
-import { api, csrf, SessionExpired } from "../../shared/http";
+import { api, csrf } from "../../shared/http";
 import type { components } from "../../shared/generated/api";
 import { newRequestId } from "../../shared/ids";
-import { businessError, checked, errorMessage } from "../shared/commercial";
+import { checked, errorMessage } from "../shared/commercial";
 import {
   LoadingBlock,
   Page,
@@ -19,7 +19,6 @@ import {
 } from "../../shared/ui/Page";
 
 type ArchiveItem = components["schemas"]["ContractArchiveItem"];
-type ArchivePage = components["schemas"]["ContractArchivePage"];
 
 const PAGE_SIZE = 20;
 

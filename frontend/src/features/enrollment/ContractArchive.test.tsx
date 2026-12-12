@@ -107,7 +107,7 @@ it("预合同转正式后列表刷新为已转正式", async () => {
       };
     throw new Error("unexpected path " + path);
   });
-  post.mockImplementation(async (path: string) => {
+  post.mockImplementation(async () => {
     converted = true;
     return {
       response: { ok: true, status: 200 },
