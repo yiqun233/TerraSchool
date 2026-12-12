@@ -14,7 +14,11 @@ import {
 } from "../../shared/ui/Page";
 import type { components } from "../../shared/generated/api";
 
-type Conflict = components["schemas"]["SchoolConflict"];
+/** severity 是本路新增字段：跨校教师通勤不足为 WARN，不阻断排课。 */
+type Conflict = components["schemas"]["SchoolConflict"] & { severity?: string };
+type ClassOption = components["schemas"]["ClassView"];
+type TeacherOption = components["schemas"]["TeacherOption"];
+type CampusOption = components["schemas"]["CampusBrief"];
 
 const TYPES = [
   { value: "", label: "全部类型" },
@@ -25,6 +29,7 @@ const TYPES = [
   { value: "SCHOOL_CLOSED", label: "学校停课" },
   { value: "TEACHER_UNAVAILABLE", label: "教师不可用" },
   { value: "ROOM_UNAVAILABLE", label: "教室不可用" },
+  { value: "TRAVEL_TOO_SHORT", label: "跨校通勤不足" },
 ];
 
 const TYPE_LABEL: Record<string, string> = Object.fromEntries(
@@ -61,6 +66,10 @@ export function ConflictsPage({
   const [from, setFrom] = useState(() => isoDate(weekStart(0)));
   const [to, setTo] = useState(() => isoDate(addDays(weekStart(0), 6)));
   const [type, setType] = useState("");
+  const [classId, setClassId] = useState<string>();
+  const [teacherId, setTeacherId] = useState<string>();
+  const [roomId, setRoomId] = useState("");
+  const [campusId, setCampusId] = useState<string>();
 
   const capabilities = useQuery({
     queryKey: ["teaching-capabilities"],
@@ -80,27 +89,87 @@ export function ConflictsPage({
   const schools = capabilities.data?.schools ?? [];
   const effectiveSchool = schoolId ?? schools[0]?.id;
 
-  const conflicts = useQuery({
-    queryKey: ["school-conflicts", effectiveSchool, from, to, type],
-    enabled: Boolean(effectiveSchool && from && to),
-    queryFn: async ({ signal }): Promise<Conflict[]> => {
-      const { data, response } = await api.GET("/api/teaching/conflicts", {
-        params: {
-          query: {
-            schoolId: effectiveSchool!,
-            from,
-            to,
-            type: type || undefined,
-          },
-        },
+  const classOptions = useQuery({
+    queryKey: ["teaching-classes", effectiveSchool],
+    enabled: Boolean(effectiveSchool),
+    queryFn: async ({ signal }): Promise<ClassOption[]> => {
+      const { data, response } = await api.GET("/api/teaching/classes", {
+        params: { query: { schoolId: effectiveSchool! } },
         signal,
       });
       if (response.status === 401) {
         onUnauthorized();
         throw new Error("登录已失效，请重新登录");
       }
-      if (!response.ok || !data) throw new Error("无法读取冲突");
-      return data;
+      return data ?? [];
+    },
+  });
+  const teacherOptions = useQuery({
+    queryKey: ["teaching-teachers", effectiveSchool],
+    enabled: Boolean(effectiveSchool),
+    queryFn: async ({ signal }): Promise<TeacherOption[]> => {
+      const { data, response } = await api.GET(
+        "/api/teaching/schools/{schoolId}/teachers",
+        { params: { path: { schoolId: effectiveSchool! } }, signal },
+      );
+      if (response.status === 401) {
+        onUnauthorized();
+        throw new Error("登录已失效，请重新登录");
+      }
+      return data ?? [];
+    },
+  });
+  const campusOptions = useQuery({
+    queryKey: ["teaching-campuses", effectiveSchool],
+    enabled: Boolean(effectiveSchool),
+    queryFn: async ({ signal }): Promise<CampusOption[]> => {
+      const { data, response } = await api.GET(
+        "/api/teaching/schools/{schoolId}/campuses",
+        { params: { path: { schoolId: effectiveSchool! } }, signal },
+      );
+      if (response.status === 401) {
+        onUnauthorized();
+        throw new Error("登录已失效，请重新登录");
+      }
+      return data ?? [];
+    },
+  });
+
+  const conflicts = useQuery({
+    queryKey: [
+      "school-conflicts",
+      effectiveSchool,
+      from,
+      to,
+      type,
+      classId,
+      teacherId,
+      roomId,
+      campusId,
+    ],
+    enabled: Boolean(effectiveSchool && from && to),
+    queryFn: async ({ signal }): Promise<Conflict[]> => {
+      // classId/teacherId/roomId/campusId 是本路新增的筛选参数，契约生成器还没收录，直接拼查询串。
+      const query = new URLSearchParams({
+        schoolId: effectiveSchool!,
+        from,
+        to,
+      });
+      if (type) query.set("type", type);
+      if (classId) query.set("classId", classId);
+      if (teacherId) query.set("teacherId", teacherId);
+      if (roomId) query.set("roomId", roomId);
+      if (campusId) query.set("campusId", campusId);
+      const response = await fetch(
+        `/api/teaching/conflicts?${query.toString()}`,
+        { credentials: "same-origin", signal },
+      );
+      if (response.status === 401) {
+        onUnauthorized();
+        throw new Error("登录已失效，请重新登录");
+      }
+      if (!response.ok) throw new Error("无法读取冲突");
+      return (await response.json()) as Conflict[];
     },
   });
 
@@ -136,8 +205,10 @@ export function ConflictsPage({
       title: "类型",
       dataIndex: "type",
       width: 120,
-      render: (value: string) => (
-        <Tag color="red">{TYPE_LABEL[value] ?? value}</Tag>
+      render: (value: string, row) => (
+        <Tag color={row.severity === "WARN" ? "gold" : "red"}>
+          {TYPE_LABEL[value] ?? value}
+        </Tag>
       ),
     },
     { title: "说明", dataIndex: "message" },
@@ -169,7 +240,7 @@ export function ConflictsPage({
     <Page>
       <PageHeader
         title="冲突中心"
-        description="全校课次冲突：同班、教师、教室、学员、停课与资源不可用，一次算完。"
+        description="全校课次冲突：同班、教师、教室、学员、停课与资源不可用一次算完；跨校教师通勤不足只提示（黄色），不阻断排课。"
       />
       <Toolbar>
         <Space wrap>
@@ -201,6 +272,49 @@ export function ConflictsPage({
             onChange={setType}
             options={TYPES}
           />
+          <Select
+            style={{ width: 200 }}
+            allowClear
+            showSearch
+            optionFilterProp="label"
+            placeholder="全部班级"
+            value={classId}
+            onChange={setClassId}
+            options={(classOptions.data ?? []).map((item) => ({
+              value: item.id ?? "",
+              label: item.name ?? "",
+            }))}
+          />
+          <Select
+            style={{ width: 160 }}
+            allowClear
+            showSearch
+            optionFilterProp="label"
+            placeholder="全部教师"
+            value={teacherId}
+            onChange={setTeacherId}
+            options={(teacherOptions.data ?? []).map((item) => ({
+              value: item.id ?? "",
+              label: item.name ?? "",
+            }))}
+          />
+          <Select
+            style={{ width: 160 }}
+            allowClear
+            placeholder="全部校区"
+            value={campusId}
+            onChange={setCampusId}
+            options={(campusOptions.data ?? []).map((item) => ({
+              value: item.id ?? "",
+              label: item.name ?? "",
+            }))}
+          />
+          <Input
+            style={{ width: 260 }}
+            value={roomId}
+            onChange={(event) => setRoomId(event.target.value)}
+            placeholder="教室 ID，可留空"
+          />
           <Button onClick={() => void conflicts.refetch()}>刷新</Button>
         </Space>
       </Toolbar>
@@ -221,7 +335,7 @@ export function ConflictsPage({
         ) : conflicts.isError ? (
           <StateBlock
             title="检测失败"
-            hint="请检查日期范围（一次最多 31 天）。"
+            hint="请检查日期范围（一次最多 62 天）。"
           />
         ) : rows.length === 0 ? (
           <StateBlock title="没有冲突" hint="当前日期段内未发现冲突。" />

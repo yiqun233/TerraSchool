@@ -261,7 +261,14 @@ class SchedulingConstraintTest {
             OPS,
             () ->
                 teachingQueries.schoolConflicts(
-                    SCHOOL, day.toString(), day.toString(), "TEACHER_UNAVAILABLE"));
+                    SCHOOL,
+                    day.toString(),
+                    day.toString(),
+                    "TEACHER_UNAVAILABLE",
+                    null,
+                    null,
+                    null,
+                    null));
     assertThat(resourceConflicts)
         .singleElement()
         .satisfies(
@@ -274,7 +281,14 @@ class SchedulingConstraintTest {
             OPS,
             () ->
                 teachingQueries.schoolConflicts(
-                    SCHOOL, day.toString(), day.toString(), "SCHOOL_CLOSED"));
+                    SCHOOL,
+                    day.toString(),
+                    day.toString(),
+                    "SCHOOL_CLOSED",
+                    null,
+                    null,
+                    null,
+                    null));
     assertThat(affected)
         .extracting(SchoolConflict::lessonId)
         .contains(publishedOnClosedDay.id(), draft.id())

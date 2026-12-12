@@ -43,7 +43,16 @@ class SchedulingConstraints {
     }
   }
 
-  record Issue(String code, boolean warning, Peer peer) {}
+  /**
+   * 一条排课约束判定。neededMinutes/availableMinutes 只对通勤类提示填充：把“需要多久、实际留了多久”
+   * 直接写进文案，排课人不必再自己反推。
+   */
+  record Issue(
+      String code, boolean warning, Peer peer, Integer neededMinutes, Integer availableMinutes) {
+    Issue(String code, boolean warning, Peer peer) {
+      this(code, warning, peer, null, null);
+    }
+  }
 
   record Context(
       UUID classId,
@@ -121,8 +130,13 @@ class SchedulingConstraints {
               ? Duration.between(peer.end(), start).toMinutes()
               : Duration.between(end, peer.start()).toMinutes();
       if (gap >= required) return null;
+      // DEC-030：通勤不足不阻断保存，但把需要的分钟数与实际可用的分钟数带出去，便于前端直接展示。
       return new Issue(
-          sharedTeacher ? "TEACHER_DISTANCE_CLASH" : "STUDENT_DISTANCE_CLASH", true, peer);
+          sharedTeacher ? "TEACHER_DISTANCE_CLASH" : "STUDENT_DISTANCE_CLASH",
+          true,
+          peer,
+          required,
+          (int) gap);
     }
   }
 

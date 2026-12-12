@@ -335,7 +335,14 @@ class TeacherSharingTest {
             fixture.account(),
             () ->
                 teachingQueries.schoolConflicts(
-                    fixture.targetSchool(), date.toString(), date.toString(), "TEACHER_CLASH"));
+                    fixture.targetSchool(),
+                    date.toString(),
+                    date.toString(),
+                    "TEACHER_CLASH",
+                    null,
+                    null,
+                    null,
+                    null));
     assertThat(schoolConflicts).anySatisfy(this::assertCrossSchoolConflictIsPrivate);
   }
 

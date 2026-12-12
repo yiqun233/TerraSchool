@@ -242,13 +242,22 @@ class SchedulingTest {
     var conflicts =
         asActor(
             scopedAccount,
-            () -> teachingQueries.schoolConflicts(SCHOOL, day.toString(), day.toString(), null));
+            () ->
+                teachingQueries.schoolConflicts(
+                    SCHOOL, day.toString(), day.toString(), null, null, null, null, null));
     assertThat(
             asActor(
                     OPS,
                     () ->
                         teachingQueries.schoolConflicts(
-                            SCHOOL, day.toString(), day.toString(), "ROOM_CLASH"))
+                            SCHOOL,
+                            day.toString(),
+                            day.toString(),
+                            "ROOM_CLASH",
+                            null,
+                            null,
+                            null,
+                            null))
                 .stream()
                 .map(SchoolConflict::type))
         .contains("ROOM_CLASH");
@@ -1914,7 +1923,7 @@ class SchedulingTest {
                   OPS,
                   () ->
                       teachingQueries.schoolConflicts(
-                          SCHOOL, day.toString(), day.toString(), null)))
+                          SCHOOL, day.toString(), day.toString(), null, null, null, null, null)))
           .extracting(SchoolConflict::type)
           .doesNotContain("TEACHER_UNAVAILABLE", "ROOM_UNAVAILABLE");
 
