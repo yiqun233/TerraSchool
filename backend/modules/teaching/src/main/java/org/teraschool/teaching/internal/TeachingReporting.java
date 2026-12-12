@@ -1057,6 +1057,7 @@ class TeachingReporting {
                       + " as reason_summary from (select reason_code,reason_label_snapshot,count(*) as reason_total"
                       + " from teaching.effective_attendance where lesson_id=l.id and reason_code is not null"
                       + " group by reason_code,reason_label_snapshot) reason_count) reason_summary on true"
+                      + " where c.school_id=? and l.lesson_date between ? and ?"
                       + " and (cast(? as text) is null or exists (select 1 from teaching.effective_attendance reason_filter"
                       + " where reason_filter.lesson_id=l.id and reason_filter.reason_code=cast(? as text)))"
                       + curriculumPredicate
