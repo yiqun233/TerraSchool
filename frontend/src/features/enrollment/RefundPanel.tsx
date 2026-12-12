@@ -18,6 +18,7 @@ import { api, csrf, SessionExpired } from "../../shared/http";
 import type { components } from "../../shared/generated/api";
 import { FormalReceiptDialog } from "./FormalReceiptDialog";
 import { ServiceFeeRefundDialog } from "./ServiceFeeRefundDialog";
+import { SettlementDetailPanels } from "./SettlementDetailPanels";
 import { businessError } from "../shared/commercial";
 import { newRequestId } from "../../shared/ids";
 import { BusinessAttachmentButton } from "../shared/BusinessAttachmentPanel";
@@ -369,6 +370,10 @@ export function RefundPanel({
           ]}
         />
       ) : null}
+      <SettlementDetailPanels
+        enrollmentId={enrollmentId}
+        onUnauthorized={onUnauthorized}
+      />
       {cancelling ? (
         <CancelHoursModal
           enrollmentId={enrollmentId}

@@ -137,6 +137,12 @@ const ExternalWritebacksPage = lazy(async () => {
   return { default: withUnauthorized(ExternalWritebacksPage) };
 });
 
+const SettlementPage = lazy(async () => {
+  const { SettlementWorkspace } =
+    await import("../features/finance/SettlementWorkspace");
+  return { default: withUnauthorized(SettlementWorkspace) };
+});
+
 const MigrationPage = lazy(async () => {
   const { MigrationConsole } =
     await import("../features/migration/MigrationConsole");
@@ -512,6 +518,7 @@ export const router = createBrowserRouter([
         path: "finance/collection-summary",
         element: <CollectionPage />,
       },
+      { path: "finance/settlement", element: <SettlementPage /> },
       { path: "audit/login-events", element: <LoginEventsPage /> },
       {
         path: "audit/external-writebacks",

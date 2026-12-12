@@ -46,6 +46,7 @@ public class EnrollmentService implements EnrollmentQueries, EnrollmentCommands,
   private final PriceAccess prices;
   private final AdmissionGate admission;
   private final org.teraschool.finance.api.PeriodGate periods;
+  private final org.teraschool.finance.api.DifferenceLedger differences;
   private final List<DiscountGuard> discountGuards;
   private final DiscountApproval discountApproval;
   private final List<UnapproveGuard> unapproveGuards;
@@ -60,6 +61,7 @@ public class EnrollmentService implements EnrollmentQueries, EnrollmentCommands,
       PriceAccess prices,
       @Lazy AdmissionGate admission,
       org.teraschool.finance.api.PeriodGate periods,
+      org.teraschool.finance.api.DifferenceLedger differences,
       List<DiscountGuard> discountGuards,
       @Lazy DiscountApproval discountApproval,
       List<UnapproveGuard> unapproveGuards) {
@@ -72,6 +74,7 @@ public class EnrollmentService implements EnrollmentQueries, EnrollmentCommands,
     this.prices = prices;
     this.admission = admission;
     this.periods = periods;
+    this.differences = differences;
     this.discountGuards = List.copyOf(discountGuards);
     this.discountApproval = discountApproval;
     this.unapproveGuards = List.copyOf(unapproveGuards);
@@ -1004,6 +1007,33 @@ public class EnrollmentService implements EnrollmentQueries, EnrollmentCommands,
               id,
               schoolId,
               "item=" + item + ",amount=" + amount.toPlainString());
+          // 服务费差额（DEC-036）：项目被本次退费结清后，原额与已退、已消费、减免之和仍有尾差时回记原月。
+          var itemAmount = selected.get("amount", BigDecimal.class);
+          var itemResidual =
+              itemAmount
+                  .subtract(selected.get("refunded", BigDecimal.class).add(amount))
+                  .subtract(selected.get("consumed_amount", BigDecimal.class))
+                  .subtract(serviceFeeReduced(id));
+          var remainingAfter =
+              serviceFee
+                  .subtract(refunded.add(amount))
+                  .subtract(serviceFeeReduced(id))
+                  .subtract(serviceFeeConsumed(id))
+                  .max(BigDecimal.ZERO);
+          if (items.size() == 1
+              && remainingAfter.signum() == 0
+              && itemResidual.signum() != 0)
+            differences.record(
+                new org.teraschool.finance.api.DifferenceLedger.RecordDifference(
+                    schoolId,
+                    org.teraschool.finance.api.DifferenceLedger.SERVICE_FEE,
+                    refundId,
+                    id,
+                    null,
+                    java.time.YearMonth.now().toString(),
+                    itemResidual,
+                    BigDecimal.ZERO.setScale(2),
+                    "服务费退费结清后项目原额与已退、已消费、减免存在尾差"));
           var refundedAfter = refunded.add(amount);
           return new ServiceFeeCancellationView(
               id,
@@ -1130,6 +1160,7 @@ public class EnrollmentService implements EnrollmentQueries, EnrollmentCommands,
               original
                   .subtract(serviceFeeRefunded(id))
                   .subtract(serviceFeeReduced(id))
+                  .subtract(serviceFeeConsumed(id))
                   .max(BigDecimal.ZERO);
           var items = feeItems(id);
           if (items.isEmpty())
@@ -1139,21 +1170,45 @@ public class EnrollmentService implements EnrollmentQueries, EnrollmentCommands,
   }
 
   private List<Record> feeItems(UUID id) {
+    // 已消费包含两种口径：退费时随单登记的额外消费，以及独立审核通过的服务费消费。
     return new ArrayList<>(
         sql.fetch(
-            "select i.id,i.name,i.amount,coalesce(sum(r.amount),0) as refunded,"
-                + " coalesce(bool_or(r.additional_consume>0),false) as consumed from enrollment.service_fee_item i"
-                + " left join enrollment.service_fee_refund r on r.enrollment_id=i.enrollment_id"
-                + " and coalesce(r.item_id,r.enrollment_id)=i.id"
-                + " and not exists (select 1 from enrollment.service_fee_refund_reversal v where v.refund_id=r.id)"
-                + " where i.enrollment_id=? group by i.id order by i.name,i.id",
+            "select i.id,i.name,i.amount,coalesce(r.refunded,0) as refunded,"
+                + " coalesce(c.consumed,0) as consumed_amount,"
+                + " (coalesce(r.has_additional,false) or coalesce(c.has_consumed,false)) as consumed"
+                + " from enrollment.service_fee_item i"
+                + " left join (select coalesce(item_id,enrollment_id) as item_id,sum(amount) as refunded,"
+                + " bool_or(additional_consume>0) as has_additional from enrollment.service_fee_refund r"
+                + " where r.enrollment_id=? and not exists"
+                + " (select 1 from enrollment.service_fee_refund_reversal v where v.refund_id=r.id)"
+                + " group by 1) r on r.item_id=i.id"
+                + " left join (select service_fee_item_id as item_id,sum(amount) as consumed,true as has_consumed"
+                + " from enrollment.service_fee_consumption where enrollment_id=? and status='APPROVED'"
+                + " group by 1) c on c.item_id=i.id"
+                + " where i.enrollment_id=? order by i.name,i.id",
+            id,
+            id,
             id));
+  }
+
+  private BigDecimal serviceFeeConsumed(UUID id) {
+    var value =
+        sql.fetchOne(
+                "select coalesce(sum(amount),0) from enrollment.service_fee_consumption"
+                    + " where enrollment_id=? and status='APPROVED'",
+                id)
+            .get(0, BigDecimal.class);
+    return value == null ? BigDecimal.ZERO : value;
   }
 
   private ServiceFeeItemView serviceFeeItemView(Record row, BigDecimal available) {
     var amount = row.get("amount", BigDecimal.class);
     var refundable =
-        amount.subtract(row.get("refunded", BigDecimal.class)).min(available).max(BigDecimal.ZERO);
+        amount
+            .subtract(row.get("refunded", BigDecimal.class))
+            .subtract(row.get("consumed_amount", BigDecimal.class))
+            .min(available)
+            .max(BigDecimal.ZERO);
     return new ServiceFeeItemView(
         row.get("id", UUID.class), row.get("name", String.class), money(amount), money(refundable));
   }

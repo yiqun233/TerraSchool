@@ -1,0 +1,48 @@
+package org.teraschool.enrollment.api;
+
+import java.util.List;
+import java.util.UUID;
+
+/**
+ * 额外消费单据：登记后待审核，审核通过写应收调整，驳回或冲销不得保留应收。
+ *
+ * <p>类别取最小集合 MATERIAL（教材）、ACTIVITY（活动）、OTHER（其他）；旧系统字典证据不足，暂不扩类别。
+ */
+public interface ExtraConsumptions {
+  Entry registerExtra(UUID enrollmentId, Register command);
+
+  Entry reviewExtra(UUID id, Review command);
+
+  List<Entry> listExtra(UUID schoolId, String status, String from, String to);
+
+  List<Entry> byEnrollmentExtra(UUID enrollmentId);
+
+  /** classId/lessonId 可空；两者都填时必须属于同一班级且与报名同校。 */
+  record Register(
+      String category,
+      UUID classId,
+      UUID lessonId,
+      String amount,
+      String occurredOn,
+      String memo,
+      UUID requestId) {}
+
+  record Review(String decision, String reason, Long version) {}
+
+  record Entry(
+      UUID id,
+      UUID enrollmentId,
+      UUID classId,
+      UUID lessonId,
+      String category,
+      String amount,
+      String occurredOn,
+      String status,
+      String memo,
+      String reviewReason,
+      UUID reviewedBy,
+      String reviewedAt,
+      UUID createdBy,
+      String createdAt,
+      long version) {}
+}
