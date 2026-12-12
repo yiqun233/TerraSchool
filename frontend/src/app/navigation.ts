@@ -369,6 +369,14 @@ export const TENANT_NAV: NavItem[] = [
     visible: (permissions) => granted(permissions, "BANK_ACCOUNT_READ"),
   },
   {
+    path: "/surveys",
+    label: "问卷模板",
+    group: "设置",
+    enabled: true,
+    title: "问卷模板",
+    visible: (permissions) => granted(permissions, "SURVEY_READ"),
+  },
+  {
     path: "/migration",
     label: "数据迁移",
     group: "设置",

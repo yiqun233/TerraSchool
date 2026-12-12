@@ -754,6 +754,23 @@ public final class PermissionCatalog {
               "维护共享文档分类、文档与文件版本，并发布或归档文档",
               List.of("共享文档库"),
               Scope.SCHOOL,
+              Risk.SENSITIVE),
+          // 设置
+          new Action(
+              "SURVEY_READ",
+              "设置",
+              "问卷模板查看",
+              "查看问卷模板、下发记录与答卷结果",
+              List.of("设置"),
+              Scope.SCHOOL,
+              Risk.NORMAL),
+          new Action(
+              "SURVEY_MAINTAIN",
+              "设置",
+              "问卷模板维护",
+              "创建、编辑、发布与归档问卷，导出答卷结果",
+              List.of("设置"),
+              Scope.SCHOOL,
               Risk.SENSITIVE));
 
   /** 全部动作码；授权校验只接受这里的取值。 */
@@ -852,7 +869,9 @@ public final class PermissionCatalog {
           "PERIOD_UNLOCK",
           "MIGRATION_MANAGE",
           "DOCUMENT_READ",
-          "DOCUMENT_MAINTAIN");
+          "DOCUMENT_MAINTAIN",
+          "SURVEY_READ",
+          "SURVEY_MAINTAIN");
 
   /** 明确不随建校铺开的按学校动作；租户级动作不随学校生效，不在此列。 */
   public static final Set<String> SCHOOL_PROVISION_EXCLUDED =

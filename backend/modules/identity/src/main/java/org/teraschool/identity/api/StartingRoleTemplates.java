@@ -104,7 +104,9 @@ public final class StartingRoleTemplates {
                   "PERIOD_UNLOCK",
                   "MIGRATION_MANAGE",
                   "DOCUMENT_READ",
-                  "DOCUMENT_MAINTAIN")),
+                  "DOCUMENT_MAINTAIN",
+                  "SURVEY_READ",
+                  "SURVEY_MAINTAIN")),
           new Template(
               "START_FRONT_DESK",
               "前台",
@@ -125,7 +127,8 @@ public final class StartingRoleTemplates {
                   "BANK_ACCOUNT_READ",
                   "PROMOTION_READ",
                   "DOCUMENT_READ",
-                  "ATTENDANCE_CARD_READ")),
+                  "ATTENDANCE_CARD_READ",
+                  "SURVEY_READ")),
           new Template(
               "START_FINANCE",
               "财务",
@@ -197,7 +200,8 @@ public final class StartingRoleTemplates {
                   "FUNDS_RECEIPT",
                   "BANK_ACCOUNT_READ",
                   "ATTENDANCE_CARD_READ",
-                  "PROMOTION_READ")),
+                  "PROMOTION_READ",
+                  "SURVEY_READ")),
           new Template(
               "START_CONSULTANT_LEAD",
               "课程顾问主管",
@@ -274,7 +278,9 @@ public final class StartingRoleTemplates {
                   "ENROLLMENT_APPROVE",
                   "ENROLLMENT_UNAPPROVE",
                   "APPROVAL_READ",
-                  "DOCUMENT_READ")),
+                  "DOCUMENT_READ",
+                  "SURVEY_READ",
+                  "SURVEY_MAINTAIN")),
           new Template("START_TEACHER", "教师", "本人课表和任课班级名册", List.of("TEACHING_SELF_READ")),
           new Template(
               "START_HR",
