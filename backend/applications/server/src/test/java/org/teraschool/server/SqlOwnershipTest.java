@@ -29,6 +29,7 @@ class SqlOwnershipTest {
           Map.entry("audit.business_event", "platform"),
           Map.entry("audit.admission_event", "platform"),
           Map.entry("audit.operation_failure", "platform"),
+          Map.entry("audit.query_event", "platform"),
           Map.entry("audit.trial_event", "admissions"),
           Map.entry("audit.admission_source_event", "admissions"),
           Map.entry("audit.document_event", "organization"),
@@ -53,7 +54,10 @@ class SqlOwnershipTest {
               "finance/DifferenceLedgerService.java",
               Set.of("audit.funds_event")), // 差额台账审批结论写入资金审计流
           Map.entry(
-              "teaching/SchedulingTaskService.java", Set.of("organization.room"))); // 教室优先序由排课界面维护
+              "teaching/SchedulingTaskService.java", Set.of("organization.room")), // 教室优先序由排课界面维护
+          Map.entry(
+              "teaching/TeachingReporting.java",
+              Set.of("audit.query_event"))); // 教师报表查询/导出留痕必须与统计报表共用同一查询审计流
 
   /**
    * 逐文件的跨域只读快照。
@@ -435,6 +439,7 @@ class SqlOwnershipTest {
           Map.entry(
               "teaching/TeachingReporting.java",
               Set.of(
+                  "audit.query_event",
                   "archive.student",
                   "enrollment.enrollment",
                   "enrollment.enrollment_course",
@@ -631,6 +636,7 @@ class SqlOwnershipTest {
               "teaching",
               Set.of(
                   "archive.student",
+                  "audit.query_event",
                   "enrollment.charge",
                   "enrollment.enrollment",
                   "enrollment.enrollment_course",

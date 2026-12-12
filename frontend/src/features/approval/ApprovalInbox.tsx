@@ -43,6 +43,7 @@ const ACTION_LABEL: Record<string, string> = {
   ENROLLMENT_REDUCTION: "报名减款",
   SERVICE_FEE_REDUCTION: "服务费减款",
   PROMOTION_REDEMPTION: "优惠核销",
+  TRIAL_REQUEST: "试听申请",
 };
 const STATUS_LABEL: Record<string, string> = {
   PENDING: "待审批",

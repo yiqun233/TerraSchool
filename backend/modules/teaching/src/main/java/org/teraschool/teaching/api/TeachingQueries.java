@@ -201,6 +201,69 @@ public interface TeachingQueries {
       long leave,
       long recorded) {}
 
+  /**
+   * 教师业绩报表的一行：按教师汇总课次、课时、去重学员数、出勤率、课消金额与活动酬劳。
+   *
+   * <p>课时、金额两位十进制字符串；出勤率是 0—100 的两位百分比数值（不做百分号拼接，前端按需展示）； 课消金额按课次归属教师（teaching.consumption → 课次的
+   * teacher_id），活动酬劳取已登记且未撤销的教师活动。
+   */
+  record TeacherAchievementRow(
+      UUID teacherId,
+      String teacherName,
+      long lessons,
+      String hours,
+      long students,
+      long attendancePresent,
+      long attendanceRecorded,
+      String attendanceRate,
+      String consumptionAmount,
+      String activityPay) {}
+
+  record TeacherAchievementReport(String from, String to, List<TeacherAchievementRow> teachers) {
+    public TeacherAchievementReport {
+      teachers = List.copyOf(teachers);
+    }
+  }
+
+  /**
+   * 教师工作量报表的一行：课次、课时、活动时长（分钟）、活动酬劳与已批准请假时长（小时）。
+   *
+   * <p>请假只统计 APPROVED 且与查询区间相交的部分：整日/跨天假按每天 8 小时计， 半天假（填了起止时间且当天开始结束）按起止时间差计。
+   */
+  record TeacherWorkloadRow(
+      UUID teacherId,
+      String teacherName,
+      long lessons,
+      String hours,
+      long activityMinutes,
+      String activityPay,
+      String leaveHours) {}
+
+  record TeacherWorkloadReport(String from, String to, List<TeacherWorkloadRow> teachers) {
+    public TeacherWorkloadReport {
+      teachers = List.copyOf(teachers);
+    }
+  }
+
+  /** 每日安排的一节课：时间、班级、教室、状态与班级当前在班学员数。 */
+  record TeacherDailyLesson(
+      UUID lessonId,
+      UUID teacherId,
+      String teacherName,
+      String className,
+      String roomName,
+      String startsAt,
+      String endsAt,
+      String status,
+      long students) {}
+
+  record TeacherDailySchedule(
+      String day, List<TeacherDailyLesson> lessons, int teacherCount, long total) {
+    public TeacherDailySchedule {
+      lessons = List.copyOf(lessons);
+    }
+  }
+
   TeachingCapabilities capabilities();
 
   /** 当前账号绑定的教师在明确日期区间内的课表及所授班级。 */
@@ -270,6 +333,29 @@ public interface TeachingQueries {
 
   /** 当前班级状态快照及指定课次日期范围的课次/考勤状态候选汇总。 */
   TeachingOverviewReport teachingOverviewReport(UUID schoolId, String from, String to);
+
+  /**
+   * 教师业绩：按教师汇总课次、课时、去重学员数、出勤率、课消金额与活动酬劳。
+   *
+   * <p>课次状态只取已发布之后（排除 DRAFT 与 CANCELLED）；出勤率分母是已登记的有效考勤
+   * （PRESENT/LATE/PARTIAL/ABSENT），请假与未登记不计入分母。日期跨度为 1—366 天。
+   */
+  TeacherAchievementReport teacherAchievementReport(
+      UUID schoolId, String from, String to, UUID teacherId);
+
+  /**
+   * 教师工作量：课次、课时、活动时长、活动酬劳与已批准请假时长。
+   *
+   * <p>请假按与查询区间相交的部分折算：整日/跨天假每天 8 小时，半天假按起止时间差。 日期跨度为 1—366 天。
+   */
+  TeacherWorkloadReport teacherWorkloadReport(
+      UUID schoolId, String from, String to, UUID teacherId);
+
+  /** 某一天的教师安排：逐节课的时间、班级、教室、状态与在班学员数，可按教师筛选。 */
+  TeacherDailySchedule teacherDailySchedule(UUID schoolId, String day, UUID teacherId);
+
+  /** 每日安排 CSV：UTF-8 BOM、防公式注入、单次最多 5000 行，导出写审计。 */
+  String exportTeacherDailyCsv(UUID schoolId, String day, UUID teacherId);
 
   List<ClassView> classes(UUID schoolId);
 
