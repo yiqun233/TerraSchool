@@ -27,7 +27,7 @@ public class BusinessNumberingService implements BusinessNumbering {
   private static final int MAX_EXAMPLES = 20;
   private static final int MAX_NUMBER_LENGTH = 160;
   private static final List<String> KIND_ORDER =
-      List.of("STUDENT", "ENROLLMENT", "CONTRACT", "RECEIPT", "REFUND");
+      List.of("STUDENT", "ENROLLMENT", "CONTRACT", "RECEIPT", "REFUND", "ATTENDANCE_CARD");
 
   private static final Map<String, Definition> DEFINITIONS =
       Map.of(
@@ -35,7 +35,9 @@ public class BusinessNumberingService implements BusinessNumbering {
           "ENROLLMENT", new Definition("ENROLLMENT", "报名号", "EN", 4, 6, "TENANT"),
           "CONTRACT", new Definition("CONTRACT", "合同号", "HT", 4, 6, "TENANT"),
           "RECEIPT", new Definition("RECEIPT", "收据号", "SK", 4, 6, "TENANT"),
-          "REFUND", new Definition("REFUND", "退款凭证号", "TK", 4, 6, "TENANT"));
+          "REFUND", new Definition("REFUND", "退款凭证号", "TK", 4, 6, "TENANT"),
+          // 听课证号按校区分段，避免各校区流水互相干扰。
+          "ATTENDANCE_CARD", new Definition("ATTENDANCE_CARD", "听课证号", "XKQ", 4, 6, "CAMPUS"));
 
   private final CurrentActor actors;
   private final TenantTransactions tx;

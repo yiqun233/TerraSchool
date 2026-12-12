@@ -18,6 +18,7 @@ import type { components } from "../../shared/generated/api";
 import { newRequestId } from "../../shared/ids";
 import { businessError, checked, errorMessage } from "../shared/commercial";
 import { BusinessAttachmentButton } from "../shared/BusinessAttachmentPanel";
+import { AttendanceCardPanel } from "./AttendanceCardPanel";
 
 type Context = components["schemas"]["ContractContext"];
 type Contract = components["schemas"]["ContractSummary"];
@@ -84,163 +85,171 @@ export function EnrollmentAdmission({
   }
 
   return (
-    <Card title="合同与付款放行" size="small" style={{ marginTop: 16 }}>
-      {error || contracts.error || rules.error ? (
-        <Alert
-          type="error"
-          title={error || contracts.error?.message || rules.error?.message}
-        />
-      ) : null}
-      <Space wrap>
-        {rules.data ? (
-          <Tag color={rules.data.signed ? "green" : "default"}>
-            {rules.data.signed ? "已签约" : "待签约"}
-          </Tag>
+    <>
+      <Card title="合同与付款放行" size="small" style={{ marginTop: 16 }}>
+        {error || contracts.error || rules.error ? (
+          <Alert
+            type="error"
+            title={error || contracts.error?.message || rules.error?.message}
+          />
         ) : null}
-        {contracts.data?.canWrite ? (
-          <>
-            <Button
-              onClick={() => setContractMode("generate")}
-              disabled={!contracts.data.templates?.length}
-            >
-              生成合同
+        <Space wrap>
+          {rules.data ? (
+            <Tag color={rules.data.signed ? "green" : "default"}>
+              {rules.data.signed ? "已签约" : "待签约"}
+            </Tag>
+          ) : null}
+          {contracts.data?.canWrite ? (
+            <>
+              <Button
+                onClick={() => setContractMode("generate")}
+                disabled={!contracts.data.templates?.length}
+              >
+                生成合同
+              </Button>
+              <Button onClick={() => setContractMode("external")}>
+                关联外部已签合同
+              </Button>
+            </>
+          ) : null}
+          {rules.data?.canGrant ? (
+            <Button onClick={() => setExceptionOpen(true)}>
+              登记或调整放行
             </Button>
-            <Button onClick={() => setContractMode("external")}>
-              关联外部已签合同
-            </Button>
-          </>
-        ) : null}
-        {rules.data?.canGrant ? (
-          <Button onClick={() => setExceptionOpen(true)}>登记或调整放行</Button>
-        ) : null}
-      </Space>
-      <Table
-        size="small"
-        rowKey="id"
-        pagination={false}
-        loading={contracts.isPending}
-        dataSource={contracts.data?.contracts ?? []}
-        locale={{ emptyText: "该报名尚无合同" }}
-        columns={[
-          { title: "合同编号", dataIndex: "number" },
-          {
-            title: "覆盖报名",
-            render: (_: unknown, row: Contract) =>
-              row.covered?.map((item) => item.productName).join("、"),
-          },
-          {
-            title: "签署日期",
-            dataIndex: "signedOn",
-            render: (date?: string) => date || "待签",
-          },
-          {
-            title: "原件",
-            render: (_: unknown, row: Contract) => (
-              <Space wrap>
-                {row.generated ? (
-                  <Button
-                    type="link"
-                    href={`/api/enrollment/contracts/${row.id}/original`}
-                    target="_blank"
-                    rel="noreferrer"
-                  >
-                    预览打印
-                  </Button>
-                ) : null}
-                {row.signedOn ? (
-                  <Button
-                    type="link"
-                    href={`/api/enrollment/contracts/${row.id}/original?signed=true`}
-                  >
-                    下载签署原件
-                  </Button>
-                ) : contracts.data?.canWrite && row.generated ? (
-                  <Button size="small" onClick={() => setContractMode(row)}>
-                    上传已签原件
-                  </Button>
-                ) : null}
-              </Space>
-            ),
-          },
-          {
-            title: "附件",
-            render: (_: unknown, row: Contract) =>
-              row.id ? (
-                <BusinessAttachmentButton
-                  kind="CONTRACT"
-                  ownerId={row.id}
-                  onUnauthorized={onUnauthorized}
-                />
-              ) : null,
-          },
-        ]}
-      />
-      {rules.data?.exceptions?.length ? (
+          ) : null}
+        </Space>
         <Table
           size="small"
           rowKey="id"
           pagination={false}
-          dataSource={rules.data.exceptions}
+          loading={contracts.isPending}
+          dataSource={contracts.data?.contracts ?? []}
+          locale={{ emptyText: "该报名尚无合同" }}
           columns={[
+            { title: "合同编号", dataIndex: "number" },
             {
-              title: "放行环节",
-              render: (_: unknown, row: ExceptionRow) =>
-                `${row.classKind === "ONE_ON_ONE" ? "一对一" : "多人班"} · ${stageLabels[row.checkpoint ?? ""]}`,
+              title: "覆盖报名",
+              render: (_: unknown, row: Contract) =>
+                row.covered?.map((item) => item.productName).join("、"),
             },
-            { title: "截止日", dataIndex: "expiresOn" },
             {
-              title: "已用/允许课次",
-              render: (_: unknown, row: ExceptionRow) =>
-                row.lessonLimit == null
-                  ? "—"
-                  : `${row.used ?? 0} / ${row.lessonLimit}`,
+              title: "签署日期",
+              dataIndex: "signedOn",
+              render: (date?: string) => date || "待签",
             },
-            { title: "原因", dataIndex: "reason" },
             {
-              title: "状态",
-              render: (_: unknown, row: ExceptionRow) =>
-                row.active ? (
-                  <Space>
-                    <Tag color="green">有效</Tag>
-                    {rules.data?.canGrant && row.id ? (
-                      <Button size="small" onClick={() => void revoke(row.id!)}>
-                        撤销
-                      </Button>
-                    ) : null}
-                  </Space>
-                ) : (
-                  <Tag>已结束</Tag>
-                ),
+              title: "原件",
+              render: (_: unknown, row: Contract) => (
+                <Space wrap>
+                  {row.generated ? (
+                    <Button
+                      type="link"
+                      href={`/api/enrollment/contracts/${row.id}/original`}
+                      target="_blank"
+                      rel="noreferrer"
+                    >
+                      预览打印
+                    </Button>
+                  ) : null}
+                  {row.signedOn ? (
+                    <Button
+                      type="link"
+                      href={`/api/enrollment/contracts/${row.id}/original?signed=true`}
+                    >
+                      下载签署原件
+                    </Button>
+                  ) : contracts.data?.canWrite && row.generated ? (
+                    <Button size="small" onClick={() => setContractMode(row)}>
+                      上传已签原件
+                    </Button>
+                  ) : null}
+                </Space>
+              ),
+            },
+            {
+              title: "附件",
+              render: (_: unknown, row: Contract) =>
+                row.id ? (
+                  <BusinessAttachmentButton
+                    kind="CONTRACT"
+                    ownerId={row.id}
+                    onUnauthorized={onUnauthorized}
+                  />
+                ) : null,
             },
           ]}
         />
-      ) : null}
-      {contractMode && contracts.data ? (
-        <ContractForm
-          id={id}
-          mode={contractMode}
-          context={contracts.data}
-          onClose={() => setContractMode(undefined)}
-          onUnauthorized={onUnauthorized}
-          onDone={() => {
-            setContractMode(undefined);
-            void contracts.refetch();
-            void rules.refetch();
-          }}
-        />
-      ) : null}
-      {exceptionOpen ? (
-        <ExceptionForm
-          id={id}
-          onClose={() => setExceptionOpen(false)}
-          onUnauthorized={onUnauthorized}
-          onDone={() => {
-            setExceptionOpen(false);
-            void rules.refetch();
-          }}
-        />
-      ) : null}
-    </Card>
+        {rules.data?.exceptions?.length ? (
+          <Table
+            size="small"
+            rowKey="id"
+            pagination={false}
+            dataSource={rules.data.exceptions}
+            columns={[
+              {
+                title: "放行环节",
+                render: (_: unknown, row: ExceptionRow) =>
+                  `${row.classKind === "ONE_ON_ONE" ? "一对一" : "多人班"} · ${stageLabels[row.checkpoint ?? ""]}`,
+              },
+              { title: "截止日", dataIndex: "expiresOn" },
+              {
+                title: "已用/允许课次",
+                render: (_: unknown, row: ExceptionRow) =>
+                  row.lessonLimit == null
+                    ? "—"
+                    : `${row.used ?? 0} / ${row.lessonLimit}`,
+              },
+              { title: "原因", dataIndex: "reason" },
+              {
+                title: "状态",
+                render: (_: unknown, row: ExceptionRow) =>
+                  row.active ? (
+                    <Space>
+                      <Tag color="green">有效</Tag>
+                      {rules.data?.canGrant && row.id ? (
+                        <Button
+                          size="small"
+                          onClick={() => void revoke(row.id!)}
+                        >
+                          撤销
+                        </Button>
+                      ) : null}
+                    </Space>
+                  ) : (
+                    <Tag>已结束</Tag>
+                  ),
+              },
+            ]}
+          />
+        ) : null}
+        {contractMode && contracts.data ? (
+          <ContractForm
+            id={id}
+            mode={contractMode}
+            context={contracts.data}
+            onClose={() => setContractMode(undefined)}
+            onUnauthorized={onUnauthorized}
+            onDone={() => {
+              setContractMode(undefined);
+              void contracts.refetch();
+              void rules.refetch();
+            }}
+          />
+        ) : null}
+        {exceptionOpen ? (
+          <ExceptionForm
+            id={id}
+            onClose={() => setExceptionOpen(false)}
+            onUnauthorized={onUnauthorized}
+            onDone={() => {
+              setExceptionOpen(false);
+              void rules.refetch();
+            }}
+          />
+        ) : null}
+      </Card>
+      <AttendanceCardPanel id={id} onUnauthorized={onUnauthorized} />
+    </>
   );
 }
 

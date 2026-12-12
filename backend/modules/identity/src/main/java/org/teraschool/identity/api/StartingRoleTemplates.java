@@ -66,6 +66,8 @@ public final class StartingRoleTemplates {
                   "CONTRACT_TEMPLATE_PREVIEW",
                   "CONTRACT_TEMPLATE_PUBLISH",
                   "CONTRACT_USE",
+                  "ATTENDANCE_CARD_READ",
+                  "ATTENDANCE_CARD_MAINTAIN",
                   "ENROLLMENT_APPROVE",
                   "ENROLLMENT_UNAPPROVE",
                   "ENROLLMENT_DISCOUNT",
@@ -119,6 +121,7 @@ public final class StartingRoleTemplates {
                   "FUNDS_READ",
                   "FUNDS_RECEIPT",
                   "BANK_ACCOUNT_READ",
+                  "ATTENDANCE_CARD_READ",
                   "PROMOTION_READ")),
           new Template(
               "START_FINANCE",
@@ -190,6 +193,7 @@ public final class StartingRoleTemplates {
                   "FUNDS_READ",
                   "FUNDS_RECEIPT",
                   "BANK_ACCOUNT_READ",
+                  "ATTENDANCE_CARD_READ",
                   "PROMOTION_READ")),
           new Template(
               "START_CONSULTANT_LEAD",
@@ -254,6 +258,8 @@ public final class StartingRoleTemplates {
                   "PRODUCT_READ",
                   "ENROLLMENT_READ",
                   "CONTRACT_USE",
+                  "ATTENDANCE_CARD_READ",
+                  "ATTENDANCE_CARD_MAINTAIN",
                   "TEACHING_READ",
                   "TEACHING_MAINTAIN",
                   "ATTENDANCE_RECORD",
