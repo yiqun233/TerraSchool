@@ -126,6 +126,21 @@ const CollectionPage = lazy(async () => {
   return { default: withUnauthorized(CollectionSummaryPage) };
 });
 
+const ClassRevenuePage = lazy(async () => {
+  const { ClassRevenuePage } = await import("../features/finance/ClassRevenuePage");
+  return { default: withUnauthorized(ClassRevenuePage) };
+});
+
+const SchoolRevenuePage = lazy(async () => {
+  const { SchoolRevenuePage } = await import("../features/finance/SchoolRevenuePage");
+  return { default: withUnauthorized(SchoolRevenuePage) };
+});
+
+const SettlementPage = lazy(async () => {
+  const { SettlementPage } = await import("../features/finance/SettlementPage");
+  return { default: withUnauthorized(SettlementPage) };
+});
+
 const MigrationPage = lazy(async () => {
   const { MigrationConsole } =
     await import("../features/migration/MigrationConsole");
@@ -501,6 +516,9 @@ export const router = createBrowserRouter([
         path: "finance/collection-summary",
         element: <CollectionPage />,
       },
+      { path: "finance/class-revenue", element: <ClassRevenuePage /> },
+      { path: "finance/school-revenue", element: <SchoolRevenuePage /> },
+      { path: "finance/settlement", element: <SettlementPage /> },
       { path: "migration", element: <MigrationPage /> },
       { path: "dictionaries", element: <DictionariesPage /> },
       { path: "business-numbers", element: <BusinessNumbersPage /> },

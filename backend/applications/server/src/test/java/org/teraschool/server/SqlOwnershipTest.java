@@ -144,8 +144,18 @@ class SqlOwnershipTest {
                   "product.product_campus",
                   "product.product_composition")),
           Map.entry(
+              "enrollment/GroupTrainingService.java",
+              Set.of(
+                  "funds.receipt",
+                  "teaching.class",
+                  "teaching.consumption",
+                  "teaching.enrollment_class")),
+          Map.entry(
               "enrollment/PromotionService.java",
               Set.of("admissions.customer", "admissions.customer_student_link")),
+          Map.entry(
+              "enrollment/SettlementService.java",
+              Set.of("product.curriculum", "teaching.consumption")),
           Map.entry("enrollment/SchoolAdmissionRules.java", Set.of("organization.unit")),
           Map.entry(
               "finance/FundsReconciliationService.java",
@@ -161,6 +171,19 @@ class SqlOwnershipTest {
                   "teaching.attendance",
                   "teaching.class",
                   "teaching.lesson")),
+          Map.entry(
+              "finance/RevenueReportService.java",
+              Set.of(
+                  "archive.student",
+                  "enrollment.enrollment",
+                  "enrollment.group_training_allocation",
+                  "enrollment.group_training_payment",
+                  "funds.allocation",
+                  "funds.receipt",
+                  "organization.unit",
+                  "teaching.class",
+                  "teaching.enrollment_class",
+                  "teaching.lesson_correction")),
           Map.entry(
               "funds/FormalReceiptService.java",
               Set.of("enrollment.enrollment", "organization.unit")),
@@ -409,6 +432,7 @@ class SqlOwnershipTest {
                   "admissions.customer_student_link",
                   "admissions.deposit_order",
                   "archive.student",
+                  "funds.receipt",
                   "organization.employee",
                   "organization.unit",
                   "product.curriculum",
@@ -416,6 +440,7 @@ class SqlOwnershipTest {
                   "product.product_campus",
                   "product.product_composition",
                   "teaching.class",
+                  "teaching.consumption",
                   "teaching.enrollment_class")),
           Map.entry(
               "finance",
@@ -423,6 +448,8 @@ class SqlOwnershipTest {
                   "archive.student",
                   "audit.funds_event",
                   "enrollment.enrollment",
+                  "enrollment.group_training_allocation",
+                  "enrollment.group_training_payment",
                   "funds.account_entry",
                   "funds.allocation",
                   "funds.cash_refund",
@@ -430,7 +457,9 @@ class SqlOwnershipTest {
                   "organization.unit",
                   "teaching.attendance",
                   "teaching.class",
-                  "teaching.lesson")),
+                  "teaching.enrollment_class",
+                  "teaching.lesson",
+                  "teaching.lesson_correction")),
           Map.entry(
               "funds",
               Set.of(
