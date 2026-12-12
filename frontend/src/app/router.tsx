@@ -122,6 +122,12 @@ const ConflictsPage = lazy(async () => {
   const { ConflictsPage } = await import("../features/teaching/ConflictsPage");
   return { default: withUnauthorized(ConflictsPage) };
 });
+const RoomBookingPage = lazy(async () => {
+  const { RoomBookingWorkspace } =
+    await import("../features/teaching/RoomBookingWorkspace");
+  return { default: withUnauthorized(RoomBookingWorkspace) };
+});
+
 const RevenuePage = lazy(async () => {
   const { RevenuePage } = await import("../features/teaching/RevenuePage");
   return { default: withUnauthorized(RevenuePage) };
@@ -596,6 +602,10 @@ export const router = createBrowserRouter([
       { path: "free-slots", element: <FreeSlotPage /> },
       { path: "progress", element: <StudentProgressPage /> },
       { path: "conflicts", element: <ConflictsPage /> },
+      {
+        path: "teaching/room-bookings",
+        element: <RoomBookingPage />,
+      },
       { path: "revenue", element: <RevenuePage /> },
       { path: "performance", element: <PerformancePage /> },
       { path: "approval", element: <ApprovalPage /> },

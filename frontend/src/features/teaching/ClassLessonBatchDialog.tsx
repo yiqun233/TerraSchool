@@ -45,6 +45,7 @@ const SKIP_LABEL: Record<string, string> = {
   ATTENDANCE_MUST_COVER_MEMBERS: "考勤未覆盖全部在班学员",
   TEACHER_CLASH: "教师已有课",
   ROOM_CLASH: "教室被占用",
+  ROOM_BOOKED: "教室已被预订",
   SCHOOL_CLOSED: "学校停课日",
   CLASS_REST_DAY_CONFLICT: "班级休息日",
   TEACHER_AVAILABILITY: "不在教师可授时段",

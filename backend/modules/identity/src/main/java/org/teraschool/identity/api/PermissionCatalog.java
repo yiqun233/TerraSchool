@@ -797,6 +797,22 @@ public final class PermissionCatalog {
               List.of("教务与考勤"),
               Scope.SCHOOL,
               Risk.NORMAL),
+          new Action(
+              "ROOM_BOOKING_READ",
+              "教务",
+              "教室预订查阅",
+              "查看教室预订日历与导出预订清单",
+              List.of("教务与考勤"),
+              Scope.SCHOOL,
+              Risk.NORMAL),
+          new Action(
+              "ROOM_BOOKING_MAINTAIN",
+              "教务",
+              "教室预订维护",
+              "登记与撤销教室预订，登记后该时段不再接受排课",
+              List.of("教务与考勤"),
+              Scope.SCHOOL,
+              Risk.NORMAL),
           // 审批
           new Action(
               "APPROVAL_READ",
@@ -1076,7 +1092,9 @@ public final class PermissionCatalog {
           "TEACHING_CONTENT_MAINTAIN",
           "HOMEWORK_MAINTAIN",
           "FEEDBACK_MAINTAIN",
-          "FEEDBACK_READ");
+          "FEEDBACK_READ",
+          "ROOM_BOOKING_READ",
+          "ROOM_BOOKING_MAINTAIN");
 
   /** 明确不随建校铺开的按学校动作；租户级动作不随学校生效，不在此列。 */
   public static final Set<String> SCHOOL_PROVISION_EXCLUDED =

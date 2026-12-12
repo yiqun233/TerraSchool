@@ -273,6 +273,14 @@ export const TENANT_NAV: NavItem[] = [
     visible: (permissions) => granted(permissions, "TEACHING_READ"),
   },
   {
+    path: "/teaching/room-bookings",
+    label: "教室预订",
+    group: "教务",
+    enabled: true,
+    title: "教室预订",
+    visible: (permissions) => granted(permissions, "ROOM_BOOKING_READ"),
+  },
+  {
     path: "/revenue",
     label: "收入下钻",
     group: "财务",

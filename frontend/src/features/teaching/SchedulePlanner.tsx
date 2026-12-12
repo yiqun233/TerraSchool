@@ -95,6 +95,7 @@ const REASON_LABEL: Record<string, string> = {
   LESSON_OVERLAP: "同班时间重叠",
   TEACHER_CLASH: "教师已有课",
   ROOM_CLASH: "教室已占用",
+  ROOM_BOOKED: "教室已被预订",
   NO_TEACHER_CANDIDATE: "学校内没有可用教师",
   NO_ROOM_CANDIDATE: "没有容量足够的可用教室",
   ROOM_CAPACITY_INSUFFICIENT: "所选教室容量不足以容纳当前班级学员",
