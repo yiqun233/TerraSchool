@@ -11,10 +11,30 @@ import org.teraschool.product.api.*;
 class ProductHttp {
   private final ProductQueries queries;
   private final ProductCommands commands;
+  private final ClassModelQueries classModelQueries;
+  private final ClassModelCommands classModelCommands;
+  private final CampusPriceQueries campusPriceQueries;
+  private final CampusPriceCommands campusPriceCommands;
+  private final GoodsQueries goodsQueries;
+  private final GoodsCommands goodsCommands;
 
-  ProductHttp(ProductQueries queries, ProductCommands commands) {
+  ProductHttp(
+      ProductQueries queries,
+      ProductCommands commands,
+      ClassModelQueries classModelQueries,
+      ClassModelCommands classModelCommands,
+      CampusPriceQueries campusPriceQueries,
+      CampusPriceCommands campusPriceCommands,
+      GoodsQueries goodsQueries,
+      GoodsCommands goodsCommands) {
     this.queries = queries;
     this.commands = commands;
+    this.classModelQueries = classModelQueries;
+    this.classModelCommands = classModelCommands;
+    this.campusPriceQueries = campusPriceQueries;
+    this.campusPriceCommands = campusPriceCommands;
+    this.goodsQueries = goodsQueries;
+    this.goodsCommands = goodsCommands;
   }
 
   @GetMapping("/api/product/capabilities")
@@ -135,5 +155,76 @@ class ProductHttp {
   @PostMapping(value = "/api/product/price-versions/{id}/retire", consumes = "application/json")
   PriceVersion retirePriceVersion(@PathVariable UUID id, @RequestBody ExpectedVersion command) {
     return commands.retirePriceVersion(id, command);
+  }
+
+  // ------------------------------------------------------------ 班型目录
+
+  /** 班型目录：名称、默认容量、结算模式映射与状态；被班级引用后不可删。 */
+  @GetMapping("/api/product/class-models")
+  List<ClassModel> classModels(@RequestParam UUID schoolId) {
+    return classModelQueries.classModels(schoolId);
+  }
+
+  @PostMapping(value = "/api/product/class-models", consumes = "application/json")
+  @ResponseStatus(org.springframework.http.HttpStatus.CREATED)
+  ClassModel createClassModel(@RequestBody CreateClassModel command) {
+    return classModelCommands.createClassModel(command);
+  }
+
+  @PostMapping(value = "/api/product/class-models/{id}/update", consumes = "application/json")
+  ClassModel updateClassModel(@PathVariable UUID id, @RequestBody UpdateClassModel command) {
+    return classModelCommands.updateClassModel(id, command);
+  }
+
+  /** 旧值导入：按编码补齐学校缺失的班型，已存在的不覆盖。 */
+  @PostMapping(value = "/api/product/class-models/import", consumes = "application/json")
+  List<ClassModel> importClassModels(@RequestBody ImportClassModels command) {
+    return classModelCommands.importClassModels(command);
+  }
+
+  @PostMapping(value = "/api/product/class-models/{id}/delete", consumes = "application/json")
+  @ResponseStatus(org.springframework.http.HttpStatus.NO_CONTENT)
+  void deleteClassModel(@PathVariable UUID id, @RequestBody ExpectedVersion command) {
+    classModelCommands.deleteClassModel(id, command);
+  }
+
+  // -------------------------------------------------------- 价格版本校区差异价
+
+  /** 同一价格版本按校区覆盖课程/课时/金额；草稿可改，发布时冻结为快照。 */
+  @GetMapping("/api/product/price-versions/{id}/campus-prices")
+  List<CampusPrice> campusPrices(@PathVariable UUID id) {
+    return campusPriceQueries.campusPrices(id);
+  }
+
+  @PostMapping(
+      value = "/api/product/price-versions/{id}/campus-prices",
+      consumes = "application/json")
+  List<CampusPrice> saveCampusPrices(@PathVariable UUID id, @RequestBody SaveCampusPrices command) {
+    campusPriceCommands.saveCampusPrices(id, command);
+    return campusPriceQueries.campusPrices(id);
+  }
+
+  /** 本校校区列表：差异价按校区维护，需要先列出可选的校区。 */
+  @GetMapping("/api/product/schools/{schoolId}/campuses")
+  List<CampusPriceQueries.CampusOption> campusOptions(@PathVariable UUID schoolId) {
+    return campusPriceQueries.campuses(schoolId);
+  }
+
+  // ------------------------------------------------------------ 商品目录
+
+  @GetMapping("/api/product/goods")
+  List<Goods> goods(@RequestParam UUID schoolId) {
+    return goodsQueries.goods(schoolId);
+  }
+
+  @PostMapping(value = "/api/product/goods", consumes = "application/json")
+  @ResponseStatus(org.springframework.http.HttpStatus.CREATED)
+  Goods createGoods(@RequestBody CreateGoods command) {
+    return goodsCommands.createGoods(command);
+  }
+
+  @PostMapping(value = "/api/product/goods/{id}/update", consumes = "application/json")
+  Goods updateGoods(@PathVariable UUID id, @RequestBody UpdateGoods command) {
+    return goodsCommands.updateGoods(id, command);
   }
 }

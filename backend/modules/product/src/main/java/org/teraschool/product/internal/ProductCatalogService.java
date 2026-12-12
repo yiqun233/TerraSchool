@@ -40,18 +40,21 @@ public class ProductCatalogService implements ProductQueries, ProductCommands {
   private final DSLContext sql;
   private final SchoolAccess schools;
   private final PriceCoursePlans coursePlans;
+  private final CampusPriceService campusPrices;
 
   public ProductCatalogService(
       CurrentActor actors,
       TenantTransactions tx,
       DSLContext sql,
       SchoolAccess schools,
-      PriceCoursePlans coursePlans) {
+      PriceCoursePlans coursePlans,
+      CampusPriceService campusPrices) {
     this.actors = actors;
     this.tx = tx;
     this.sql = sql;
     this.schools = schools;
     this.coursePlans = coursePlans;
+    this.campusPrices = campusPrices;
   }
 
   // ---------------------------------------------------------------- 查询
@@ -1049,6 +1052,8 @@ public class ProductCatalogService implements ProductQueries, ProductCommands {
               current.get("hours", BigDecimal.class),
               primary,
               curriculaRows(current.get("product_id", UUID.class)));
+          // 校区差异价随版本一起冻结：报名只读快照，之后改草稿组合不回写已发布版本。
+          campusPrices.freeze(publish.tenantId(), id);
           // 同一产品只保留一个已发布版本：先作废旧版本，旧版本仍保留为历史。
           var existing =
               sql.fetchOne(

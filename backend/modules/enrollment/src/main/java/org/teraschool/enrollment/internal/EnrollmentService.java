@@ -413,6 +413,8 @@ public class EnrollmentService implements EnrollmentQueries, EnrollmentCommands,
           }
           // 新报名必须落在启用校区；历史报名仍可读，停用校区的旧记录不因本检查消失。
           if (campusId != null) schools.requireCampus(schoolId, campusId);
+          // 校区差异价随价格版本发布冻结：报名取本校快照，无差异价时沿用版本基准价。
+          snapshot = prices.require(command.priceVersionId(), campusId);
           var consultantId = command.consultantId();
           if (consultantId != null
               && sql.fetchOne(
@@ -437,8 +439,8 @@ public class EnrollmentService implements EnrollmentQueries, EnrollmentCommands,
           sql.execute(
               "insert into enrollment.enrollment(id,tenant_id,school_id,student_id,enrollment_no,product_id,"
                   + "price_version_id,curriculum_name,product_name,price,hours,service_fee,"
-                  + "settlement_mode,valid_until,campus_id,consultant_id,one_on_one)"
-                  + " values (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
+                  + "settlement_mode,valid_until,campus_id,consultant_id,one_on_one,campus_price_applied)"
+                  + " values (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
               id,
               scope.tenantId(),
               schoolId,
@@ -455,7 +457,8 @@ public class EnrollmentService implements EnrollmentQueries, EnrollmentCommands,
               snapshot.studyDays() == null ? null : on.plusDays(snapshot.studyDays() - 1L),
               campusId,
               consultantId,
-              snapshot.oneOnOne());
+              snapshot.oneOnOne(),
+              snapshot.campusPriceApplied());
           // 应收 = 商品价格 + 服务费；服务费在价格快照里单列，不摊进课时单价。
           var receivable =
               new BigDecimal(snapshot.price()).add(new BigDecimal(snapshot.serviceFee()));
@@ -1603,12 +1606,14 @@ public class EnrollmentService implements EnrollmentQueries, EnrollmentCommands,
     return row;
   }
 
-  /** 报名累计优惠（只要 ADJUSTMENT 里"优惠减免"那部分；冲减退课时不在内）。 */
+  /** 报名累计优惠：减免记录加上原售价纠错调整过的优惠差额（冲减退课时不在内）。 */
   private BigDecimal discountAmount(UUID enrollmentId) {
     var value =
         sql.fetchOne(
-                "select coalesce(sum(amount),0) as total from enrollment.discount"
-                    + " where enrollment_id=?",
+                "select (select coalesce(sum(amount),0) from enrollment.discount where enrollment_id=?)"
+                    + " + (select coalesce(sum(corrected_discount-previous_discount),0)"
+                    + " from enrollment.price_correction where enrollment_id=?) as total",
+                enrollmentId,
                 enrollmentId)
             .get("total", java.math.BigDecimal.class);
     return value == null ? java.math.BigDecimal.ZERO : value;
