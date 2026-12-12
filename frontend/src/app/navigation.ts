@@ -1,6 +1,13 @@
 import type { CurrentPermissions } from "./session";
 
-export type NavGroup = "日常" | "招生" | "教务" | "管理" | "财务" | "设置";
+export type NavGroup =
+  | "日常"
+  | "招生"
+  | "教务"
+  | "管理"
+  | "财务"
+  | "审计"
+  | "设置";
 
 export interface NavItem {
   path: string;
@@ -377,6 +384,22 @@ export const TENANT_NAV: NavItem[] = [
     visible: (permissions) => granted(permissions, "SURVEY_READ"),
   },
   {
+    path: "/audit/login-events",
+    label: "登录日志",
+    group: "审计",
+    enabled: true,
+    title: "登录日志",
+    visible: (permissions) => granted(permissions, "AUDIT_READ"),
+  },
+  {
+    path: "/audit/external-writebacks",
+    label: "外部回写日志",
+    group: "审计",
+    enabled: true,
+    title: "外部回写日志",
+    visible: (permissions) => granted(permissions, "AUDIT_READ"),
+  },
+  {
     path: "/migration",
     label: "数据迁移",
     group: "设置",
@@ -392,6 +415,7 @@ export const TENANT_GROUPS: NavGroup[] = [
   "教务",
   "管理",
   "财务",
+  "审计",
   "设置",
 ];
 

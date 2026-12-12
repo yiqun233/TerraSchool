@@ -126,6 +126,17 @@ const CollectionPage = lazy(async () => {
   return { default: withUnauthorized(CollectionSummaryPage) };
 });
 
+const LoginEventsPage = lazy(async () => {
+  const { LoginEventsPage } = await import("../features/audit/LoginEventsPage");
+  return { default: withUnauthorized(LoginEventsPage) };
+});
+
+const ExternalWritebacksPage = lazy(async () => {
+  const { ExternalWritebacksPage } =
+    await import("../features/audit/ExternalWritebacksPage");
+  return { default: withUnauthorized(ExternalWritebacksPage) };
+});
+
 const MigrationPage = lazy(async () => {
   const { MigrationConsole } =
     await import("../features/migration/MigrationConsole");
@@ -500,6 +511,11 @@ export const router = createBrowserRouter([
       {
         path: "finance/collection-summary",
         element: <CollectionPage />,
+      },
+      { path: "audit/login-events", element: <LoginEventsPage /> },
+      {
+        path: "audit/external-writebacks",
+        element: <ExternalWritebacksPage />,
       },
       { path: "migration", element: <MigrationPage /> },
       { path: "dictionaries", element: <DictionariesPage /> },

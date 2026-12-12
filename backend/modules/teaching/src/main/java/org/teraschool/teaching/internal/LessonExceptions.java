@@ -39,6 +39,7 @@ class LessonExceptions implements LessonExceptionOperations {
   private final SchoolAccess schools;
   private final TeachingLookups lookups;
   private final TeachingNotices notices;
+  private final ExternalWritebacks writebacks;
 
   LessonExceptions(
       DSLContext sql,
@@ -46,13 +47,15 @@ class LessonExceptions implements LessonExceptionOperations {
       CurrentActor actors,
       SchoolAccess schools,
       TeachingLookups lookups,
-      TeachingNotices notices) {
+      TeachingNotices notices,
+      ExternalWritebacks writebacks) {
     this.sql = sql;
     this.tx = tx;
     this.actors = actors;
     this.schools = schools;
     this.lookups = lookups;
     this.notices = notices;
+    this.writebacks = writebacks;
   }
 
   @Override
@@ -211,6 +214,8 @@ class LessonExceptions implements LessonExceptionOperations {
                 plan.previewToken());
             for (var item : plan.effects()) recordImpact(actor.tenantId(), lessonId, item);
             audit(verified, schoolId, lessonId, "LESSON_CANCELLED", reason);
+            // 课次取消同样需要在外部课表撤销；外部系统未接入，只记录“未配置”事实。
+            writebacks.recordNotConfigured(actor.tenantId(), actor.accountId(), lessonId, "CANCEL");
             notices.send(
                 verified,
                 schoolId,
