@@ -189,7 +189,7 @@ class TeachingLookups {
                 + " left join teaching.effective_attendance a on a.lesson_id=l.id and a.enrollment_id=eligible.enrollment_id"
                 + " where m.source_lesson_id=? and (cast(? as uuid) is null or l.id<>?)"
                 + " and (m.enrollment_id is null or m.enrollment_id=eligible.enrollment_id)"
-                + " and ((l.status in ('CONFIRMED','CLOSED') and a.status in ('PRESENT','PARTIAL'))"
+                + " and ((l.status in ('CONFIRMED','CLOSED') and a.status in ('PRESENT','LATE','PARTIAL'))"
                 + " or (l.status='PUBLISHED' and m.enrollment_id is not null))) order by eligible.enrollment_id",
             source,
             source,

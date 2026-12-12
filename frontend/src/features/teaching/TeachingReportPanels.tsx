@@ -169,8 +169,9 @@ export function TeachingOverviewPanel({
               {data.closedLessons}
             </Descriptions.Item>
           </Descriptions>
-          <Descriptions title="已登记考勤状态" column={5} size="small" bordered>
+          <Descriptions title="已登记考勤状态" column={6} size="small" bordered>
             <Descriptions.Item label="出勤">{data.present}</Descriptions.Item>
+            <Descriptions.Item label="迟到">{data.late}</Descriptions.Item>
             <Descriptions.Item label="部分缺勤">
               {data.partial}
             </Descriptions.Item>
@@ -250,7 +251,7 @@ export function AttendanceReportPanel({
       {error ? <Alert type="error" title={error.message} showIcon /> : null}
       <Table
         rowKey="lessonId"
-        scroll={{ x: 780 }}
+        scroll={{ x: 860 }}
         size="small"
         loading={fetching}
         dataSource={data?.lessons ?? []}
@@ -271,6 +272,7 @@ export function AttendanceReportPanel({
             render: (status: string) => LESSON_STATUS[status] ?? status,
           },
           { title: "出勤", dataIndex: "present" },
+          { title: "迟到", dataIndex: "late" },
           { title: "部分缺勤", dataIndex: "partial" },
           { title: "缺勤", dataIndex: "absent" },
           { title: "请假", dataIndex: "leave" },

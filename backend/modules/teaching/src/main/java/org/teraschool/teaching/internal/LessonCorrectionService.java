@@ -34,7 +34,7 @@ class LessonCorrectionService implements LessonCorrections {
   private static final String RECORD = "ATTENDANCE_RECORD";
   private static final String REVIEW = "LESSON_CLOSE";
   private static final Set<String> STATUSES =
-      Set.of("PRESENT", "PARTIAL", "ABSENT", "LEAVE", "CANCELLED");
+      Set.of("PRESENT", "LATE", "PARTIAL", "ABSENT", "LEAVE", "CANCELLED");
 
   private final DSLContext sql;
   private final TenantTransactions tx;
@@ -396,8 +396,11 @@ class LessonCorrectionService implements LessonCorrections {
     var desiredHours = BigDecimal.ZERO;
     var afterMakeup = cancelled && beforeMakeup;
     var afterStatus = change.status();
-    if ("PRESENT".equals(afterStatus) || "PARTIAL".equals(afterStatus)) {
-      desiredHours = "PRESENT".equals(afterStatus) ? hours : partialHours(lesson, change, hours);
+    if ("PRESENT".equals(afterStatus)
+        || "LATE".equals(afterStatus)
+        || "PARTIAL".equals(afterStatus)) {
+      // 迟到与出勤同价：整节课时；只有部分缺勤按实际出勤分钟折算。
+      desiredHours = "PARTIAL".equals(afterStatus) ? partialHours(lesson, change, hours) : hours;
       if (makeupSource != null) {
         if (!lookups.makeupEligible(makeupSource.id(), id).contains(enrollmentId))
           throw new TeachingConflict("MAKEUP_ATTENDANCE_NOT_ELIGIBLE");
@@ -424,7 +427,7 @@ class LessonCorrectionService implements LessonCorrections {
                     + " join teaching.effective_attendance a on a.lesson_id=l.id"
                     + " where m.source_lesson_id=? and (m.enrollment_id is null or m.enrollment_id=?)"
                     + " and a.enrollment_id=? and l.status in ('CONFIRMED','CLOSED')"
-                    + " and a.status in ('PRESENT','PARTIAL') limit 1",
+                    + " and a.status in ('PRESENT','LATE','PARTIAL') limit 1",
                 id,
                 enrollmentId,
                 enrollmentId)
@@ -468,7 +471,9 @@ class LessonCorrectionService implements LessonCorrections {
       var date = lesson.get("lesson_date", LocalDate.class);
       if (enrollment.validUntil() != null && date.isAfter(enrollment.validUntil()))
         throw new TeachingConflict("ENROLLMENT_TERM_EXPIRED");
-      if ("PRESENT".equals(afterStatus) || "PARTIAL".equals(afterStatus))
+      if ("PRESENT".equals(afterStatus)
+          || "LATE".equals(afterStatus)
+          || "PARTIAL".equals(afterStatus))
         admission.requireLessonPayment(
             makeupSource == null ? lesson.get("class_id", UUID.class) : makeupSource.classId(),
             enrollmentId,

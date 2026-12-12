@@ -701,6 +701,14 @@ public final class PermissionCatalog {
               List.of("教务与考勤"),
               Scope.SCHOOL,
               Risk.NORMAL),
+          new Action(
+              "TEACHING_SWAP_OVERCAPACITY",
+              "教务",
+              "满员换入例外",
+              "满员课次仍允许换入（超额换课），每次需填写原因并留审计",
+              List.of("教务与考勤"),
+              Scope.SCHOOL,
+              Risk.SENSITIVE),
           // 审批
           new Action(
               "APPROVAL_READ",
@@ -952,5 +960,6 @@ public final class PermissionCatalog {
           "CUSTOMER_TRANSFER_APPLY",
           "CUSTOMER_SHARE_APPLY",
           "CUSTOMER_IMPORT",
-          "RECEIPT_REVIEW_DATE_CORRECT");
+          "RECEIPT_REVIEW_DATE_CORRECT",
+          "TEACHING_SWAP_OVERCAPACITY");
 }

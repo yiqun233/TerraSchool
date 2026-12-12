@@ -26,6 +26,7 @@ type Review = components["schemas"]["ReviewLessonCorrection"]["action"];
 
 const attendance: Record<string, string> = {
   PRESENT: "出勤",
+  LATE: "迟到",
   PARTIAL: "部分缺勤",
   ABSENT: "缺勤",
   LEAVE: "请假",

@@ -31,7 +31,7 @@ class TeachingNotificationSettings implements NotificationSettings {
           Map.entry("LESSON_RESCHEDULED", teaching("课次调课", "{{summary}}")),
           Map.entry("LESSON_CANCELLED", teaching("课次已取消", "{{summary}}")),
           Map.entry("TEACHER_REASSIGNED", teaching("教师课次改派", "{{summary}}")),
-          Map.entry("LESSON_MAKEUP_BOOKED", teaching("借班补课已安排", "{{summary}}")),
+          Map.entry("LESSON_SWAP_BOOKED", teaching("换课已安排", "{{summary}}")),
           Map.entry("LESSON_MAKEUP_PUBLISHED", teaching("补课已发布", "{{summary}}")),
           Map.entry(
               "APPROVAL_REQUESTED",

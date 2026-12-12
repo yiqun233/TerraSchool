@@ -327,6 +327,9 @@ class SqlOwnershipTest {
               "teaching/LessonExceptions.java", Set.of("archive.student", "enrollment.enrollment")),
           Map.entry("teaching/LessonPricing.java", Set.of("enrollment.hours_cancellation")),
           Map.entry(
+              "teaching/LessonSwapService.java",
+              Set.of("archive.student", "enrollment.enrollment", "identity.account")),
+          Map.entry(
               "teaching/SchedulingConstraints.java",
               Set.of(
                   "enrollment.enrollment",

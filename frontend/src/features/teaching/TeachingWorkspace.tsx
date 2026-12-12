@@ -64,6 +64,7 @@ import {
   ResourceDailyPanel,
   TeachingOverviewPanel,
 } from "./TeachingReportPanels";
+import { LessonSwapPanel } from "./LessonSwapPanel";
 import type { components } from "../../shared/generated/api";
 import type {
   LessonView,
@@ -1245,6 +1246,10 @@ export function TeachingWorkspace({
         error={attendanceReport.error}
         fetching={attendanceReport.isFetching}
       />
+      <LessonSwapPanel
+        schoolId={current ?? ""}
+        onUnauthorized={onUnauthorized}
+      />
       {classes.error ? (
         <Alert title={classes.error.message} type="error" />
       ) : null}
@@ -1602,7 +1607,7 @@ export function TeachingWorkspace({
                                     size="small"
                                     onClick={() => setGuestMakeupFor(row)}
                                   >
-                                    借班补课
+                                    换课
                                   </Button>
                                 </>
                               ) : null}

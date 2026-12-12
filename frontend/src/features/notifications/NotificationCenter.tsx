@@ -34,8 +34,8 @@ const NOTIFICATION_TYPES = [
     action: "ORGANIZATION_MAINTAIN",
   },
   {
-    kind: "LESSON_MAKEUP_BOOKED",
-    title: "借班补课",
+    kind: "LESSON_SWAP_BOOKED",
+    title: "换课安排",
     action: "ORGANIZATION_MAINTAIN",
   },
   {
