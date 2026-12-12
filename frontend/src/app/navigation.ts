@@ -282,6 +282,14 @@ export const TENANT_NAV: NavItem[] = [
     visible: (permissions) => granted(permissions, "ROOM_READ"),
   },
   {
+    path: "/documents",
+    label: "共享文档库",
+    group: "管理",
+    enabled: true,
+    title: "共享文档库",
+    visible: (permissions) => granted(permissions, "DOCUMENT_READ"),
+  },
+  {
     path: "/dictionaries",
     label: "统一字典",
     group: "管理",

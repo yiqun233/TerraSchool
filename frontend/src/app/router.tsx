@@ -335,6 +335,12 @@ const BusinessNumbersPage = lazy(async () => {
   };
 });
 
+const DocumentsPage = lazy(async () => {
+  const { SharedDocumentLibrary } =
+    await import("../features/organization/SharedDocumentLibrary");
+  return { default: withUnauthorized(SharedDocumentLibrary) };
+});
+
 function resourcePage(kind: "EMPLOYEE" | "TEACHER" | "ROOM") {
   return lazy(async () => {
     const { ResourceWorkspace } =
@@ -487,6 +493,7 @@ export const router = createBrowserRouter([
       { path: "migration", element: <MigrationPage /> },
       { path: "dictionaries", element: <DictionariesPage /> },
       { path: "business-numbers", element: <BusinessNumbersPage /> },
+      { path: "documents", element: <DocumentsPage /> },
       { path: "permissions", element: <PermissionsPage /> },
       { path: "settings/branding", element: <BrandingPage /> },
       { path: "settings/bank-accounts", element: <BankAccountsPage /> },

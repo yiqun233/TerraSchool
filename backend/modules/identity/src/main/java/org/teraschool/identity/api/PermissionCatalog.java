@@ -721,6 +721,23 @@ public final class PermissionCatalog {
               "装载预检与确认旧库迁移数据",
               List.of("数据迁移"),
               Scope.SCHOOL,
+              Risk.SENSITIVE),
+          // 共享文档
+          new Action(
+              "DOCUMENT_READ",
+              "共享文档",
+              "共享文档查看",
+              "查看并下载学校共享文档库中已发布的文档",
+              List.of("共享文档库"),
+              Scope.SCHOOL,
+              Risk.NORMAL),
+          new Action(
+              "DOCUMENT_MAINTAIN",
+              "共享文档",
+              "共享文档维护",
+              "维护共享文档分类、文档与文件版本，并发布或归档文档",
+              List.of("共享文档库"),
+              Scope.SCHOOL,
               Risk.SENSITIVE));
 
   /** 全部动作码；授权校验只接受这里的取值。 */
@@ -815,7 +832,9 @@ public final class PermissionCatalog {
           "PERIOD_READ",
           "PERIOD_LOCK",
           "PERIOD_UNLOCK",
-          "MIGRATION_MANAGE");
+          "MIGRATION_MANAGE",
+          "DOCUMENT_READ",
+          "DOCUMENT_MAINTAIN");
 
   /** 明确不随建校铺开的按学校动作；租户级动作不随学校生效，不在此列。 */
   public static final Set<String> SCHOOL_PROVISION_EXCLUDED =
