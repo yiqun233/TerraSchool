@@ -23,4 +23,5 @@ public record ApprovalRequestView(
     int stageCount,
     Long policyVersion,
     java.util.UUID promotionId,
-    String couponCode) {}
+    String couponCode,
+    UUID trialRequestId) {}

@@ -172,6 +172,12 @@ class Errors {
     return problem(409, error.code());
   }
 
+  @ExceptionHandler(org.teraschool.admissions.api.TrialRequestConflict.class)
+  ResponseEntity<ProblemDetail> trialRequestConflict(
+      org.teraschool.admissions.api.TrialRequestConflict error) {
+    return problem(409, error.code());
+  }
+
   @ExceptionHandler(org.teraschool.admissions.api.CampaignConflict.class)
   ResponseEntity<ProblemDetail> campaignConflict(
       org.teraschool.admissions.api.CampaignConflict error) {

@@ -325,6 +325,17 @@ const TrialPage = lazy(async () => {
   };
 });
 
+const TrialRequestsPage = lazy(async () => {
+  const { TrialRequestWorkspace } =
+    await import("../features/admissions/TrialRequestWorkspace");
+  return {
+    default: function TrialRequestsPage() {
+      const { onUnauthorized } = useSession();
+      return <TrialRequestWorkspace onUnauthorized={onUnauthorized} />;
+    },
+  };
+});
+
 const DepositsPage = lazy(async () => {
   const { DepositWorkspace } =
     await import("../features/enrollment/DepositWorkspace");
@@ -572,6 +583,7 @@ export const router = createBrowserRouter([
         element: <DuplicateExceptionsPage />,
       },
       { path: "admissions/trials", element: <TrialPage /> },
+      { path: "admissions/trial-requests", element: <TrialRequestsPage /> },
       { path: "customers/followup-plans", element: <FollowupPlansPage /> },
       { path: "deposits", element: <DepositsPage /> },
       { path: "campaigns", element: <CampaignsPage /> },
