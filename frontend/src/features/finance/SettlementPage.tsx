@@ -2,7 +2,13 @@ import { useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { Button, Select, Space } from "antd";
 import { api } from "../../shared/http";
-import { Page, PageHeader, Panel, PageState, Toolbar } from "../../shared/ui/Page";
+import {
+  Page,
+  PageHeader,
+  Panel,
+  PageState,
+  Toolbar,
+} from "../../shared/ui/Page";
 import type { components } from "../../shared/generated/api";
 import { SettlementPreviewDrawer } from "./SettlementPreviewDrawer";
 import { GroupTrainingPanel } from "./GroupTrainingPanel";
@@ -14,7 +20,11 @@ type FinanceCapabilities = components["schemas"]["FinanceCapabilities"];
  * 结算工作台：按报名查模式 4/5 的结算试算与结算调整记录，并维护团体培训付款分摊。
  * 试算只读，不写账；退课时由后端留结算调整，锁月只拦写不拦看。
  */
-export function SettlementPage({ onUnauthorized }: { onUnauthorized: () => void }) {
+export function SettlementPage({
+  onUnauthorized,
+}: {
+  onUnauthorized: () => void;
+}) {
   const [schoolId, setSchoolId] = useState<string>();
   const [enrollmentId, setEnrollmentId] = useState<string>();
   const [previewOpen, setPreviewOpen] = useState(false);
@@ -52,7 +62,9 @@ export function SettlementPage({ onUnauthorized }: { onUnauthorized: () => void 
     },
   });
 
-  const selected = (enrollments.data ?? []).find((item) => item.id === enrollmentId);
+  const selected = (enrollments.data ?? []).find(
+    (item) => item.id === enrollmentId,
+  );
 
   if (capabilities.isPending) {
     return <PageState title="结算" loading stateTitle="正在读取学校权限" />;
@@ -90,7 +102,10 @@ export function SettlementPage({ onUnauthorized }: { onUnauthorized: () => void 
               aria-label="学校"
               style={{ width: 240 }}
               value={current}
-              options={schools.map((item) => ({ value: item.id, label: item.name }))}
+              options={schools.map((item) => ({
+                value: item.id,
+                label: item.name,
+              }))}
               onChange={(value) => {
                 setSchoolId(value);
                 setEnrollmentId(undefined);
@@ -103,7 +118,11 @@ export function SettlementPage({ onUnauthorized }: { onUnauthorized: () => void 
               optionFilterProp="label"
               loading={enrollments.isFetching}
               value={enrollmentId}
-              placeholder={enrollments.error ? "无法读取报名" : "选择报名（可按学员或编号搜索）"}
+              placeholder={
+                enrollments.error
+                  ? "无法读取报名"
+                  : "选择报名（可按学员或编号搜索）"
+              }
               options={(enrollments.data ?? []).map((item) => ({
                 value: item.id ?? "",
                 label:

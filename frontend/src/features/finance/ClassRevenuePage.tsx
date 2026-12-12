@@ -33,7 +33,9 @@ function monthRange() {
 }
 
 function categoryAmount(report: ClassRevenueReport | undefined, code: string) {
-  return report?.categories?.find((item) => item.code === code)?.amount ?? "0.00";
+  return (
+    report?.categories?.find((item) => item.code === code)?.amount ?? "0.00"
+  );
 }
 
 /**
@@ -234,7 +236,9 @@ export function ClassRevenuePage({
           placeholder={classes.error ? "无法读取班级" : "选择班级"}
           options={(classes.data ?? []).map((item) => ({
             value: item.id,
-            label: (item.name ?? "未命名班级") + (item.groupTraining ? "（团培）" : ""),
+            label:
+              (item.name ?? "未命名班级") +
+              (item.groupTraining ? "（团培）" : ""),
           }))}
           onChange={(value) => setClassId(value)}
         />

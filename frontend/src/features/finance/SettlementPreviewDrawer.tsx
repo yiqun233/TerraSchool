@@ -1,6 +1,14 @@
 import { useState } from "react";
 import { useQuery } from "@tanstack/react-query";
-import { Alert, Descriptions, Drawer, Segmented, Table, Tag, Typography } from "antd";
+import {
+  Alert,
+  Descriptions,
+  Drawer,
+  Segmented,
+  Table,
+  Tag,
+  Typography,
+} from "antd";
 import type { TableColumnsType } from "antd";
 import { SessionExpired } from "../../shared/http";
 import { StatStrip } from "../../shared/ui/Page";
@@ -73,20 +81,70 @@ export function SettlementPreviewDrawer({
       dataIndex: "curriculumName",
       render: (value: string) => value || "—",
     },
-    { title: "课时", dataIndex: "hours", align: "right", className: "ts-numeric" },
-    { title: "已退课时", dataIndex: "cancelledHours", align: "right", className: "ts-numeric" },
-    { title: "净课时", dataIndex: "netHours", align: "right", className: "ts-numeric" },
-    { title: "课程金额", dataIndex: "amount", align: "right", className: "ts-numeric" },
-    { title: "已退金额", dataIndex: "cancelledAmount", align: "right", className: "ts-numeric" },
-    { title: "净金额", dataIndex: "netAmount", align: "right", className: "ts-numeric" },
-    { title: "单价", dataIndex: "unitPrice", align: "right", className: "ts-numeric" },
+    {
+      title: "课时",
+      dataIndex: "hours",
+      align: "right",
+      className: "ts-numeric",
+    },
+    {
+      title: "已退课时",
+      dataIndex: "cancelledHours",
+      align: "right",
+      className: "ts-numeric",
+    },
+    {
+      title: "净课时",
+      dataIndex: "netHours",
+      align: "right",
+      className: "ts-numeric",
+    },
+    {
+      title: "课程金额",
+      dataIndex: "amount",
+      align: "right",
+      className: "ts-numeric",
+    },
+    {
+      title: "已退金额",
+      dataIndex: "cancelledAmount",
+      align: "right",
+      className: "ts-numeric",
+    },
+    {
+      title: "净金额",
+      dataIndex: "netAmount",
+      align: "right",
+      className: "ts-numeric",
+    },
+    {
+      title: "单价",
+      dataIndex: "unitPrice",
+      align: "right",
+      className: "ts-numeric",
+    },
   ];
 
   const refundColumns: TableColumnsType<SettlementRefundBasis> = [
     { title: "退款时间", dataIndex: "appliedOn", width: 168 },
-    { title: "退课时", dataIndex: "hours", align: "right", className: "ts-numeric" },
-    { title: "退款金额", dataIndex: "amount", align: "right", className: "ts-numeric" },
-    { title: "当时单价", dataIndex: "unitPrice", align: "right", className: "ts-numeric" },
+    {
+      title: "退课时",
+      dataIndex: "hours",
+      align: "right",
+      className: "ts-numeric",
+    },
+    {
+      title: "退款金额",
+      dataIndex: "amount",
+      align: "right",
+      className: "ts-numeric",
+    },
+    {
+      title: "当时单价",
+      dataIndex: "unitPrice",
+      align: "right",
+      className: "ts-numeric",
+    },
     {
       title: "退前 / 退后金额",
       align: "right",
@@ -105,8 +163,18 @@ export function SettlementPreviewDrawer({
   const adjustmentColumns: TableColumnsType<SettlementAdjustmentView> = [
     { title: "财务月", dataIndex: "financePeriod", width: 92 },
     { title: "模式", dataIndex: "modeLabel", width: 140 },
-    { title: "退课时", dataIndex: "cancelledHours", align: "right", className: "ts-numeric" },
-    { title: "退款金额", dataIndex: "refundAmount", align: "right", className: "ts-numeric" },
+    {
+      title: "退课时",
+      dataIndex: "cancelledHours",
+      align: "right",
+      className: "ts-numeric",
+    },
+    {
+      title: "退款金额",
+      dataIndex: "refundAmount",
+      align: "right",
+      className: "ts-numeric",
+    },
     {
       title: "单价（前 → 后）",
       align: "right",
@@ -120,21 +188,24 @@ export function SettlementPreviewDrawer({
       align: "right",
       className: "ts-numeric",
     },
-    { title: "尾差", dataIndex: "difference", align: "right", className: "ts-numeric" },
+    {
+      title: "尾差",
+      dataIndex: "difference",
+      align: "right",
+      className: "ts-numeric",
+    },
     { title: "创建时间", dataIndex: "createdAt", width: 168 },
   ];
 
   return (
-    <Drawer
-      open
-      width={800}
-      title="结算试算"
-      onClose={onClose}
-    >
+    <Drawer open width={800} title="结算试算" onClose={onClose}>
       <Segmented
         block
         value={mode}
-        options={MODES.map((item) => ({ value: item.value, label: item.label }))}
+        options={MODES.map((item) => ({
+          value: item.value,
+          label: item.label,
+        }))}
         onChange={(value) => setMode(value as string)}
       />
       {preview.error ? (
@@ -165,22 +236,62 @@ export function SettlementPreviewDrawer({
             size="small"
             column={2}
             items={[
-              { key: "price", label: "报名原价", children: preview.data.originalPrice },
-              { key: "discount", label: "报名优惠", children: preview.data.discount },
+              {
+                key: "price",
+                label: "报名原价",
+                children: preview.data.originalPrice,
+              },
+              {
+                key: "discount",
+                label: "报名优惠",
+                children: preview.data.discount,
+              },
               { key: "net", label: "净价", children: preview.data.netPrice },
-              { key: "fee", label: "服务费", children: preview.data.serviceFee },
-              { key: "hours", label: "购买课时", children: preview.data.purchasedHours },
-              { key: "cancelled", label: "已退课时", children: preview.data.cancelledHours },
-              { key: "consumed", label: "已消费课时", children: preview.data.consumedHours },
-              { key: "remaining", label: "剩余可消费课时", children: preview.data.remainingHours },
-              { key: "consumedAmount", label: "已消费金额", children: preview.data.consumedAmount },
-              { key: "refunded", label: "已退金额", children: preview.data.refundedAmount },
+              {
+                key: "fee",
+                label: "服务费",
+                children: preview.data.serviceFee,
+              },
+              {
+                key: "hours",
+                label: "购买课时",
+                children: preview.data.purchasedHours,
+              },
+              {
+                key: "cancelled",
+                label: "已退课时",
+                children: preview.data.cancelledHours,
+              },
+              {
+                key: "consumed",
+                label: "已消费课时",
+                children: preview.data.consumedHours,
+              },
+              {
+                key: "remaining",
+                label: "剩余可消费课时",
+                children: preview.data.remainingHours,
+              },
+              {
+                key: "consumedAmount",
+                label: "已消费金额",
+                children: preview.data.consumedAmount,
+              },
+              {
+                key: "refunded",
+                label: "已退金额",
+                children: preview.data.refundedAmount,
+              },
               {
                 key: "serviceRefunded",
                 label: "服务费已退",
                 children: preview.data.serviceFeeRefunded,
               },
-              { key: "period", label: "财务月", children: preview.data.financePeriod ?? "—" },
+              {
+                key: "period",
+                label: "财务月",
+                children: preview.data.financePeriod ?? "—",
+              },
             ]}
           />
           <Typography.Title level={5}>课程折算依据</Typography.Title>
@@ -217,7 +328,9 @@ export function SettlementPreviewDrawer({
       />
       <Typography.Paragraph type="secondary">
         <Tag>口径说明</Tag>
-        模式 4 用「（原价 − 优惠 − 已退金额）÷（总课时 − 已退课时）」；模式 5 用「（课程行金额 − 该行已退金额）÷（课程课时 − 该行已退课时）」。计算过程保留 6 位小数，金额最终四舍五入到两位。
+        模式 4 用「（原价 − 优惠 − 已退金额）÷（总课时 − 已退课时）」；模式 5
+        用「（课程行金额 − 该行已退金额）÷（课程课时 −
+        该行已退课时）」。计算过程保留 6 位小数，金额最终四舍五入到两位。
       </Typography.Paragraph>
     </Drawer>
   );

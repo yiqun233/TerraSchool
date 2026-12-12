@@ -1,6 +1,15 @@
 import { useState } from "react";
 import { useQuery } from "@tanstack/react-query";
-import { Alert, Button, Input, Segmented, Select, Space, Table, Typography } from "antd";
+import {
+  Alert,
+  Button,
+  Input,
+  Segmented,
+  Select,
+  Space,
+  Table,
+  Typography,
+} from "antd";
 import type { TableColumnsType } from "antd";
 import { api, downloadCsv, SessionExpired } from "../../shared/http";
 import {
@@ -137,7 +146,8 @@ export function SchoolRevenuePage({
 
   const groupColumns: TableColumnsType<SchoolRevenueGroup> = [
     {
-      title: groupBy === "MONTH" ? "财务月" : groupBy === "CAMPUS" ? "校区" : "班级",
+      title:
+        groupBy === "MONTH" ? "财务月" : groupBy === "CAMPUS" ? "校区" : "班级",
       dataIndex: "label",
     },
     {
@@ -151,7 +161,8 @@ export function SchoolRevenuePage({
       title: "学费",
       align: "right",
       className: "ts-numeric",
-      render: (_: unknown, row: SchoolRevenueGroup) => amountOf(row.categories, "TUITION"),
+      render: (_: unknown, row: SchoolRevenueGroup) =>
+        amountOf(row.categories, "TUITION"),
     },
     {
       title: "服务费",
@@ -171,7 +182,8 @@ export function SchoolRevenuePage({
       title: "更正差额",
       align: "right",
       className: "ts-numeric",
-      render: (_: unknown, row: SchoolRevenueGroup) => amountOf(row.categories, "CORRECTION"),
+      render: (_: unknown, row: SchoolRevenueGroup) =>
+        amountOf(row.categories, "CORRECTION"),
     },
     {
       title: "合计",

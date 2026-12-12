@@ -1,9 +1,24 @@
 import { useState } from "react";
 import { useQuery } from "@tanstack/react-query";
-import { Alert, Button, Input, Segmented, Select, Space, Table, Typography } from "antd";
+import {
+  Alert,
+  Button,
+  Input,
+  Segmented,
+  Select,
+  Space,
+  Table,
+  Typography,
+} from "antd";
 import type { TableColumnsType } from "antd";
 import { api, downloadCsv } from "../../shared/http";
-import { Page, PageHeader, PageState, StatStrip, Toolbar } from "../../shared/ui/Page";
+import {
+  Page,
+  PageHeader,
+  PageState,
+  StatStrip,
+  Toolbar,
+} from "../../shared/ui/Page";
 import { useSession } from "../../app/session";
 
 /** 全校区间汇总块；金额与课时都是后端格式化好的十进制字符串。 */
@@ -91,14 +106,19 @@ function monthRange() {
   };
 }
 
-async function readJson<T>(path: string, onUnauthorized: () => void): Promise<T> {
+async function readJson<T>(
+  path: string,
+  onUnauthorized: () => void,
+): Promise<T> {
   const response = await fetch(path, { credentials: "include" });
   if (response.status === 401) {
     onUnauthorized();
     throw new Error("登录已失效，请重新登录");
   }
   if (response.status === 403)
-    throw new Error("当前账号没有资金课时对账权限（需要财务报表查看与资金查看）");
+    throw new Error(
+      "当前账号没有资金课时对账权限（需要财务报表查看与资金查看）",
+    );
   if (!response.ok) {
     const problem = (await response.json().catch(() => null)) as {
       detail?: string;
@@ -129,7 +149,9 @@ export function BalanceCheckPage({
   const capabilities = useQuery({
     queryKey: ["funds-capabilities"],
     queryFn: async ({ signal }) => {
-      const { data, response } = await api.GET("/api/funds/capabilities", { signal });
+      const { data, response } = await api.GET("/api/funds/capabilities", {
+        signal,
+      });
       if (response.status === 401) {
         onUnauthorized();
         throw new Error("登录已失效，请重新登录");
@@ -141,11 +163,21 @@ export function BalanceCheckPage({
 
   const schools = capabilities.data?.schools ?? [];
   const current = schoolId ?? schools[0]?.id;
-  const canExport = !!permissions?.grantedActions?.includes("FINANCE_REPORT_READ");
+  const canExport = !!permissions?.grantedActions?.includes(
+    "FINANCE_REPORT_READ",
+  );
   const validRange = !!range.from && !!range.to && range.from <= range.to;
 
   const report = useQuery({
-    queryKey: ["balance-check", current, range.from, range.to, filter, page, size],
+    queryKey: [
+      "balance-check",
+      current,
+      range.from,
+      range.to,
+      filter,
+      page,
+      size,
+    ],
     enabled: !!current && validRange,
     queryFn: () => {
       const query = new URLSearchParams({
@@ -183,11 +215,19 @@ export function BalanceCheckPage({
         description="正在确认当前账号的学校范围。"
         stateTitle="无法读取学校范围"
         stateHint={capabilities.error.message}
-        action={<Button onClick={() => void capabilities.refetch()}>重试</Button>}
+        action={
+          <Button onClick={() => void capabilities.refetch()}>重试</Button>
+        }
       />
     );
   if (capabilities.isPending)
-    return <PageState title="资金课时对账" description="正在读取学校范围。" loading />;
+    return (
+      <PageState
+        title="资金课时对账"
+        description="正在读取学校范围。"
+        loading
+      />
+    );
   if (schools.length === 0)
     return (
       <PageState
@@ -223,7 +263,10 @@ export function BalanceCheckPage({
         description="从原始凭证重算资金与课时平衡：账面差异 = 实收 − 现金退款 − 已消费 − 账户余额；资金差异 = 已收 − 已分配，课时差异 = 已购课时 − 已取消课时 − 已排课程课时。"
         actions={
           <Space>
-            <Button onClick={() => void report.refetch()} loading={report.isFetching}>
+            <Button
+              onClick={() => void report.refetch()}
+              loading={report.isFetching}
+            >
               刷新
             </Button>
             {canExport ? <Button onClick={exportCsv}>导出 CSV</Button> : null}
@@ -235,7 +278,10 @@ export function BalanceCheckPage({
           aria-label="归属学校"
           style={{ width: 200 }}
           value={current}
-          options={schools.map((item) => ({ value: item.id, label: item.name }))}
+          options={schools.map((item) => ({
+            value: item.id,
+            label: item.name,
+          }))}
           onChange={(value) => {
             setSchoolId(value);
             setPage(0);
@@ -261,14 +307,19 @@ export function BalanceCheckPage({
         />
         <Segmented
           value={filter}
-          options={FILTERS.map((item) => ({ value: item.value, label: item.label }))}
+          options={FILTERS.map((item) => ({
+            value: item.value,
+            label: item.label,
+          }))}
           onChange={(value) => {
             setFilter(value as Filter);
             setPage(0);
           }}
         />
       </Toolbar>
-      {report.error ? <Alert type="error" showIcon title={report.error.message} /> : null}
+      {report.error ? (
+        <Alert type="error" showIcon title={report.error.message} />
+      ) : null}
       <StatStrip
         items={[
           { label: "期初", value: summary?.openingAmount ?? "0.00" },
@@ -303,7 +354,12 @@ export function BalanceCheckPage({
         }}
         scroll={{ x: 1560 }}
         columns={[
-          { title: "学员", dataIndex: "studentName", fixed: "left", width: 120 },
+          {
+            title: "学员",
+            dataIndex: "studentName",
+            fixed: "left",
+            width: 120,
+          },
           {
             title: "模式",
             dataIndex: "settlementMode",
@@ -316,11 +372,36 @@ export function BalanceCheckPage({
             width: 120,
             render: (value: string) => value || "未分配校区",
           },
-          { title: "应收", dataIndex: "receivableAmount", align: "right", className: "ts-numeric" },
-          { title: "已收", dataIndex: "receivedAmount", align: "right", className: "ts-numeric" },
-          { title: "已分配", dataIndex: "allocatedAmount", align: "right", className: "ts-numeric" },
-          { title: "已消费", dataIndex: "consumedAmount", align: "right", className: "ts-numeric" },
-          { title: "已退", dataIndex: "refundedAmount", align: "right", className: "ts-numeric" },
+          {
+            title: "应收",
+            dataIndex: "receivableAmount",
+            align: "right",
+            className: "ts-numeric",
+          },
+          {
+            title: "已收",
+            dataIndex: "receivedAmount",
+            align: "right",
+            className: "ts-numeric",
+          },
+          {
+            title: "已分配",
+            dataIndex: "allocatedAmount",
+            align: "right",
+            className: "ts-numeric",
+          },
+          {
+            title: "已消费",
+            dataIndex: "consumedAmount",
+            align: "right",
+            className: "ts-numeric",
+          },
+          {
+            title: "已退",
+            dataIndex: "refundedAmount",
+            align: "right",
+            className: "ts-numeric",
+          },
           {
             title: "账户余额",
             dataIndex: "accountBalanceAmount",
@@ -333,9 +414,24 @@ export function BalanceCheckPage({
             align: "right",
             className: "ts-numeric",
           },
-          { title: "已购课时", dataIndex: "purchasedHours", align: "right", className: "ts-numeric" },
-          { title: "已消费课时", dataIndex: "consumedHours", align: "right", className: "ts-numeric" },
-          { title: "剩余课时", dataIndex: "remainingHours", align: "right", className: "ts-numeric" },
+          {
+            title: "已购课时",
+            dataIndex: "purchasedHours",
+            align: "right",
+            className: "ts-numeric",
+          },
+          {
+            title: "已消费课时",
+            dataIndex: "consumedHours",
+            align: "right",
+            className: "ts-numeric",
+          },
+          {
+            title: "剩余课时",
+            dataIndex: "remainingHours",
+            align: "right",
+            className: "ts-numeric",
+          },
           {
             title: "课时差异",
             dataIndex: "hoursDifference",
@@ -346,11 +442,16 @@ export function BalanceCheckPage({
         footer={() =>
           rows.length === 0 ? (
             <Typography.Text type="secondary">
-              {filter === "mismatch" ? "该区间没有资金或课时差异。" : "没有报名数据。"}
+              {filter === "mismatch"
+                ? "该区间没有资金或课时差异。"
+                : "没有报名数据。"}
             </Typography.Text>
           ) : (
             <Typography.Text type="secondary">
-              {"共 " + (report.data?.total ?? 0) + " 条差异；账面差异 " + (summary?.bookDifferenceAmount ?? "0.00")}
+              {"共 " +
+                (report.data?.total ?? 0) +
+                " 条差异；账面差异 " +
+                (summary?.bookDifferenceAmount ?? "0.00")}
             </Typography.Text>
           )
         }
@@ -359,7 +460,9 @@ export function BalanceCheckPage({
         rowKey={(row) => row.dimension + "-" + row.key + "-mode"}
         size="small"
         loading={report.isFetching}
-        title={() => <Typography.Text strong>按结算方式的差异小计</Typography.Text>}
+        title={() => (
+          <Typography.Text strong>按结算方式的差异小计</Typography.Text>
+        )}
         dataSource={report.data?.settlementModeGroups ?? []}
         pagination={false}
         columns={groupColumns}

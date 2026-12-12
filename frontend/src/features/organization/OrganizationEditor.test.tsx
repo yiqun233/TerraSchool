@@ -12,8 +12,8 @@ vi.mock("../../shared/http", () => ({
       data: path.endsWith("school-options")
         ? [{ id: "school-a", name: "学校甲" }]
         : path.endsWith("/options")
-            ? [{ id: "employee-a", name: "员工甲" }]
-            : { editableSchoolIds: ["school-a"] },
+          ? [{ id: "employee-a", name: "员工甲" }]
+          : { editableSchoolIds: ["school-a"] },
     })),
     POST: post,
   },
@@ -190,7 +190,10 @@ describe("组织维护提交保护", () => {
         screen.getByRole("textbox", { name: "纳税人主体" }),
         "新主体",
       );
-      await user.type(screen.getByRole("textbox", { name: "电话" }), "021-1234");
+      await user.type(
+        screen.getByRole("textbox", { name: "电话" }),
+        "021-1234",
+      );
       await user.type(
         screen.getByRole("textbox", { name: "区/县" }),
         "浦东新区",
@@ -262,9 +265,7 @@ describe("组织维护提交保护", () => {
     await user.click(
       await screen.findByRole("button", { name: /编辑校区资料/ }),
     );
-    await user.click(
-      screen.getByRole("combobox", { name: "负责人员工关联" }),
-    );
+    await user.click(screen.getByRole("combobox", { name: "负责人员工关联" }));
     await user.click(await screen.findByText("员工甲"));
     expect(
       (
@@ -306,7 +307,8 @@ describe("组织维护提交保护", () => {
       await screen.findByRole("button", { name: /编辑校区资料/ }),
     );
     // antd v6 的清除按钮是 button，清空动作绑定在 click 上（mousedown 只负责保持焦点）。
-    const clear = document.querySelector<HTMLButtonElement>(".ant-select-clear");
+    const clear =
+      document.querySelector<HTMLButtonElement>(".ant-select-clear");
     expect(clear).toBeTruthy();
     fireEvent.click(clear!);
     await user.click(screen.getByRole("button", { name: /保\s*存/ }));

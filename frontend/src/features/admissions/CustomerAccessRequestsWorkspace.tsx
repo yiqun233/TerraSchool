@@ -1,4 +1,15 @@
-import { Alert, Button, Input, Modal, Radio, Select, Space, Table, Tag, Typography } from "antd";
+import {
+  Alert,
+  Button,
+  Input,
+  Modal,
+  Radio,
+  Select,
+  Space,
+  Table,
+  Tag,
+  Typography,
+} from "antd";
 import { useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { api, csrf } from "../../shared/http";
@@ -149,7 +160,12 @@ export function CustomerAccessRequestsWorkspace({
         description="公转私是把公海客户转到本人名下；共享是把本人客户限时共享给同事。审批通过后立即生效，申请人可撤回待审批申请。"
       />
       {error ? (
-        <Alert type="error" title={error} showIcon style={{ marginBottom: 12 }} />
+        <Alert
+          type="error"
+          title={error}
+          showIcon
+          style={{ marginBottom: 12 }}
+        />
       ) : null}
       <Panel ariaLabel="申请筛选">
         <Space wrap>
@@ -317,7 +333,9 @@ export function CustomerAccessRequestsWorkspace({
             aria-label="审批意见"
             rows={3}
             maxLength={200}
-            placeholder={decisionTarget?.approve ? "审批意见（可选）" : "请写明驳回原因"}
+            placeholder={
+              decisionTarget?.approve ? "审批意见（可选）" : "请写明驳回原因"
+            }
             value={decisionReason}
             onChange={(event) => setDecisionReason(event.target.value)}
           />

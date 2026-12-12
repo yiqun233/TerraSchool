@@ -65,7 +65,9 @@ export function SettlementDetailPanels({
     queryKey: ["enrollment-service-fee-consumptions", enrollmentId],
     queryFn: () =>
       loadRows<ServiceFeeRow>(
-        "/api/enrollment/enrollments/" + enrollmentId + "/service-fee-consumptions",
+        "/api/enrollment/enrollments/" +
+          enrollmentId +
+          "/service-fee-consumptions",
         onUnauthorized,
       ),
     retry: false,
@@ -99,7 +101,12 @@ export function SettlementDetailPanels({
               dataIndex: "itemName",
               render: (value: string | null | undefined) => value || "服务费",
             },
-            { title: "金额", dataIndex: "amount", align: "right", className: "ts-numeric" },
+            {
+              title: "金额",
+              dataIndex: "amount",
+              align: "right",
+              className: "ts-numeric",
+            },
             { title: "消费日期", dataIndex: "consumedOn" },
             {
               title: "状态",
@@ -146,7 +153,12 @@ export function SettlementDetailPanels({
               dataIndex: "category",
               render: (value: string) => CATEGORY_LABEL[value] ?? value,
             },
-            { title: "金额", dataIndex: "amount", align: "right", className: "ts-numeric" },
+            {
+              title: "金额",
+              dataIndex: "amount",
+              align: "right",
+              className: "ts-numeric",
+            },
             { title: "发生日期", dataIndex: "occurredOn" },
             {
               title: "状态",

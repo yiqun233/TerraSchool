@@ -85,7 +85,9 @@ function lastDays(days: number) {
 
 function timeText(value: string) {
   const date = new Date(value);
-  return Number.isNaN(date.getTime()) ? "—" : date.toLocaleString("zh-CN", { hour12: false });
+  return Number.isNaN(date.getTime())
+    ? "—"
+    : date.toLocaleString("zh-CN", { hour12: false });
 }
 
 /**
@@ -94,7 +96,11 @@ function timeText(value: string) {
  * <p>登录是账号级事实，不归属某个学校；学校筛选只用于校验查看者是否有该校审计权限，
  * 不改变行过滤口径，避免把“全校”误写成“某校”。
  */
-export function LoginEventsPage({ onUnauthorized }: { onUnauthorized: () => void }) {
+export function LoginEventsPage({
+  onUnauthorized,
+}: {
+  onUnauthorized: () => void;
+}) {
   const [subject, setSubject] = useState<Subject>("EMPLOYEE");
   const [schoolId, setSchoolId] = useState<string>();
   const [loginInput, setLoginInput] = useState("");
@@ -185,7 +191,11 @@ export function LoginEventsPage({ onUnauthorized }: { onUnauthorized: () => void
       : "/api/audit/login-events/export";
     void downloadCsv(
       path + "?" + query.toString(),
-      (studentMode ? "学员登录日志-" : "员工登录日志-") + range.from + "-" + range.to + ".csv",
+      (studentMode ? "学员登录日志-" : "员工登录日志-") +
+        range.from +
+        "-" +
+        range.to +
+        ".csv",
     );
   }
 
@@ -202,7 +212,9 @@ export function LoginEventsPage({ onUnauthorized }: { onUnauthorized: () => void
       />
     );
   if (capabilities.isPending)
-    return <PageState title="登录日志" description="正在读取学校范围。" loading />;
+    return (
+      <PageState title="登录日志" description="正在读取学校范围。" loading />
+    );
 
   const rows = events.data?.items ?? [];
   const total = events.data?.total ?? 0;
@@ -227,7 +239,9 @@ export function LoginEventsPage({ onUnauthorized }: { onUnauthorized: () => void
       dataIndex: "succeeded",
       width: 90,
       render: (value: boolean) => (
-        <StatusTag tone={value ? "ok" : "danger"}>{value ? "成功" : "失败"}</StatusTag>
+        <StatusTag tone={value ? "ok" : "danger"}>
+          {value ? "成功" : "失败"}
+        </StatusTag>
       ),
     },
     {
@@ -237,7 +251,12 @@ export function LoginEventsPage({ onUnauthorized }: { onUnauthorized: () => void
       render: (value: string | null | undefined) =>
         value ? (FAILURE_LABEL[value] ?? value) : "—",
     },
-    { title: "IP", dataIndex: "ip", width: 140, render: (value?: string | null) => value ?? "—" },
+    {
+      title: "IP",
+      dataIndex: "ip",
+      width: 140,
+      render: (value?: string | null) => value ?? "—",
+    },
     {
       title: "客户端",
       dataIndex: "userAgent",
@@ -277,7 +296,10 @@ export function LoginEventsPage({ onUnauthorized }: { onUnauthorized: () => void
           placeholder={schools.length === 0 ? "当前租户还没有学校" : "全部学校"}
           style={{ width: 220 }}
           value={schoolId}
-          options={schools.map((item) => ({ value: item.id, label: item.name }))}
+          options={schools.map((item) => ({
+            value: item.id,
+            label: item.name,
+          }))}
           onChange={(value) => {
             setSchoolId(value);
             setPage(0);
@@ -351,7 +373,11 @@ export function LoginEventsPage({ onUnauthorized }: { onUnauthorized: () => void
           { label: "记录总数", value: total },
           { label: "本页成功", value: successCount },
           { label: "本页失败", value: rows.length - successCount },
-          { label: "时间范围", value: range.from + " 至 " + range.to, detail: "按机构时区自然日" },
+          {
+            label: "时间范围",
+            value: range.from + " 至 " + range.to,
+            detail: "按机构时区自然日",
+          },
         ]}
       />
       <Panel

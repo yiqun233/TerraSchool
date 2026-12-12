@@ -1,4 +1,13 @@
-import { Alert, Button, Input, Select, Space, Table, Tabs, Typography } from "antd";
+import {
+  Alert,
+  Button,
+  Input,
+  Select,
+  Space,
+  Table,
+  Tabs,
+  Typography,
+} from "antd";
 import { useQuery } from "@tanstack/react-query";
 import { useState } from "react";
 import { downloadCsv } from "../../shared/http";
@@ -190,7 +199,8 @@ const TAB_DESCRIPTION: Record<TabKey, string> = {
     "查看完整电话与验重结论的留痕，按 DEC-037 保留 3 年；本页不展示电话正文。",
   student: "学员档案与联系方式变更的字段级前后值，证件号与电话默认脱敏。",
   membership: "学员进班、转班、退班与结班历史，合并教学记录与审计事件。",
-  lesson: "课次调课、发布、补课、考勤更正与关课等操作日志，可按课次或班级过滤。",
+  lesson:
+    "课次调课、发布、补课、考勤更正与关课等操作日志，可按课次或班级过滤。",
   export: "跨账号查询业务导出任务与审计查询导出台账，只读。",
 };
 
@@ -226,7 +236,9 @@ function cell(row: Json, field: string) {
 
 /** 把接口行映射成表格行的显示文本，避免每个页签各写一套取数逻辑。 */
 function mapRow(tab: TabKey, row: Json): AuditRow {
-  const base = { key: text(row.id, `${text(row.happenedAt)}-${text(row.actorId)}`) };
+  const base = {
+    key: text(row.id, `${text(row.happenedAt)}-${text(row.actorId)}`),
+  };
   switch (tab) {
     case "events":
       return {
@@ -314,7 +326,11 @@ function mapRow(tab: TabKey, row: Json): AuditRow {
  * 页面不提供任何写入入口；权限、学校范围、脱敏与跨度上限全部由服务端再校验一次，
  * 前端只负责把筛选条件原样带给接口，并区分加载、空数据、无权限三种状态。
  */
-export function AuditCenter({ onUnauthorized }: { onUnauthorized: () => void }) {
+export function AuditCenter({
+  onUnauthorized,
+}: {
+  onUnauthorized: () => void;
+}) {
   const schoolsQuery = useQuery({
     queryKey: ["audit-schools"],
     queryFn: async ({ signal }) => {
@@ -410,7 +426,8 @@ export function AuditCenter({ onUnauthorized }: { onUnauthorized: () => void }) 
       }
       if (response.status === 403)
         throw new Error("没有该学校的审计查询权限，请联系管理员。");
-      if (!response.ok) throw new Error("无法读取审计数据，请核对权限与日期范围。");
+      if (!response.ok)
+        throw new Error("无法读取审计数据，请核对权限与日期范围。");
       const payload = (await response.json()) as
         | { items?: Json[]; hasMore?: boolean }
         | Json[];
@@ -609,18 +626,27 @@ export function AuditCenter({ onUnauthorized }: { onUnauthorized: () => void }) 
               options={EXPORT_STATUS_OPTIONS}
             />
           ) : null}
-          <Button onClick={() => void rowsQuery.refetch()} loading={rowsQuery.isFetching}>
+          <Button
+            onClick={() => void rowsQuery.refetch()}
+            loading={rowsQuery.isFetching}
+          >
             刷新
           </Button>
           <Button loading={exporting} onClick={() => void exportCsv()}>
             导出 CSV
           </Button>
         </Space>
-        <Typography.Paragraph type="secondary" style={{ marginTop: 8, marginBottom: 0 }}>
+        <Typography.Paragraph
+          type="secondary"
+          style={{ marginTop: 8, marginBottom: 0 }}
+        >
           {TAB_DESCRIPTION[tab]}
         </Typography.Paragraph>
         {notice ? (
-          <Typography.Text type="secondary" style={{ display: "block", marginTop: 8 }}>
+          <Typography.Text
+            type="secondary"
+            style={{ display: "block", marginTop: 8 }}
+          >
             {notice}
           </Typography.Text>
         ) : null}
@@ -663,8 +689,12 @@ export function AuditCenter({ onUnauthorized }: { onUnauthorized: () => void }) 
           />
         )}
         {!config.paged ? (
-          <Typography.Text type="secondary" style={{ display: "block", marginTop: 8 }}>
-            进班转退一次最多返回 200 条，按时间倒序；需要更早历史请缩小学员范围。
+          <Typography.Text
+            type="secondary"
+            style={{ display: "block", marginTop: 8 }}
+          >
+            进班转退一次最多返回 200
+            条，按时间倒序；需要更早历史请缩小学员范围。
           </Typography.Text>
         ) : null}
       </Panel>

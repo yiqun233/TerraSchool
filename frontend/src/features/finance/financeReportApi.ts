@@ -214,7 +214,8 @@ export async function getJson<T>(path: string): Promise<T> {
     credentials: "same-origin",
     headers: { Accept: "application/json" },
   });
-  if (response.status === 401) throw new SessionExpired("登录已失效，请重新登录");
+  if (response.status === 401)
+    throw new SessionExpired("登录已失效，请重新登录");
   if (!response.ok) throw new Error(await problem(response, "无法读取数据"));
   return (await response.json()) as T;
 }
@@ -231,7 +232,8 @@ export async function postJson<T>(path: string, body: unknown): Promise<T> {
     },
     body: JSON.stringify(body),
   });
-  if (response.status === 401) throw new SessionExpired("登录已失效，请重新登录");
+  if (response.status === 401)
+    throw new SessionExpired("登录已失效，请重新登录");
   if (!response.ok) throw new Error(await problem(response, "操作失败"));
   return (await response.json()) as T;
 }

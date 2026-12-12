@@ -242,7 +242,12 @@ export function GroupTrainingPanel({
         (row.newcomer ? "（新进）" : "") +
         (row.left ? "（已退出）" : ""),
     },
-    { title: "权重", dataIndex: "weight", align: "right", className: "ts-numeric" },
+    {
+      title: "权重",
+      dataIndex: "weight",
+      align: "right",
+      className: "ts-numeric",
+    },
     {
       title: "当前分摊",
       dataIndex: "currentAmount",
@@ -331,7 +336,10 @@ export function GroupTrainingPanel({
               value={form.payerName}
               placeholder="例如：某某单位"
               onChange={(event) =>
-                setForm((value) => ({ ...value, payerName: event.target.value }))
+                setForm((value) => ({
+                  ...value,
+                  payerName: event.target.value,
+                }))
               }
             />
           </div>
@@ -361,7 +369,9 @@ export function GroupTrainingPanel({
                 value: item.value,
                 label: item.label,
               }))}
-              onChange={(value) => setForm((formValue) => ({ ...formValue, method: value }))}
+              onChange={(value) =>
+                setForm((formValue) => ({ ...formValue, method: value }))
+              }
             />
           </div>
           <div>
@@ -371,12 +381,17 @@ export function GroupTrainingPanel({
               type="date"
               value={form.occurredOn}
               onChange={(event) =>
-                setForm((formValue) => ({ ...formValue, occurredOn: event.target.value }))
+                setForm((formValue) => ({
+                  ...formValue,
+                  occurredOn: event.target.value,
+                }))
               }
             />
           </div>
           <div>
-            <Typography.Text type="secondary">关联个人收款（可选）</Typography.Text>
+            <Typography.Text type="secondary">
+              关联个人收款（可选）
+            </Typography.Text>
             <Input
               aria-label="关联收款编号"
               value={form.receiptId ?? ""}
@@ -399,7 +414,10 @@ export function GroupTrainingPanel({
                 label: item.label,
               }))}
               onChange={(value) =>
-                setForm((formValue) => ({ ...formValue, allocationMethod: value as string }))
+                setForm((formValue) => ({
+                  ...formValue,
+                  allocationMethod: value as string,
+                }))
               }
             />
           </div>
@@ -443,9 +461,7 @@ export function GroupTrainingPanel({
         open={!!impactOf}
         title="成员变动影响预览"
         onCancel={() => setImpactOf(undefined)}
-        footer={
-          <Button onClick={() => setImpactOf(undefined)}>关闭</Button>
-        }
+        footer={<Button onClick={() => setImpactOf(undefined)}>关闭</Button>}
         width={720}
       >
         <Space direction="vertical" size={12} style={{ width: "100%" }}>
@@ -489,7 +505,8 @@ export function GroupTrainingPanel({
             {
               title: "学员",
               dataIndex: "studentName",
-              render: (value: string, row) => value || row.enrollmentId.slice(0, 8),
+              render: (value: string, row) =>
+                value || row.enrollmentId.slice(0, 8),
             },
             { title: "方式", dataIndex: "methodLabel", width: 96 },
             {

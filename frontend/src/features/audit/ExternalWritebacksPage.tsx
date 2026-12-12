@@ -1,14 +1,6 @@
 import { useState } from "react";
 import { useQuery } from "@tanstack/react-query";
-import {
-  Alert,
-  Button,
-  Input,
-  Select,
-  Space,
-  Table,
-  Typography,
-} from "antd";
+import { Alert, Button, Input, Select, Space, Table, Typography } from "antd";
 import type { TableColumnsType } from "antd";
 import { downloadCsv } from "../../shared/http";
 import {
@@ -93,7 +85,9 @@ function lastDays(days: number) {
 
 function timeText(value: string) {
   const date = new Date(value);
-  return Number.isNaN(date.getTime()) ? "—" : date.toLocaleString("zh-CN", { hour12: false });
+  return Number.isNaN(date.getTime())
+    ? "—"
+    : date.toLocaleString("zh-CN", { hour12: false });
 }
 
 /**
@@ -215,7 +209,9 @@ export function ExternalWritebacksPage({
 
   const rows = writebacks.data?.items ?? [];
   const total = writebacks.data?.total ?? 0;
-  const notConfigured = rows.filter((row) => row.status === "NOT_CONFIGURED").length;
+  const notConfigured = rows.filter(
+    (row) => row.status === "NOT_CONFIGURED",
+  ).length;
 
   const columns: TableColumnsType<WritebackRow> = [
     {
@@ -319,7 +315,10 @@ export function ExternalWritebacksPage({
           placeholder={schools.length === 0 ? "当前租户还没有学校" : "全部学校"}
           style={{ width: 220 }}
           value={schoolId}
-          options={schools.map((item) => ({ value: item.id, label: item.name }))}
+          options={schools.map((item) => ({
+            value: item.id,
+            label: item.name,
+          }))}
           onChange={(value) => {
             setSchoolId(value);
             setPage(0);

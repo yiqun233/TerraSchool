@@ -103,8 +103,10 @@ const SOURCE_LABEL: Record<string, string> = {
 
 /** 错误码到可执行提示的映射：只解释用户下一步能做什么，不复述服务端实现。 */
 const PROBLEM_TEXT: Record<string, string> = {
-  SERVICE_FEE_CONSUMPTION_EXCEEDS_REMAINING: "该项目可消费余额不足，请核对金额与已审核消费。",
-  SERVICE_FEE_CONSUMPTION_ALREADY_REVIEWED: "这笔消费已经审核过，请刷新后查看。",
+  SERVICE_FEE_CONSUMPTION_EXCEEDS_REMAINING:
+    "该项目可消费余额不足，请核对金额与已审核消费。",
+  SERVICE_FEE_CONSUMPTION_ALREADY_REVIEWED:
+    "这笔消费已经审核过，请刷新后查看。",
   SERVICE_FEE_ITEM_REQUIRED: "该报名有多个服务费项目，请指定项目。",
   SERVICE_FEE_ITEM_NOT_FOUND: "服务费项目不存在或不属于该报名。",
   EXTRA_CONSUMPTION_ALREADY_REVIEWED: "这笔额外消费已经审核过，请刷新后查看。",
@@ -175,7 +177,8 @@ async function readJson<T>(
   }
   if (response.status === 403)
     throw new Error("当前账号没有结算工作台所需的审核权限");
-  if (!response.ok) throw new Error(await problemOf(response, "无法读取结算数据"));
+  if (!response.ok)
+    throw new Error(await problemOf(response, "无法读取结算数据"));
   return (await response.json()) as T;
 }
 
@@ -207,7 +210,8 @@ async function sendJson(
     onUnauthorized();
     return { ok: false, message: "登录已失效，请重新登录" };
   }
-  if (!response.ok) return { ok: false, message: await problemOf(response, fallback) };
+  if (!response.ok)
+    return { ok: false, message: await problemOf(response, fallback) };
   return { ok: true };
 }
 
@@ -259,8 +263,21 @@ function ReviewModal({
   }
 
   return (
-    <Modal title={title} open onCancel={onClose} mask={{ closable: !busy }} footer={null}>
-      {error ? <Alert type="error" showIcon title={error} style={{ marginBottom: 12 }} /> : null}
+    <Modal
+      title={title}
+      open
+      onCancel={onClose}
+      mask={{ closable: !busy }}
+      footer={null}
+    >
+      {error ? (
+        <Alert
+          type="error"
+          showIcon
+          title={error}
+          style={{ marginBottom: 12 }}
+        />
+      ) : null}
       <Form layout="vertical">
         <Form.Item label="审核结论" required>
           <Select
@@ -280,7 +297,12 @@ function ReviewModal({
             placeholder="说明核对依据；驳回时写清缺什么凭证"
           />
         </Form.Item>
-        <Button type="primary" onClick={() => void save()} loading={busy} disabled={busy}>
+        <Button
+          type="primary"
+          onClick={() => void save()}
+          loading={busy}
+          disabled={busy}
+        >
           提交审核
         </Button>
       </Form>
@@ -313,7 +335,9 @@ function ServiceFeeRegisterModal({
     setBusy(true);
     try {
       const result = await sendJson(
-        "/api/funds/enrollments/" + values.enrollmentId.trim() + "/service-fee-consumptions",
+        "/api/funds/enrollments/" +
+          values.enrollmentId.trim() +
+          "/service-fee-consumptions",
         {
           itemId: values.itemId ? values.itemId.trim() : undefined,
           amount: String(Number(values.amount).toFixed(2)),
@@ -335,25 +359,57 @@ function ServiceFeeRegisterModal({
   }
 
   return (
-    <Modal title="登记服务费消费" open onCancel={onClose} mask={{ closable: !busy }} footer={null}>
-      {error ? <Alert type="error" showIcon title={error} style={{ marginBottom: 12 }} /> : null}
-      <Form form={form} layout="vertical" initialValues={{ consumedOn: today() }}>
+    <Modal
+      title="登记服务费消费"
+      open
+      onCancel={onClose}
+      mask={{ closable: !busy }}
+      footer={null}
+    >
+      {error ? (
+        <Alert
+          type="error"
+          showIcon
+          title={error}
+          style={{ marginBottom: 12 }}
+        />
+      ) : null}
+      <Form
+        form={form}
+        layout="vertical"
+        initialValues={{ consumedOn: today() }}
+      >
         <Form.Item
           label="报名 ID"
           name="enrollmentId"
-          rules={[{ required: true, whitespace: true, message: "请填写报名 ID" }]}
+          rules={[
+            { required: true, whitespace: true, message: "请填写报名 ID" },
+          ]}
         >
-          <Input maxLength={64} disabled={busy} placeholder="从报名详情复制的报名 ID" />
+          <Input
+            maxLength={64}
+            disabled={busy}
+            placeholder="从报名详情复制的报名 ID"
+          />
         </Form.Item>
         <Form.Item label="服务费项目 ID（单项目报名可留空）" name="itemId">
-          <Input maxLength={64} disabled={busy} placeholder="多项目报名必须指定" />
+          <Input
+            maxLength={64}
+            disabled={busy}
+            placeholder="多项目报名必须指定"
+          />
         </Form.Item>
         <Form.Item
           label="消费金额（元）"
           name="amount"
           rules={[{ required: true, message: "请输入金额" }]}
         >
-          <InputNumber min={0.01} precision={2} style={{ width: "100%" }} disabled={busy} />
+          <InputNumber
+            min={0.01}
+            precision={2}
+            style={{ width: "100%" }}
+            disabled={busy}
+          />
         </Form.Item>
         <Form.Item
           label="消费日期"
@@ -365,7 +421,12 @@ function ServiceFeeRegisterModal({
         <Form.Item label="说明" name="memo">
           <Input.TextArea rows={2} maxLength={200} disabled={busy} />
         </Form.Item>
-        <Button type="primary" onClick={() => void save()} loading={busy} disabled={busy}>
+        <Button
+          type="primary"
+          onClick={() => void save()}
+          loading={busy}
+          disabled={busy}
+        >
           提交登记
         </Button>
       </Form>
@@ -398,7 +459,9 @@ function ExtraRegisterModal({
     setBusy(true);
     try {
       const result = await sendJson(
-        "/api/funds/enrollments/" + values.enrollmentId.trim() + "/extra-consumptions",
+        "/api/funds/enrollments/" +
+          values.enrollmentId.trim() +
+          "/extra-consumptions",
         {
           category: values.category,
           amount: String(Number(values.amount).toFixed(2)),
@@ -420,20 +483,46 @@ function ExtraRegisterModal({
   }
 
   return (
-    <Modal title="登记额外消费" open onCancel={onClose} mask={{ closable: !busy }} footer={null}>
-      {error ? <Alert type="error" showIcon title={error} style={{ marginBottom: 12 }} /> : null}
-      <Form form={form} layout="vertical" initialValues={{ occurredOn: today(), category: "MATERIAL" }}>
+    <Modal
+      title="登记额外消费"
+      open
+      onCancel={onClose}
+      mask={{ closable: !busy }}
+      footer={null}
+    >
+      {error ? (
+        <Alert
+          type="error"
+          showIcon
+          title={error}
+          style={{ marginBottom: 12 }}
+        />
+      ) : null}
+      <Form
+        form={form}
+        layout="vertical"
+        initialValues={{ occurredOn: today(), category: "MATERIAL" }}
+      >
         <Form.Item
           label="报名 ID"
           name="enrollmentId"
-          rules={[{ required: true, whitespace: true, message: "请填写报名 ID" }]}
+          rules={[
+            { required: true, whitespace: true, message: "请填写报名 ID" },
+          ]}
         >
-          <Input maxLength={64} disabled={busy} placeholder="从报名详情复制的报名 ID" />
+          <Input
+            maxLength={64}
+            disabled={busy}
+            placeholder="从报名详情复制的报名 ID"
+          />
         </Form.Item>
         <Form.Item label="类别" name="category" rules={[{ required: true }]}>
           <Select
             disabled={busy}
-            options={Object.entries(CATEGORY_LABEL).map(([value, label]) => ({ value, label }))}
+            options={Object.entries(CATEGORY_LABEL).map(([value, label]) => ({
+              value,
+              label,
+            }))}
           />
         </Form.Item>
         <Form.Item
@@ -441,7 +530,12 @@ function ExtraRegisterModal({
           name="amount"
           rules={[{ required: true, message: "请输入金额" }]}
         >
-          <InputNumber min={0.01} precision={2} style={{ width: "100%" }} disabled={busy} />
+          <InputNumber
+            min={0.01}
+            precision={2}
+            style={{ width: "100%" }}
+            disabled={busy}
+          />
         </Form.Item>
         <Form.Item
           label="发生日期"
@@ -453,7 +547,12 @@ function ExtraRegisterModal({
         <Form.Item label="说明" name="memo">
           <Input.TextArea rows={2} maxLength={200} disabled={busy} />
         </Form.Item>
-        <Button type="primary" onClick={() => void save()} loading={busy} disabled={busy}>
+        <Button
+          type="primary"
+          onClick={() => void save()}
+          loading={busy}
+          disabled={busy}
+        >
           提交登记
         </Button>
       </Form>
@@ -480,9 +579,19 @@ function ServiceFeeTab({
   const [error, setError] = useState("");
 
   const rows = useQuery({
-    queryKey: ["service-fee-consumptions", schoolId, status, range.from, range.to],
+    queryKey: [
+      "service-fee-consumptions",
+      schoolId,
+      status,
+      range.from,
+      range.to,
+    ],
     queryFn: async () => {
-      const query = new URLSearchParams({ schoolId, from: range.from, to: range.to });
+      const query = new URLSearchParams({
+        schoolId,
+        from: range.from,
+        to: range.to,
+      });
       if (status) query.set("status", status);
       return readJson<ServiceFeeEntry[]>(
         "/api/funds/service-fee-consumptions?" + query.toString(),
@@ -501,21 +610,31 @@ function ServiceFeeTab({
       title: "报名",
       dataIndex: "enrollmentId",
       width: 220,
-      render: (value: string) => <Typography.Text code>{value}</Typography.Text>,
+      render: (value: string) => (
+        <Typography.Text code>{value}</Typography.Text>
+      ),
     },
     {
       title: "服务费项目",
       dataIndex: "itemName",
       render: (value: string | null | undefined) => value || "服务费",
     },
-    { title: "金额", dataIndex: "amount", align: "right", className: "ts-numeric", width: 110 },
+    {
+      title: "金额",
+      dataIndex: "amount",
+      align: "right",
+      className: "ts-numeric",
+      width: 110,
+    },
     { title: "消费日期", dataIndex: "consumedOn", width: 120 },
     {
       title: "状态",
       dataIndex: "status",
       width: 100,
       render: (value: string) => (
-        <StatusTag tone={statusTone(value)}>{STATUS_LABEL[value] ?? value}</StatusTag>
+        <StatusTag tone={statusTone(value)}>
+          {STATUS_LABEL[value] ?? value}
+        </StatusTag>
       ),
     },
     {
@@ -556,13 +675,19 @@ function ServiceFeeTab({
             { value: "REJECTED", label: "已驳回" },
           ]}
         />
-        <Button onClick={() => void refresh()} loading={rows.isFetching}>刷新</Button>
+        <Button onClick={() => void refresh()} loading={rows.isFetching}>
+          刷新
+        </Button>
         {canReview ? (
-          <Button type="primary" onClick={() => setRegistering(true)}>登记消费</Button>
+          <Button type="primary" onClick={() => setRegistering(true)}>
+            登记消费
+          </Button>
         ) : null}
       </Toolbar>
       {error ? <Alert type="error" showIcon title={error} /> : null}
-      {rows.error ? <Alert type="error" showIcon title={rows.error.message} /> : null}
+      {rows.error ? (
+        <Alert type="error" showIcon title={rows.error.message} />
+      ) : null}
       <Table<ServiceFeeEntry>
         rowKey="id"
         size="small"
@@ -580,7 +705,9 @@ function ServiceFeeTab({
           onDone={() => {
             setRegistering(false);
             message.success("已登记，等待独立审核");
-            void client.invalidateQueries({ queryKey: ["service-fee-consumptions"] });
+            void client.invalidateQueries({
+              queryKey: ["service-fee-consumptions"],
+            });
           }}
         />
       ) : null}
@@ -598,7 +725,9 @@ function ServiceFeeTab({
           onDone={() => {
             setReviewing(null);
             message.success("审核已提交");
-            void client.invalidateQueries({ queryKey: ["service-fee-consumptions"] });
+            void client.invalidateQueries({
+              queryKey: ["service-fee-consumptions"],
+            });
           }}
         />
       ) : null}
@@ -626,7 +755,11 @@ function ExtraTab({
   const rows = useQuery({
     queryKey: ["extra-consumptions", schoolId, status, range.from, range.to],
     queryFn: async () => {
-      const query = new URLSearchParams({ schoolId, from: range.from, to: range.to });
+      const query = new URLSearchParams({
+        schoolId,
+        from: range.from,
+        to: range.to,
+      });
       if (status) query.set("status", status);
       return readJson<ExtraEntry[]>(
         "/api/funds/extra-consumptions?" + query.toString(),
@@ -640,7 +773,9 @@ function ExtraTab({
       title: "报名",
       dataIndex: "enrollmentId",
       width: 220,
-      render: (value: string) => <Typography.Text code>{value}</Typography.Text>,
+      render: (value: string) => (
+        <Typography.Text code>{value}</Typography.Text>
+      ),
     },
     {
       title: "类别",
@@ -648,14 +783,22 @@ function ExtraTab({
       width: 120,
       render: (value: string) => CATEGORY_LABEL[value] ?? value,
     },
-    { title: "金额", dataIndex: "amount", align: "right", className: "ts-numeric", width: 110 },
+    {
+      title: "金额",
+      dataIndex: "amount",
+      align: "right",
+      className: "ts-numeric",
+      width: 110,
+    },
     { title: "发生日期", dataIndex: "occurredOn", width: 120 },
     {
       title: "状态",
       dataIndex: "status",
       width: 100,
       render: (value: string) => (
-        <StatusTag tone={statusTone(value)}>{STATUS_LABEL[value] ?? value}</StatusTag>
+        <StatusTag tone={statusTone(value)}>
+          {STATUS_LABEL[value] ?? value}
+        </StatusTag>
       ),
     },
     {
@@ -696,12 +839,18 @@ function ExtraTab({
             { value: "REJECTED", label: "已驳回" },
           ]}
         />
-        <Button onClick={() => void rows.refetch()} loading={rows.isFetching}>刷新</Button>
+        <Button onClick={() => void rows.refetch()} loading={rows.isFetching}>
+          刷新
+        </Button>
         {canMaintain ? (
-          <Button type="primary" onClick={() => setRegistering(true)}>登记消费</Button>
+          <Button type="primary" onClick={() => setRegistering(true)}>
+            登记消费
+          </Button>
         ) : null}
       </Toolbar>
-      {rows.error ? <Alert type="error" showIcon title={rows.error.message} /> : null}
+      {rows.error ? (
+        <Alert type="error" showIcon title={rows.error.message} />
+      ) : null}
       <Table<ExtraEntry>
         rowKey="id"
         size="small"
@@ -763,12 +912,26 @@ function DifferenceTab({
   const [reviewing, setReviewing] = useState<DifferenceEntry | null>(null);
 
   const rows = useQuery({
-    queryKey: ["differences", schoolId, status, sourceType, range.from, range.to],
+    queryKey: [
+      "differences",
+      schoolId,
+      status,
+      sourceType,
+      range.from,
+      range.to,
+    ],
     queryFn: async () => {
-      const query = new URLSearchParams({ schoolId, from: range.from, to: range.to });
+      const query = new URLSearchParams({
+        schoolId,
+        from: range.from,
+        to: range.to,
+      });
       if (status) query.set("status", status);
       if (sourceType) query.set("sourceType", sourceType);
-      return readJson<DifferenceEntry[]>("/api/finance/differences?" + query.toString(), onUnauthorized);
+      return readJson<DifferenceEntry[]>(
+        "/api/finance/differences?" + query.toString(),
+        onUnauthorized,
+      );
     },
   });
 
@@ -794,14 +957,28 @@ function DifferenceTab({
       render: (value: string | null | undefined) =>
         value ? <Typography.Text code>{value}</Typography.Text> : "—",
     },
-    { title: "金额差额", dataIndex: "amountDelta", align: "right", className: "ts-numeric", width: 120 },
-    { title: "课时差额", dataIndex: "hoursDelta", align: "right", className: "ts-numeric", width: 110 },
+    {
+      title: "金额差额",
+      dataIndex: "amountDelta",
+      align: "right",
+      className: "ts-numeric",
+      width: 120,
+    },
+    {
+      title: "课时差额",
+      dataIndex: "hoursDelta",
+      align: "right",
+      className: "ts-numeric",
+      width: 110,
+    },
     {
       title: "状态",
       dataIndex: "status",
       width: 100,
       render: (value: string) => (
-        <StatusTag tone={statusTone(value)}>{STATUS_LABEL[value] ?? value}</StatusTag>
+        <StatusTag tone={statusTone(value)}>
+          {STATUS_LABEL[value] ?? value}
+        </StatusTag>
       ),
     },
     { title: "原因", dataIndex: "reason", ellipsis: true },
@@ -824,7 +1001,11 @@ function DifferenceTab({
   ];
 
   function exportCsv() {
-    const query = new URLSearchParams({ schoolId, from: range.from, to: range.to });
+    const query = new URLSearchParams({
+      schoolId,
+      from: range.from,
+      to: range.to,
+    });
     if (status) query.set("status", status);
     if (sourceType) query.set("sourceType", sourceType);
     void downloadCsv(
@@ -859,10 +1040,14 @@ function DifferenceTab({
             { value: "SERVICE_FEE", label: "服务费" },
           ]}
         />
-        <Button onClick={() => void rows.refetch()} loading={rows.isFetching}>刷新</Button>
+        <Button onClick={() => void rows.refetch()} loading={rows.isFetching}>
+          刷新
+        </Button>
         {canReview ? <Button onClick={exportCsv}>导出 CSV</Button> : null}
       </Toolbar>
-      {rows.error ? <Alert type="error" showIcon title={rows.error.message} /> : null}
+      {rows.error ? (
+        <Alert type="error" showIcon title={rows.error.message} />
+      ) : null}
       <StatStrip
         items={[
           { label: "待审核", value: pending + " 笔" },
@@ -924,7 +1109,9 @@ export function SettlementWorkspace({
   const capabilities = useQuery({
     queryKey: ["funds-capabilities"],
     queryFn: async ({ signal }) => {
-      const { data, response } = await api.GET("/api/funds/capabilities", { signal });
+      const { data, response } = await api.GET("/api/funds/capabilities", {
+        signal,
+      });
       if (response.status === 401) {
         onUnauthorized();
         throw new Error("登录已失效，请重新登录");
@@ -949,11 +1136,15 @@ export function SettlementWorkspace({
         description="正在确认当前账号的资金权限。"
         stateTitle="无法读取资金权限"
         stateHint={capabilities.error.message}
-        action={<Button onClick={() => void capabilities.refetch()}>重试</Button>}
+        action={
+          <Button onClick={() => void capabilities.refetch()}>重试</Button>
+        }
       />
     );
   if (capabilities.isPending)
-    return <PageState title="结算工作台" description="正在读取学校范围。" loading />;
+    return (
+      <PageState title="结算工作台" description="正在读取学校范围。" loading />
+    );
   if (schools.length === 0)
     return (
       <PageState
@@ -982,20 +1173,27 @@ export function SettlementWorkspace({
           aria-label="归属学校"
           style={{ width: 200 }}
           value={current}
-          options={schools.map((item) => ({ value: item.id, label: item.name }))}
+          options={schools.map((item) => ({
+            value: item.id,
+            label: item.name,
+          }))}
           onChange={(value) => setSchoolId(value)}
         />
         <Input
           aria-label="开始日期"
           type="date"
           value={range.from}
-          onChange={(event) => setRange((value) => ({ ...value, from: event.target.value }))}
+          onChange={(event) =>
+            setRange((value) => ({ ...value, from: event.target.value }))
+          }
         />
         <Input
           aria-label="结束日期"
           type="date"
           value={range.to}
-          onChange={(event) => setRange((value) => ({ ...value, to: event.target.value }))}
+          onChange={(event) =>
+            setRange((value) => ({ ...value, to: event.target.value }))
+          }
         />
         <Typography.Text type="secondary">
           日期按业务发生日筛选；审核与锁月以发生日所在财务月为准。

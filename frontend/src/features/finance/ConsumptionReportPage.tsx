@@ -12,7 +12,13 @@ import {
 } from "antd";
 import type { TableColumnsType } from "antd";
 import { api, downloadCsv } from "../../shared/http";
-import { Page, PageHeader, PageState, StatStrip, Toolbar } from "../../shared/ui/Page";
+import {
+  Page,
+  PageHeader,
+  PageState,
+  StatStrip,
+  Toolbar,
+} from "../../shared/ui/Page";
 import { useSession } from "../../app/session";
 
 /** 学员消费明细行；金额与课时都是后端格式化好的十进制字符串。 */
@@ -105,14 +111,19 @@ function monthRange() {
   };
 }
 
-async function readJson<T>(path: string, onUnauthorized: () => void): Promise<T> {
+async function readJson<T>(
+  path: string,
+  onUnauthorized: () => void,
+): Promise<T> {
   const response = await fetch(path, { credentials: "include" });
   if (response.status === 401) {
     onUnauthorized();
     throw new Error("登录已失效，请重新登录");
   }
   if (response.status === 403)
-    throw new Error("当前账号没有学员消费报表权限（需要财务报表查看与资金查看）");
+    throw new Error(
+      "当前账号没有学员消费报表权限（需要财务报表查看与资金查看）",
+    );
   if (!response.ok) {
     const problem = (await response.json().catch(() => null)) as {
       detail?: string;
@@ -144,7 +155,9 @@ export function ConsumptionReportPage({
   const capabilities = useQuery({
     queryKey: ["funds-capabilities"],
     queryFn: async ({ signal }) => {
-      const { data, response } = await api.GET("/api/funds/capabilities", { signal });
+      const { data, response } = await api.GET("/api/funds/capabilities", {
+        signal,
+      });
       if (response.status === 401) {
         onUnauthorized();
         throw new Error("登录已失效，请重新登录");
@@ -156,7 +169,9 @@ export function ConsumptionReportPage({
 
   const schools = capabilities.data?.schools ?? [];
   const current = schoolId ?? schools[0]?.id;
-  const canExport = !!permissions?.grantedActions?.includes("FINANCE_REPORT_READ");
+  const canExport = !!permissions?.grantedActions?.includes(
+    "FINANCE_REPORT_READ",
+  );
   const validRange = !!range.from && !!range.to && range.from <= range.to;
 
   const detail = useQuery({
@@ -187,7 +202,13 @@ export function ConsumptionReportPage({
   });
 
   const summary = useQuery({
-    queryKey: ["student-consumption-summary", current, range.from, range.to, groupBy],
+    queryKey: [
+      "student-consumption-summary",
+      current,
+      range.from,
+      range.to,
+      groupBy,
+    ],
     enabled: !!current && validRange,
     queryFn: () => {
       const query = new URLSearchParams({
@@ -216,7 +237,13 @@ export function ConsumptionReportPage({
         (kind === "summary" ? "export-summary" : "export") +
         "?" +
         query.toString(),
-      "学员消费" + (kind === "summary" ? "汇总" : "明细") + "-" + range.from + "-" + range.to + ".csv",
+      "学员消费" +
+        (kind === "summary" ? "汇总" : "明细") +
+        "-" +
+        range.from +
+        "-" +
+        range.to +
+        ".csv",
     );
   }
 
@@ -227,11 +254,15 @@ export function ConsumptionReportPage({
         description="正在确认当前账号的学校范围。"
         stateTitle="无法读取学校范围"
         stateHint={capabilities.error.message}
-        action={<Button onClick={() => void capabilities.refetch()}>重试</Button>}
+        action={
+          <Button onClick={() => void capabilities.refetch()}>重试</Button>
+        }
       />
     );
   if (capabilities.isPending)
-    return <PageState title="学员消费" description="正在读取学校范围。" loading />;
+    return (
+      <PageState title="学员消费" description="正在读取学校范围。" loading />
+    );
   if (schools.length === 0)
     return (
       <PageState
@@ -252,7 +283,12 @@ export function ConsumptionReportPage({
       width: 150,
       render: (value: number) => MODE_TEXT[value] ?? "模式" + value,
     },
-    { title: "应收", dataIndex: "price", align: "right", className: "ts-numeric" },
+    {
+      title: "应收",
+      dataIndex: "price",
+      align: "right",
+      className: "ts-numeric",
+    },
     {
       title: "已退",
       dataIndex: "refundedAmount",
@@ -339,7 +375,10 @@ export function ConsumptionReportPage({
           aria-label="归属学校"
           style={{ width: 200 }}
           value={current}
-          options={schools.map((item) => ({ value: item.id, label: item.name }))}
+          options={schools.map((item) => ({
+            value: item.id,
+            label: item.name,
+          }))}
           onChange={(value) => {
             setSchoolId(value);
             setPage(0);
@@ -367,7 +406,10 @@ export function ConsumptionReportPage({
           aria-label="结算方式"
           style={{ width: 200 }}
           value={mode}
-          options={MODES.map((item) => ({ value: item.value, label: item.label }))}
+          options={MODES.map((item) => ({
+            value: item.value,
+            label: item.label,
+          }))}
           onChange={(value) => {
             setMode(value);
             setPage(0);
@@ -375,7 +417,10 @@ export function ConsumptionReportPage({
         />
         <Segmented
           value={groupBy}
-          options={GROUPS.map((item) => ({ value: item.value, label: item.label }))}
+          options={GROUPS.map((item) => ({
+            value: item.value,
+            label: item.label,
+          }))}
           onChange={(value) => setGroupBy(value as GroupBy)}
         />
       </Toolbar>
@@ -415,7 +460,10 @@ export function ConsumptionReportPage({
         footer={() =>
           rows.length === 0 ? null : (
             <Typography.Text type="secondary">
-              {"共 " + (detail.data?.total ?? 0) + " 个报名；净消费合计 " + (total?.netConsumption ?? "0.00")}
+              {"共 " +
+                (detail.data?.total ?? 0) +
+                " 个报名；净消费合计 " +
+                (total?.netConsumption ?? "0.00")}
             </Typography.Text>
           )
         }
@@ -426,10 +474,14 @@ export function ConsumptionReportPage({
         loading={summary.isFetching}
         title={() => (
           <Typography.Text strong>
-            {"消费汇总（" + GROUPS.find((item) => item.value === groupBy)?.label + "）"}
+            {"消费汇总（" +
+              GROUPS.find((item) => item.value === groupBy)?.label +
+              "）"}
           </Typography.Text>
         )}
-        dataSource={summary.data ? [...summary.data.rows, summary.data.total] : []}
+        dataSource={
+          summary.data ? [...summary.data.rows, summary.data.total] : []
+        }
         pagination={false}
         scroll={{ x: 1080 }}
         columns={[

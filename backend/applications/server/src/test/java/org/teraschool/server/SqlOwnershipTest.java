@@ -65,11 +65,7 @@ class SqlOwnershipTest {
           Map.entry("admissions/AdmissionSourceService.java", Set.of("organization.unit")),
           Map.entry(
               "enrollment/EnrollmentSettlementService.java",
-              Set.of("teaching.class", "teaching.lesson")),
-          Map.entry("finance/DifferenceLedgerService.java", Set.of("audit.funds_event")),
-          Map.entry("identity/LoginEventService.java", Set.of("organization.unit")),
-          Map.entry(
-              "teaching/ExternalWritebacks.java", Set.of("identity.account", "organization.unit")),
+              Set.of("teaching.class", "teaching.lesson")), // 服务费/额外消费核账读取课次归属
           Map.entry(
               "admissions/CampaignService.java",
               Set.of("identity.account", "organization.employee")),
@@ -157,9 +153,6 @@ class SqlOwnershipTest {
                   "product.product_composition",
                   // 学员消费报表按班级过滤报名，班级成员表归属教务域（H12-01）。
                   "teaching.enrollment_class")),
-          Map.entry(
-              "enrollment/EnrollmentSettlementService.java",
-              Set.of("teaching.class", "teaching.lesson")), // 服务费/额外消费核账读取课次归属
           Map.entry(
               "enrollment/GroupTrainingService.java",
               Set.of(

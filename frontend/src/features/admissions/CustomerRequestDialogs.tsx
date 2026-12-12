@@ -89,11 +89,17 @@ export function TransferRequestDialog({
       onCancel={onClose}
     >
       {error ? (
-        <Alert type="error" title={error} showIcon style={{ marginBottom: 12 }} />
+        <Alert
+          type="error"
+          title={error}
+          showIcon
+          style={{ marginBottom: 12 }}
+        />
       ) : null}
       <Space direction="vertical" style={{ width: "100%" }}>
         <Typography.Text type="secondary">
-          提交后由具备客户申请审核权限的同事审批（不能是本人）。有效期默认 7 天。
+          提交后由具备客户申请审核权限的同事审批（不能是本人）。有效期默认 7
+          天。
         </Typography.Text>
         <Input.TextArea
           aria-label="申请理由"
@@ -190,7 +196,12 @@ export function ShareRequestDialog({
       onCancel={onClose}
     >
       {error ? (
-        <Alert type="error" title={error} showIcon style={{ marginBottom: 12 }} />
+        <Alert
+          type="error"
+          title={error}
+          showIcon
+          style={{ marginBottom: 12 }}
+        />
       ) : null}
       <Space direction="vertical" style={{ width: "100%" }}>
         <Select

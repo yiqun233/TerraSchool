@@ -125,7 +125,12 @@ export function CustomerProfileDialog({
       ]}
     >
       {error ? (
-        <Alert type="error" title={error} showIcon style={{ marginBottom: 12 }} />
+        <Alert
+          type="error"
+          title={error}
+          showIcon
+          style={{ marginBottom: 12 }}
+        />
       ) : null}
       <Space direction="vertical" style={{ width: "100%" }} size="middle">
         <div>
@@ -180,7 +185,9 @@ export function CustomerProfileDialog({
           </div>
         ) : null}
         <div>
-          <Typography.Text type="secondary">变更说明（进入审计）</Typography.Text>
+          <Typography.Text type="secondary">
+            变更说明（进入审计）
+          </Typography.Text>
           <Input.TextArea
             aria-label="变更说明"
             style={{ marginTop: 4 }}
