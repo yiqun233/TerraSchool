@@ -771,7 +771,47 @@ public final class PermissionCatalog {
               "创建、编辑、发布与归档问卷，导出答卷结果",
               List.of("设置"),
               Scope.SCHOOL,
-              Risk.SENSITIVE));
+              Risk.SENSITIVE),
+          new Action(
+              "AUDIT_READ",
+              "审计",
+              "审计日志查看",
+              "按业务域、操作人、主体与时间查询审计日志并导出",
+              List.of("审计"),
+              Scope.SCHOOL,
+              Risk.SENSITIVE),
+          new Action(
+              "SERVICE_FEE_REVIEW",
+              "结算",
+              "服务费审核",
+              "登记并独立审核服务费消费，确认服务费收入",
+              List.of("结算"),
+              Scope.SCHOOL,
+              Risk.SENSITIVE),
+          new Action(
+              "EXTRA_CONSUMPTION_MAINTAIN",
+              "结算",
+              "额外消费登记与审核",
+              "登记学员额外消费单据并独立审核",
+              List.of("结算"),
+              Scope.SCHOOL,
+              Risk.SENSITIVE),
+          new Action(
+              "DIFFERENCE_REVIEW",
+              "结算",
+              "差额审核",
+              "审核课次与服务费差额，确认追加、更价或核销",
+              List.of("结算"),
+              Scope.SCHOOL,
+              Risk.SENSITIVE),
+          new Action(
+              "FINANCE_REPORT_READ",
+              "结算",
+              "财务收入与对账查看",
+              "查看班级与学校收入下钻、学员消费明细和资金课时对账",
+              List.of("结算"),
+              Scope.SCHOOL,
+              Risk.NORMAL));
 
   /** 全部动作码；授权校验只接受这里的取值。 */
   public static final Set<String> CODES =
@@ -871,7 +911,12 @@ public final class PermissionCatalog {
           "DOCUMENT_READ",
           "DOCUMENT_MAINTAIN",
           "SURVEY_READ",
-          "SURVEY_MAINTAIN");
+          "SURVEY_MAINTAIN",
+          "AUDIT_READ",
+          "SERVICE_FEE_REVIEW",
+          "EXTRA_CONSUMPTION_MAINTAIN",
+          "DIFFERENCE_REVIEW",
+          "FINANCE_REPORT_READ");
 
   /** 明确不随建校铺开的按学校动作；租户级动作不随学校生效，不在此列。 */
   public static final Set<String> SCHOOL_PROVISION_EXCLUDED =

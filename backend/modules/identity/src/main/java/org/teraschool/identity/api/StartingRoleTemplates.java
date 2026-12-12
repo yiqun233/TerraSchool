@@ -106,7 +106,12 @@ public final class StartingRoleTemplates {
                   "DOCUMENT_READ",
                   "DOCUMENT_MAINTAIN",
                   "SURVEY_READ",
-                  "SURVEY_MAINTAIN")),
+                  "SURVEY_MAINTAIN",
+                  "AUDIT_READ",
+                  "SERVICE_FEE_REVIEW",
+                  "EXTRA_CONSUMPTION_MAINTAIN",
+                  "DIFFERENCE_REVIEW",
+                  "FINANCE_REPORT_READ")),
           new Template(
               "START_FRONT_DESK",
               "前台",
@@ -157,7 +162,12 @@ public final class StartingRoleTemplates {
                   "APPROVAL_DECIDE",
                   "PERIOD_READ",
                   "PERIOD_LOCK",
-                  "PERIOD_UNLOCK")),
+                  "PERIOD_UNLOCK",
+                  "AUDIT_READ",
+                  "SERVICE_FEE_REVIEW",
+                  "EXTRA_CONSUMPTION_MAINTAIN",
+                  "DIFFERENCE_REVIEW",
+                  "FINANCE_REPORT_READ")),
           new Template(
               "START_MARKETING",
               "市场",
@@ -280,7 +290,8 @@ public final class StartingRoleTemplates {
                   "APPROVAL_READ",
                   "DOCUMENT_READ",
                   "SURVEY_READ",
-                  "SURVEY_MAINTAIN")),
+                  "SURVEY_MAINTAIN",
+                  "AUDIT_READ")),
           new Template("START_TEACHER", "教师", "本人课表和任课班级名册", List.of("TEACHING_SELF_READ")),
           new Template(
               "START_HR",
@@ -293,7 +304,8 @@ public final class StartingRoleTemplates {
                   "TEACHER_READ",
                   "TEACHER_MAINTAIN",
                   "PERSONNEL_READ",
-                  "PERSONNEL_MAINTAIN")));
+                  "PERSONNEL_MAINTAIN",
+                  "AUDIT_READ")));
 
   /** 按代码查找；调用方传入的代码先去除首尾空白并转大写。 */
   public static Optional<Template> find(String code) {
