@@ -1,0 +1,75 @@
+/* 共享文档库：分类侧栏 + 文档面板；只使用 L0 骨架令牌，不写死色值。 */
+.layout {
+  display: grid;
+  grid-template-columns: 260px minmax(0, 1fr);
+  gap: var(--ts-space-4);
+  align-items: start;
+}
+
+@media (max-width: 1100px) {
+  .layout {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+
+.categoryList {
+  display: flex;
+  flex-direction: column;
+  gap: var(--ts-space-1);
+}
+
+.categoryRow {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--ts-space-1);
+}
+
+.category,
+.categoryActive {
+  flex: 1;
+  min-width: 0;
+  padding: var(--ts-space-2) var(--ts-space-3);
+  border: 0;
+  border-radius: var(--ts-radius-control);
+  background: transparent;
+  color: var(--ts-ink);
+  font: inherit;
+  font-size: var(--ts-font-body);
+  line-height: var(--ts-line-body);
+  text-align: left;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  cursor: pointer;
+}
+
+.category:hover {
+  background: var(--ts-line-2);
+}
+
+.category:focus-visible,
+.categoryActive:focus-visible {
+  outline: 2px solid var(--ts-ink-3);
+  outline-offset: 2px;
+}
+
+.categoryActive {
+  background: var(--ts-line-2);
+  color: var(--ts-ink);
+  font-weight: 600;
+}
+
+.hint {
+  margin: 0 0 var(--ts-space-3);
+  color: var(--ts-ink-3);
+  font-size: var(--ts-font-help);
+  line-height: var(--ts-line-help);
+}
+
+.inactive {
+  margin-left: var(--ts-space-1);
+  color: var(--ts-ink-3);
+  font-size: var(--ts-font-help);
+  font-weight: 400;
+}

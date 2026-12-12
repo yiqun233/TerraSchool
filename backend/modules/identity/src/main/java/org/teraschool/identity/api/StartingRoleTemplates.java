@@ -100,7 +100,9 @@ public final class StartingRoleTemplates {
                   "PERIOD_READ",
                   "PERIOD_LOCK",
                   "PERIOD_UNLOCK",
-                  "MIGRATION_MANAGE")),
+                  "MIGRATION_MANAGE",
+                  "DOCUMENT_READ",
+                  "DOCUMENT_MAINTAIN")),
           new Template(
               "START_FRONT_DESK",
               "前台",
@@ -119,7 +121,8 @@ public final class StartingRoleTemplates {
                   "FUNDS_READ",
                   "FUNDS_RECEIPT",
                   "BANK_ACCOUNT_READ",
-                  "PROMOTION_READ")),
+                  "PROMOTION_READ",
+                  "DOCUMENT_READ")),
           new Template(
               "START_FINANCE",
               "财务",
@@ -264,7 +267,8 @@ public final class StartingRoleTemplates {
                   "CLASS_COPY",
                   "ENROLLMENT_APPROVE",
                   "ENROLLMENT_UNAPPROVE",
-                  "APPROVAL_READ")),
+                  "APPROVAL_READ",
+                  "DOCUMENT_READ")),
           new Template("START_TEACHER", "教师", "本人课表和任课班级名册", List.of("TEACHING_SELF_READ")),
           new Template(
               "START_HR",
