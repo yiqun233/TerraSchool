@@ -1021,7 +1021,8 @@ class AdmissionSourceService implements AdmissionSourceQueries {
     var allSchools =
         new HashSet<UUID>(
             sql.fetch(
-                    "select id from organization.unit where tenant_id=? and kind='SCHOOL'",
+                    "select id from organization.unit where tenant_id=? and kind='SCHOOL' "
+                        + "and deleted_at is null",
                     scope.tenantId())
                 .getValues(0, UUID.class));
     if (allSchools.isEmpty() || !scope.maintainableSchoolIds().containsAll(allSchools))
@@ -1032,7 +1033,8 @@ class AdmissionSourceService implements AdmissionSourceQueries {
     var allSchools =
         new HashSet<UUID>(
             sql.fetch(
-                    "select id from organization.unit where tenant_id=? and kind='SCHOOL'",
+                    "select id from organization.unit where tenant_id=? and kind='SCHOOL' "
+                        + "and deleted_at is null",
                     scope.tenantId())
                 .getValues(0, UUID.class));
     if (allSchools.isEmpty() || !scope.maintainableSchoolIds().containsAll(allSchools))
@@ -1046,7 +1048,8 @@ class AdmissionSourceService implements AdmissionSourceQueries {
     var allSchools =
         new HashSet<UUID>(
             sql.fetch(
-                    "select id from organization.unit where tenant_id=? and kind='SCHOOL'",
+                    "select id from organization.unit where tenant_id=? and kind='SCHOOL' "
+                        + "and deleted_at is null",
                     scope.tenantId())
                 .getValues(0, UUID.class));
     return !allSchools.isEmpty() && scope.maintainableSchoolIds().containsAll(allSchools);

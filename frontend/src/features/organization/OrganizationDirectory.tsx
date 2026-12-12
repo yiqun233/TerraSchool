@@ -200,7 +200,18 @@ type BatchRequestWithGroup = BatchRequest & {
 type CampusFilter = "ALL" | "ACTIVE" | "INACTIVE";
 
 type KindFilter = "ALL" | "SCHOOL" | "CAMPUS" | "DEPARTMENT";
-type ActiveFilter = "ALL" | "ACTIVE" | "INACTIVE";
+// DELETED 不是启停状态，而是回收站视图：目录搜索不参与该视图，改用已删除学校列表。
+type ActiveFilter = "ALL" | "ACTIVE" | "INACTIVE" | "DELETED";
+
+/** 回收站条目；契约尚未生成，按服务端字段本地收窄。 */
+type DeletedSchool = {
+  id: string;
+  name: string;
+  code?: string | null;
+  deleteReason?: string | null;
+  deletedAt: string;
+  version: number;
+};
 
 /**
  * 学校节点：校区与部门都直属学校，人员计数 -1 表示当前账号没有该类资源的查看范围。
@@ -353,6 +364,7 @@ export function OrganizationDirectory() {
   const [kindFilter, setKindFilter] = useState<KindFilter>("ALL");
   const [activeFilter, setActiveFilter] = useState<ActiveFilter>("ALL");
   const [resultPage, setResultPage] = useState(0);
+  const [restoreBusy, setRestoreBusy] = useState<string>();
   const [matrixOpen, setMatrixOpen] = useState(false);
   // 校区页自己的筛选与批量选择；与上面的全目录检索分开，避免把“当前筛选”误解成别的范围。
   const [campusSearch, setCampusSearch] = useState("");
@@ -371,7 +383,11 @@ export function OrganizationDirectory() {
     !!schoolFilter ||
     kindFilter !== "ALL" ||
     activeFilter !== "ALL";
+  // 已删除学校不在目录与下拉里，单独走回收站查询；两者互斥，避免同一屏出现两份学校列表。
+  const deletedView = activeFilter === "DELETED";
   const canRead = !!permissions?.canReadOrganizations;
+  // 删除、恢复与回收站都要求可管理授权（服务端再叠加“覆盖全部学校”判定）。
+  const canManageProfile = !!permissions?.canManageAuthorizations;
   const needsOnboarding =
     canRead &&
     (permissions?.readableSchoolIds?.length ?? 0) === 0 &&
@@ -412,7 +428,7 @@ export function OrganizationDirectory() {
       activeFilter,
       resultPage,
     ],
-    enabled: canRead && !showGuide && hasCriteria,
+    enabled: canRead && !showGuide && hasCriteria && !deletedView,
     queryFn: async ({ signal }) => {
       const { data, response } = await api.GET(
         "/api/organization/directory/search",
@@ -424,7 +440,11 @@ export function OrganizationDirectory() {
               schoolId: schoolFilter,
               kind: kindFilter === "ALL" ? undefined : kindFilter,
               active:
-                activeFilter === "ALL" ? undefined : activeFilter === "ACTIVE",
+                activeFilter === "ACTIVE"
+                  ? true
+                  : activeFilter === "INACTIVE"
+                    ? false
+                    : undefined,
               page: resultPage,
               size: 20,
             },
@@ -442,6 +462,35 @@ export function OrganizationDirectory() {
             : "无法搜索组织，请稍后重试",
         );
       return data as DirectoryResult;
+    },
+  });
+
+  // 回收站只对机构管理员开放：服务端同样要求覆盖全部学校，这里只决定是否发起查询。
+  const deletedSchools = useQuery({
+    queryKey: [
+      "organization-deleted-schools",
+      session.accountId,
+      session.tenantId,
+    ],
+    enabled: canRead && !showGuide && deletedView && canManageProfile,
+    retry: false,
+    refetchOnWindowFocus: false,
+    queryFn: async () => {
+      const response = await fetch("/api/organization/schools/deleted", {
+        credentials: "same-origin",
+      });
+      if (response.status === 401) {
+        onUnauthorized();
+        throw new Error("登录已失效，请重新登录");
+      }
+      if (!response.ok)
+        throw new Error(
+          response.status === 403
+            ? "只有机构管理员可以查看已删除学校"
+            : "无法读取回收站，请稍后重试",
+        );
+      const data = (await response.json()) as { items?: DeletedSchool[] };
+      return data.items ?? [];
     },
   });
 
@@ -625,7 +674,6 @@ export function OrganizationDirectory() {
     ]);
   };
 
-  const canManageProfile = !!permissions?.canManageAuthorizations;
   // A05 分组与 A04 批量启停都沿用服务端的组织维护权限；学校档案仍走更严的授权管理权限。
   const canMaintainSchool =
     !!school && (permissions?.maintainableSchoolIds ?? []).includes(school.id);
@@ -635,8 +683,52 @@ export function OrganizationDirectory() {
   }));
   const refetch = () => {
     void overview.refetch();
-    if (hasCriteria) void directory.refetch();
+    if (hasCriteria && !deletedView) void directory.refetch();
+    if (deletedView) void deletedSchools.refetch();
   };
+  /** 恢复已删除学校；成功后回收站与目录一起失效，学校立即回到左侧学校列表。 */
+  async function restoreDeleted(target: DeletedSchool) {
+    if (restoreBusy) return;
+    setRestoreBusy(target.id);
+    try {
+      const token = await csrf();
+      const response = await fetch(
+        `/api/organization/schools/${target.id}/restore`,
+        {
+          method: "POST",
+          credentials: "same-origin",
+          headers: {
+            "Content-Type": "application/json",
+            [token.headerName!]: token.token!,
+          },
+          body: JSON.stringify({ expectedVersion: target.version }),
+        },
+      );
+      if (response.status === 401) {
+        onUnauthorized();
+        return;
+      }
+      if (!response.ok) {
+        message.error(
+          response.status === 409
+            ? "学校已被修改，或同名编码已被占用，请刷新后重试。"
+            : response.status === 403
+              ? "当前权限不足。"
+              : "恢复失败，请稍后重试。",
+        );
+        return;
+      }
+      message.success(`已恢复学校“${target.name}”`);
+      await queryClient.invalidateQueries({
+        queryKey: ["organization-overview"],
+      });
+      await deletedSchools.refetch();
+    } catch {
+      message.error("恢复结果尚未确认，请刷新后核对。");
+    } finally {
+      setRestoreBusy(undefined);
+    }
+  }
   const hits = (directory.data?.items ?? []) as DirectoryHit[];
   // 刷新失败时 data 还是上一次成功的结果；标题总数必须回到 0，不能继续显示旧 total。
   const directoryTotal = directory.error ? 0 : (directory.data?.total ?? 0);
@@ -774,7 +866,7 @@ export function OrganizationDirectory() {
     <Page>
       <PageHeader
         title="组织目录"
-        description="左侧选学校，右侧显示这所学校的校区、部门与人员。停用后不可用于新业务，历史资料仍可查看。"
+        description="左侧选学校，右侧显示这所学校的校区、部门与人员。停用后不可用于新业务，历史资料仍可查看；误建的学校可以在“管理学校”里删除，到“已删除（回收站）”筛选里恢复。"
         actions={
           <>
             <SchoolCreator onClosed={refreshAfterProvision} />
@@ -843,7 +935,7 @@ export function OrganizationDirectory() {
             />
           </div>
           <div className={styles.filterField}>
-            <span className={styles.filterLabel}>启停状态</span>
+            <span className={styles.filterLabel}>状态与回收站</span>
             <Select<ActiveFilter>
               aria-label="按启停状态筛选"
               value={activeFilter}
@@ -852,6 +944,7 @@ export function OrganizationDirectory() {
                 { value: "ALL", label: "全部状态" },
                 { value: "ACTIVE", label: "可用" },
                 { value: "INACTIVE", label: "停用" },
+                { value: "DELETED", label: "已删除（回收站）" },
               ]}
               onChange={(value) => {
                 setActiveFilter(value);
@@ -865,9 +958,10 @@ export function OrganizationDirectory() {
         </div>
         <p className={styles.hint}>
           按名称搜索学校、校区或部门；条件可组合，结果与数量只包含当前账号可读学校内的数据。
+          删除误建的学校后不会出现在这里，需要到“已删除（回收站）”里找回。
         </p>
       </Panel>
-      {hasCriteria ? (
+      {hasCriteria && !deletedView ? (
         <Panel
           ariaLabel="组织搜索结果"
           head={`搜索结果 ${directoryTotal}`}
@@ -969,6 +1063,102 @@ export function OrganizationDirectory() {
           )}
         </Panel>
       ) : null}
+      {deletedView ? (
+        <Panel
+          ariaLabel="已删除学校"
+          head={`回收站 ${deletedSchools.data?.length ?? 0}`}
+          headEnd={
+            <Button
+              loading={deletedSchools.isFetching}
+              onClick={() => void deletedSchools.refetch()}
+              disabled={!canManageProfile}
+            >
+              刷新
+            </Button>
+          }
+        >
+          {!canManageProfile ? (
+            <StateBlock
+              title="只有机构管理员可以查看已删除学校"
+              hint="删除与恢复要求覆盖全部学校的授权；需要找回学校时请联系机构管理员。"
+            />
+          ) : deletedSchools.isPending ? (
+            <LoadingBlock>正在读取回收站…</LoadingBlock>
+          ) : deletedSchools.error ? (
+            <StateBlock
+              title="回收站读取失败"
+              hint={deletedSchools.error.message}
+              action={
+                <Button onClick={() => void deletedSchools.refetch()}>
+                  重试
+                </Button>
+              }
+            />
+          ) : (deletedSchools.data?.length ?? 0) === 0 ? (
+            <StateBlock
+              title="回收站里没有已删除学校"
+              hint="被删除的学校会出现在这里，恢复后回到组织目录。"
+            />
+          ) : (
+            <Table<DeletedSchool>
+              rowKey="id"
+              dataSource={deletedSchools.data ?? []}
+              scroll={{ x: 640 }}
+              pagination={false}
+              columns={[
+                {
+                  title: "学校名称",
+                  dataIndex: "name",
+                  width: 220,
+                  render: (name: string, item: DeletedSchool) => (
+                    <div>
+                      <div>{name}</div>
+                      <div className={styles.shortName}>
+                        {filled(item.code)}
+                      </div>
+                    </div>
+                  ),
+                },
+                {
+                  title: "删除原因",
+                  dataIndex: "deleteReason",
+                  render: (reason: string | null | undefined) => filled(reason),
+                },
+                {
+                  title: "删除时间",
+                  dataIndex: "deletedAt",
+                  width: 170,
+                  render: (deletedAt: string | null | undefined) =>
+                    filled(deletedAt?.replace("T", " ").slice(0, 16)),
+                },
+                {
+                  title: "操作",
+                  key: "actions",
+                  width: 110,
+                  render: (_: unknown, item: DeletedSchool) => (
+                    <Button
+                      size="small"
+                      loading={restoreBusy === item.id}
+                      onClick={() =>
+                        modal.confirm({
+                          title: `恢复学校“${item.name}”？`,
+                          content:
+                            "恢复后学校回到组织目录，启停状态保持不变，并立即可以用于新业务。",
+                          okText: "确认恢复",
+                          cancelText: "取消",
+                          onOk: () => restoreDeleted(item),
+                        })
+                      }
+                    >
+                      恢复
+                    </Button>
+                  ),
+                },
+              ]}
+            />
+          )}
+        </Panel>
+      ) : (
       <div className={styles.layout}>
         <Panel ariaLabel="组织树" head={`学校 ${schools.length}`}>
           {overview.isPending ? (
@@ -1016,6 +1206,7 @@ export function OrganizationDirectory() {
                 school={school}
                 onSaved={refetch}
                 canManageCities={!!session.tenantAdmin}
+                canDelete={canManageProfile}
               />
             ) : null
           }
@@ -1371,6 +1562,7 @@ export function OrganizationDirectory() {
           )}
         </Panel>
       </div>
+      )}
       {school ? (
         <CampusDistanceMatrixModal
           schoolId={school.id}

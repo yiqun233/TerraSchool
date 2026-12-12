@@ -241,6 +241,28 @@ class ResourcesHttp {
     return schools.updateStatus(id, input);
   }
 
+  @GetMapping("/schools/{id}/delete-blockers")
+  SchoolManagement.DeletionPreview schoolDeletionBlockers(@PathVariable UUID id) {
+    return schools.deletionPreview(id);
+  }
+
+  @PostMapping(value = "/schools/{id}/delete", consumes = "application/json")
+  @ResponseStatus(org.springframework.http.HttpStatus.NO_CONTENT)
+  void deleteSchool(@PathVariable UUID id, @RequestBody SchoolManagement.DeleteSchool input) {
+    schools.deleteSchool(id, input);
+  }
+
+  @PostMapping(value = "/schools/{id}/restore", consumes = "application/json")
+  SchoolManagement.SchoolView restoreSchool(
+      @PathVariable UUID id, @RequestBody SchoolManagement.RestoreSchool input) {
+    return schools.restoreSchool(id, input);
+  }
+
+  @GetMapping("/schools/deleted")
+  SchoolManagement.DeletedSchools deletedSchools() {
+    return new SchoolManagement.DeletedSchools(schools.deletedSchools());
+  }
+
   @GetMapping("/campuses/{id}/blockers")
   CampusLifecycle.CampusBlockers campusBlockers(@PathVariable UUID id) {
     return campuses.campusBlockers(id);

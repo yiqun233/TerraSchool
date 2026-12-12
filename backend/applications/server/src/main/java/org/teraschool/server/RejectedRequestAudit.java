@@ -640,6 +640,20 @@ class RejectedRequestAudit {
       } catch (IllegalArgumentException invalid) {
         /* 不记录原路径。 */
       }
+    } else if (path.matches("/api/organization/schools/[^/]+/delete")) {
+      action = FailureAudit.Action.ORGANIZATION_SCHOOL_DELETE;
+      try {
+        resource = UUID.fromString(path.split("/")[4]);
+      } catch (IllegalArgumentException invalid) {
+        /* 不记录原路径。 */
+      }
+    } else if (path.matches("/api/organization/schools/[^/]+/restore")) {
+      action = FailureAudit.Action.ORGANIZATION_SCHOOL_RESTORE;
+      try {
+        resource = UUID.fromString(path.split("/")[4]);
+      } catch (IllegalArgumentException invalid) {
+        /* 不记录原路径。 */
+      }
     } else if (path.matches("/api/organization/campuses/[^/]+/status")) {
       action = FailureAudit.Action.ORGANIZATION_CAMPUS_STATUS;
       try {

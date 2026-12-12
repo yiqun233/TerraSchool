@@ -317,6 +317,26 @@ public class AuditedOrganizationCommands
         FailureAudit.Action.ORGANIZATION_SCHOOL_STATUS, id, () -> schools.updateStatus(id, input));
   }
 
+  public SchoolManagement.DeletionPreview deletionPreview(UUID id) {
+    return schools.deletionPreview(id);
+  }
+
+  public SchoolView deleteSchool(UUID id, SchoolManagement.DeleteSchool input) {
+    return invoke(
+        FailureAudit.Action.ORGANIZATION_SCHOOL_DELETE, id, () -> schools.deleteSchool(id, input));
+  }
+
+  public SchoolView restoreSchool(UUID id, SchoolManagement.RestoreSchool input) {
+    return invoke(
+        FailureAudit.Action.ORGANIZATION_SCHOOL_RESTORE,
+        id,
+        () -> schools.restoreSchool(id, input));
+  }
+
+  public List<SchoolManagement.DeletedSchool> deletedSchools() {
+    return schools.deletedSchools();
+  }
+
   @Override
   public CampusLifecycle.CampusBlockers campusBlockers(UUID id) {
     return target.campusBlockers(id);

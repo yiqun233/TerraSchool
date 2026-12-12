@@ -52,7 +52,8 @@ public class TeacherSharingService implements TeacherSharing {
           var current = actors.requireResourceInTransaction("TEACHER", true);
           requireAccess(current, ownerSchoolId);
           return sql.fetch(
-                  "select id,name,active from organization.unit where tenant_id=? and kind='SCHOOL'"
+                  "select id,name,active from organization.unit where tenant_id=? and kind='SCHOOL' "
+                      + "and deleted_at is null"
                       + " and id in ("
                       + markers(
                           current.schools().stream()
@@ -278,7 +279,8 @@ public class TeacherSharingService implements TeacherSharing {
           boolean check =
               Boolean.TRUE.equals(
                   sql.fetchOne(
-                          "select teacher_course_check from organization.unit where id=? and kind='SCHOOL'",
+                          "select teacher_course_check from organization.unit where id=? and kind='SCHOOL' "
+                              + "and deleted_at is null",
                           targetSchoolId)
                       .get(0, Boolean.class));
           return new Courses(
@@ -419,7 +421,8 @@ public class TeacherSharingService implements TeacherSharing {
   private void requireSchool(UUID id, UUID tenantId, boolean active) {
     var row =
         sql.fetchOne(
-            "select active from organization.unit where tenant_id=? and id=? and kind='SCHOOL'",
+            "select active from organization.unit where tenant_id=? and id=? and kind='SCHOOL' "
+                + "and deleted_at is null",
             tenantId,
             id);
     if (row == null) throw new AccessDeniedException("学校不可访问");
@@ -430,7 +433,8 @@ public class TeacherSharingService implements TeacherSharing {
   private boolean courseCheck(UUID schoolId) {
     return Boolean.TRUE.equals(
         sql.fetchOne(
-                "select teacher_course_check from organization.unit where id=? and kind='SCHOOL'",
+                "select teacher_course_check from organization.unit where id=? and kind='SCHOOL' "
+                    + "and deleted_at is null",
                 schoolId)
             .get(0, Boolean.class));
   }

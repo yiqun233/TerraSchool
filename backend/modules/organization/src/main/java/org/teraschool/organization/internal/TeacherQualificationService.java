@@ -163,7 +163,8 @@ public class TeacherQualificationService {
             boolean courseCheck =
                 Boolean.TRUE.equals(
                     sql.fetchOne(
-                            "select teacher_course_check from organization.unit where id=? and kind='SCHOOL'",
+                            "select teacher_course_check from organization.unit where id=? and kind='SCHOOL' "
+                                + "and deleted_at is null",
                             schoolId)
                         .get(0, Boolean.class));
             if (courseCheck && !removed.isEmpty()) {
@@ -225,7 +226,8 @@ public class TeacherQualificationService {
   private boolean schoolCourseCheck(UUID schoolId) {
     return Boolean.TRUE.equals(
         sql.fetchOne(
-                "select teacher_course_check from organization.unit where id=? and kind='SCHOOL'",
+                "select teacher_course_check from organization.unit where id=? and kind='SCHOOL' "
+                    + "and deleted_at is null",
                 schoolId)
             .get(0, Boolean.class));
   }
@@ -316,7 +318,7 @@ public class TeacherQualificationService {
           privateSql()
               .execute(
                   "update organization.unit set teacher_course_check=?,version=version+1"
-                      + " where id=? and kind='SCHOOL' and version=?",
+                      + " where id=? and kind='SCHOOL' and version=? and deleted_at is null",
                   input.enabled(),
                   schoolId,
                   version);
@@ -792,7 +794,7 @@ public class TeacherQualificationService {
         privateSql()
             .fetchOne(
                 "select teacher_course_check,version,active from organization.unit"
-                    + " where id=? and kind='SCHOOL'"
+                    + " where id=? and kind='SCHOOL' and deleted_at is null"
                     + (forUpdate ? " for update" : ""),
                 schoolId);
     if (row == null) throw new AccessDeniedException("学校不可访问");

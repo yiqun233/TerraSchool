@@ -61,7 +61,8 @@ public class EmployeeSharingService implements EmployeeSharing {
               .schools()
               .contains(sourceSchoolId)) throw new AccessDeniedException("员工学校不可维护");
           return sql.fetch(
-                  "select id,name,active from organization.unit where tenant_id=? and kind='SCHOOL'"
+                  "select id,name,active from organization.unit where tenant_id=? and kind='SCHOOL' "
+                      + "and deleted_at is null"
                       + " and id in ("
                       + markers(
                           actor.schools().stream()
@@ -397,7 +398,8 @@ public class EmployeeSharingService implements EmployeeSharing {
   private void requireEmployeeShareTarget(UUID id, UUID tenantId, boolean requireActive) {
     var row =
         sql.fetchOne(
-            "select id,active from organization.unit where tenant_id=? and id=? and kind='SCHOOL'",
+            "select id,active from organization.unit where tenant_id=? and id=? and kind='SCHOOL' "
+                + "and deleted_at is null",
             tenantId,
             id);
     if (row == null) throw new AccessDeniedException("目标学校不可访问");

@@ -92,7 +92,11 @@ public class OrganizationMaintenance implements OrganizationCommands, CampusLife
           }
           var parent =
               sql.selectFrom(UNIT)
-                  .where(UNIT.ID.eq(command.schoolId()).and(UNIT.KIND.eq("SCHOOL")))
+                  .where(
+                      UNIT.ID
+                          .eq(command.schoolId())
+                          .and(UNIT.KIND.eq("SCHOOL"))
+                          .and(UNIT.DELETED_AT.isNull()))
                   .forUpdate()
                   .fetchOne();
           if (parent == null) throw new AccessDeniedException("学校不可访问");

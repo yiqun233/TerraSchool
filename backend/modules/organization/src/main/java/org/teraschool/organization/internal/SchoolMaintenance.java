@@ -1,6 +1,9 @@
 package org.teraschool.organization.internal;
 
+import java.time.OffsetDateTime;
+import java.util.ArrayList;
 import java.util.LinkedHashMap;
+import java.util.List;
 import java.util.Map;
 import java.util.Objects;
 import java.util.UUID;
@@ -222,6 +225,239 @@ public class SchoolMaintenance implements SchoolManagement {
   }
 
   @Override
+  public DeletionPreview deletionPreview(UUID id) {
+    if (id == null) throw new IllegalArgumentException("需要学校身份");
+    return provisioner.manage(
+        actor -> {
+          var row = schoolRow(id, false);
+          if (row == null || !actor.schools().contains(id))
+            throw new org.springframework.security.access.AccessDeniedException("学校不可访问");
+          var blockers = deletionBlockers(id);
+          return new DeletionPreview(
+              blockers.isEmpty(),
+              row.get("version", Long.class),
+              row.get("name", String.class),
+              blockers);
+        });
+  }
+
+  @Override
+  public SchoolView deleteSchool(UUID id, DeleteSchool input) {
+    if (id == null
+        || input == null
+        || input.expectedVersion() == null
+        || input.expectedVersion() < 0) throw new IllegalArgumentException("需要学校版本");
+    String reason = input.reason() == null ? "" : input.reason().strip();
+    if (reason.isEmpty()
+        || reason.length() > 200
+        || reason.codePoints().anyMatch(Character::isISOControl))
+      throw new IllegalArgumentException("删除原因必填且不得超过200字符");
+    return provisioner.manage(
+        actor -> {
+          var row = schoolRow(id, true, true);
+          if (row == null || !actor.schools().contains(id))
+            throw new org.springframework.security.access.AccessDeniedException("学校不可访问");
+          long version = row.get("version", Long.class);
+          if (version != input.expectedVersion())
+            throw new OrganizationConflict("VERSION_CONFLICT");
+          // 软删除天然幂等：已删除再删只回当前视图，不重复写审计。
+          if (row.get("deleted_at", OffsetDateTime.class) != null) return view(row);
+          var blockers = deletionBlockers(id);
+          if (!blockers.isEmpty()) throw blocked(id, blockers);
+          int updated =
+              sql.execute(
+                  "update organization.unit set deleted_at=now(),deleted_by=?,delete_reason=?,"
+                      + "version=version+1 where id=? and version=? and kind='SCHOOL' and deleted_at is null",
+                  actor.accountId(),
+                  reason,
+                  id,
+                  version);
+          if (updated == 0) throw new OrganizationConflict("VERSION_CONFLICT");
+          var changed = schoolRow(id, false, true);
+          // 标记后再复检：复检与更新之间仍可能有并发写入（例如刚导入的学员或收款），有数据即整体回滚。
+          var after = deletionBlockers(id);
+          if (!after.isEmpty()) throw blocked(id, after);
+          audit.append(
+              actor.tenantId(),
+              actor.accountId(),
+              "SCHOOL_DELETED",
+              id,
+              id,
+              row.get("name", String.class),
+              changed.get("name", String.class),
+              profileJson(row),
+              deletionJson(changed));
+          sql.execute(
+              "insert into audit.resource_event(tenant_id,actor_id,school_id,resource_id,kind,action,before_json,after_json,trace_id) values (?,?,?,?,'SCHOOL','DELETE',?::jsonb,?::jsonb,?)",
+              actor.tenantId(),
+              actor.accountId(),
+              id,
+              id,
+              profileJson(row),
+              deletionJson(changed),
+              RequestTrace.id());
+          return view(changed);
+        });
+  }
+
+  @Override
+  public SchoolView restoreSchool(UUID id, RestoreSchool input) {
+    if (id == null
+        || input == null
+        || input.expectedVersion() == null
+        || input.expectedVersion() < 0) throw new IllegalArgumentException("需要学校版本");
+    return provisioner.manage(
+        actor -> {
+          var row = schoolRow(id, true, true);
+          if (row == null || !actor.schools().contains(id))
+            throw new org.springframework.security.access.AccessDeniedException("学校不可访问");
+          long version = row.get("version", Long.class);
+          if (version != input.expectedVersion())
+            throw new OrganizationConflict("VERSION_CONFLICT");
+          if (row.get("deleted_at", OffsetDateTime.class) == null) return view(row);
+          try {
+            int updated =
+                sql.execute(
+                    "update organization.unit set deleted_at=null,deleted_by=null,delete_reason=null,"
+                        + "version=version+1 where id=? and version=? and kind='SCHOOL' and deleted_at is not null",
+                    id,
+                    version);
+            if (updated == 0) throw new OrganizationConflict("VERSION_CONFLICT");
+          } catch (DuplicateKeyException duplicate) {
+            // 回收站期间可能用同一编码重建了学校；恢复前必须让操作人先处理编码冲突。
+            if (Objects.toString(duplicate.getMessage(), "").contains("unit_school_code"))
+              throw new OrganizationConflict("SCHOOL_CODE_EXISTS");
+            throw duplicate;
+          }
+          var changed = schoolRow(id, false, true);
+          audit.append(
+              actor.tenantId(),
+              actor.accountId(),
+              "SCHOOL_RESTORED",
+              id,
+              id,
+              row.get("name", String.class),
+              changed.get("name", String.class),
+              deletionJson(row),
+              profileJson(changed));
+          sql.execute(
+              "insert into audit.resource_event(tenant_id,actor_id,school_id,resource_id,kind,action,before_json,after_json,trace_id) values (?,?,?,?,'SCHOOL','RESTORE',?::jsonb,?::jsonb,?)",
+              actor.tenantId(),
+              actor.accountId(),
+              id,
+              id,
+              deletionJson(row),
+              profileJson(changed),
+              RequestTrace.id());
+          return view(changed);
+        });
+  }
+
+  @Override
+  public List<DeletedSchool> deletedSchools() {
+    return provisioner.manage(
+        actor -> {
+          var ids = actor.schools();
+          if (ids.isEmpty()) return List.<DeletedSchool>of();
+          return sql.fetch(
+                  "select id,name,code,delete_reason,deleted_at,version from organization.unit"
+                      + " where kind='SCHOOL' and deleted_at is not null"
+                      + " and id=any(cast(? as uuid[])) order by deleted_at desc,id",
+                  (Object) ids.toArray(UUID[]::new))
+              .map(
+                  row ->
+                      new DeletedSchool(
+                          row.get("id", UUID.class),
+                          row.get("name", String.class),
+                          row.get("code", String.class),
+                          row.get("delete_reason", String.class),
+                          row.get("deleted_at", OffsetDateTime.class),
+                          row.get("version", Long.class)));
+        });
+  }
+
+  /** 删除阻断：组织自身、档案、报名、教务与收退款逐类计数，任一非零即不可删。 */
+  private List<DeletionBlocker> deletionBlockers(UUID id) {
+    var counts =
+        sql.fetchOne(
+            "select"
+                + " (select count(*) from organization.unit where school_id=? and kind='CAMPUS') as campus,"
+                + " (select count(*) from organization.employee where school_id=?) as employee,"
+                + " (select count(*) from organization.teacher where school_id=?) as teacher,"
+                + " (select count(*) from archive.student where school_id=?) as student,"
+                + " (select count(*) from enrollment.enrollment where school_id=?) as enrollment,"
+                + " (select count(*) from teaching.class where school_id=?) as classroom,"
+                + " (select count(*) from teaching.lesson l join teaching.class c on c.id=l.class_id"
+                + " where c.school_id=?) as lesson,"
+                + " (select count(*) from funds.receipt where school_id=?) as receipt,"
+                + " (select count(*) from funds.cash_refund where school_id=?) as refund",
+            id,
+            id,
+            id,
+            id,
+            id,
+            id,
+            id,
+            id,
+            id);
+    var blockers = new ArrayList<DeletionBlocker>();
+    addBlocker(blockers, "CAMPUS", "SCHOOL_HAS_CAMPUS", "个未删除校区", counts, "campus");
+    addBlocker(blockers, "EMPLOYEE", "SCHOOL_HAS_EMPLOYEE", "名员工", counts, "employee");
+    addBlocker(blockers, "TEACHER", "SCHOOL_HAS_TEACHER", "名教师", counts, "teacher");
+    addBlocker(blockers, "STUDENT", "SCHOOL_HAS_STUDENT", "份学员档案", counts, "student");
+    addBlocker(blockers, "ENROLLMENT", "SCHOOL_HAS_ENROLLMENT", "条报名", counts, "enrollment");
+    addBlocker(blockers, "CLASS", "SCHOOL_HAS_CLASS", "个班级", counts, "classroom");
+    addBlocker(blockers, "LESSON", "SCHOOL_HAS_LESSON", "个课次", counts, "lesson");
+    addBlocker(blockers, "RECEIPT", "SCHOOL_HAS_RECEIPT", "笔收款", counts, "receipt");
+    addBlocker(blockers, "REFUND", "SCHOOL_HAS_REFUND", "笔退款", counts, "refund");
+    return List.copyOf(blockers);
+  }
+
+  private static void addBlocker(
+      List<DeletionBlocker> blockers,
+      String category,
+      String code,
+      String unit,
+      Record counts,
+      String column) {
+    long count = counts.get(column, Long.class);
+    if (count > 0)
+      blockers.add(new DeletionBlocker(category, code, "存在 " + count + " " + unit, count));
+  }
+
+  /** 把计数明细转换成与停用阻断同形的 409 响应条目。 */
+  private static OrganizationBlocked blocked(UUID schoolId, List<DeletionBlocker> blockers) {
+    return new OrganizationBlocked(
+        "SCHOOL_HAS_BLOCKERS",
+        blockers.stream()
+            .map(
+                item ->
+                    new OrganizationStateCheck.Blocker(
+                        item.category(),
+                        item.code(),
+                        item.summary(),
+                        null,
+                        null,
+                        null,
+                        schoolId,
+                        null))
+            .toList());
+  }
+
+  /** 删除/恢复审计明细：原因、删除时间，以及“删除时阻断检查结果为空”的结论摘要。 */
+  private String deletionJson(Record row) {
+    var map = new LinkedHashMap<String, Object>();
+    map.put("name", row.get("name", String.class));
+    map.put("code", row.get("code", String.class));
+    map.put("deleteReason", row.get("delete_reason", String.class));
+    var deletedAt = row.get("deleted_at", OffsetDateTime.class);
+    map.put("deletedAt", deletedAt == null ? null : deletedAt.toString());
+    map.put("blockers", "NONE");
+    map.put("version", row.get("version", Long.class));
+    return json.writeValueAsString(map);
+  }
+
+  @Override
   public OrganizationUnit createSchool(CreateSchool input) {
     if (input == null
         || input.requestId() == null
@@ -269,14 +505,24 @@ public class SchoolMaintenance implements SchoolManagement {
   }
 
   private Record schoolRow(UUID id, boolean forUpdate) {
+    return schoolRow(id, forUpdate, false);
+  }
+
+  /**
+   * 按主键读取学校行。
+   *
+   * <p>默认排除已删除学校：档案、启停和阻断预览都只面向仍存在的学校；只有删除/恢复本身需要读到 已删除行来判断幂等。
+   */
+  private Record schoolRow(UUID id, boolean forUpdate, boolean includeDeleted) {
     return sql.fetchOne(
         "select u.id,u.name,u.active,u.version,u.code,u.short_name,u.full_name,u.city,u.city_code,"
-            + "u.schoolmaster,u.is_k12,u.legacy_code_b,"
+            + "u.schoolmaster,u.is_k12,u.legacy_code_b,u.deleted_at,u.deleted_by,u.delete_reason,"
             + "c.name as city_name,c.large_zone_code,c.large_zone_name,c.active as city_active"
             + " from organization.unit u"
             + " left join organization.geo_city c"
             + " on c.tenant_id=u.tenant_id and c.code=u.city_code"
             + " where u.id=? and u.kind='SCHOOL'"
+            + (includeDeleted ? "" : " and u.deleted_at is null")
             + (forUpdate ? " for update of u" : ""),
         id);
   }
