@@ -475,7 +475,7 @@ class ClassSettingsTest {
                 settings.updateClassSettings(
                     view.id(),
                     new UpdateClassSettings(
-                        requestId, view.version(), renamed, READER, "家长联系人备注")));
+                        requestId, view.version(), renamed, READER.toString(), "家长联系人备注")));
     assertThat(updated.name()).isEqualTo(renamed);
     assertThat(updated.ownerAccountId()).isEqualTo(READER);
     assertThat(updated.ownerAccountName()).isEqualTo(loginOf(READER));
@@ -508,7 +508,7 @@ class ClassSettingsTest {
                 settings.updateClassSettings(
                     view.id(),
                     new UpdateClassSettings(
-                        requestId, view.version(), renamed, READER, "家长联系人备注")));
+                        requestId, view.version(), renamed, READER.toString(), "家长联系人备注")));
     assertThat(replay.version()).isEqualTo(updated.version());
     assertThat(auditCount(view.id(), "CLASS_SETTINGS_UPDATED")).isEqualTo(1);
 
@@ -530,8 +530,38 @@ class ClassSettingsTest {
                     settings.updateClassSettings(
                         view.id(),
                         new UpdateClassSettings(
-                            requestId, view.version(), unique("换名"), READER, "家长联系人备注"))),
+                            requestId,
+                            view.version(),
+                            unique("换名"),
+                            READER.toString(),
+                            "家长联系人备注"))),
         "IDEMPOTENCY_MISMATCH");
+
+    // 责任人传空串表示清空，null 表示不改。
+    var cleared =
+        asActor(
+            TEACHER,
+            () ->
+                settings.updateClassSettings(
+                    view.id(),
+                    new UpdateClassSettings(
+                        UUID.randomUUID(), version(view.id()), null, "", null)));
+    assertThat(cleared.ownerAccountId()).isNull();
+    assertThat(cleared.ownerAccountName()).isNull();
+    assertThat(cleared.name()).isEqualTo(renamed);
+    assertThat(cleared.note()).isEqualTo("家长联系人备注");
+
+    assertThatThrownBy(
+            () ->
+                asActor(
+                    TEACHER,
+                    () ->
+                        settings.updateClassSettings(
+                            view.id(),
+                            new UpdateClassSettings(
+                                UUID.randomUUID(), version(view.id()), null, "不是账号", null))))
+        .isInstanceOf(IllegalArgumentException.class)
+        .hasMessage("责任人账号格式不正确");
   }
 
   @Test
@@ -545,7 +575,11 @@ class ClassSettingsTest {
                         settings.updateClassSettings(
                             view.id(),
                             new UpdateClassSettings(
-                                UUID.randomUUID(), view.version(), null, UUID.randomUUID(), null))))
+                                UUID.randomUUID(),
+                                view.version(),
+                                null,
+                                UUID.randomUUID().toString(),
+                                null))))
         .isInstanceOf(IllegalArgumentException.class)
         .hasMessage("责任人必须是本校启用账号");
     assertThatThrownBy(
@@ -556,7 +590,11 @@ class ClassSettingsTest {
                         settings.updateClassSettings(
                             view.id(),
                             new UpdateClassSettings(
-                                UUID.randomUUID(), view.version(), null, NO_ACCESS, null))))
+                                UUID.randomUUID(),
+                                view.version(),
+                                null,
+                                NO_ACCESS.toString(),
+                                null))))
         .isInstanceOf(IllegalArgumentException.class)
         .hasMessage("责任人必须在本校具备教务读取权限");
     assertThatThrownBy(
@@ -819,7 +857,9 @@ class ClassSettingsTest {
             .orElseThrow();
     assertThat(primary.hours()).isEqualTo("12.50");
     assertThat(primary.plannedLessons()).isEqualTo(6);
-    assertThat(changeCount(view.id(), "ADD")).isEqualTo(2);
+    // 建班已落一条主课程行：主课程是 UPDATE，扩展课程是 ADD。
+    assertThat(changeCount(view.id(), "UPDATE")).isEqualTo(1);
+    assertThat(changeCount(view.id(), "ADD")).isEqualTo(1);
 
     // 同请求号同载荷重放：不重复写变更记录。
     asActor(
@@ -833,7 +873,8 @@ class ClassSettingsTest {
                     List.of(
                         new CurriculumPlanItem(CURRICULUM, "12.50", 6),
                         new CurriculumPlanItem(EXTRA_CURRICULUM, "8.00", 0)))));
-    assertThat(changeCount(view.id(), "ADD")).isEqualTo(2);
+    assertThat(changeCount(view.id(), "ADD")).isEqualTo(1);
+    assertThat(changeCount(view.id(), "UPDATE")).isEqualTo(1);
 
     var extraLesson = lesson(view.id(), "2026-07-01", EXTRA_CURRICULUM, "DRAFT");
     assertConflict(
@@ -904,6 +945,37 @@ class ClassSettingsTest {
                             List.of(new CurriculumPlanItem(CURRICULUM, "12.50", 9))))),
         "VERSION_CONFLICT");
     assertThat(auditCount(view.id(), "CLASS_CURRICULUM_UPDATED")).isEqualTo(2);
+  }
+
+  @Test
+  void newClassSeedsPrimaryCurriculumPlan() {
+    var view = newClass(unique("初始课程班"));
+    var plan = asActor(TEACHER, () -> settings.curriculumPlan(view.id()));
+    assertThat(plan)
+        .singleElement()
+        .satisfies(
+            row -> {
+              assertThat(row.curriculumId()).isEqualTo(CURRICULUM);
+              // 建班按该课程当前已发布价格版本的课时初始化，计划课次留 0。
+              assertThat(row.hours()).isEqualTo("10.00");
+              assertThat(row.plannedLessons()).isZero();
+              assertThat(row.scheduledLessons()).isZero();
+            });
+
+    assertConflict(
+        () ->
+            asActor(
+                TEACHER,
+                () ->
+                    settings.saveCurriculumPlan(
+                        view.id(),
+                        new SaveCurriculumPlan(
+                            UUID.randomUUID(),
+                            version(view.id()),
+                            List.of(new CurriculumPlanItem(EXTRA_CURRICULUM, "8.00", 0))))),
+        "CLASS_CURRICULUM_PRIMARY_REQUIRED");
+    // 拒绝后主课程行仍在，课程计划不会变成空表。
+    assertThat(asActor(TEACHER, () -> settings.curriculumPlan(view.id()))).hasSize(1);
   }
 
   @Test

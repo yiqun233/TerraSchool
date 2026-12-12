@@ -1910,10 +1910,33 @@ public class TeachingService implements TeachingQueries, TeachingCommands, Consu
             if (uniqueViolation(error)) throw new TeachingConflict("DUPLICATE_CLASS_NAME");
             throw error;
           }
+          seedPrimaryCurriculum(scope.tenantId(), id, command.curriculumId());
           rememberRequest(scope, command.requestId(), "CLASS", id, fingerprint);
           audit(scope, "CLASS_CREATED", id, command.schoolId(), "");
           return classView(requireClass(verified, id), school.name());
         });
+  }
+
+  /**
+   * 新班同步落一条主课程计划行：课时取该课程当前已发布价格版本的课时，计划课次留 0（课时口径与 teaching.class_curriculum.hours 一致，排课与退费继续按它计算）。
+   */
+  private void seedPrimaryCurriculum(UUID tenantId, UUID classId, UUID curriculumId) {
+    var row =
+        sql.fetchOne(
+            "select pv.hours from product.price_version pv"
+                + " join product.product p on p.id=pv.product_id"
+                + " where p.tenant_id=? and p.curriculum_id=? and pv.status='PUBLISHED'"
+                + " order by pv.effective_from desc, pv.version_no desc limit 1",
+            tenantId,
+            curriculumId);
+    var hours = row == null ? null : row.get("hours", BigDecimal.class);
+    sql.execute(
+        "insert into teaching.class_curriculum(tenant_id,class_id,curriculum_id,hours)"
+            + " values (?,?,?,?)",
+        tenantId,
+        classId,
+        curriculumId,
+        hours == null ? BigDecimal.ZERO : hours);
   }
 
   @Override

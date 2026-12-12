@@ -32,9 +32,13 @@ public interface ClassSettingsOperations {
   /** 责任人候选：同校启用且具备 TEACHING_READ 的账号。 */
   record OwnerOption(UUID accountId, String login) {}
 
-  /** 更新班级设置；字段为 null 表示保持不变，note 传空串表示清空。 */
+  /**
+   * 更新班级设置。
+   *
+   * <p>字段为 null 表示保持不变；note 与 ownerAccountId 传空串表示清空（责任人传空串即取消责任人，null 才是不改）。
+   */
   record UpdateClassSettings(
-      UUID requestId, long expectedVersion, String name, UUID ownerAccountId, String note) {}
+      UUID requestId, long expectedVersion, String name, String ownerAccountId, String note) {}
 
   /** 班级续期：只改结束日，不改已排课次、不阻断排课。 */
   record ExtendClassPlan(UUID requestId, long expectedVersion, String newEndsOn, String reason) {}
