@@ -390,11 +390,11 @@ class OrganizationLifecycleTest {
                 null,
                 null,
                 null,
-                "C-A",
+                "CA",
                 "021-1234",
                 employee,
                 null));
-    assertThat(linked.code()).isEqualTo("C-A");
+    assertThat(linked.code()).isEqualTo("CA");
     assertThat(linked.contactPhone()).isEqualTo("021-1234");
     assertThat(linked.managerEmployeeId()).isEqualTo(employee);
     assertThat(linked.managerName()).isEqualTo("负责人甲");
@@ -404,8 +404,8 @@ class OrganizationLifecycleTest {
                 organizationCommands.rename(
                     campusB,
                     new RenameOrganizationUnit(
-                        0L, "校区西", null, null, null, null, null, null, null, null, "C-A", null,
-                        null, null)))
+                        0L, "校区西", null, null, null, null, null, null, null, null, "CA", null, null,
+                        null)))
         .isInstanceOf(OrganizationConflict.class)
         .hasMessage("CAMPUS_CODE_EXISTS");
     update("update organization.employee set active=false where id=?", employee);

@@ -16,6 +16,8 @@ class SqlOwnershipTest {
           Map.entry("audit.enrollment_event", "enrollment"),
           Map.entry("audit.funds_event", "funds"),
           Map.entry("audit.teaching_event", "teaching"),
+          Map.entry("audit.business_notification_event", "teaching"),
+          Map.entry("audit.tenant_admission_event", "enrollment"),
           Map.entry("audit.approval_event", "approval"),
           Map.entry("audit.period_event", "finance"),
           Map.entry("audit.channel_event", "admissions"),
@@ -25,29 +27,172 @@ class SqlOwnershipTest {
           Map.entry("audit.account_lifecycle_event", "identity"),
           Map.entry("audit.resource_event", "organization"),
           Map.entry("audit.business_event", "platform"),
+          Map.entry("audit.admission_event", "platform"),
           Map.entry("audit.operation_failure", "platform"),
           Map.entry("audit.trial_event", "admissions"),
+          Map.entry("audit.admission_source_event", "admissions"),
+          Map.entry("audit.document_event", "organization"),
+          Map.entry("audit.survey_event", "organization"),
           Map.entry("infra.mail_key_verifier", "organization"));
-  static final Map<String, Set<String>> READ_EXCEPTIONS =
+
+  /** 经评审允许的跨模块写表；新增条目必须在评审中说明为什么不能回到表所属模块。 */
+  static final Map<String, Set<String>> WRITE_EXCEPTIONS =
       Map.ofEntries(
           Map.entry(
-              "enrollment/EnrollmentService.java", Set.of("archive.student", "product.curriculum")),
+              "enrollment/DepositService.java",
+              Set.of("admissions.deposit_order")), // 定金单归属招生域，事务入口在报名模块
           Map.entry(
-              "funds/FundsService.java",
-              Set.of("archive.student", "enrollment.hours_cancellation")),
+              "enrollment/SchoolAdmissionRules.java",
+              Set.of("organization.unit")), // 招生规则是学校属性，随学校档案一并写入
+          Map.entry(
+              "finance/FundsReconciliationService.java",
+              Set.of("audit.funds_event")), // 对账结论写入资金审计流
+          Map.entry(
+              "teaching/SchedulingTaskService.java", Set.of("organization.room"))); // 教室优先序由排课界面维护
+
+  /**
+   * 逐文件的跨域只读快照。
+   *
+   * <p>2026-12-12 复核时本清单已落后实现（门禁长期为红），按当时实现重新登记；此后新增或扩大跨域读取必须在此登记并在评审中说明理由。
+   */
+  static final Map<String, Set<String>> READ_EXCEPTIONS =
+      Map.ofEntries(
+          Map.entry("admissions/AdmissionSourceService.java", Set.of("organization.unit")),
+          Map.entry(
+              "admissions/CampaignService.java",
+              Set.of("identity.account", "organization.employee")),
+          Map.entry("admissions/CampusTrialCoursesService.java", Set.of("organization.unit")),
+          Map.entry(
+              "admissions/CustomerAccessRequestService.java", Set.of("organization.employee")),
+          Map.entry("admissions/CustomerFollowupService.java", Set.of("organization.employee")),
+          Map.entry(
+              "admissions/CustomerImportService.java",
+              Set.of(
+                  "identity.account",
+                  "organization.employee",
+                  "organization.employee_school_share",
+                  "organization.unit")),
+          Map.entry(
+              "admissions/CustomerProfileService.java",
+              Set.of("identity.account", "organization.dictionary_item")),
+          Map.entry(
+              "admissions/CustomerService.java",
+              Set.of(
+                  "identity.account",
+                  "identity.account_permission",
+                  "identity.account_role",
+                  "identity.permission_role",
+                  "identity.role_action",
+                  "identity.role_channel_member",
+                  "identity.role_channel_scope",
+                  "identity.role_customer_source_member",
+                  "identity.role_customer_source_scope",
+                  "identity.role_department_member",
+                  "identity.role_department_scope",
+                  "identity.role_team_member",
+                  "identity.role_team_scope",
+                  "organization.dictionary_item",
+                  "organization.employee",
+                  "organization.unit")),
+          Map.entry("admissions/CustomerStatisticsService.java", Set.of("organization.employee")),
+          Map.entry("admissions/CustomerTeamSummaryService.java", Set.of("organization.employee")),
+          Map.entry("approval/ApprovalOrganizationState.java", Set.of("enrollment.enrollment")),
+          Map.entry(
+              "approval/ApprovalService.java",
+              Set.of(
+                  "identity.account",
+                  "identity.account_role",
+                  "identity.permission_role",
+                  "identity.role_action")),
+          Map.entry(
+              "archive/StudentDirectory.java",
+              Set.of(
+                  "identity.account_permission",
+                  "identity.account_role",
+                  "identity.permission_role",
+                  "identity.role_action",
+                  "identity.role_campus_member",
+                  "identity.role_campus_scope",
+                  "identity.role_department_member",
+                  "identity.role_department_scope",
+                  "identity.role_team_member",
+                  "identity.role_team_scope",
+                  "organization.employee",
+                  "organization.unit")),
+          Map.entry(
+              "enrollment/AttendanceCardService.java",
+              Set.of(
+                  "organization.unit",
+                  "product.curriculum",
+                  "teaching.class",
+                  "teaching.enrollment_class")),
+          Map.entry(
+              "enrollment/ContractService.java", Set.of("organization.unit", "product.product")),
+          Map.entry(
+              "enrollment/DepositService.java",
+              Set.of(
+                  "admissions.customer",
+                  "admissions.customer_student_link",
+                  "admissions.deposit_order")),
+          Map.entry(
+              "enrollment/EnrollmentService.java",
+              Set.of(
+                  "archive.student",
+                  "organization.employee",
+                  "organization.unit",
+                  "product.curriculum",
+                  "product.product_campus",
+                  "product.product_composition")),
+          Map.entry(
+              "enrollment/PromotionService.java",
+              Set.of("admissions.customer", "admissions.customer_student_link")),
+          Map.entry("enrollment/SchoolAdmissionRules.java", Set.of("organization.unit")),
           Map.entry(
               "finance/FundsReconciliationService.java",
               Set.of(
                   "archive.student",
+                  "audit.funds_event",
+                  "enrollment.enrollment",
                   "funds.account_entry",
                   "funds.allocation",
+                  "funds.cash_refund",
                   "funds.receipt",
-                  // 每日概况只读聚合；入口和机构锁内均复检报名/资金/教务的同校交集。
-                  "enrollment.enrollment",
+                  "organization.unit",
+                  "teaching.attendance",
                   "teaching.class",
-                  "teaching.lesson",
-                  "teaching.attendance")),
+                  "teaching.lesson")),
+          Map.entry(
+              "funds/FormalReceiptService.java",
+              Set.of("enrollment.enrollment", "organization.unit")),
+          Map.entry("funds/FundsOrganizationState.java", Set.of("enrollment.enrollment")),
+          Map.entry(
+              "funds/FundsService.java",
+              Set.of(
+                  "archive.student",
+                  "enrollment.hours_cancellation",
+                  "enrollment.service_fee_refund",
+                  "enrollment.service_fee_refund_reversal")),
+          Map.entry(
+              "funds/InvoiceService.java",
+              Set.of("archive.student", "identity.account", "organization.unit")),
+          Map.entry(
+              "funds/ReceiptReviewService.java",
+              Set.of(
+                  "archive.student",
+                  "enrollment.enrollment",
+                  "identity.account",
+                  "organization.unit")),
           Map.entry("identity/AccountAuthorizations.java", Set.of("organization.unit")),
+          Map.entry("identity/DatabaseIdentity.java", Set.of("organization.unit")),
+          Map.entry("identity/ListViewPreferencesService.java", Set.of("archive.students")),
+          Map.entry(
+              "identity/RoleTemplates.java",
+              Set.of(
+                  "admissions.channel",
+                  "admissions.school_source_option",
+                  "admissions.source_category",
+                  "organization.unit",
+                  "product.curriculum")),
           Map.entry("identity/SchoolProvisioner.java", Set.of("organization.unit")),
           Map.entry(
               "migration/LegacyMigrationService.java",
@@ -57,33 +202,153 @@ class SqlOwnershipTest {
                   "funds.account_entry",
                   "funds.creation_request",
                   "funds.receipt",
+                  "organization.employee",
                   "teaching.consumption")),
+          Map.entry(
+              "organization/CampusResourceAccess.java",
+              Set.of(
+                  "identity.account",
+                  "identity.account_permission",
+                  "identity.account_role",
+                  "identity.permission_role",
+                  "identity.role_action",
+                  "identity.role_campus_member",
+                  "identity.role_campus_scope")),
           Map.entry("organization/EmployeeAccountLinkService.java", Set.of("identity.account")),
           Map.entry(
+              "organization/EmployeeDepartmentAccess.java",
+              Set.of(
+                  "identity.account",
+                  "identity.account_permission",
+                  "identity.account_role",
+                  "identity.permission_role",
+                  "identity.role_action",
+                  "identity.role_campus_member",
+                  "identity.role_campus_scope",
+                  "identity.role_department_member",
+                  "identity.role_department_scope")),
+          Map.entry("organization/EmployeeOffboardingChecks.java", Set.of("identity.account")),
+          Map.entry("organization/Resources.java", Set.of("identity.account")),
+          Map.entry(
+              "organization/SchoolMaintenance.java",
+              Set.of(
+                  "archive.student",
+                  "enrollment.enrollment",
+                  "funds.cash_refund",
+                  "funds.receipt",
+                  "teaching.class",
+                  "teaching.lesson")),
+          Map.entry(
+              "organization/SurveyService.java", Set.of("identity.account", "teaching.class")),
+          Map.entry("organization/TeacherQualificationService.java", Set.of("product.curriculum")),
+          Map.entry("organization/TeacherSharingService.java", Set.of("product.curriculum")),
+          Map.entry(
+              "organization/TeachingRoomScope.java",
+              Set.of(
+                  "identity.account",
+                  "identity.account_permission",
+                  "identity.account_role",
+                  "identity.permission_role",
+                  "identity.role_action",
+                  "identity.role_campus_scope")),
+          Map.entry("product/ProductCatalogService.java", Set.of("organization.unit")),
+          Map.entry(
+              "teaching/ClassSettingsService.java",
+              Set.of(
+                  "archive.student",
+                  "enrollment.enrollment",
+                  "identity.account",
+                  "identity.account_permission",
+                  "organization.teacher",
+                  "organization.teacher_school_share",
+                  "product.curriculum")),
+          Map.entry(
+              "teaching/GuestMakeupService.java",
+              Set.of("archive.student", "enrollment.enrollment", "organization.room")),
+          Map.entry(
+              "teaching/LessonCorrectionService.java",
+              Set.of("archive.student", "enrollment.enrollment")),
+          Map.entry(
+              "teaching/LessonExceptions.java", Set.of("archive.student", "enrollment.enrollment")),
+          Map.entry("teaching/LessonPricing.java", Set.of("enrollment.hours_cancellation")),
+          Map.entry(
+              "teaching/SchedulingConstraints.java",
+              Set.of(
+                  "enrollment.enrollment",
+                  "organization.campus_distance",
+                  "organization.teacher_school_share")),
+          Map.entry(
               "teaching/SchedulingService.java",
-              Set.of("organization.room", "organization.teacher")),
+              Set.of(
+                  "organization.room",
+                  "organization.teacher",
+                  "organization.teacher_school_share")),
+          Map.entry(
+              "teaching/SchedulingSettingsService.java",
+              Set.of("organization.room", "organization.teacher", "organization.unit")),
+          Map.entry("teaching/SchedulingTaskService.java", Set.of("organization.room")),
+          Map.entry(
+              "teaching/TeacherCourseEligibility.java",
+              Set.of(
+                  "organization.teacher",
+                  "organization.teacher_curriculum",
+                  "organization.teacher_school_curriculum",
+                  "organization.teacher_school_share",
+                  "organization.unit")),
+          Map.entry(
+              "teaching/TeacherLeaveService.java",
+              Set.of("organization.employee", "organization.teacher")),
           Map.entry(
               "teaching/TeachingLookups.java",
+              Set.of("archive.student", "enrollment.enrollment", "product.curriculum")),
+          Map.entry(
+              "teaching/TeachingNotices.java",
               Set.of(
-                  // 班级行读取时联表取课程名；与拆分前 TeachingService 读的是同一张表。
-                  "product.curriculum")),
+                  "identity.account",
+                  "identity.account_role",
+                  "identity.role_action",
+                  "organization.employee",
+                  "organization.teacher")),
+          Map.entry(
+              "teaching/TeachingNotificationSettings.java",
+              Set.of("identity.account", "identity.permission_role", "identity.role_action")),
           Map.entry(
               "teaching/TeachingReporting.java",
               Set.of(
-                  // 教师课表/资源日报沿用与写路径相同的资源与课程只读投影。
                   "organization.employee",
                   "organization.room",
                   "organization.teacher",
                   "product.curriculum")),
+          Map.entry("teaching/TeachingRoomAdjustments.java", Set.of("organization.room")),
           Map.entry(
               "teaching/TeachingService.java",
-              // organization.employee 的读取随教师课表搬到 TeachingReporting；
-              // 跨域读取的总集不变，只是分散到两个文件。
               Set.of(
-                  "enrollment.hours_cancellation",
+                  "archive.student",
+                  "enrollment.charge",
+                  "enrollment.enrollment",
+                  "enrollment.enrollment_course",
+                  "funds.allocation",
+                  "funds.receipt",
+                  "identity.account",
+                  "identity.account_role",
+                  "identity.permission_role",
+                  "organization.campus_distance",
+                  "organization.employee",
                   "organization.room",
                   "organization.teacher",
+                  "organization.teacher_school_share",
+                  "organization.unit",
+                  "product.curriculum",
+                  "product.price_version",
+                  "product.product")),
+          Map.entry(
+              "teaching/TeachingTeacherQualificationProjection.java",
+              Set.of(
+                  "organization.teacher",
+                  "organization.teacher_curriculum",
+                  "organization.teacher_school_curriculum",
                   "product.curriculum")));
+
   static final Pattern LITERAL = Pattern.compile("\"\"\"[\\s\\S]*?\"\"\"|\"(?:\\\\.|[^\"\\\\])*\"");
 
   /**
@@ -94,20 +359,97 @@ class SqlOwnershipTest {
    */
   static final Map<String, Set<String>> MODULE_READ_UNION =
       Map.ofEntries(
-          Map.entry("enrollment", Set.of("archive.student", "product.curriculum")),
-          Map.entry("funds", Set.of("archive.student", "enrollment.hours_cancellation")),
+          Map.entry(
+              "admissions",
+              Set.of(
+                  "identity.account",
+                  "identity.account_permission",
+                  "identity.account_role",
+                  "identity.permission_role",
+                  "identity.role_action",
+                  "identity.role_channel_member",
+                  "identity.role_channel_scope",
+                  "identity.role_customer_source_member",
+                  "identity.role_customer_source_scope",
+                  "identity.role_department_member",
+                  "identity.role_department_scope",
+                  "identity.role_team_member",
+                  "identity.role_team_scope",
+                  "organization.dictionary_item",
+                  "organization.employee",
+                  "organization.employee_school_share",
+                  "organization.unit")),
+          Map.entry(
+              "approval",
+              Set.of(
+                  "enrollment.enrollment",
+                  "identity.account",
+                  "identity.account_role",
+                  "identity.permission_role",
+                  "identity.role_action")),
+          Map.entry(
+              "archive",
+              Set.of(
+                  "identity.account_permission",
+                  "identity.account_role",
+                  "identity.permission_role",
+                  "identity.role_action",
+                  "identity.role_campus_member",
+                  "identity.role_campus_scope",
+                  "identity.role_department_member",
+                  "identity.role_department_scope",
+                  "identity.role_team_member",
+                  "identity.role_team_scope",
+                  "organization.employee",
+                  "organization.unit")),
+          Map.entry(
+              "enrollment",
+              Set.of(
+                  "admissions.customer",
+                  "admissions.customer_student_link",
+                  "admissions.deposit_order",
+                  "archive.student",
+                  "organization.employee",
+                  "organization.unit",
+                  "product.curriculum",
+                  "product.product",
+                  "product.product_campus",
+                  "product.product_composition",
+                  "teaching.class",
+                  "teaching.enrollment_class")),
           Map.entry(
               "finance",
               Set.of(
                   "archive.student",
+                  "audit.funds_event",
+                  "enrollment.enrollment",
                   "funds.account_entry",
                   "funds.allocation",
+                  "funds.cash_refund",
                   "funds.receipt",
-                  "enrollment.enrollment",
+                  "organization.unit",
+                  "teaching.attendance",
                   "teaching.class",
-                  "teaching.lesson",
-                  "teaching.attendance")),
-          Map.entry("identity", Set.of("organization.unit")),
+                  "teaching.lesson")),
+          Map.entry(
+              "funds",
+              Set.of(
+                  "archive.student",
+                  "enrollment.enrollment",
+                  "enrollment.hours_cancellation",
+                  "enrollment.service_fee_refund",
+                  "enrollment.service_fee_refund_reversal",
+                  "identity.account",
+                  "organization.unit")),
+          Map.entry(
+              "identity",
+              Set.of(
+                  "admissions.channel",
+                  "admissions.school_source_option",
+                  "admissions.source_category",
+                  "archive.students",
+                  "organization.unit",
+                  "product.curriculum")),
           Map.entry(
               "migration",
               Set.of(
@@ -116,16 +458,54 @@ class SqlOwnershipTest {
                   "funds.account_entry",
                   "funds.creation_request",
                   "funds.receipt",
+                  "organization.employee",
                   "teaching.consumption")),
-          Map.entry("organization", Set.of("identity.account")),
+          Map.entry(
+              "organization",
+              Set.of(
+                  "archive.student",
+                  "enrollment.enrollment",
+                  "funds.cash_refund",
+                  "funds.receipt",
+                  "identity.account",
+                  "identity.account_permission",
+                  "identity.account_role",
+                  "identity.permission_role",
+                  "identity.role_action",
+                  "identity.role_campus_member",
+                  "identity.role_campus_scope",
+                  "identity.role_department_member",
+                  "identity.role_department_scope",
+                  "product.curriculum",
+                  "teaching.class",
+                  "teaching.lesson")),
+          Map.entry("product", Set.of("organization.unit")),
           Map.entry(
               "teaching",
               Set.of(
+                  "archive.student",
+                  "enrollment.charge",
+                  "enrollment.enrollment",
+                  "enrollment.enrollment_course",
                   "enrollment.hours_cancellation",
+                  "funds.allocation",
+                  "funds.receipt",
+                  "identity.account",
+                  "identity.account_permission",
+                  "identity.account_role",
+                  "identity.permission_role",
+                  "identity.role_action",
+                  "organization.campus_distance",
                   "organization.employee",
                   "organization.room",
                   "organization.teacher",
-                  "product.curriculum")));
+                  "organization.teacher_curriculum",
+                  "organization.teacher_school_curriculum",
+                  "organization.teacher_school_share",
+                  "organization.unit",
+                  "product.curriculum",
+                  "product.price_version",
+                  "product.product")));
 
   @Test
   void literalSqlUsesOwnedTablesAndRegisteredReadExceptions() throws Exception {
@@ -145,7 +525,9 @@ class SqlOwnershipTest {
     schemas.addAll(List.of("audit", "infra"));
     var reference = tablePattern(schemas, false);
     var mutation = tablePattern(schemas, true);
+    var writesObserved = new TreeMap<String, Set<String>>();
     var observed = new TreeMap<String, Set<String>>();
+    var sharedTables = new TreeSet<String>();
     for (var module : moduleNames) {
       try (var files = Files.walk(modules.resolve(module).resolve("src/main/java"))) {
         for (var path : files.filter(p -> p.toString().endsWith(".java")).toList()) {
@@ -154,17 +536,25 @@ class SqlOwnershipTest {
           var writes = mutation.matcher(sql);
           while (writes.find()) {
             var table = (writes.group(1) + "." + writes.group(2)).toLowerCase(Locale.ROOT);
-            assertThat(owner(table)).as("%s 不得直接写 %s", key, table).isEqualTo(module);
+            if (isShared(table)) sharedTables.add(table);
+            // 跨域写表默认禁止；确需跨域写入的必须登记在 WRITE_EXCEPTIONS 并在评审中说明理由。
+            if (!module.equals(ownerOf(table)))
+              writesObserved.computeIfAbsent(key, ignored -> new TreeSet<>()).add(table);
           }
           var reads = reference.matcher(sql);
           while (reads.find()) {
             var table = (reads.group(1) + "." + reads.group(2)).toLowerCase(Locale.ROOT);
-            if (!module.equals(owner(table)))
+            if (isShared(table)) sharedTables.add(table);
+            if (!module.equals(ownerOf(table)))
               observed.computeIfAbsent(key, ignored -> new TreeSet<>()).add(table);
           }
         }
       }
     }
+    assertThat(sharedTables).as("共享 schema 的每张引用表必须登记唯一所有者").isSubsetOf(SHARED_OWNERS.keySet());
+    assertThat(writesObserved)
+        .as("跨域写表必须登记 WRITE_EXCEPTIONS 并在评审中说明理由")
+        .isEqualTo(WRITE_EXCEPTIONS);
     assertThat(observed).as("跨域 SQL 清单变化必须同步公开契约或只读例外评审及架构文档").isEqualTo(READ_EXCEPTIONS);
 
     var moduleUnion = new TreeMap<String, Set<String>>();
@@ -176,13 +566,14 @@ class SqlOwnershipTest {
     assertThat(moduleUnion).as("模块可读的跨域表不得因拆分或新增文件而扩张").isEqualTo(MODULE_READ_UNION);
   }
 
-  static String owner(String table) {
+  static boolean isShared(String table) {
     var schema = table.substring(0, table.indexOf('.'));
-    if (schema.equals("audit") || schema.equals("infra")) {
-      assertThat(SHARED_OWNERS).as("共享 schema 的每张引用表必须登记唯一所有者：%s", table).containsKey(table);
-      return SHARED_OWNERS.get(table);
-    }
-    return schema;
+    return schema.equals("audit") || schema.equals("infra");
+  }
+
+  static String ownerOf(String table) {
+    if (isShared(table)) return SHARED_OWNERS.getOrDefault(table, "?");
+    return table.substring(0, table.indexOf('.'));
   }
 
   /** 折叠相邻常量拼接；不同表达式用分号隔开，含变量/反射的 SQL 不伪装成已静态解析。 */

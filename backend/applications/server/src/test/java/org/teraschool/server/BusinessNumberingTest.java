@@ -91,7 +91,7 @@ class BusinessNumberingTest {
   @Test
   void defaultsCanBeScopedPreviewedAndIssuedAtomically() throws Exception {
     var tenantRules = asActor(() -> numbering.rules(null));
-    assertThat(tenantRules).hasSize(5);
+    assertThat(tenantRules).hasSize(6);
     var studentRule =
         tenantRules.stream()
             .filter(rule -> rule.kind().equals("STUDENT"))

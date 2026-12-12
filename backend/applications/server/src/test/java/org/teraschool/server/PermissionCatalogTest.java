@@ -42,7 +42,14 @@ class PermissionCatalogTest {
           Map.entry("AUTHORIZATION_MANAGE", "由 PermissionRules 的四个布尔统一计算，供授权管理入口使用"),
           Map.entry("TENANT_BRANDING_WRITE", "由 CanWriteBranding 计算，供品牌写入使用"),
           Map.entry("ROOM_READ", "资源枚举 Kind.ROOM 通过 kind.name() 传入，没有字面量调用点"),
-          Map.entry("ROOM_MAINTAIN", "资源枚举 Kind.ROOM 通过 kind.name() 传入，没有字面量调用点"));
+          Map.entry("ROOM_MAINTAIN", "资源枚举 Kind.ROOM 通过 kind.name() 传入，没有字面量调用点"),
+          Map.entry("CONTRACT_TEMPLATE_EDIT", "由 ContractService 的私有常量 TEMPLATE_EDIT 传入，正则扫不到字面量"),
+          Map.entry(
+              "CONTRACT_TEMPLATE_PREVIEW", "由 ContractService 的私有常量 TEMPLATE_PREVIEW 传入，正则扫不到字面量"),
+          Map.entry(
+              "CONTRACT_TEMPLATE_PUBLISH", "由 ContractService 的私有常量 TEMPLATE_PUBLISH 传入，正则扫不到字面量"),
+          Map.entry("CONTRACT_USE", "由 ContractService 的私有常量 CONTRACT_USE 传入，正则扫不到字面量"),
+          Map.entry("PAYMENT_EXCEPTION_GRANT", "由 SchoolAdmissionRules 的私有常量 GRANT 传入，正则扫不到字面量"));
 
   /**
    * 目录里存在、但当前没有任何校验入口的动作。

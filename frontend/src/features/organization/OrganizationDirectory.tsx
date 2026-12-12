@@ -1159,409 +1159,415 @@ export function OrganizationDirectory() {
           )}
         </Panel>
       ) : (
-      <div className={styles.layout}>
-        <Panel ariaLabel="组织树" head={`学校 ${schools.length}`}>
-          {overview.isPending ? (
-            <LoadingBlock>正在读取组织目录…</LoadingBlock>
-          ) : schools.length === 0 ? (
-            <StateBlock
-              title="当前范围内暂无学校"
-              hint="账号还没有可读的学校；请先建校，或联系机构管理员调整学校范围。"
-            />
-          ) : (
-            <Tree
-              blockNode
-              treeData={treeData}
-              selectedKeys={selectedKeys}
-              expandedKeys={expanded}
-              onExpand={(keys) => setExpanded(keys.map(String))}
-              onSelect={(keys) => {
-                const key = String(keys[0] ?? "");
-                if (!key) return;
-                const found = locate(key, schools);
-                if (!found.schoolId) return;
-                selectLocation({ key, tab: found.tab ?? tab });
-              }}
-            />
-          )}
-        </Panel>
-        <Panel
-          ariaLabel="学校详情"
-          head={
-            school ? (
-              <div className={styles.schoolHead}>
-                <h2 className={styles.schoolTitle}>{school.name}</h2>
-                <StatusTag tone={school.active === false ? "neutral" : "ok"}>
-                  {school.active === false ? "已停用" : "可用"}
-                </StatusTag>
-                <span className={styles.treeMeta}>{counts(school)}</span>
-              </div>
-            ) : (
-              "学校详情"
-            )
-          }
-          headEnd={
-            school && canManageProfile ? (
-              <SchoolEditor
-                school={school}
-                onSaved={refetch}
-                canManageCities={!!session.tenantAdmin}
-                canDelete={canManageProfile}
+        <div className={styles.layout}>
+          <Panel ariaLabel="组织树" head={`学校 ${schools.length}`}>
+            {overview.isPending ? (
+              <LoadingBlock>正在读取组织目录…</LoadingBlock>
+            ) : schools.length === 0 ? (
+              <StateBlock
+                title="当前范围内暂无学校"
+                hint="账号还没有可读的学校；请先建校，或联系机构管理员调整学校范围。"
               />
-            ) : null
-          }
-        >
-          {!school ? (
-            <StateBlock
-              title="请选择左侧的学校"
-              hint="组织目录按学校分组；选中学校后可以维护它的校区、部门与人员。"
-            />
-          ) : (
-            <Tabs
-              className={styles.tabs}
-              activeKey={tab}
-              onChange={(key) =>
-                selectLocation({
-                  key: chosen?.key ?? `SCHOOL:${school.id}`,
-                  tab: key as TabKey,
-                })
-              }
-              items={[
-                {
-                  key: "CAMPUS",
-                  label: `校区 ${school.campuses.length}`,
-                  children: (
-                    <>
-                      <Space wrap style={{ marginBottom: 12 }}>
-                        <Input
-                          allowClear
-                          value={campusSearch}
-                          onChange={(event) => {
-                            setCampusSearch(event.target.value);
-                            setSelectedCampusKeys([]);
-                          }}
-                          placeholder="按校区名称或编码筛选当前学校"
-                          style={{ width: 260 }}
-                        />
-                        <Select<CampusFilter>
-                          aria-label="按校区状态筛选"
-                          value={campusFilter}
-                          onChange={(value) => {
-                            setCampusFilter(value);
-                            setSelectedCampusKeys([]);
-                          }}
-                          options={[
-                            { value: "ALL", label: "全部状态" },
-                            { value: "ACTIVE", label: "只看可用" },
-                            { value: "INACTIVE", label: "只看停用" },
-                          ]}
-                          style={{ width: 130 }}
-                        />
-                        <Select
-                          aria-label="按分组筛选校区"
-                          value={campusGroupFilter}
-                          onChange={(value) => {
-                            setCampusGroupFilter(value);
-                            setSelectedCampusKeys([]);
-                          }}
-                          options={[
-                            { value: "ALL", label: "全部分组" },
-                            { value: "NONE", label: "未分组" },
-                            ...campusGroups.map((group) => ({
-                              value: group.id,
-                              label: group.active
-                                ? group.name
-                                : `${group.name}（已停用）`,
-                            })),
-                          ]}
-                          style={{ width: 180 }}
-                        />
-                        <Button
-                          danger
-                          onClick={() => askCampusBatch(false)}
-                          disabled={!canMaintainSchool}
-                        >
-                          批量停用
-                        </Button>
-                        <Button
-                          onClick={() => askCampusBatch(true)}
-                          disabled={!canMaintainSchool}
-                        >
-                          批量恢复
-                        </Button>
-                        <Button
-                          onClick={() => setAssignOpen(true)}
-                          disabled={
-                            !canMaintainSchool ||
-                            selectedCampusKeys.length === 0
-                          }
-                        >
-                          设置分组
-                        </Button>
-                        <CampusGroupManager
-                          schoolId={school.id}
-                          groups={campusGroups}
-                          canManage={canMaintainSchool}
-                          onChanged={refetch}
-                        />
-                        <span className={styles.treeMeta}>
-                          当前范围 {campusRows.length} 个
-                        </span>
-                      </Space>
-                      {lastBatch && lastBatch.request.schoolId === school.id ? (
-                        <Alert
-                          type={
-                            (lastBatch.result.failed ?? 0) > 0
-                              ? "warning"
-                              : "success"
-                          }
-                          showIcon
-                          style={{ marginBottom: 12 }}
-                          title={`${lastBatch.result.scopeLabel ?? "批量范围"}：成功 ${lastBatch.result.succeeded ?? 0} 个，失败 ${lastBatch.result.failed ?? 0} 个`}
-                          description={
-                            (lastBatch.result.failed ?? 0) > 0 ? (
-                              <div>
-                                <ul style={{ margin: 0, paddingLeft: 18 }}>
-                                  {(lastBatch.result.items ?? [])
-                                    .filter((item) => !item.ok)
-                                    .map((item) => {
-                                      const unit = school.campuses.find(
-                                        (campus) => campus.id === item.campusId,
-                                      );
-                                      const reason =
-                                        item.blockers?.[0]?.summary ||
-                                        item.blockers?.[0]?.reference ||
-                                        item.code ||
-                                        "未返回原因";
-                                      return (
-                                        <li key={item.campusId}>
-                                          {unit?.name ?? item.campusId}：
-                                          {reason}
-                                        </li>
-                                      );
-                                    })}
-                                </ul>
-                                <Button
-                                  size="small"
-                                  style={{ marginTop: 8 }}
-                                  onClick={retryFailedCampusBatch}
-                                >
-                                  重试失败项
-                                </Button>
-                              </div>
-                            ) : undefined
-                          }
-                        />
-                      ) : null}
-                      <Table<Unit>
-                        rowKey="id"
-                        dataSource={campusRows}
-                        pagination={false}
-                        scroll={{ x: 1200 }}
-                        locale={{ emptyText: "当前筛选没有校区" }}
-                        rowSelection={{
-                          selectedRowKeys: selectedCampusKeys,
-                          onChange: (keys) =>
-                            setSelectedCampusKeys(keys.map(String)),
-                        }}
-                        // 常用字段留在列里，完整档案按需展开，避免表格横向无限变宽。
-                        expandable={{
-                          expandedRowRender: (unit) => (
-                            <CampusProfile campus={unit} />
-                          ),
-                        }}
-                        columns={[
-                          {
-                            title: "名称",
-                            dataIndex: "name",
-                            width: 180,
-                            render: (name: string, unit: Unit) => (
-                              <div>
+            ) : (
+              <Tree
+                blockNode
+                treeData={treeData}
+                selectedKeys={selectedKeys}
+                expandedKeys={expanded}
+                onExpand={(keys) => setExpanded(keys.map(String))}
+                onSelect={(keys) => {
+                  const key = String(keys[0] ?? "");
+                  if (!key) return;
+                  const found = locate(key, schools);
+                  if (!found.schoolId) return;
+                  selectLocation({ key, tab: found.tab ?? tab });
+                }}
+              />
+            )}
+          </Panel>
+          <Panel
+            ariaLabel="学校详情"
+            head={
+              school ? (
+                <div className={styles.schoolHead}>
+                  <h2 className={styles.schoolTitle}>{school.name}</h2>
+                  <StatusTag tone={school.active === false ? "neutral" : "ok"}>
+                    {school.active === false ? "已停用" : "可用"}
+                  </StatusTag>
+                  <span className={styles.treeMeta}>{counts(school)}</span>
+                </div>
+              ) : (
+                "学校详情"
+              )
+            }
+            headEnd={
+              school && canManageProfile ? (
+                <SchoolEditor
+                  school={school}
+                  onSaved={refetch}
+                  canManageCities={!!session.tenantAdmin}
+                  canDelete={canManageProfile}
+                />
+              ) : null
+            }
+          >
+            {!school ? (
+              <StateBlock
+                title="请选择左侧的学校"
+                hint="组织目录按学校分组；选中学校后可以维护它的校区、部门与人员。"
+              />
+            ) : (
+              <Tabs
+                className={styles.tabs}
+                activeKey={tab}
+                onChange={(key) =>
+                  selectLocation({
+                    key: chosen?.key ?? `SCHOOL:${school.id}`,
+                    tab: key as TabKey,
+                  })
+                }
+                items={[
+                  {
+                    key: "CAMPUS",
+                    label: `校区 ${school.campuses.length}`,
+                    children: (
+                      <>
+                        <Space wrap style={{ marginBottom: 12 }}>
+                          <Input
+                            allowClear
+                            value={campusSearch}
+                            onChange={(event) => {
+                              setCampusSearch(event.target.value);
+                              setSelectedCampusKeys([]);
+                            }}
+                            placeholder="按校区名称或编码筛选当前学校"
+                            style={{ width: 260 }}
+                          />
+                          <Select<CampusFilter>
+                            aria-label="按校区状态筛选"
+                            value={campusFilter}
+                            onChange={(value) => {
+                              setCampusFilter(value);
+                              setSelectedCampusKeys([]);
+                            }}
+                            options={[
+                              { value: "ALL", label: "全部状态" },
+                              { value: "ACTIVE", label: "只看可用" },
+                              { value: "INACTIVE", label: "只看停用" },
+                            ]}
+                            style={{ width: 130 }}
+                          />
+                          <Select
+                            aria-label="按分组筛选校区"
+                            value={campusGroupFilter}
+                            onChange={(value) => {
+                              setCampusGroupFilter(value);
+                              setSelectedCampusKeys([]);
+                            }}
+                            options={[
+                              { value: "ALL", label: "全部分组" },
+                              { value: "NONE", label: "未分组" },
+                              ...campusGroups.map((group) => ({
+                                value: group.id,
+                                label: group.active
+                                  ? group.name
+                                  : `${group.name}（已停用）`,
+                              })),
+                            ]}
+                            style={{ width: 180 }}
+                          />
+                          <Button
+                            danger
+                            onClick={() => askCampusBatch(false)}
+                            disabled={!canMaintainSchool}
+                          >
+                            批量停用
+                          </Button>
+                          <Button
+                            onClick={() => askCampusBatch(true)}
+                            disabled={!canMaintainSchool}
+                          >
+                            批量恢复
+                          </Button>
+                          <Button
+                            onClick={() => setAssignOpen(true)}
+                            disabled={
+                              !canMaintainSchool ||
+                              selectedCampusKeys.length === 0
+                            }
+                          >
+                            设置分组
+                          </Button>
+                          <CampusGroupManager
+                            schoolId={school.id}
+                            groups={campusGroups}
+                            canManage={canMaintainSchool}
+                            onChanged={refetch}
+                          />
+                          <span className={styles.treeMeta}>
+                            当前范围 {campusRows.length} 个
+                          </span>
+                        </Space>
+                        {lastBatch &&
+                        lastBatch.request.schoolId === school.id ? (
+                          <Alert
+                            type={
+                              (lastBatch.result.failed ?? 0) > 0
+                                ? "warning"
+                                : "success"
+                            }
+                            showIcon
+                            style={{ marginBottom: 12 }}
+                            title={`${lastBatch.result.scopeLabel ?? "批量范围"}：成功 ${lastBatch.result.succeeded ?? 0} 个，失败 ${lastBatch.result.failed ?? 0} 个`}
+                            description={
+                              (lastBatch.result.failed ?? 0) > 0 ? (
                                 <div>
-                                  {unit.displayColor ? (
-                                    <span
-                                      style={{
-                                        display: "inline-block",
-                                        width: 8,
-                                        height: 8,
-                                        borderRadius: "50%",
-                                        background: unit.displayColor,
-                                        marginRight: 6,
-                                      }}
-                                    />
-                                  ) : null}
-                                  {name}
-                                  {unit.isVirtual ? (
-                                    <span
-                                      style={{
-                                        marginLeft: 6,
-                                        padding: "0 4px",
-                                        borderRadius: 2,
-                                        border: "1px solid rgba(0, 0, 0, 0.15)",
-                                        color: "rgba(0, 0, 0, 0.45)",
-                                        fontSize: 12,
-                                      }}
-                                    >
-                                      虚拟
-                                    </span>
+                                  <ul style={{ margin: 0, paddingLeft: 18 }}>
+                                    {(lastBatch.result.items ?? [])
+                                      .filter((item) => !item.ok)
+                                      .map((item) => {
+                                        const unit = school.campuses.find(
+                                          (campus) =>
+                                            campus.id === item.campusId,
+                                        );
+                                        const reason =
+                                          item.blockers?.[0]?.summary ||
+                                          item.blockers?.[0]?.reference ||
+                                          item.code ||
+                                          "未返回原因";
+                                        return (
+                                          <li key={item.campusId}>
+                                            {unit?.name ?? item.campusId}：
+                                            {reason}
+                                          </li>
+                                        );
+                                      })}
+                                  </ul>
+                                  <Button
+                                    size="small"
+                                    style={{ marginTop: 8 }}
+                                    onClick={retryFailedCampusBatch}
+                                  >
+                                    重试失败项
+                                  </Button>
+                                </div>
+                              ) : undefined
+                            }
+                          />
+                        ) : null}
+                        <Table<Unit>
+                          rowKey="id"
+                          dataSource={campusRows}
+                          pagination={false}
+                          scroll={{ x: 1200 }}
+                          locale={{ emptyText: "当前筛选没有校区" }}
+                          rowSelection={{
+                            selectedRowKeys: selectedCampusKeys,
+                            onChange: (keys) =>
+                              setSelectedCampusKeys(keys.map(String)),
+                          }}
+                          // 常用字段留在列里，完整档案按需展开，避免表格横向无限变宽。
+                          expandable={{
+                            expandedRowRender: (unit) => (
+                              <CampusProfile campus={unit} />
+                            ),
+                          }}
+                          columns={[
+                            {
+                              title: "名称",
+                              dataIndex: "name",
+                              width: 180,
+                              render: (name: string, unit: Unit) => (
+                                <div>
+                                  <div>
+                                    {unit.displayColor ? (
+                                      <span
+                                        style={{
+                                          display: "inline-block",
+                                          width: 8,
+                                          height: 8,
+                                          borderRadius: "50%",
+                                          background: unit.displayColor,
+                                          marginRight: 6,
+                                        }}
+                                      />
+                                    ) : null}
+                                    {name}
+                                    {unit.isVirtual ? (
+                                      <span
+                                        style={{
+                                          marginLeft: 6,
+                                          padding: "0 4px",
+                                          borderRadius: 2,
+                                          border:
+                                            "1px solid rgba(0, 0, 0, 0.15)",
+                                          color: "rgba(0, 0, 0, 0.45)",
+                                          fontSize: 12,
+                                        }}
+                                      >
+                                        虚拟
+                                      </span>
+                                    ) : null}
+                                  </div>
+                                  {unit.shortName ? (
+                                    <div className={styles.shortName}>
+                                      {unit.shortName}
+                                    </div>
                                   ) : null}
                                 </div>
-                                {unit.shortName ? (
-                                  <div className={styles.shortName}>
-                                    {unit.shortName}
-                                  </div>
-                                ) : null}
-                              </div>
-                            ),
-                          },
-                          {
-                            title: "编码",
-                            dataIndex: "code",
-                            width: 110,
-                            render: (value: string | undefined) => value || "—",
-                          },
-                          {
-                            title: "联系电话",
-                            dataIndex: "contactPhone",
-                            width: 130,
-                            render: (value: string | undefined) => value || "—",
-                          },
-                          {
-                            title: "地址",
-                            dataIndex: "address",
-                            className: styles.textCell,
-                            width: 200,
-                            render: (value: string | undefined) => value || "—",
-                          },
-                          {
-                            title: "负责人",
-                            key: "manager",
-                            width: 130,
-                            render: (_: unknown, unit: CampusUnit) =>
-                              unit.managerEmployeeName ||
-                              unit.managerName ||
-                              "—",
-                          },
-                          {
-                            title: "状态",
-                            dataIndex: "active",
-                            width: 90,
-                            render: (active: boolean | undefined) =>
-                              active === false ? (
-                                <StatusTag tone="neutral">停用</StatusTag>
-                              ) : (
-                                <StatusTag tone="ok">可用</StatusTag>
                               ),
-                          },
-                          {
-                            title: "分组",
-                            key: "group",
-                            width: 160,
-                            render: (_: unknown, unit: Unit) => {
-                              const group = unit.id
-                                ? groupByCampus.get(unit.id)
-                                : undefined;
-                              if (!group)
+                            },
+                            {
+                              title: "编码",
+                              dataIndex: "code",
+                              width: 110,
+                              render: (value: string | undefined) =>
+                                value || "—",
+                            },
+                            {
+                              title: "联系电话",
+                              dataIndex: "contactPhone",
+                              width: 130,
+                              render: (value: string | undefined) =>
+                                value || "—",
+                            },
+                            {
+                              title: "地址",
+                              dataIndex: "address",
+                              className: styles.textCell,
+                              width: 200,
+                              render: (value: string | undefined) =>
+                                value || "—",
+                            },
+                            {
+                              title: "负责人",
+                              key: "manager",
+                              width: 130,
+                              render: (_: unknown, unit: CampusUnit) =>
+                                unit.managerEmployeeName ||
+                                unit.managerName ||
+                                "—",
+                            },
+                            {
+                              title: "状态",
+                              dataIndex: "active",
+                              width: 90,
+                              render: (active: boolean | undefined) =>
+                                active === false ? (
+                                  <StatusTag tone="neutral">停用</StatusTag>
+                                ) : (
+                                  <StatusTag tone="ok">可用</StatusTag>
+                                ),
+                            },
+                            {
+                              title: "分组",
+                              key: "group",
+                              width: 160,
+                              render: (_: unknown, unit: Unit) => {
+                                const group = unit.id
+                                  ? groupByCampus.get(unit.id)
+                                  : undefined;
+                                if (!group)
+                                  return (
+                                    <span className={styles.shortName}>
+                                      未分组
+                                    </span>
+                                  );
                                 return (
-                                  <span className={styles.shortName}>
-                                    未分组
+                                  <span>
+                                    {group.name}
+                                    {group.active ? null : (
+                                      <span className={styles.treeMeta}>
+                                        已停用
+                                      </span>
+                                    )}
                                   </span>
                                 );
-                              return (
-                                <span>
-                                  {group.name}
-                                  {group.active ? null : (
-                                    <span className={styles.treeMeta}>
-                                      已停用
-                                    </span>
-                                  )}
-                                </span>
-                              );
+                              },
                             },
-                          },
-                          {
-                            title: "操作",
-                            key: "actions",
-                            width: 200,
-                            render: (_: unknown, unit: Unit) => (
-                              <Space size="small">
-                                <OrganizationEditor
-                                  selected={unit}
-                                  identityKey={session.accountId}
-                                  onSaved={refetch}
-                                />
-                                {canManageProfile ? (
-                                  <CampusDistanceEditor
-                                    campus={unit}
+                            {
+                              title: "操作",
+                              key: "actions",
+                              width: 200,
+                              render: (_: unknown, unit: Unit) => (
+                                <Space size="small">
+                                  <OrganizationEditor
+                                    selected={unit}
+                                    identityKey={session.accountId}
                                     onSaved={refetch}
                                   />
-                                ) : null}
-                              </Space>
-                            ),
-                          },
-                        ]}
-                      />
-                    </>
-                  ),
-                  icon: undefined,
-                },
-                {
-                  key: "DEPARTMENT",
-                  label: `部门 ${school.departments.length}`,
-                  children: (
-                    <DepartmentManager
-                      schoolId={school.id}
-                      identityKey={session.accountId}
-                      active={tab === "DEPARTMENT"}
-                      canManage={canMaintainSchool}
-                      departments={
-                        (school.departments ?? []) as DepartmentUnit[]
-                      }
-                      onChanged={refetch}
-                      onOpenEmployees={() =>
-                        selectLocation({
-                          key: `GROUP:${school.id}:PERSON`,
-                          tab: "PERSON",
-                        })
-                      }
-                    />
-                  ),
-                },
-                {
-                  key: "PERSON",
-                  label: "人员",
-                  children:
-                    tab === "PERSON" ? (
-                      <ResourceWorkspace
-                        kind="EMPLOYEE"
+                                  {canManageProfile ? (
+                                    <CampusDistanceEditor
+                                      campus={unit}
+                                      onSaved={refetch}
+                                    />
+                                  ) : null}
+                                </Space>
+                              ),
+                            },
+                          ]}
+                        />
+                      </>
+                    ),
+                    icon: undefined,
+                  },
+                  {
+                    key: "DEPARTMENT",
+                    label: `部门 ${school.departments.length}`,
+                    children: (
+                      <DepartmentManager
                         schoolId={school.id}
-                        embedded
+                        identityKey={session.accountId}
+                        active={tab === "DEPARTMENT"}
+                        canManage={canMaintainSchool}
+                        departments={
+                          (school.departments ?? []) as DepartmentUnit[]
+                        }
+                        onChanged={refetch}
+                        onOpenEmployees={() =>
+                          selectLocation({
+                            key: `GROUP:${school.id}:PERSON`,
+                            tab: "PERSON",
+                          })
+                        }
                       />
-                    ) : null,
-                },
-              ]}
-              tabBarExtraContent={
-                tab === "CAMPUS" ? (
-                  <Space size="small">
-                    {canManageProfile ? (
-                      <Button onClick={() => setMatrixOpen(true)}>
-                        通勤距离
-                      </Button>
-                    ) : null}
-                    <OrganizationEditor
-                      identityKey={session.accountId}
-                      schoolId={school.id}
-                      kind="CAMPUS"
-                      label="新增校区"
-                      onSaved={refetch}
-                    />
-                  </Space>
-                ) : null
-              }
-            />
-          )}
-        </Panel>
-      </div>
+                    ),
+                  },
+                  {
+                    key: "PERSON",
+                    label: "人员",
+                    children:
+                      tab === "PERSON" ? (
+                        <ResourceWorkspace
+                          kind="EMPLOYEE"
+                          schoolId={school.id}
+                          embedded
+                        />
+                      ) : null,
+                  },
+                ]}
+                tabBarExtraContent={
+                  tab === "CAMPUS" ? (
+                    <Space size="small">
+                      {canManageProfile ? (
+                        <Button onClick={() => setMatrixOpen(true)}>
+                          通勤距离
+                        </Button>
+                      ) : null}
+                      <OrganizationEditor
+                        identityKey={session.accountId}
+                        schoolId={school.id}
+                        kind="CAMPUS"
+                        label="新增校区"
+                        onSaved={refetch}
+                      />
+                    </Space>
+                  ) : null
+                }
+              />
+            )}
+          </Panel>
+        </div>
       )}
       {school ? (
         <CampusDistanceMatrixModal
