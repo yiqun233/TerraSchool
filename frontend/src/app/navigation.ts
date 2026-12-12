@@ -1,6 +1,13 @@
 import type { CurrentPermissions } from "./session";
 
-export type NavGroup = "日常" | "招生" | "教务" | "管理" | "财务" | "设置";
+export type NavGroup =
+  | "日常"
+  | "招生"
+  | "教务"
+  | "管理"
+  | "财务"
+  | "审计"
+  | "设置";
 
 export interface NavItem {
   path: string;
@@ -345,6 +352,14 @@ export const TENANT_NAV: NavItem[] = [
     title: "报表",
   },
   {
+    path: "/audit",
+    label: "审计中心",
+    group: "审计",
+    enabled: true,
+    title: "审计中心",
+    visible: (permissions) => granted(permissions, "AUDIT_READ"),
+  },
+  {
     path: "/permissions",
     label: "权限管理",
     group: "设置",
@@ -392,6 +407,7 @@ export const TENANT_GROUPS: NavGroup[] = [
   "教务",
   "管理",
   "财务",
+  "审计",
   "设置",
 ];
 

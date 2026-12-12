@@ -644,7 +644,13 @@ public class StudentDirectory implements StudentQueries, StudentCommands {
                   .toList();
           if (!oldContacts.equals(writeInput.contacts())) changed.add("contacts");
           replaceContacts(scope.tenantId(), id, writeInput.contacts());
-          audit(scope, "STUDENT_UPDATED", id, schoolId, String.join(",", changed));
+          audit(
+              scope,
+              "STUDENT_UPDATED",
+              id,
+              schoolId,
+              String.join(",", changed),
+              updateDetail(current, writeInput, changed));
           return profile(verified, id, requireReadable(verified, id, true));
         });
   }
@@ -1197,7 +1203,13 @@ public class StudentDirectory implements StudentQueries, StudentCommands {
                   id,
                   command.expectedVersion());
           if (updated != 1) throw new StudentConflict("VERSION_CONFLICT");
-          audit(scope, "STUDENT_UPDATED", id, schoolId, "status");
+          audit(
+              scope,
+              "STUDENT_UPDATED",
+              id,
+              schoolId,
+              "status",
+              changeDetail("status", text(current.get("status")), status));
           return profile(verified, id, requireReadable(verified, id));
         });
   }
@@ -2086,5 +2098,81 @@ public class StudentDirectory implements StudentQueries, StudentCommands {
         school,
         fields,
         RequestTrace.id());
+  }
+
+  /** 带字段级变前变后的审计写入；detail 为 jsonb，敏感值在写入前已脱敏。 */
+  private void audit(
+      ResourceScope scope, String action, UUID student, UUID school, String fields, String detail) {
+    sql.execute(
+        "insert into audit.student_event(tenant_id,actor_id,action,resource_id,school_id,changed_fields,detail,trace_id)"
+            + " values (?,?,?,?,?,?,cast(? as jsonb),?)",
+        scope.tenantId(),
+        scope.accountId(),
+        action,
+        student,
+        school,
+        fields,
+        detail,
+        RequestTrace.id());
+  }
+
+  /** 档案更新的字段级前后值；证件号、电话、邮箱、生日按 Masking 规则脱敏。 */
+  private String updateDetail(Record current, Normalised input, Set<String> changed) {
+    var json = new StringBuilder("{");
+    var empty = true;
+    for (var field : changed) {
+      if ("contacts".equals(field)) continue;
+      if (!empty) json.append(',');
+      empty = false;
+      json.append('"').append(field).append("\":{\"before\":");
+      appendJsonValue(json, masked(field, text(current.get(field))));
+      json.append(",\"after\":");
+      appendJsonValue(json, masked(field, text(column(input, field))));
+      json.append('}');
+    }
+    return empty ? null : json.append('}').toString();
+  }
+
+  /** 单字段变更详情。 */
+  private static String changeDetail(String field, String before, String after) {
+    var json = new StringBuilder("{\"").append(field).append("\":{\"before\":");
+    appendJsonValue(json, before);
+    json.append(",\"after\":");
+    appendJsonValue(json, after);
+    return json.append("}}").toString();
+  }
+
+  private static String masked(String field, String value) {
+    return switch (field) {
+      case "cert_code" -> Masking.certificate(value);
+      case "phone" -> Masking.phone(value);
+      case "email" -> Masking.email(value);
+      case "birthday" -> Masking.birthday(value);
+      default -> value;
+    };
+  }
+
+  private static String text(Object value) {
+    return value == null ? null : value.toString();
+  }
+
+  private static void appendJsonValue(StringBuilder out, String value) {
+    if (value == null) {
+      out.append("null");
+      return;
+    }
+    out.append('"');
+    for (int i = 0; i < value.length(); i++) {
+      char c = value.charAt(i);
+      switch (c) {
+        case '"' -> out.append("\\\"");
+        case '\\' -> out.append("\\\\");
+        case '\n' -> out.append("\\n");
+        case '\r' -> out.append("\\r");
+        case '\t' -> out.append("\\t");
+        default -> out.append(c);
+      }
+    }
+    out.append('"');
   }
 }

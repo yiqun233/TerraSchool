@@ -98,6 +98,11 @@ const PerformancePage = lazy(async () => {
   return { default: withUnauthorized(PerformancePage) };
 });
 
+const AuditPage = lazy(async () => {
+  const { AuditCenter } = await import("../features/audit/AuditCenter");
+  return { default: withUnauthorized(AuditCenter) };
+});
+
 const ApprovalPage = lazy(async () => {
   const { ApprovalInbox } = await import("../features/approval/ApprovalInbox");
   return { default: withUnauthorized(ApprovalInbox) };
@@ -505,6 +510,7 @@ export const router = createBrowserRouter([
       { path: "dictionaries", element: <DictionariesPage /> },
       { path: "business-numbers", element: <BusinessNumbersPage /> },
       { path: "documents", element: <DocumentsPage /> },
+      { path: "audit", element: <AuditPage /> },
       { path: "permissions", element: <PermissionsPage /> },
       { path: "settings/branding", element: <BrandingPage /> },
       { path: "settings/bank-accounts", element: <BankAccountsPage /> },
