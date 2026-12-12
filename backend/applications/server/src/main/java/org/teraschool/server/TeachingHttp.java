@@ -158,6 +158,23 @@ class TeachingHttp {
     return queries.moveScheme(id, query);
   }
 
+  /** 课次调整可行性：按步长枚举候选时段，返回可用性、原因与严重度。 */
+  @GetMapping("/api/teaching/lessons/{id}/move-options")
+  List<MoveOption> lessonMoveOptions(
+      @PathVariable UUID id,
+      @RequestParam(required = false) String from,
+      @RequestParam(required = false) String to,
+      @RequestParam(required = false) Integer stepMinutes) {
+    return queries.lessonMoveOptions(id, from, to, stepMinutes);
+  }
+
+  /** 课次处理轨迹：审计事件、考勤、课次消费与更正记录合并倒序。 */
+  @GetMapping("/api/teaching/lessons/{id}/timeline")
+  List<LessonTimelineEntry> lessonTimeline(
+      @PathVariable UUID id, @RequestParam(required = false) Integer limit) {
+    return queries.lessonTimeline(id, limit);
+  }
+
   @PostMapping(value = "/api/teaching/lessons/{id}/swap-schemes", consumes = "application/json")
   @ApiResponse(
       responseCode = "200",
@@ -580,14 +597,18 @@ class TeachingHttp {
     return queries.campuses(schoolId);
   }
 
-  /** 全校冲突中心：日期段内按类型筛选。 */
+  /** 全校冲突中心：日期段内按类型与班级/教师/教室/校区筛选，一次最多 62 天。 */
   @GetMapping("/api/teaching/conflicts")
   List<SchoolConflict> schoolConflicts(
       @RequestParam UUID schoolId,
       @RequestParam String from,
       @RequestParam String to,
-      @RequestParam(required = false) String type) {
-    return queries.schoolConflicts(schoolId, from, to, type);
+      @RequestParam(required = false) String type,
+      @RequestParam(required = false) UUID classId,
+      @RequestParam(required = false) UUID teacherId,
+      @RequestParam(required = false) UUID roomId,
+      @RequestParam(required = false) UUID campusId) {
+    return queries.schoolConflicts(schoolId, from, to, type, classId, teacherId, roomId, campusId);
   }
 
   /** 收入下钻第一层。 */

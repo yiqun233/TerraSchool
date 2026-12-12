@@ -90,6 +90,61 @@ class TeachingNotices implements BusinessNotificationPublisher {
             Map.of("title", title, "summary", body)));
   }
 
+  /**
+   * 学校教务通知：投递给该学校拥有 TEACHING_READ 的账号（最多 200 个，去重），
+   * 并额外覆盖操作人与课次教师。事件键含课次与操作键，重复执行不会重复投递。
+   */
+  void sendToSchoolStaff(
+      Actor actor,
+      UUID school,
+      String kind,
+      String title,
+      String body,
+      UUID lesson,
+      String operationKey) {
+    var accounts = new LinkedHashSet<UUID>();
+    accounts.add(actor.accountId());
+    sql.fetch(
+            "select distinct a.id from identity.account_role ar"
+                + " join identity.role_action ra on ra.role_id=ar.role_id and ra.tenant_id=ar.tenant_id"
+                + " join identity.account a on a.tenant_id=ar.tenant_id and a.id=ar.account_id"
+                + " where ar.tenant_id=? and ar.school_id=? and ra.action='TEACHING_READ'"
+                + " and ra.effect='ALLOW' and a.active order by a.id limit 200",
+            actor.tenantId(),
+            school)
+        .forEach(row -> accounts.add(row.get("id", UUID.class)));
+    var teacherAccount =
+        lesson == null
+            ? null
+            : sql.fetchOne(
+                "select e.account_id from teaching.lesson l"
+                    + " join organization.teacher t on t.tenant_id=l.tenant_id and t.id=l.teacher_id"
+                    + " join organization.employee e on e.tenant_id=t.tenant_id and e.id=t.employee_id"
+                    + " where l.id=?",
+                lesson);
+    if (teacherAccount != null && teacherAccount.get("account_id", UUID.class) != null)
+      accounts.add(teacherAccount.get("account_id", UUID.class));
+    publish(
+        new BusinessNotice(
+            actor.tenantId(),
+            school,
+            actor.accountId(),
+            kind,
+            "TEACHING_READ",
+            "teaching:school:" + kind + ":" + lesson + ":" + operationKey,
+            title,
+            body,
+            "LESSON",
+            lesson,
+            "/timetable?schoolId=" + school + "&lessonId=" + lesson,
+            null,
+            List.of(),
+            List.of(),
+            List.of(),
+            List.copyOf(accounts),
+            List.of(),
+            Map.of("title", title, "summary", body)));
+  }
   @Override
   public void publish(BusinessNotice notice) {
     publish(notice, false);

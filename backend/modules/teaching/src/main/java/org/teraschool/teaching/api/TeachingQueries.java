@@ -219,8 +219,25 @@ public interface TeachingQueries {
   /** 链式调课方案：最多 5 步、20 条，按步骤数从少到多。 */
   List<SwapSchemePlan> swapSchemes(UUID lessonId, SwapSchemeQuery query);
 
-  /** 全校冲突中心：日期段内按类型筛选，服务端一次算完。 */
-  List<SchoolConflict> schoolConflicts(UUID schoolId, String from, String to, String type);
+  /**
+   * 冲突中心：全域扫描课次冲突。type 为空表示全部类型；classId/teacherId/roomId/campusId 可窄化范围。
+   * 跨校教师通勤不足以 severity=WARN 单列，不阻断保存。
+   */
+  List<SchoolConflict> schoolConflicts(
+      UUID schoolId,
+      String from,
+      String to,
+      String type,
+      UUID classId,
+      UUID teacherId,
+      UUID roomId,
+      UUID campusId);
+
+  /** 课次调整可行性：按步长枚举候选时段，供拖拽时给出绿/黄/红底色与原因。 */
+  List<MoveOption> lessonMoveOptions(UUID lessonId, String from, String to, Integer stepMinutes);
+
+  /** 课次处理轨迹：审计事件 + 考勤 + 课次消费 + 更正记录，按时间倒序。 */
+  List<LessonTimelineEntry> lessonTimeline(UUID lessonId, Integer limit);
 
   /** 收入下钻第一层：班级 × 课程的消费汇总。 */
   List<RevenueRow> revenue(UUID schoolId, String from, String to);

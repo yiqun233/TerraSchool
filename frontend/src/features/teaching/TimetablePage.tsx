@@ -6,6 +6,7 @@ import {
   App as AntApp,
   Button,
   Checkbox,
+  Drawer,
   Input,
   Modal,
   Popconfirm,
@@ -45,18 +46,37 @@ type TeacherOption = components["schemas"]["TeacherOption"];
 type RoomOption = components["schemas"]["RoomOption"];
 type LessonConflict = components["schemas"]["LessonConflict"];
 type SwapSchemePlan = components["schemas"]["SwapSchemePlan"];
-type MoveScheme = components["schemas"]["MoveScheme"];
+/** 链式调课方案：rank/score/failures 是本路新增的排序与失败原因字段，服务端已返回，契约生成器尚未收录。 */
+type ChainPlan = SwapSchemePlan & {
+  rank?: number;
+  score?: number;
+  failures?: string[] | null;
+};
+/** 拖拽候选的可行性结论，来自 GET /api/teaching/lessons/{id}/move-options。 */
+type MoveOption = {
+  date?: string;
+  startsAt?: string;
+  endsAt?: string;
+  available?: boolean;
+  reason?: string | null;
+  severity?: string;
+  message?: string | null;
+};
+/** 课次处理轨迹：GET /api/teaching/lessons/{id}/timeline 下发，合并调课、考勤、结算与更正。 */
+type TimelineEntry = {
+  at?: string;
+  action?: string;
+  actor?: string | null;
+  detail?: string | null;
+};
 type TimetableGroupRow = components["schemas"]["TimetableGroupRow"];
 type TimetableCellView = components["schemas"]["TimetableCellView"];
 
-/** 拖拽可行性底色：绿=可放、红=占用/冲突、灰=不可用。 */
-const CELL_BG: Record<string, string> = {
-  FREE: "#f6ffed",
-  CLASS_OCCUPIED: "#fff1f0",
-  STUDENT_CLASH: "#fff1f0",
-  TEACHER_CLASH: "#fff1f0",
-  ROOM_CLASH: "#fff1f0",
-  OTHER: "#f5f5f5",
+/** 拖拽候选底色：绿=可放、黄=可放但需提示（如跨校区通勤偏紧）、红=不可放。 */
+const OPTION_BG: Record<string, string> = {
+  OK: "#f6ffed",
+  WARN: "#fffbe6",
+  ERROR: "#fff1f0",
 };
 
 const WEEKDAYS = ["周一", "周二", "周三", "周四", "周五", "周六", "周日"];
@@ -174,9 +194,18 @@ function TeacherReassignBar({
         },
       );
       if (!response.ok || !data) throw new Error("改派失败");
+      // warnings 是本次新增的改派警告字段，契约生成器尚未收录。
+      const outcome = data as {
+        done?: number;
+        skipped?: unknown[];
+        warnings?: { lessonId: string; code: string; message: string }[];
+        warningCount?: number;
+      };
+      const warned = outcome.warnings ?? [];
       message.success(
-        `已改派 ${data.done ?? 0} 节课${(data.skipped ?? []).length ? `，跳过 ${data.skipped!.length} 节` : ""}`,
+        `成功 ${outcome.done ?? 0} 节，跳过 ${(outcome.skipped ?? []).length} 节，警告 ${warned.length} 节（通勤不足已留空教师）`,
       );
+      for (const warning of warned) message.warning(warning.message);
       onDone();
     } catch (error) {
       message.error((error as Error).message);
@@ -299,6 +328,23 @@ function SlotChip({
   );
 }
 
+/** 新端点直接走 fetch，这里把统一错误体读成一句中文。 */
+async function readableError(response: Response) {
+  try {
+    const body = (await response.json()) as {
+      code?: string;
+      detail?: string;
+      title?: string;
+    };
+    return businessError(
+      body,
+      body.detail || body.title || `请求失败（${response.status}）`,
+    );
+  } catch {
+    return `请求失败（${response.status}）`;
+  }
+}
+
 function failure(error: unknown, fallback: string) {
   if (error && typeof error === "object") {
     const value = error as { title?: string; code?: string; detail?: string };
@@ -345,11 +391,42 @@ function LessonResourceDialog({
   const [schemeOpen, setSchemeOpen] = useState(false);
   const [schemeLoading, setSchemeLoading] = useState(false);
   const [schemeDays, setSchemeDays] = useState(7);
-  const [schemes, setSchemes] = useState<SwapSchemePlan[]>([]);
+  const [schemes, setSchemes] = useState<ChainPlan[]>([]);
   const [schemeIndex, setSchemeIndex] = useState(0);
   const [schemeReason, setSchemeReason] = useState("链式调课");
   const [schemeExecuting, setSchemeExecuting] = useState(false);
   const [schemeError, setSchemeError] = useState<string>();
+  const [timelineOpen, setTimelineOpen] = useState(false);
+  const [timelineLoading, setTimelineLoading] = useState(false);
+  const [timeline, setTimeline] = useState<TimelineEntry[]>([]);
+  const [timelineError, setTimelineError] = useState<string>();
+
+  /** 课次处理轨迹：合并调课历史、考勤、结算与更正，服务端按时间倒序下发。 */
+  async function openTimeline() {
+    if (!slot.lessonId) {
+      void message.warning("课次还没有生成，暂时没有处理轨迹");
+      return;
+    }
+    setTimelineOpen(true);
+    setTimelineLoading(true);
+    setTimelineError(undefined);
+    try {
+      const response = await fetch(
+        `/api/teaching/lessons/${slot.lessonId}/timeline?limit=200`,
+        { credentials: "same-origin" },
+      );
+      if (response.status === 401) {
+        onUnauthorized();
+        return;
+      }
+      if (!response.ok) throw new Error(await readableError(response));
+      setTimeline((await response.json()) as TimelineEntry[]);
+    } catch (problem) {
+      setTimelineError((problem as Error).message);
+    } finally {
+      setTimelineLoading(false);
+    }
+  }
 
   const lessons = useQuery({
     queryKey: ["timetable-class-lessons", classId],
@@ -998,6 +1075,9 @@ function LessonResourceDialog({
           <Typography.Text type="secondary" style={{ fontSize: 12 }}>
             优先把课次挪到空闲时段；目标被占时，会先把挡路的课次挪走再挪本课次。
           </Typography.Text>
+          <Button block onClick={() => void openTimeline()}>
+            查看处理轨迹
+          </Button>
         </div>
       </Space>
       <Modal
@@ -1038,20 +1118,39 @@ function LessonResourceDialog({
               style={{ width: "100%" }}
             >
               <Space direction="vertical" style={{ width: "100%" }}>
-                {schemes.map((plan, index) => (
-                  <Radio key={plan.code ?? index} value={index}>
-                    {plan.code ?? `方案${index + 1}`} · {plan.stepCount ?? 0} 步
-                    <div style={{ fontSize: 12, color: "#8c8c8c" }}>
-                      {(plan.moves ?? []).map((move, step) => (
-                        <div key={`${move.lessonId}-${step}`}>
-                          {step + 1}. {move.className} {move.lessonDate}{" "}
-                          {move.startsAt}–{move.endsAt} → {move.newLessonDate}{" "}
-                          {move.newStartsAt}–{move.newEndsAt}
-                        </div>
-                      ))}
-                    </div>
-                  </Radio>
-                ))}
+                {schemes.map((plan, index) => {
+                  const dates = (plan.moves ?? [])
+                    .map((move) => move.newLessonDate)
+                    .filter((value): value is string => Boolean(value))
+                    .sort();
+                  const range = dates.length
+                    ? `${dates[0]}${dates.length > 1 ? ` ~ ${dates[dates.length - 1]}` : ""}`
+                    : "—";
+                  return (
+                    <Radio key={plan.code ?? index} value={index}>
+                      {plan.code ?? `方案${index + 1}`} · 第{" "}
+                      {plan.rank ?? index + 1} 名 · {plan.stepCount ?? 0} 步 ·{" "}
+                      {range}
+                      <div style={{ fontSize: 12, color: "#8c8c8c" }}>
+                        {(plan.moves ?? []).map((move, step) => (
+                          <div key={`${move.lessonId}-${step}`}>
+                            {step + 1}. {move.className} {move.lessonDate}{" "}
+                            {move.startsAt}–{move.endsAt} → {move.newLessonDate}{" "}
+                            {move.newStartsAt}–{move.newEndsAt}
+                          </div>
+                        ))}
+                      </div>
+                      {plan.failures?.length ? (
+                        <details style={{ fontSize: 12, color: "#8c8c8c" }}>
+                          <summary>步骤原因 {plan.failures.length} 条</summary>
+                          {plan.failures.map((item, at) => (
+                            <div key={at}>{item}</div>
+                          ))}
+                        </details>
+                      ) : null}
+                    </Radio>
+                  );
+                })}
               </Space>
             </Radio.Group>
             <div>
@@ -1069,6 +1168,34 @@ function LessonResourceDialog({
           </Typography.Text>
         )}
       </Modal>
+      <Drawer
+        open={timelineOpen}
+        title="课次处理轨迹"
+        width={420}
+        onClose={() => setTimelineOpen(false)}
+      >
+        {timelineError ? (
+          <Alert type="error" showIcon title={timelineError} />
+        ) : null}
+        {timelineLoading ? (
+          <Typography.Text type="secondary">正在读取处理轨迹…</Typography.Text>
+        ) : null}
+        <Space direction="vertical" style={{ width: "100%", marginTop: 8 }}>
+          {timeline.map((entry, index) => (
+            <div key={`${entry.at ?? ""}-${index}`}>
+              <Typography.Text strong>{entry.at}</Typography.Text>{" "}
+              <Tag>{entry.action}</Tag>
+              <div style={{ fontSize: 12, color: "#8c8c8c" }}>
+                {entry.actor ?? "系统"}
+              </div>
+              <div>{entry.detail}</div>
+            </div>
+          ))}
+          {!timelineLoading && !timeline.length ? (
+            <Typography.Text type="secondary">暂无处理记录。</Typography.Text>
+          ) : null}
+        </Space>
+      </Drawer>
     </Modal>
   );
 }
@@ -1105,7 +1232,7 @@ export function TimetablePage({
   const [scanning, setScanning] = useState(false);
   const { message } = AntApp.useApp();
   const [drag, setDrag] = useState<{ slot: Slot; classId: string }>();
-  const [moveScheme, setMoveScheme] = useState<MoveScheme>();
+  const [moveOptions, setMoveOptions] = useState<MoveOption[]>([]);
   const [dragBusy, setDragBusy] = useState(false);
 
   const capabilities = useQuery({
@@ -1583,13 +1710,19 @@ export function TimetablePage({
     if (view === "list") void listGrid.refetch();
   }
 
-  /** 拖拽时按“目标日期 + 目标时段起分钟”从可行性矩阵取格子状态。 */
-  function schemeCell(row: TimetableRow, day: Date) {
-    if (!drag || !moveScheme || row.cls.id !== drag.classId || !row.space)
+  /** 拖拽时按“目标日期 + 目标时段起分钟”从可行候选里取格子结论。 */
+  function moveCell(row: TimetableRow, day: Date) {
+    if (
+      !drag ||
+      !moveOptions.length ||
+      row.cls.id !== drag.classId ||
+      !row.space
+    )
       return undefined;
-    const plan = moveScheme.days?.find((item) => item.date === isoDate(day));
     const startsAt = clock(row.space.beginMinute);
-    return plan?.cells?.find((item) => item.startsAt === startsAt);
+    return moveOptions.find(
+      (item) => item.date === isoDate(day) && item.startsAt === startsAt,
+    );
   }
 
   async function beginDrag(slot: Slot, classId: string) {
@@ -1598,23 +1731,24 @@ export function TimetablePage({
       return;
     }
     setDrag({ slot, classId });
-    setMoveScheme(undefined);
+    setMoveOptions([]);
     try {
-      const {
-        data,
-        response,
-        error: failed,
-      } = await api.POST("/api/teaching/lessons/{id}/move-scheme", {
-        params: { path: { id: slot.lessonId! } },
-        body: { startDate: isoDate(days[0]), endDate: isoDate(days[6]) },
+      // move-options 是本路新增的可行候选端点，契约生成器还没收录，按下发结构就地取值。
+      const query = new URLSearchParams({
+        from: isoDate(days[0]),
+        to: isoDate(days[6]),
+        stepMinutes: "30",
       });
+      const response = await fetch(
+        `/api/teaching/lessons/${slot.lessonId}/move-options?${query.toString()}`,
+        { credentials: "same-origin" },
+      );
       if (response.status === 401) {
         onUnauthorized();
         return;
       }
-      if (!response.ok || !data)
-        throw new Error(failure(failed, "无法计算可放位置"));
-      setMoveScheme(data);
+      if (!response.ok) throw new Error(await readableError(response));
+      setMoveOptions((await response.json()) as MoveOption[]);
     } catch (problem) {
       void message.error((problem as Error).message);
     }
@@ -1622,7 +1756,7 @@ export function TimetablePage({
 
   function endDrag() {
     setDrag(undefined);
-    setMoveScheme(undefined);
+    setMoveOptions([]);
   }
 
   /** 资源日报只给课次摘要，不含 version；落库前按班查一次完整课次。 */
@@ -1641,17 +1775,17 @@ export function TimetablePage({
 
   async function dropOn(row: TimetableRow, day: Date) {
     if (!drag || dragBusy) return;
-    const cell = schemeCell(row, day);
+    const cell = moveCell(row, day);
     const sourceId = drag.slot.lessonId;
     if (!cell || !sourceId) return;
-    if (cell.status !== "FREE" && cell.status !== "CLASS_OCCUPIED") {
-      void message.error(cell.reason || "该位置不可放");
+    if (!cell.available && cell.reason !== "CLASS_OCCUPIED") {
+      void message.error(cell.message || cell.reason || "该位置不可放");
       return;
     }
     setDragBusy(true);
     try {
       const sourceVersion = await lessonVersion(drag.classId, sourceId);
-      if (cell.status === "FREE") {
+      if (cell.available) {
         const { response, error: failed } = await api.POST(
           "/api/teaching/lessons/{id}/reschedule",
           {
@@ -1790,10 +1924,9 @@ export function TimetablePage({
       width: 140,
       render: (_: unknown, row: TimetableRow) => {
         const list = cellSlots(row.cls, day, row.space);
-        const cell = schemeCell(row, day);
+        const cell = moveCell(row, day);
         const droppable =
-          !!cell &&
-          (cell.status === "FREE" || cell.status === "CLASS_OCCUPIED");
+          !!cell && (!!cell.available || cell.reason === "CLASS_OCCUPIED");
         return (
           <div
             onDragOver={(event) => {
@@ -1810,12 +1943,15 @@ export function TimetablePage({
               minHeight: 36,
               borderRadius: 4,
               padding: 2,
-              background: cell ? CELL_BG[cell.status ?? "OTHER"] : undefined,
-              outline:
-                cell?.status === "FREE" ? "1px dashed #52c41a" : undefined,
+              background: cell
+                ? OPTION_BG[cell.severity ?? "ERROR"]
+                : undefined,
+              outline: cell?.available ? "1px dashed #52c41a" : undefined,
               opacity: drag && row.cls.id !== drag.classId ? 0.55 : 1,
             }}
-            title={cell?.reason}
+            title={
+              cell ? (cell.message ?? cell.reason ?? undefined) : undefined
+            }
           >
             {list.length ? (
               list.map((slot) => (

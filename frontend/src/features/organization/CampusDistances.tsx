@@ -106,6 +106,9 @@ export function CampusDistanceEditor({
         <p className={styles.hint}>
           教师同一天在两个校区上课，两节课之间的空档小于这里填的分钟数，就记为通勤冲突。该设置对两个方向同时生效。
         </p>
+        <p className={styles.hint}>
+          这里填的是同校往返分钟，保存后对新排课生效；已经排好的课次不会因为修改这里而自动改动。
+        </p>
         {error ? <p style={{ color: "#cf1322" }}>{error}</p> : null}
         {detail.isLoading ? (
           <LoadingBlock>正在读取…</LoadingBlock>
