@@ -34,7 +34,10 @@ class TeacherLeaveTest {
       TEACHER = UUID.randomUUID(),
       ROOM = UUID.randomUUID(),
       OPS = UUID.randomUUID(),
-      VIEWER = UUID.randomUUID();
+      VIEWER = UUID.randomUUID(),
+      TEACHER2 = UUID.randomUUID(),
+      SELF = UUID.randomUUID(),
+      UNLINKED = UUID.randomUUID();
 
   @Autowired TeacherLeaveOperations leaves;
   @Autowired TeachingCommands teaching;
@@ -69,6 +72,11 @@ class TeacherLeaveTest {
         TENANT,
         SCHOOL);
     update(
+        "insert into organization.teacher(id,tenant_id,school_id,name) values (?,?,?,'同校另一位老师')",
+        TEACHER2,
+        TENANT,
+        SCHOOL);
+    update(
         "insert into organization.room(id,tenant_id,school_id,name,capacity) values (?,?,?,'休假教室',20)",
         ROOM,
         TENANT,
@@ -88,6 +96,38 @@ class TeacherLeaveTest {
         TENANT,
         "leave-viewer",
         encoder.encode(UUID.randomUUID().toString()));
+    update(
+        "insert into identity.account(id,tenant_id,login,password_hash) values (?,?,?,?)",
+        SELF,
+        TENANT,
+        "leave-self",
+        encoder.encode(UUID.randomUUID().toString()));
+    update(
+        "insert into identity.account(id,tenant_id,login,password_hash) values (?,?,?,?)",
+        UNLINKED,
+        TENANT,
+        "leave-unlinked",
+        encoder.encode(UUID.randomUUID().toString()));
+    // 本人入口靠 employee.account_id 关联：SELF 绑定休假老师，UNLINKED 不绑定任何教师。
+    var selfEmployee = UUID.randomUUID();
+    update(
+        "insert into organization.employee(id,tenant_id,school_id,name,account_id) values (?,?,?,?,?)",
+        selfEmployee,
+        TENANT,
+        SCHOOL,
+        "休假老师",
+        SELF);
+    update(
+        "update organization.teacher set employee_id=? where id=?",
+        selfEmployee,
+        TEACHER);
+    update(
+        "insert into organization.employee(id,tenant_id,school_id,name,account_id) values (?,?,?,?,?)",
+        UUID.randomUUID(),
+        TENANT,
+        SCHOOL,
+        "未关联老师账号",
+        UNLINKED);
     for (var action : new String[] {"TEACHING_READ", "TEACHING_MAINTAIN"})
       update(
           "insert into identity.account_permission(tenant_id,account_id,school_id,action,effect)"
@@ -103,6 +143,15 @@ class TeacherLeaveTest {
         VIEWER,
         SCHOOL,
         "TEACHING_READ");
+    for (var action : new String[] {"TEACHING_SELF_READ"})
+      for (var account : new UUID[] {SELF, UNLINKED})
+        update(
+            "insert into identity.account_permission(tenant_id,account_id,school_id,action,effect)"
+                + " values (?,?,?,?,'ALLOW')",
+            TENANT,
+            account,
+            SCHOOL,
+            action);
   }
 
   <T> T asActor(UUID account, Supplier<T> work) {
@@ -606,5 +655,125 @@ class TeacherLeaveTest {
     assertThatThrownBy(
             () -> asActor(OPS, () -> leaves.leaves(SCHOOL, day.toString(), day.minusDays(1).toString(), null, null)))
         .isInstanceOf(IllegalArgumentException.class);
+  }
+
+  /** 只持 TEACHING_SELF_READ 的教师账号：只能登记与查看本人休假，审批与额度仍归教务。 */
+  @Test
+  void teacherAccountOnlyManagesOwnLeave() {
+    var day = LocalDate.now().plusDays(7);
+    var created =
+        asActor(
+            SELF,
+            () ->
+                leaves.submitLeave(
+                    new CreateTeacherLeave(
+                        SCHOOL,
+                        null,
+                        "PERSONAL",
+                        day.toString(),
+                        day.toString(),
+                        null,
+                        null,
+                        "本人请假",
+                        UUID.randomUUID())));
+    assertThat(created.teacherId()).isEqualTo(TEACHER);
+    assertThat(created.status()).isEqualTo("PENDING");
+    assertThat(created.reason()).isEqualTo("本人请假");
+    assertThat(
+            asActor(
+                SELF, () -> leaves.leaves(SCHOOL, day.toString(), day.toString(), null, null)))
+        .singleElement()
+        .satisfies(view -> assertThat(view.teacherId()).isEqualTo(TEACHER));
+    var balance = asActor(SELF, () -> leaves.leaveBalance(SCHOOL, null, day.getYear()));
+    assertThat(balance.teacherId()).isEqualTo(TEACHER);
+    assertThat(balance.teacherName()).isEqualTo("休假老师");
+    assertThatThrownBy(
+            () ->
+                asActor(
+                    SELF,
+                    () ->
+                        leaves.submitLeave(
+                            new CreateTeacherLeave(
+                                SCHOOL,
+                                TEACHER2,
+                                "PERSONAL",
+                                day.plusDays(1).toString(),
+                                day.plusDays(1).toString(),
+                                null,
+                                null,
+                                "替别人请",
+                                UUID.randomUUID()))))
+        .isInstanceOf(TeacherSelfUnavailableException.class)
+        .hasMessageContaining("只能登记或查看本人休假");
+    assertThatThrownBy(() -> asActor(UNLINKED, () -> leaves.leaves(SCHOOL, "", "", null, null)))
+        .isInstanceOf(TeacherSelfUnavailableException.class)
+        .hasMessageContaining("未关联");
+    assertThatThrownBy(
+            () ->
+                asActor(
+                    SELF,
+                    () ->
+                        leaves.decideLeave(
+                            created.id(),
+                            new DecideTeacherLeave("APPROVED", "本人自批", UUID.randomUUID()))))
+        .isInstanceOf(AccessDeniedException.class);
+    assertThatThrownBy(
+            () ->
+                asActor(
+                    SELF,
+                    () ->
+                        leaves.setEntitlement(
+                            new SetLeaveEntitlement(
+                                SCHOOL,
+                                TEACHER,
+                                "PERSONAL",
+                                day.getYear(),
+                                BigDecimal.TEN,
+                                "本人改额度",
+                                UUID.randomUUID()))))
+        .isInstanceOf(AccessDeniedException.class);
+  }
+
+  /** 休假派生的不可用时间不能从「资源不可用」页手工撤销，只能回休假页撤销。 */
+  @Test
+  void derivedBlockCannotBeDeletedFromSchedulingPage() {
+    var day = LocalDate.now().plusDays(8);
+    var created =
+        asActor(
+            OPS,
+            () ->
+                leaves.submitLeave(
+                    new CreateTeacherLeave(
+                        SCHOOL,
+                        TEACHER,
+                        "PERSONAL",
+                        day.toString(),
+                        day.toString(),
+                        null,
+                        null,
+                        "派生占用",
+                        UUID.randomUUID())));
+    var approved =
+        asActor(
+            OPS,
+            () ->
+                leaves.decideLeave(
+                    created.id(),
+                    new DecideTeacherLeave("APPROVED", "同意", UUID.randomUUID())));
+    assertThat(approved.occupancyBlockIds()).hasSize(1);
+    var blockId = approved.occupancyBlockIds().getFirst();
+    assertThatThrownBy(() -> asActor(OPS, () -> scheduling.deleteBlock(blockId)))
+        .isInstanceOf(ScheduleConflict.class)
+        .hasMessage("TEACHING_BLOCK_DERIVED_BY_LEAVE");
+    assertThat(blocksOn(day, false)).hasSize(1);
+    var cancelled =
+        asActor(
+            OPS,
+            () ->
+                leaves.decideLeave(
+                    created.id(),
+                    new DecideTeacherLeave("CANCELLED", "改期", UUID.randomUUID())));
+    assertThat(cancelled.status()).isEqualTo("CANCELLED");
+    assertThat(blocksOn(day, false)).isEmpty();
   }
 }

@@ -270,6 +270,11 @@ class TeacherActivityPayrollTest {
         .isInstanceOf(TeachingConflict.class)
         .hasMessage("IDEMPOTENCY_MISMATCH");
     assertThat(payroll(day, day).totalPay()).isEqualByComparingTo("120");
+    // 活动派生的不可用时间只能回活动页撤销，不能从资源不可用页手工撤销。
+    assertThatThrownBy(
+            () -> asActor(OPS, () -> scheduling.deleteBlock(first.occupancyBlockId())))
+        .isInstanceOf(ScheduleConflict.class)
+        .hasMessage("TEACHING_BLOCK_DERIVED_BY_LEAVE");
 
     asActor(
         OPS,

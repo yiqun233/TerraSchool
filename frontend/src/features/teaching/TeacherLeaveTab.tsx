@@ -99,6 +99,7 @@ export function TeacherLeaveTab({
   const teachers = useQuery({
     queryKey: ["teaching-teachers", schoolId],
     queryFn: async () => listTeachers(schoolId),
+    enabled: canMaintain,
     retry: false,
   });
   const teacherRows = teachers.data ?? [];
@@ -121,8 +122,14 @@ export function TeacherLeaveTab({
       balanceTeacherId,
       balanceYear,
     ],
-    enabled: Boolean(balanceTeacherId),
-    queryFn: async () => leaveBalance(schoolId, balanceTeacherId!, balanceYear),
+    // 教务按所选教师查余额；教师本人不带 teacherId，由服务端按登录账号解析。
+    enabled: canMaintain ? Boolean(balanceTeacherId) : true,
+    queryFn: async () =>
+      leaveBalance(
+        schoolId,
+        canMaintain ? balanceTeacherId : undefined,
+        balanceYear,
+      ),
     retry: false,
   });
 
@@ -133,7 +140,7 @@ export function TeacherLeaveTab({
       balanceYear,
       balanceTeacherId,
     ],
-    enabled: Boolean(balanceTeacherId),
+    enabled: canMaintain && Boolean(balanceTeacherId),
     queryFn: async () =>
       listEntitlements(schoolId, balanceYear, balanceTeacherId),
     retry: false,
@@ -186,7 +193,8 @@ export function TeacherLeaveTab({
     }
     const body: Record<string, unknown> = attempt?.body ?? {
       schoolId,
-      teacherId: values.teacherId,
+      // 教师本人不带 teacherId，由服务端按登录账号取自己的档案。
+      teacherId: canMaintain ? values.teacherId : undefined,
       leaveType: values.leaveType,
       startsOn,
       endsOn,
@@ -291,16 +299,18 @@ export function TeacherLeaveTab({
           options={LEAVE_STATUS_OPTIONS}
           onChange={setStatus}
         />
-        <Select
-          allowClear
-          showSearch
-          optionFilterProp="label"
-          placeholder="全部教师"
-          style={{ width: 160 }}
-          value={teacherId}
-          options={teacherOptions}
-          onChange={setTeacherId}
-        />
+        {canMaintain ? (
+          <Select
+            allowClear
+            showSearch
+            optionFilterProp="label"
+            placeholder="全部教师"
+            style={{ width: 160 }}
+            value={teacherId}
+            options={teacherOptions}
+            onChange={setTeacherId}
+          />
+        ) : null}
         <Button
           onClick={() => void leaves.refetch()}
           loading={leaves.isFetching}
@@ -407,122 +417,126 @@ export function TeacherLeaveTab({
           },
         ]}
       />
-      {canMaintain ? (
-        <>
-          <Typography.Title level={5}>登记休假</Typography.Title>
-          <Form
-            form={form}
-            layout="inline"
-            onFinish={(values) => void saveLeave(values)}
+      <Typography.Title level={5}>
+        {canMaintain ? "登记休假" : "登记我的休假"}
+      </Typography.Title>
+      {canMaintain ? null : (
+        <Typography.Text type="secondary">
+          只能登记自己的休假；代其他教师登记请由教务操作。
+        </Typography.Text>
+      )}
+      <Form
+        form={form}
+        layout="inline"
+        onFinish={(values) => void saveLeave(values)}
+      >
+        {canMaintain ? (
+          <Form.Item
+            name="teacherId"
+            rules={[{ required: true, message: "请选择教师" }]}
           >
-            <Form.Item
-              name="teacherId"
-              rules={[{ required: true, message: "请选择教师" }]}
-            >
-              <Select
-                showSearch
-                optionFilterProp="label"
-                placeholder="教师"
-                style={{ width: 150 }}
-                options={teacherOptions}
-                disabled={busy}
-              />
-            </Form.Item>
-            <Form.Item
-              name="leaveType"
-              rules={[{ required: true, message: "请选择休假类型" }]}
-            >
-              <Select
-                placeholder="类型"
-                style={{ width: 110 }}
-                options={LEAVE_TYPE_OPTIONS}
-                disabled={busy}
-              />
-            </Form.Item>
-            <Form.Item
-              name="startsOn"
-              rules={[{ required: true, message: "请填写开始日期" }]}
-            >
-              <Input
-                placeholder="开始日期"
-                style={{ width: 130 }}
-                disabled={busy}
-              />
-            </Form.Item>
-            <Form.Item name="endsOn">
-              <Input
-                placeholder="结束日期（默认同日）"
-                style={{ width: 170 }}
-                disabled={busy}
-              />
-            </Form.Item>
-            <Form.Item name="halfDay">
-              <Select
-                placeholder="整日/半天"
-                style={{ width: 110 }}
-                disabled={busy}
-                options={[
-                  { value: false, label: "整日" },
-                  { value: true, label: "半天" },
-                ]}
-              />
-            </Form.Item>
-            <Form.Item name="startsAt">
-              <Input
-                placeholder="如 09:00"
-                style={{ width: 100 }}
-                disabled={busy}
-              />
-            </Form.Item>
-            <Form.Item name="endsAt">
-              <Input
-                placeholder="如 12:00"
-                style={{ width: 100 }}
-                disabled={busy}
-              />
-            </Form.Item>
-            <Form.Item
-              name="reason"
-              rules={[{ required: true, message: "请填写原因" }]}
-            >
-              <Input
-                placeholder="原因"
-                maxLength={200}
-                style={{ width: 200 }}
-                disabled={busy}
-              />
-            </Form.Item>
-            <Button
-              type="primary"
-              htmlType="submit"
-              loading={busy}
+            <Select
+              showSearch
+              optionFilterProp="label"
+              placeholder="教师"
+              style={{ width: 150 }}
+              options={teacherOptions}
               disabled={busy}
-            >
-              {attempt ? "原样重试" : "提交申请"}
-            </Button>
-          </Form>
-          {attempt ? (
-            <Alert
-              type="warning"
-              showIcon
-              title="上一次提交结果未确定"
-              description="已保留请求号与原始内容；点“原样重试”按同一份内容再次提交，避免重复登记。"
             />
-          ) : null}
-        </>
-      ) : null}
-      <Typography.Title level={5}>年度额度与余额</Typography.Title>
-      <Space wrap>
-        <Select
-          allowClear
-          showSearch
-          optionFilterProp="label"
-          placeholder="选择教师查看余额"
-          style={{ width: 180 }}
-          value={balanceTeacherId}
-          options={teacherOptions}
-          onChange={setBalanceTeacher}
+          </Form.Item>
+        ) : null}
+        <Form.Item
+          name="leaveType"
+          rules={[{ required: true, message: "请选择休假类型" }]}
+        >
+          <Select
+            placeholder="类型"
+            style={{ width: 110 }}
+            options={LEAVE_TYPE_OPTIONS}
+            disabled={busy}
+          />
+        </Form.Item>
+        <Form.Item
+          name="startsOn"
+          rules={[{ required: true, message: "请填写开始日期" }]}
+        >
+          <Input
+            placeholder="开始日期"
+            style={{ width: 130 }}
+            disabled={busy}
+          />
+        </Form.Item>
+        <Form.Item name="endsOn">
+          <Input
+            placeholder="结束日期（默认同日）"
+            style={{ width: 170 }}
+            disabled={busy}
+          />
+        </Form.Item>
+        <Form.Item name="halfDay">
+          <Select
+            placeholder="整日/半天"
+            style={{ width: 110 }}
+            disabled={busy}
+            options={[
+              { value: false, label: "整日" },
+              { value: true, label: "半天" },
+            ]}
+          />
+        </Form.Item>
+        <Form.Item name="startsAt">
+          <Input
+            placeholder="如 09:00"
+            style={{ width: 100 }}
+            disabled={busy}
+          />
+        </Form.Item>
+        <Form.Item name="endsAt">
+          <Input
+            placeholder="如 12:00"
+            style={{ width: 100 }}
+            disabled={busy}
+          />
+        </Form.Item>
+        <Form.Item
+          name="reason"
+          rules={[{ required: true, message: "请填写原因" }]}
+        >
+          <Input
+            placeholder="原因"
+            maxLength={200}
+            style={{ width: 200 }}
+            disabled={busy}
+          />
+        </Form.Item>
+        <Button type="primary" htmlType="submit" loading={busy} disabled={busy}>
+          {attempt ? "原样重试" : "提交申请"}
+        </Button>
+      </Form>
+      {attempt ? (
+        <Alert
+          type="warning"
+          showIcon
+          title="上一次提交结果未确定"
+          description="已保留请求号与原始内容；点“原样重试”按同一份内容再次提交，避免重复登记。"
         />
+      ) : null}
+      <Typography.Title level={5}>
+        {canMaintain ? "年度额度与余额" : "我的年度额度与余额"}
+      </Typography.Title>
+      <Space wrap>
+        {canMaintain ? (
+          <Select
+            allowClear
+            showSearch
+            optionFilterProp="label"
+            placeholder="选择教师查看余额"
+            style={{ width: 180 }}
+            value={balanceTeacherId}
+            options={teacherOptions}
+            onChange={setBalanceTeacher}
+          />
+        ) : null}
         <InputNumber
           min={2000}
           max={2100}
@@ -547,7 +561,11 @@ export function TeacherLeaveTab({
         dataSource={balance.data?.rows ?? []}
         pagination={false}
         locale={{
-          emptyText: balanceTeacherId ? "该年度没有休假记录" : "请选择教师",
+          emptyText: canMaintain
+            ? balanceTeacherId
+              ? "该年度没有休假记录"
+              : "请选择教师"
+            : "该年度没有休假记录",
         }}
         columns={[
           {
@@ -655,29 +673,31 @@ export function TeacherLeaveTab({
           </Button>
         </Form>
       ) : null}
-      <Table
-        rowKey="id"
-        size="small"
-        loading={entitlements.isPending}
-        dataSource={entitlements.data ?? []}
-        pagination={false}
-        locale={{ emptyText: "尚未维护年度额度" }}
-        columns={[
-          { title: "教师", dataIndex: "teacherName" },
-          { title: "年度", dataIndex: "leaveYear" },
-          {
-            title: "类型",
-            dataIndex: "leaveType",
-            render: (value: string) => labelOf(LEAVE_TYPE_OPTIONS, value),
-          },
-          { title: "额度（天）", dataIndex: "allottedDays" },
-          {
-            title: "说明",
-            dataIndex: "note",
-            render: (value?: string | null) => value || "—",
-          },
-        ]}
-      />
+      {canMaintain ? (
+        <Table
+          rowKey="id"
+          size="small"
+          loading={entitlements.isPending}
+          dataSource={entitlements.data ?? []}
+          pagination={false}
+          locale={{ emptyText: "尚未维护年度额度" }}
+          columns={[
+            { title: "教师", dataIndex: "teacherName" },
+            { title: "年度", dataIndex: "leaveYear" },
+            {
+              title: "类型",
+              dataIndex: "leaveType",
+              render: (value: string) => labelOf(LEAVE_TYPE_OPTIONS, value),
+            },
+            { title: "额度（天）", dataIndex: "allottedDays" },
+            {
+              title: "说明",
+              dataIndex: "note",
+              render: (value?: string | null) => value || "—",
+            },
+          ]}
+        />
+      ) : null}
       <Modal
         title="处理休假申请"
         open={Boolean(decision)}

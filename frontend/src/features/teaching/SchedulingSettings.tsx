@@ -922,6 +922,14 @@ export function BlocksTab({
         },
       );
       if (!response.ok) {
+        // 休假/活动派生的占用与来源记录共享状态，只能回到来源页面撤销。
+        const problem = (await response.json().catch(() => null)) as {
+          code?: string;
+        } | null;
+        if (problem?.code === "TEACHING_BLOCK_DERIVED_BY_LEAVE") {
+          onError("该不可用时间由教师休假或活动生成，请在休假/活动页撤销。");
+          return;
+        }
         onError("撤销失败，请核对课次维护权限。");
         return;
       }
