@@ -23,6 +23,8 @@ export interface SessionContext {
   tenantName: string;
   login: string;
   displayName: string;
+  /** STAFF/STUDENT/GUARDIAN：门户账号登录后只进本人门户，不参与后台导航 */
+  accountKind?: string;
   tenantAdmin: boolean;
   passwordChangeRequired: boolean;
 }

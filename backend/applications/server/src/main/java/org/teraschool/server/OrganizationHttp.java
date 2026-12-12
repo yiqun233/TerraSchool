@@ -61,6 +61,7 @@ class OrganizationHttp {
         base.tenantName(),
         base.login(),
         employeeName == null ? base.displayName() : employeeName,
+        base.accountKind(),
         base.tenantAdmin(),
         base.passwordChangeRequired());
   }

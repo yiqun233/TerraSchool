@@ -33,6 +33,8 @@ import {
 } from "../../shared/ui/Page";
 import { newRequestId } from "../../shared/ids";
 import { PersistentCsvExportButton } from "../shared/PersistentCsvExportButton";
+import { StudentPortalPanel } from "./StudentPortalPanel";
+import { StudentFollowupPanel } from "./StudentFollowupPanel";
 
 type StudentProfile = components["schemas"]["StudentProfile"];
 type StudentFormField = {
@@ -2270,6 +2272,19 @@ export function StudentDetail({
               </Typography.Text>
             </Space>
           ) : null}
+          {detail.data.mergedIntoStudentId ? null : (
+            <>
+              <StudentPortalPanel
+                studentId={id}
+                schoolId={detail.data.schoolId}
+                onUnauthorized={onUnauthorized}
+              />
+              <StudentFollowupPanel
+                studentId={id}
+                onUnauthorized={onUnauthorized}
+              />
+            </>
+          )}
         </>
       ) : null}
       {mergeOpen && detail.data ? (

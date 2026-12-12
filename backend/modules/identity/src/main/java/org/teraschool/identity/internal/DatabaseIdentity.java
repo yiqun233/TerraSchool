@@ -125,8 +125,9 @@ public class DatabaseIdentity implements UserDetailsService, CurrentActor {
     var value = permissions();
     var rows =
         jdbc.query(
-            "select t.name,a.login from identity.account a join identity.tenant t on t.id=a.tenant_id where a.id=?",
-            (r, n) -> new String[] {r.getString(1), r.getString(2)},
+            "select t.name,a.login,a.account_kind from identity.account a"
+                + " join identity.tenant t on t.id=a.tenant_id where a.id=?",
+            (r, n) -> new String[] {r.getString(1), r.getString(2), r.getString(3)},
             value.accountId());
     if (rows.isEmpty()) throw new AccessDeniedException("账号或机构不可用");
     var login = rows.getFirst()[1];
@@ -136,6 +137,7 @@ public class DatabaseIdentity implements UserDetailsService, CurrentActor {
         rows.getFirst()[0],
         login,
         login,
+        rows.getFirst()[2],
         value.tenantAdmin(),
         value.passwordChangeRequired());
   }

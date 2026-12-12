@@ -117,7 +117,11 @@ export function AppShell() {
     onUnauthorized();
   }
 
-  const items = visibleNavigation(permissions, session.tenantAdmin);
+  const items = visibleNavigation(
+    permissions,
+    session.tenantAdmin,
+    session.accountKind,
+  );
   const groups = TENANT_GROUPS.map((group) => ({
     group,
     items: items.filter((item) => item.group === group),
