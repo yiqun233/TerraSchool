@@ -63,6 +63,7 @@ public class TeachingService implements TeachingQueries, TeachingCommands, Consu
   private final TeacherCourseEligibility eligibility;
   private final SchedulingConstraints schedulingConstraints;
   private final TeachingClock clock;
+  private final ExternalWritebacks writebacks;
 
   public TeachingService(
       CurrentActor actors,
@@ -85,7 +86,8 @@ public class TeachingService implements TeachingQueries, TeachingCommands, Consu
       TeachingNotices notices,
       TeacherCourseEligibility eligibility,
       SchedulingConstraints schedulingConstraints,
-      TeachingClock clock) {
+      TeachingClock clock,
+      ExternalWritebacks writebacks) {
     this.actors = actors;
     this.tx = tx;
     this.sql = sql;
@@ -107,6 +109,7 @@ public class TeachingService implements TeachingQueries, TeachingCommands, Consu
     this.eligibility = eligibility;
     this.schedulingConstraints = schedulingConstraints;
     this.clock = clock;
+    this.writebacks = writebacks;
   } // ---------------------------------------------------------------- 查询
 
   @Override
@@ -2565,6 +2568,8 @@ public class TeachingService implements TeachingQueries, TeachingCommands, Consu
                 id,
                 digest);
             audit(verified, "LESSON_RESCHEDULED", id, schoolId, "schedule");
+            writebacks.recordNotConfigured(
+                verified.tenantId(), verified.accountId(), id, "RESCHEDULE");
             var noticeBody =
                 "课次 " + oldDate + " " + oldStartsAt + " 已调整到 " + date + " " + startsAt;
             // 操作人、课次教师与校内教务都该知道课表变了；一次投递按收件人去重。
@@ -2668,6 +2673,10 @@ public class TeachingService implements TeachingQueries, TeachingCommands, Consu
                     command.expectedVersion());
             if (updated != 1) throw new TeachingConflict("VERSION_CONFLICT");
             audit(verified, "LESSON_RESOURCES_ASSIGNED", id, schoolId, "schedule");
+            // 只有教室真的变了才算换教室；教师/课程调整不触发外部课表回写。
+            if (!java.util.Objects.equals(currentRoom, roomId))
+              writebacks.recordNotConfigured(
+                  verified.tenantId(), verified.accountId(), id, "ROOM_CHANGE");
             return resourceView(id);
           });
     }
@@ -6007,6 +6016,8 @@ public class TeachingService implements TeachingQueries, TeachingCommands, Consu
                   command.expectedVersion());
           if (updated != 1) throw new TeachingConflict("VERSION_CONFLICT");
           audit(record, "ATTENDANCE_CONFIRMED", id, schoolId, "attendance");
+          writebacks.recordNotConfigured(
+              record.tenantId(), record.accountId(), id, "ATTENDANCE");
           return lessonView(requireLessonForUpdate(id, "ATTENDANCE_RECORD"));
         });
   }
@@ -6447,6 +6458,9 @@ public class TeachingService implements TeachingQueries, TeachingCommands, Consu
                   command.expectedVersion());
           if (updated != 1) throw new TeachingConflict("VERSION_CONFLICT");
           audit(verified, action, id, schoolId, "status");
+          // 发布是课次对外同步的触发点之一；DEC-038 未接入外部系统，只留“未配置”事实。
+          if ("PUBLISHED".equals(to))
+            writebacks.recordNotConfigured(verified.tenantId(), verified.accountId(), id, "PUBLISH");
           if (sql.fetchOne("select 1 from teaching.lesson_makeup where makeup_lesson_id=?", id)
               != null) {
             var className =

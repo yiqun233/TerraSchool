@@ -27,12 +27,20 @@ class WebSecurity {
   private static final java.util.Set<String> SESSION_ENTRY_ALLOWED =
       java.util.Set.of("/api/session/csrf", "/api/session/login", "/api/session/logout");
 
+  private static final org.slf4j.Logger LOG =
+      org.slf4j.LoggerFactory.getLogger(WebSecurity.class);
+
   private final RejectedRequestAudit audit;
   private final org.teraschool.identity.api.CurrentActor actors;
+  private final org.teraschool.identity.api.LoginEventRecorder loginEvents;
 
-  WebSecurity(RejectedRequestAudit audit, org.teraschool.identity.api.CurrentActor actors) {
+  WebSecurity(
+      RejectedRequestAudit audit,
+      org.teraschool.identity.api.CurrentActor actors,
+      org.teraschool.identity.api.LoginEventRecorder loginEvents) {
     this.audit = audit;
     this.actors = actors;
+    this.loginEvents = loginEvents;
   }
 
   @Bean
@@ -51,8 +59,18 @@ class WebSecurity {
         .formLogin(
             f ->
                 f.loginProcessingUrl("/api/session/login")
-                    .successHandler((q, s, a) -> s.setStatus(204))
-                    .failureHandler((q, s, e) -> problem(q, s, 401, "AUTHENTICATION_FAILED")))
+                    .successHandler(
+                        (request, response, authentication) -> {
+                          response.setStatus(204);
+                          // 登录日志先写：认证结论已定，写入失败由服务端日志兜底，绝不改响应状态。
+                          recordLoginSuccess(request, authentication);
+                        })
+                    .failureHandler(
+                        (request, response, failure) -> {
+                          // 响应体保持统一的 AUTHENTICATION_FAILED，不通过错误码区分账号是否存在或停用。
+                          problem(request, response, 401, "AUTHENTICATION_FAILED");
+                          recordLoginFailure(request, failure);
+                        }))
         .logout(
             l ->
                 l.logoutUrl("/api/session/logout")
@@ -105,6 +123,52 @@ class WebSecurity {
             },
             org.springframework.security.web.authentication.AnonymousAuthenticationFilter.class)
         .build();
+  }
+
+  /**
+   * 记录成功的员工登录。
+   *
+   * <p>登录名本身全局唯一，认证通过后的 principal 形如“账号id~凭据版本”，这里只取账号 id；租户与登录名由日志服务按账号回读。
+   * 强制改密不是登录失败：它在后续过滤器里以 PASSWORD_CHANGE_REQUIRED 拒绝业务接口，并由 RejectedRequestAudit 留痕，因此不写登录事件。
+   */
+  private void recordLoginSuccess(
+      jakarta.servlet.http.HttpServletRequest request,
+      org.springframework.security.core.Authentication authentication) {
+    try {
+      var name = authentication == null ? null : authentication.getName();
+      if (name == null || name.isBlank()) return;
+      int separator = name.indexOf('~');
+      var accountId =
+          java.util.UUID.fromString(separator > 0 ? name.substring(0, separator) : name);
+      loginEvents.succeeded(accountId, clientIp(request), request.getHeader("User-Agent"));
+    } catch (RuntimeException failure) {
+      LOG.warn("LOGIN_EVENT_SUCCESS_WRITE_FAILED reason={}", failure.toString());
+    }
+  }
+
+  /** 记录失败的员工登录：登录名取自表单，失败原因只区分“凭据错误”和“账号停用”，密码永不采集。 */
+  private void recordLoginFailure(
+      jakarta.servlet.http.HttpServletRequest request,
+      org.springframework.security.core.AuthenticationException failure) {
+    try {
+      String failureCode =
+          failure instanceof org.springframework.security.authentication.DisabledException
+                  || failure instanceof org.springframework.security.authentication.LockedException
+              ? "ACCOUNT_DISABLED"
+              : "AUTHENTICATION_FAILED";
+      loginEvents.failed(
+          request.getParameter("username"),
+          failureCode,
+          clientIp(request),
+          request.getHeader("User-Agent"));
+    } catch (RuntimeException broken) {
+      LOG.warn("LOGIN_EVENT_FAILURE_WRITE_FAILED reason={}", broken.toString());
+    }
+  }
+
+  /** 只采信容器给出的远端地址；不读 X-Forwarded-For，避免客户端伪造来源。 */
+  private static String clientIp(jakarta.servlet.http.HttpServletRequest request) {
+    return request.getRemoteAddr();
   }
 
   private void problem(
