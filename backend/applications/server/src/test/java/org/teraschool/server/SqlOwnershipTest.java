@@ -389,6 +389,19 @@ class SqlOwnershipTest {
                   "organization.teacher_school_share",
                   "organization.unit")),
           Map.entry(
+              "teaching/TeacherAttendanceService.java",
+              // 本人签到要按登录账号找到教师档案，台账与申诉回显教师姓名。
+              Set.of("organization.employee", "organization.teacher")),
+          Map.entry(
+              "teaching/TeachingDigestService.java",
+              // 日课表推送按课次教师解析接收账号，并按角色动作挑选学习顾问。
+              Set.of(
+                  "identity.account",
+                  "identity.account_role",
+                  "identity.role_action",
+                  "organization.employee",
+                  "organization.teacher")),
+          Map.entry(
               "teaching/TeacherLeaveService.java",
               Set.of("organization.employee", "organization.teacher")),
           Map.entry(
