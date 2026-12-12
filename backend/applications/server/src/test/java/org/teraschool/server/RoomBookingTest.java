@@ -44,6 +44,7 @@ class RoomBookingTest {
 
   /** 固定用后天：既躲开“历史日期”判定，也在默认 31 天窗口内。 */
   static final LocalDate DAY = LocalDate.now().plusDays(2);
+
   static final LocalDate OTHER_DAY = LocalDate.now().plusDays(3);
 
   @Autowired RoomBookingOperations bookings;
@@ -83,7 +84,9 @@ class RoomBookingTest {
     var encoder =
         org.springframework.security.crypto.factory.PasswordEncoderFactories
             .createDelegatingPasswordEncoder();
-    for (var entry : List.of(new Object[] {OPS, "room-booking-ops"}, new Object[] {VIEWER, "room-booking-viewer"}))
+    for (var entry :
+        List.of(
+            new Object[] {OPS, "room-booking-ops"}, new Object[] {VIEWER, "room-booking-viewer"}))
       update(
           "insert into identity.account(id,tenant_id,login,password_hash) values (?,?,?,?)",
           entry[0],
@@ -121,7 +124,8 @@ class RoomBookingTest {
     var old = SecurityContextHolder.getContext();
     var context = SecurityContextHolder.createEmptyContext();
     context.setAuthentication(
-        new UsernamePasswordAuthenticationToken(EngineeringTest.principal(account), null, List.of()));
+        new UsernamePasswordAuthenticationToken(
+            EngineeringTest.principal(account), null, List.of()));
     SecurityContextHolder.setContext(context);
     try {
       return work.get();
@@ -131,7 +135,12 @@ class RoomBookingTest {
   }
 
   private RoomBookingView create(
-      UUID roomId, LocalDate day, String startsAt, String endsAt, String purpose, UUID departmentId) {
+      UUID roomId,
+      LocalDate day,
+      String startsAt,
+      String endsAt,
+      String purpose,
+      UUID departmentId) {
     return asActor(
         OPS,
         () ->
@@ -255,7 +264,8 @@ class RoomBookingTest {
     create(ROOM_B, day, "13:00", "14:00", "第一场", null);
 
     assertThatThrownBy(
-            () -> asActor(OPS, () -> bookings.create(command(ROOM_B, day, "13:30", "14:30", "重叠场"))))
+            () ->
+                asActor(OPS, () -> bookings.create(command(ROOM_B, day, "13:30", "14:30", "重叠场"))))
         .isInstanceOf(TeachingConflict.class)
         .hasMessage("ROOM_BOOKING_OVERLAP");
 
@@ -311,7 +321,9 @@ class RoomBookingTest {
     var lessonDay = LocalDate.now().plusDays(6);
     draftLesson(classId, lessonDay, "09:00", "10:00", ROOM_F);
     assertThatThrownBy(
-            () -> asActor(OPS, () -> bookings.create(command(ROOM_F, lessonDay, "09:00", "10:00", "撞课"))))
+            () ->
+                asActor(
+                    OPS, () -> bookings.create(command(ROOM_F, lessonDay, "09:00", "10:00", "撞课"))))
         .isInstanceOf(TeachingConflict.class)
         .hasMessage("ROOM_BOOKING_LESSON_CONFLICT");
 
@@ -347,7 +359,8 @@ class RoomBookingTest {
     assertThatThrownBy(
             () ->
                 asActor(
-                    OPS, () -> bookings.create(command(ROOM_B, blockDay, "09:00", "10:00", "撞不可用"))))
+                    OPS,
+                    () -> bookings.create(command(ROOM_B, blockDay, "09:00", "10:00", "撞不可用"))))
         .isInstanceOf(TeachingConflict.class)
         .hasMessage("ROOM_BOOKING_BLOCK_CONFLICT");
 
@@ -383,8 +396,7 @@ class RoomBookingTest {
 
     var csv =
         asActor(
-            OPS,
-            () -> bookings.exportCsv(SCHOOL, day.toString(), day.toString(), ROOM_D, "ALL"));
+            OPS, () -> bookings.exportCsv(SCHOOL, day.toString(), day.toString(), ROOM_D, "ALL"));
     assertThat(csv).startsWith("\ufeff");
     var lines = csv.replace("\ufeff", "").split("\r\n");
     assertThat(lines[0]).contains("教室,教室编码,校区,日期,开始,结束,用途,预订人");
@@ -451,15 +463,29 @@ class RoomBookingTest {
   void windowAndRangeValidation() {
     var from = LocalDate.now().plusDays(12);
     assertThatThrownBy(
-            () -> asActor(VIEWER, () -> bookings.bookings(SCHOOL, from.toString(), from.plusDays(62).toString(), null, null)))
+            () ->
+                asActor(
+                    VIEWER,
+                    () ->
+                        bookings.bookings(
+                            SCHOOL, from.toString(), from.plusDays(62).toString(), null, null)))
         .isInstanceOf(IllegalArgumentException.class)
         .hasMessage("一次最多查看 62 天");
     assertThatThrownBy(
-            () -> asActor(VIEWER, () -> bookings.bookings(SCHOOL, from.toString(), from.minusDays(1).toString(), null, null)))
+            () ->
+                asActor(
+                    VIEWER,
+                    () ->
+                        bookings.bookings(
+                            SCHOOL, from.toString(), from.minusDays(1).toString(), null, null)))
         .isInstanceOf(IllegalArgumentException.class)
         .hasMessage("结束日期不能早于开始日期");
     assertThatThrownBy(
-            () -> asActor(VIEWER, () -> bookings.bookings(SCHOOL, from.toString(), from.toString(), null, "DONE")))
+            () ->
+                asActor(
+                    VIEWER,
+                    () ->
+                        bookings.bookings(SCHOOL, from.toString(), from.toString(), null, "DONE")))
         .isInstanceOf(IllegalArgumentException.class)
         .hasMessage("预订状态只能是 ACTIVE、CANCELED 或 ALL");
   }
@@ -467,10 +493,15 @@ class RoomBookingTest {
   @Test
   void readOnlyAccountCannotBook() {
     var day = LocalDate.now().plusDays(13);
-    assertThat(asActor(VIEWER, () -> bookings.bookings(SCHOOL, day.toString(), day.toString(), null, null)))
+    assertThat(
+            asActor(
+                VIEWER,
+                () -> bookings.bookings(SCHOOL, day.toString(), day.toString(), null, null)))
         .isEmpty();
     assertThatThrownBy(
-            () -> asActor(VIEWER, () -> bookings.create(command(ROOM_F, day, "09:00", "10:00", "越权"))))
+            () ->
+                asActor(
+                    VIEWER, () -> bookings.create(command(ROOM_F, day, "09:00", "10:00", "越权"))))
         .isInstanceOf(AccessDeniedException.class);
     assertThatThrownBy(() -> asActor(VIEWER, () -> bookings.cancel(UUID.randomUUID())))
         .isInstanceOf(AccessDeniedException.class);
@@ -480,7 +511,11 @@ class RoomBookingTest {
   void missingRoomIsReported() {
     var day = LocalDate.now().plusDays(14);
     assertThatThrownBy(
-            () -> asActor(OPS, () -> bookings.create(command(UUID.randomUUID(), day, "09:00", "10:00", "无教室"))))
+            () ->
+                asActor(
+                    OPS,
+                    () ->
+                        bookings.create(command(UUID.randomUUID(), day, "09:00", "10:00", "无教室"))))
         .isInstanceOf(TeachingConflict.class)
         .hasMessage("ROOM_NOT_FOUND");
     assertThatThrownBy(() -> asActor(OPS, () -> bookings.cancel(UUID.randomUUID())))

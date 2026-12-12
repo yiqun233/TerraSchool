@@ -34,21 +34,22 @@ import org.teraschool.teaching.api.TeachingConflict;
 /**
  * 教室预订（F15-01）：按教室 + 日期登记行政占位，撤销即释放。
  *
- * <p>预订与排课共用同一份教室事实：登记时同教室同日只要与在用课次、已登记不可用时间或其他有效预订重叠就拒绝，
- * 反过来 {@code TeachingService} 与 {@code SchedulingService} 判定教室占用时也读本表，因此两侧不会各说各话。
- * 数据库层另有 BEFORE INSERT/UPDATE 触发器兜底同一教室同日的 ACTIVE 重叠，服务层先按咨询锁串行再查，
- * 正常请求只会看到业务错误码，触发器只在并发漏检时兜底。
+ * <p>预订与排课共用同一份教室事实：登记时同教室同日只要与在用课次、已登记不可用时间或其他有效预订重叠就拒绝， 反过来 {@code TeachingService} 与 {@code
+ * SchedulingService} 判定教室占用时也读本表，因此两侧不会各说各话。 数据库层另有 BEFORE INSERT/UPDATE 触发器兜底同一教室同日的 ACTIVE
+ * 重叠，服务层先按咨询锁串行再查， 正常请求只会看到业务错误码，触发器只在并发漏检时兜底。
  */
 @Service
 class RoomBookingService implements RoomBookingOperations {
   /** 一次最多查询 62 天（含首尾日），避免日历控件把整年数据拉成一次请求。 */
   private static final int MAX_SPAN_DAYS = 61;
+
   private static final int MAX_LIST = 1000;
   private static final int MAX_PURPOSE = 100;
   private static final int MAX_NAME = 50;
   private static final int MAX_MEMO = 200;
   private static final List<String> STATUSES = List.of("ACTIVE", "CANCELED");
-  private static final Map<String, String> STATUS_LABELS = Map.of("ACTIVE", "有效", "CANCELED", "已撤销");
+  private static final Map<String, String> STATUS_LABELS =
+      Map.of("ACTIVE", "有效", "CANCELED", "已撤销");
   private static final String MAINTAIN = "ROOM_BOOKING_MAINTAIN";
   private static final String READ = "ROOM_BOOKING_READ";
   private static final String RESOURCE = "TEACHING";
@@ -61,7 +62,11 @@ class RoomBookingService implements RoomBookingOperations {
   private final TeachingClock clock;
 
   RoomBookingService(
-      CurrentActor actors, TenantTransactions tx, DSLContext sql, SchoolAccess schools, TeachingClock clock) {
+      CurrentActor actors,
+      TenantTransactions tx,
+      DSLContext sql,
+      SchoolAccess schools,
+      TeachingClock clock) {
     this.actors = actors;
     this.tx = tx;
     this.sql = sql;
@@ -70,7 +75,8 @@ class RoomBookingService implements RoomBookingOperations {
   }
 
   @Override
-  public List<RoomBookingView> bookings(UUID schoolId, String from, String to, UUID roomId, String status) {
+  public List<RoomBookingView> bookings(
+      UUID schoolId, String from, String to, UUID roomId, String status) {
     try (var trace = RequestTrace.open(RequestTrace.Source.APPLICATION)) {
       var scope = actors.requireResourceScope(RESOURCE);
       actors.requireAction(READ);
@@ -237,7 +243,8 @@ class RoomBookingService implements RoomBookingOperations {
             actors.requireActionInTransaction(READ);
             requireReadable(verified, schoolId);
             var window = window(from, to);
-            var rows = load(scope.tenantId(), schoolId, window, roomId, status, CsvExport.MAX_ROWS + 1);
+            var rows =
+                load(scope.tenantId(), schoolId, window, roomId, status, CsvExport.MAX_ROWS + 1);
             CsvExport.requireComplete(rows.size());
             var csv = new StringBuilder("\ufeff");
             csv.append("教室,教室编码,校区,日期,开始,结束,用途,预订人,联系人,部门,来源,状态,备注,登记人,登记时间,撤销人,撤销时间\r\n");
@@ -264,7 +271,9 @@ class RoomBookingService implements RoomBookingOperations {
                   .append(',')
                   .append(CsvExport.cell(row.get("source", String.class)))
                   .append(',')
-                  .append(CsvExport.cell(STATUS_LABELS.getOrDefault(row.get("status", String.class), "")))
+                  .append(
+                      CsvExport.cell(
+                          STATUS_LABELS.getOrDefault(row.get("status", String.class), "")))
                   .append(',')
                   .append(CsvExport.cell(row.get("memo", String.class)))
                   .append(',')
@@ -301,18 +310,25 @@ class RoomBookingService implements RoomBookingOperations {
   private List<Record> load(
       UUID tenantId, UUID schoolId, Window window, UUID roomId, String status, int limit) {
     var sqlText =
-        new StringBuilder("select b.id,b.school_id,s.name as school_name,b.room_id,r.name as room_name,")
+        new StringBuilder(
+                "select b.id,b.school_id,s.name as school_name,b.room_id,r.name as room_name,")
             .append("r.code as room_code,u.name as campus_name,b.book_date,b.starts_at,b.ends_at,")
             .append("b.purpose,b.reserved_by,b.contact,b.department_id,d.name as department_name,")
-            .append("b.source,b.status,b.memo,b.created_by,ca.login as created_by_login,b.created_at,")
+            .append(
+                "b.source,b.status,b.memo,b.created_by,ca.login as created_by_login,b.created_at,")
             .append("b.canceled_at,cca.login as canceled_by_login,b.version")
             .append(" from teaching.room_booking b")
             .append(" join organization.room r on r.tenant_id=b.tenant_id and r.id=b.room_id")
-            .append(" left join organization.unit s on s.tenant_id=b.tenant_id and s.id=b.school_id")
-            .append(" left join organization.unit u on u.tenant_id=b.tenant_id and u.id=r.campus_id")
-            .append(" left join organization.unit d on d.tenant_id=b.tenant_id and d.id=b.department_id")
-            .append(" left join identity.account ca on ca.tenant_id=b.tenant_id and ca.id=b.created_by")
-            .append(" left join identity.account cca on cca.tenant_id=b.tenant_id and cca.id=b.canceled_by")
+            .append(
+                " left join organization.unit s on s.tenant_id=b.tenant_id and s.id=b.school_id")
+            .append(
+                " left join organization.unit u on u.tenant_id=b.tenant_id and u.id=r.campus_id")
+            .append(
+                " left join organization.unit d on d.tenant_id=b.tenant_id and d.id=b.department_id")
+            .append(
+                " left join identity.account ca on ca.tenant_id=b.tenant_id and ca.id=b.created_by")
+            .append(
+                " left join identity.account cca on cca.tenant_id=b.tenant_id and cca.id=b.canceled_by")
             .append(" where b.tenant_id=? and b.school_id=? and b.book_date between ? and ?");
     var params = new ArrayList<Object>();
     params.add(tenantId);
@@ -338,14 +354,14 @@ class RoomBookingService implements RoomBookingOperations {
     if (value == null || value.isBlank()) return "ACTIVE";
     var text = value.strip().toUpperCase(Locale.ROOT);
     if (ALL.equals(text)) return null;
-    if (!STATUSES.contains(text)) throw new IllegalArgumentException("预订状态只能是 ACTIVE、CANCELED 或 ALL");
+    if (!STATUSES.contains(text))
+      throw new IllegalArgumentException("预订状态只能是 ACTIVE、CANCELED 或 ALL");
     return text;
   }
 
   private Window window(String fromText, String toText) {
     var from = fromText == null || fromText.isBlank() ? clock.today() : date(fromText, "开始日期");
-    var to =
-        toText == null || toText.isBlank() ? from.plusDays(30) : date(toText, "结束日期");
+    var to = toText == null || toText.isBlank() ? from.plusDays(30) : date(toText, "结束日期");
     if (to.isBefore(from)) throw new IllegalArgumentException("结束日期不能早于开始日期");
     if (ChronoUnit.DAYS.between(from, to) > MAX_SPAN_DAYS)
       throw new IllegalArgumentException("一次最多查看 62 天");
@@ -474,10 +490,8 @@ class RoomBookingService implements RoomBookingOperations {
 
   private void requireWritableSchool(Actor verified, UUID schoolId) {
     if (schoolId == null) throw new IllegalArgumentException("需要学校");
-    if (!verified.schools().contains(schoolId))
-      throw new AccessDeniedException("无该学校的教务维护权限");
-    if (!schools.require(schoolId).active())
-      throw new AccessDeniedException("学校已停用，不能维护教室预订");
+    if (!verified.schools().contains(schoolId)) throw new AccessDeniedException("无该学校的教务维护权限");
+    if (!schools.require(schoolId).active()) throw new AccessDeniedException("学校已停用，不能维护教室预订");
   }
 
   private void audit(

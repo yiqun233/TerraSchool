@@ -101,10 +101,7 @@ class CustomQuoteEnrollmentTest {
           encoder.encode("p" + UUID.randomUUID()));
     for (var action :
         new String[] {
-          "ENROLLMENT_READ",
-          "ENROLLMENT_MAINTAIN",
-          "ENROLLMENT_APPROVE",
-          "ENROLLMENT_CUSTOM_QUOTE"
+          "ENROLLMENT_READ", "ENROLLMENT_MAINTAIN", "ENROLLMENT_APPROVE", "ENROLLMENT_CUSTOM_QUOTE"
         })
       update(
           "insert into identity.account_permission(tenant_id,account_id,school_id,action,effect)"
@@ -160,18 +157,13 @@ class CustomQuoteEnrollmentTest {
         () ->
             quotes.create(
                 new CreateCustomQuote(
-                    UUID.randomUUID(),
-                    SCHOOL,
-                    student,
-                    curriculum,
-                    hours,
-                    unitPrice,
-                    "一对一自选课报价")));
+                    UUID.randomUUID(), SCHOOL, student, curriculum, hours, unitPrice, "一对一自选课报价")));
   }
 
   CustomQuoteView confirmedQuote(UUID student, String hours, String unitPrice) throws Exception {
     var draft = createQuote(student, QUOTED, hours, unitPrice);
-    return asActor(OPS, () -> quotes.confirm(draft.id(), new ConfirmCustomQuote(UUID.randomUUID())));
+    return asActor(
+        OPS, () -> quotes.confirm(draft.id(), new ConfirmCustomQuote(UUID.randomUUID())));
   }
 
   EnrollmentView enroll(UUID student, UUID priceVersionId, UUID customQuoteId) {
@@ -195,8 +187,7 @@ class CustomQuoteEnrollmentTest {
     var student = student(SCHOOL);
     var requestId = UUID.randomUUID();
     var command =
-        new CreateCustomQuote(
-            requestId, SCHOOL, student, QUOTED, "12", "150.00", "一对一自选课报价");
+        new CreateCustomQuote(requestId, SCHOOL, student, QUOTED, "12", "150.00", "一对一自选课报价");
     var quote = asActor(OPS, () -> quotes.create(command));
     assertThat(quote.status()).isEqualTo("DRAFT");
     assertThat(quote.hours()).isEqualTo("12.00");
@@ -272,8 +263,7 @@ class CustomQuoteEnrollmentTest {
         asActor(
             OPS,
             () ->
-                enrollments.approve(
-                    enrollment.id(), new EnrollmentVersion(enrollment.version())));
+                enrollments.approve(enrollment.id(), new EnrollmentVersion(enrollment.version())));
     assertThat(approved.status()).isEqualTo("ACTIVE");
     assertThat(asActor(OPS, () -> queries.detail(enrollment.id())).netAmount())
         .isEqualTo("1800.00");
@@ -326,13 +316,7 @@ class CustomQuoteEnrollmentTest {
                     () ->
                         quotes.create(
                             new CreateCustomQuote(
-                                UUID.randomUUID(),
-                                SCHOOL,
-                                student,
-                                QUOTED,
-                                "10",
-                                "100",
-                                "  "))))
+                                UUID.randomUUID(), SCHOOL, student, QUOTED, "10", "100", "  "))))
         .isInstanceOf(IllegalArgumentException.class)
         .hasMessage("需要报价原因");
   }
@@ -366,13 +350,7 @@ class CustomQuoteEnrollmentTest {
                     () ->
                         quotes.create(
                             new CreateCustomQuote(
-                                UUID.randomUUID(),
-                                SCHOOL,
-                                student,
-                                QUOTED,
-                                "10",
-                                "100",
-                                "越权报价"))))
+                                UUID.randomUUID(), SCHOOL, student, QUOTED, "10", "100", "越权报价"))))
         .isInstanceOf(org.springframework.security.access.AccessDeniedException.class);
     assertThatThrownBy(
             () ->
@@ -381,23 +359,16 @@ class CustomQuoteEnrollmentTest {
                     () ->
                         quotes.create(
                             new CreateCustomQuote(
-                                UUID.randomUUID(),
-                                SCHOOL,
-                                student,
-                                QUOTED,
-                                "10",
-                                "100",
-                                "跨校报价"))))
+                                UUID.randomUUID(), SCHOOL, student, QUOTED, "10", "100", "跨校报价"))))
         .isInstanceOf(org.springframework.security.access.AccessDeniedException.class);
-    assertThatThrownBy(
-            () ->
-                asActor(OTHER_OPS, () -> quotes.quotes(SCHOOL, null)))
+    assertThatThrownBy(() -> asActor(OTHER_OPS, () -> quotes.quotes(SCHOOL, null)))
         .isInstanceOf(org.springframework.security.access.AccessDeniedException.class);
   }
 
   UUID customQuoteId(UUID enrollmentId) throws Exception {
     try (var c = EngineeringTest.admin();
-        var s = c.prepareStatement("select custom_quote_id from enrollment.enrollment where id=?")) {
+        var s =
+            c.prepareStatement("select custom_quote_id from enrollment.enrollment where id=?")) {
       s.setObject(1, enrollmentId);
       var r = s.executeQuery();
       r.next();

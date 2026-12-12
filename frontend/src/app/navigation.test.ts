@@ -149,3 +149,27 @@ it("月度运营报告与销售额报表按 REPORT_READ 显隐", () => {
   expect(none).not.toContain("/reports/monthly");
   expect(none).not.toContain("/reports/sales");
 });
+
+it("月结与成本入口按新动作显隐，不复用其它财务动作", () => {
+  const billing = visibleNavigation(
+    permissions(["FINANCE_SETTLEMENT_READ"]),
+    false,
+  ).map((item) => item.path);
+  expect(billing).toContain("/finance/month-settlements");
+  // 只有维护或重开动作、没有查看动作时也不显示：入口代表能否打开页面。
+  const maintainOnly = visibleNavigation(
+    permissions(["FINANCE_SETTLEMENT_MAINTAIN", "FINANCE_SETTLEMENT_REOPEN"]),
+    false,
+  ).map((item) => item.path);
+  expect(maintainOnly).not.toContain("/finance/month-settlements");
+
+  const expenses = visibleNavigation(permissions(["EXPENSE_READ"]), false).map(
+    (item) => item.path,
+  );
+  expect(expenses).toContain("/finance/expenses");
+  const expenseMaintainOnly = visibleNavigation(
+    permissions(["EXPENSE_MAINTAIN"]),
+    false,
+  ).map((item) => item.path);
+  expect(expenseMaintainOnly).not.toContain("/finance/expenses");
+});

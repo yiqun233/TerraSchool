@@ -90,10 +90,7 @@ class EnrollmentDeferralTest {
           encoder.encode("p" + UUID.randomUUID()));
     for (var action :
         new String[] {
-          "ENROLLMENT_READ",
-          "ENROLLMENT_MAINTAIN",
-          "ENROLLMENT_APPROVE",
-          "ENROLLMENT_DEFER"
+          "ENROLLMENT_READ", "ENROLLMENT_MAINTAIN", "ENROLLMENT_APPROVE", "ENROLLMENT_DEFER"
         })
       update(
           "insert into identity.account_permission(tenant_id,account_id,school_id,action,effect)"
@@ -155,7 +152,10 @@ class EnrollmentDeferralTest {
   }
 
   void setTerm(UUID enrollmentId, String validUntil) throws Exception {
-    update("update enrollment.enrollment set valid_until=?::date where id=?", validUntil, enrollmentId);
+    update(
+        "update enrollment.enrollment set valid_until=?::date where id=?",
+        validUntil,
+        enrollmentId);
   }
 
   DeferralView requestDeferral(UUID enrollmentId, String until) {
@@ -163,8 +163,7 @@ class EnrollmentDeferralTest {
         OPS,
         () ->
             deferrals.request(
-                enrollmentId,
-                new RequestDeferral(UUID.randomUUID(), until, "学员申请顺延")));
+                enrollmentId, new RequestDeferral(UUID.randomUUID(), until, "学员申请顺延")));
   }
 
   UUID approvedDeferral(UUID enrollmentId, LocalDate until) {
@@ -219,8 +218,7 @@ class EnrollmentDeferralTest {
                 asActor(
                     OPS,
                     () ->
-                        deferrals.apply(
-                            deferral.id(), new ApplyDeferral(UUID.randomUUID(), null))))
+                        deferrals.apply(deferral.id(), new ApplyDeferral(UUID.randomUUID(), null))))
         .isInstanceOf(EnrollmentConflict.class)
         .hasMessage("DEFERRAL_APPROVAL_REQUIRED");
 
@@ -305,8 +303,7 @@ class EnrollmentDeferralTest {
                     () ->
                         deferrals.request(
                             enrollment.id(),
-                            new RequestDeferral(
-                                UUID.randomUUID(), "2026-09-30", "越权延期"))))
+                            new RequestDeferral(UUID.randomUUID(), "2026-09-30", "越权延期"))))
         .isInstanceOf(org.springframework.security.access.AccessDeniedException.class);
     var pending =
         asActor(
@@ -322,8 +319,7 @@ class EnrollmentDeferralTest {
                     () ->
                         deferrals.request(
                             pending.id(),
-                            new RequestDeferral(
-                                UUID.randomUUID(), "2026-09-30", "未审核延期"))))
+                            new RequestDeferral(UUID.randomUUID(), "2026-09-30", "未审核延期"))))
         .isInstanceOf(EnrollmentConflict.class)
         .hasMessage("ENROLLMENT_NOT_ACTIVE");
   }

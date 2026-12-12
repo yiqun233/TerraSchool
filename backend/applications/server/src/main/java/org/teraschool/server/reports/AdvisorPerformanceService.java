@@ -29,10 +29,10 @@ import org.teraschool.teaching.api.TeachingConflict;
 /**
  * 顾问业绩对账（K19-01）：把报名、确认收款、已确认退款按顾问或校区归集，再按学校提成规则算提成。
  *
- * <p>收款归属沿用资金报表口径：优先取 {@code funds.receipt.intended_enrollment_id}，否则取仍在生效的
- * {@code funds.allocation}；退款只统计状态为 PAID 的现金退款，因此「净实收 = 确认收款 − 已确认退款」。
- * 顾问优先取 {@code enrollment.enrollment.consultant_id}，为空时回落到学员所属客户的负责人
- * （{@code admissions.customer.owner_id}，无负责人时用创建人），与 K19 既有业绩页口径一致。
+ * <p>收款归属沿用资金报表口径：优先取 {@code funds.receipt.intended_enrollment_id}，否则取仍在生效的 {@code
+ * funds.allocation}；退款只统计状态为 PAID 的现金退款，因此「净实收 = 确认收款 − 已确认退款」。 顾问优先取 {@code
+ * enrollment.enrollment.consultant_id}，为空时回落到学员所属客户的负责人 （{@code
+ * admissions.customer.owner_id}，无负责人时用创建人），与 K19 既有业绩页口径一致。
  *
  * <p>拥有报道表权限的人看整校；只有招生读取权限的顾问自动降级为只看本人，避免越权看到同事业绩。
  */
@@ -61,21 +61,18 @@ class AdvisorPerformanceService {
   }
 
   // region 业绩查询
-  AdvisorPerformance.AdvisorReport report(
-      UUID schoolId, String from, String to, String groupBy) {
+  AdvisorPerformance.AdvisorReport report(UUID schoolId, String from, String to, String groupBy) {
     return query(schoolId, from, to, groupBy, false);
   }
 
-  AdvisorPerformance.AdvisorReport export(
-      UUID schoolId, String from, String to, String groupBy) {
+  AdvisorPerformance.AdvisorReport export(UUID schoolId, String from, String to, String groupBy) {
     return query(schoolId, from, to, groupBy, true);
   }
 
   /**
    * 对账页的学校下拉。
    *
-   * <p>拥有报道表权限的人取报表资源范围；只有招生读取权限的顾问退化到招生范围，
-   * 这样「自动只看本人」的顾问也能选到学校，而不是被下拉框挡在门外。
+   * <p>拥有报道表权限的人取报表资源范围；只有招生读取权限的顾问退化到招生范围， 这样「自动只看本人」的顾问也能选到学校，而不是被下拉框挡在门外。
    */
   List<AdvisorPerformance.SchoolBrief> schools() {
     var action = READ;
@@ -97,9 +94,7 @@ class AdvisorPerformanceService {
                     "select id,name from organization.unit where kind='SCHOOL' order by name")) {
               var id = (UUID) row.get("id");
               if (!inside.schools().contains(id)) continue;
-              out.add(
-                  new AdvisorPerformance.SchoolBrief(
-                      id, String.valueOf(row.get("name"))));
+              out.add(new AdvisorPerformance.SchoolBrief(id, String.valueOf(row.get("name"))));
             }
             return List.copyOf(out);
           });
@@ -131,8 +126,7 @@ class AdvisorPerformanceService {
             var inside = actors.requireActionInTransaction(finalAction);
             requireSchool(inside, schoolId);
             var result = load(inside, schoolId, range, group, SELF.equals(finalAction));
-            auditQuery(
-                inside, schoolId, exporting ? LOSS : GAIN, result.rows().size(), range);
+            auditQuery(inside, schoolId, exporting ? LOSS : GAIN, result.rows().size(), range);
             return result;
           });
     }
@@ -217,7 +211,8 @@ class AdvisorPerformanceService {
         .append(" from (")
         .append(innerSql())
         .append(") y")
-        .append(" left join organization.employee emp on emp.tenant_id=? and emp.id=y.consultant_id")
+        .append(
+            " left join organization.employee emp on emp.tenant_id=? and emp.id=y.consultant_id")
         .append(" left join organization.unit cu on cu.tenant_id=? and cu.id=y.campus_id");
     if (selfEmployee != null) sql.append(" where y.consultant_id=?");
     sql.append(
@@ -285,6 +280,7 @@ class AdvisorPerformanceService {
             asOf);
     return rows.isEmpty() ? null : rows.get(0);
   }
+
   // endregion
 
   // region 提成规则维护
@@ -308,7 +304,13 @@ class AdvisorPerformanceService {
           () -> {
             var inside = actors.requireActionInTransaction(RULE);
             requireSchool(inside, input.schoolId());
-            var fingerprint = fingerprint("commission-rule", input.schoolId(), input.rate(), input.basis(), input.effectiveFrom());
+            var fingerprint =
+                fingerprint(
+                    "commission-rule",
+                    input.schoolId(),
+                    input.rate(),
+                    input.basis(),
+                    input.effectiveFrom());
             var existing =
                 app.queryForList(
                     "select id,fingerprint from enrollment.commission_rule"
@@ -361,7 +363,8 @@ class AdvisorPerformanceService {
             var inside = actors.requireActionInTransaction(RULE);
             var current = currentRule(inside.tenantId(), id);
             if (current == null) throw new TeachingConflict("COMMISSION_RULE_NOT_FOUND");
-            var schoolId = input.schoolId() != null ? input.schoolId() : (UUID) current.get("school_id");
+            var schoolId =
+                input.schoolId() != null ? input.schoolId() : (UUID) current.get("school_id");
             requireSchool(inside, schoolId);
             var expected =
                 input.expectedVersion() != null
@@ -406,8 +409,7 @@ class AdvisorPerformanceService {
                 + " left join identity.account a on a.tenant_id=r.tenant_id and a.id=r.created_by"
                 + " where r.tenant_id=? and r.school_id=? order by r.created_at desc",
             tenantId,
-            schoolId))
-      list.add(view(row));
+            schoolId)) list.add(view(row));
     return list;
   }
 
@@ -440,8 +442,7 @@ class AdvisorPerformanceService {
         ((Number) row.get("version")).longValue());
   }
 
-  private void auditRule(
-      Actor actor, UUID schoolId, String action, UUID id, ValidRule input) {
+  private void auditRule(Actor actor, UUID schoolId, String action, UUID id, ValidRule input) {
     app.update(
         "insert into audit.enrollment_event"
             + " (tenant_id,actor_id,action,resource_id,school_id,changed_fields,trace_id)"
@@ -452,34 +453,53 @@ class AdvisorPerformanceService {
         id,
         schoolId,
         truncate(
-            "rate=" + input.rate().toPlainString() + ";basis=" + input.basis() + ";effectiveFrom=" + input.effectiveFrom()),
+            "rate="
+                + input.rate().toPlainString()
+                + ";basis="
+                + input.basis()
+                + ";effectiveFrom="
+                + input.effectiveFrom()),
         traceId());
   }
+
   // endregion
 
   // region 基础设施
   private record Range(LocalDate from, LocalDate to) {}
 
   private record ValidRule(
-      UUID schoolId, BigDecimal rate, String basis, LocalDate effectiveFrom, UUID requestId, Long expectedVersion) {}
+      UUID schoolId,
+      BigDecimal rate,
+      String basis,
+      LocalDate effectiveFrom,
+      UUID requestId,
+      Long expectedVersion) {}
 
   /** HTTP 层传入的原始值；schoolId 可空（修改时沿用当前规则的学校）。 */
   record SaveRequest(
-      UUID schoolId, String rate, String basis, String effectiveFrom, UUID requestId, Long expectedVersion) {}
+      UUID schoolId,
+      String rate,
+      String basis,
+      String effectiveFrom,
+      UUID requestId,
+      Long expectedVersion) {}
 
   private ValidRule validate(SaveRequest request, boolean creating) {
     if (request == null) throw new IllegalArgumentException("请求内容必填");
     if (creating && request.schoolId() == null) throw new IllegalArgumentException("学校必填");
     if (creating && request.requestId() == null) throw new IllegalArgumentException("requestId 必填");
     var rate =
-        request.rate() == null || request.rate().isBlank()
-            ? null
-            : parseRate(request.rate());
+        request.rate() == null || request.rate().isBlank() ? null : parseRate(request.rate());
     if (rate == null) throw new IllegalArgumentException("提成比例必填");
     var basis = normalizeBasis(request.basis());
     var effectiveFrom = date(request.effectiveFrom());
     return new ValidRule(
-        request.schoolId(), rate, basis, effectiveFrom, request.requestId(), request.expectedVersion());
+        request.schoolId(),
+        rate,
+        basis,
+        effectiveFrom,
+        request.requestId(),
+        request.expectedVersion());
   }
 
   private static BigDecimal parseRate(String text) {

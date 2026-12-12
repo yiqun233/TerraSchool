@@ -18,8 +18,7 @@ import org.teraschool.platform.api.CsvExport;
 /**
  * 顾问业绩对账（K19-01）的 HTTP 端点：按顾问/校区对账、CSV 导出与提成规则维护。
  *
- * <p>对账本身是只读查询，但导出与规则维护分别需要 REPORT_EXPORT 与 COMMISSION_RULE_MAINTAIN，
- * 因此拆成同一路径下的三个入口，权限由服务层逐一复核。
+ * <p>对账本身是只读查询，但导出与规则维护分别需要 REPORT_EXPORT 与 COMMISSION_RULE_MAINTAIN， 因此拆成同一路径下的三个入口，权限由服务层逐一复核。
  */
 @RestController
 @RequestMapping(value = "/api/reports/advisor-performance", produces = "application/json")
@@ -94,7 +93,11 @@ class AdvisorPerformanceHttp {
     return ResponseEntity.ok()
         .header(
             "Content-Disposition",
-            "attachment; filename=\"advisor-performance-" + report.from() + "-" + report.to() + ".csv\"")
+            "attachment; filename=\"advisor-performance-"
+                + report.from()
+                + "-"
+                + report.to()
+                + ".csv\"")
         .body(csv.toString());
   }
 

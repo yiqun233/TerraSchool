@@ -9,8 +9,8 @@ import java.util.UUID;
  * <p>预订是行政占位，不接审批：登记即生效，撤销即释放，重复撤销返回同一条已撤销记录。预订与既有占用互斥，
  * 同教室同日只要与在用课次、已登记不可用时间或其他有效预订有时间重叠就整体拒绝；反过来，新建课次或登记教室 不可用时间时也会把有效预订算作占用。
  *
- * <p>读取用 TEACHING_READ 的学校范围，登记与撤销用 TEACHING_MAINTAIN，写前先取机构锁再复核授权与学校状态。
- * 登记按“请求号 + 完整指纹”幂等：原样重试返回首次结果，同一请求号换了事实抛 IDEMPOTENCY_MISMATCH。
+ * <p>读取用 TEACHING_READ 的学校范围，登记与撤销用 TEACHING_MAINTAIN，写前先取机构锁再复核授权与学校状态。 登记按“请求号 +
+ * 完整指纹”幂等：原样重试返回首次结果，同一请求号换了事实抛 IDEMPOTENCY_MISMATCH。
  */
 public interface RoomBookingOperations {
   /** 一条教室预订；时间均为 HH:mm，状态的取值是 ACTIVE（有效）或 CANCELED（已撤销）。 */
@@ -55,8 +55,7 @@ public interface RoomBookingOperations {
       UUID requestId) {}
 
   /** 日期段预订列表；from/to 省略时默认今天起 30 天，跨度最多 62 天。status 省略只看有效预订。 */
-  List<RoomBookingView> bookings(
-      UUID schoolId, String from, String to, UUID roomId, String status);
+  List<RoomBookingView> bookings(UUID schoolId, String from, String to, UUID roomId, String status);
 
   RoomBookingView create(CreateRoomBooking command);
 

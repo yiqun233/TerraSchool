@@ -43,17 +43,17 @@ class PermissionCatalogTest {
           Map.entry("TENANT_BRANDING_WRITE", "由 CanWriteBranding 计算，供品牌写入使用"),
           Map.entry("ROOM_READ", "资源枚举 Kind.ROOM 通过 kind.name() 传入，没有字面量调用点"),
           Map.entry("ROOM_MAINTAIN", "资源枚举 Kind.ROOM 通过 kind.name() 传入，没有字面量调用点"),
-          Map.entry(
-              "ROOM_BOOKING_READ", "由 RoomBookingService 的私有常量 READ 传入，正则扫不到字面量"),
-          Map.entry(
-              "ROOM_BOOKING_MAINTAIN",
-              "由 RoomBookingService 的私有常量 MAINTAIN 传入，正则扫不到字面量"),
+          Map.entry("ROOM_BOOKING_READ", "由 RoomBookingService 的私有常量 READ 传入，正则扫不到字面量"),
+          Map.entry("ROOM_BOOKING_MAINTAIN", "由 RoomBookingService 的私有常量 MAINTAIN 传入，正则扫不到字面量"),
           Map.entry("CONTRACT_TEMPLATE_EDIT", "由 ContractService 的私有常量 TEMPLATE_EDIT 传入，正则扫不到字面量"),
           Map.entry(
               "CONTRACT_TEMPLATE_PREVIEW", "由 ContractService 的私有常量 TEMPLATE_PREVIEW 传入，正则扫不到字面量"),
           Map.entry(
               "CONTRACT_TEMPLATE_PUBLISH", "由 ContractService 的私有常量 TEMPLATE_PUBLISH 传入，正则扫不到字面量"),
           Map.entry("CONTRACT_USE", "由 ContractService 的私有常量 CONTRACT_USE 传入，正则扫不到字面量"),
+          Map.entry("CONTRACT_ARCHIVE_READ", "由 ContractService 的私有常量 ARCHIVE_READ 传入，正则扫不到字面量"),
+          Map.entry(
+              "CONTRACT_PRECONTRACT_USE", "由 ContractService 的私有常量 PRECONTRACT_USE 传入，正则扫不到字面量"),
           Map.entry("PAYMENT_EXCEPTION_GRANT", "由 SchoolAdmissionRules 的私有常量 GRANT 传入，正则扫不到字面量"),
           Map.entry("SERVICE_FEE_REVIEW", "由 EnrollmentSettlementService 的私有常量传入，正则扫不到字面量"),
           Map.entry("EXTRA_CONSUMPTION_MAINTAIN", "由 EnrollmentSettlementService 的私有常量传入，正则扫不到字面量"),
@@ -62,22 +62,14 @@ class PermissionCatalogTest {
           Map.entry(
               "ENROLLMENT_PRICE_CORRECT",
               "由 PriceCorrectionService 的私有常量 PRICE_CORRECT 传入，正则扫不到字面量"),
-          Map.entry("ROOM_BOOKING_READ", "由 RoomBookingService 的私有常量 READ 传入，正则扫不到字面量"),
-          Map.entry("ROOM_BOOKING_MAINTAIN", "由 RoomBookingService 的私有常量 MAINTAIN 传入，正则扫不到字面量"),
           Map.entry("PAYROLL_READ", "由 PayrollService 的私有常量 READ 传入，正则扫不到字面量"),
           Map.entry("PAYROLL_MAINTAIN", "由 PayrollService 的私有常量 MAINTAIN 传入，正则扫不到字面量"),
           Map.entry(
-              "COMMISSION_RULE_MAINTAIN",
-              "由 AdvisorPerformanceService 的私有常量 RULE 传入，正则扫不到字面量"),
-          Map.entry(
-              "ENROLLMENT_CORRECT",
-              "由 EnrollmentChangeService 的私有常量 CORRECT 传入，正则扫不到字面量"),
-          Map.entry(
-              "ENROLLMENT_WITHDRAW",
-              "由 EnrollmentChangeService 的私有常量 WITHDRAW 传入，正则扫不到字面量"),
-          Map.entry(
-              "ENROLLMENT_DEFER",
-              "由 EnrollmentChangeService 的私有常量 DEFER 传入，正则扫不到字面量"),
+              "COMMISSION_RULE_MAINTAIN", "由 AdvisorPerformanceService 的私有常量 RULE 传入，正则扫不到字面量"),
+          Map.entry("REPORT_MONTHLY_FINALIZE", "由 MonthlyReportService 的私有常量 FINALIZE 传入，正则扫不到字面量"),
+          Map.entry("ENROLLMENT_CORRECT", "由 EnrollmentChangeService 的私有常量 CORRECT 传入，正则扫不到字面量"),
+          Map.entry("ENROLLMENT_WITHDRAW", "由 EnrollmentChangeService 的私有常量 WITHDRAW 传入，正则扫不到字面量"),
+          Map.entry("ENROLLMENT_DEFER", "由 EnrollmentChangeService 的私有常量 DEFER 传入，正则扫不到字面量"),
           Map.entry(
               "ENROLLMENT_CUSTOM_QUOTE",
               "由 EnrollmentChangeService 的私有常量 CUSTOM_QUOTE 传入，正则扫不到字面量"));

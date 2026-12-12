@@ -342,12 +342,10 @@ class EnrollmentCorrectionTest {
     var command =
         new CorrectEnrollment(
             UUID.randomUUID(), enrollment.version(), "越权更正", "2026-02-12", null, null, null, null);
-    assertThatThrownBy(
-            () -> asActor(READER, () -> corrections.correct(enrollment.id(), command)))
+    assertThatThrownBy(() -> asActor(READER, () -> corrections.correct(enrollment.id(), command)))
         .isInstanceOf(org.springframework.security.access.AccessDeniedException.class);
     // 只有其他学校更正权限的账号不能改本校报名。
-    assertThatThrownBy(
-            () -> asActor(CROSS, () -> corrections.correct(enrollment.id(), command)))
+    assertThatThrownBy(() -> asActor(CROSS, () -> corrections.correct(enrollment.id(), command)))
         .isInstanceOf(org.springframework.security.access.AccessDeniedException.class);
   }
 
@@ -374,10 +372,14 @@ class EnrollmentCorrectionTest {
     var body =
         mapper.writeValueAsString(
             Map.of(
-                "requestId", UUID.randomUUID().toString(),
-                "expectedVersion", enrollment.version(),
-                "reason", "HTTP 越权",
-                "enrolledOn", "2026-02-12"));
+                "requestId",
+                UUID.randomUUID().toString(),
+                "expectedVersion",
+                enrollment.version(),
+                "reason",
+                "HTTP 越权",
+                "enrolledOn",
+                "2026-02-12"));
     var response =
         client.send(
             HttpRequest.newBuilder(

@@ -36,8 +36,8 @@ import org.teraschool.platform.api.TenantTransactions;
  * 报名变更：报名更正、退班、延期与自选课一次性报价。
  *
  * <p>四类动作都把「请求身份 + 内容指纹」写进 enrollment.creation_request，重放同一 requestId 返回原结果； 内容不同返回 {@code
- * IDEMPOTENCY_MISMATCH}。金额与优惠一律不在本服务内修改：报名更正只改白名单字段，退班只结束在班关系并给出建议退费， 延期只顺延有效期，自选课报价金额由服务端按 课时 ×
- * 单价 计算。
+ * IDEMPOTENCY_MISMATCH}。金额与优惠一律不在本服务内修改：报名更正只改白名单字段，退班只结束在班关系并给出建议退费， 延期只顺延有效期，自选课报价金额由服务端按 课时 × 单价
+ * 计算。
  */
 @Service
 class EnrollmentChangeService
@@ -46,8 +46,10 @@ class EnrollmentChangeService
   private static final String WITHDRAW = "ENROLLMENT_WITHDRAW";
   private static final String DEFER = "ENROLLMENT_DEFER";
   private static final String CUSTOM_QUOTE = "ENROLLMENT_CUSTOM_QUOTE";
+
   /** 同一报名的延期应用次数上限；超过后要求重新评估有效期而不是无限顺延。 */
   private static final int DEFERRAL_LIMIT = 3;
+
   private static final BigDecimal MAX_AMOUNT = new BigDecimal("999999999999.99");
   private static final BigDecimal MAX_HOURS = new BigDecimal("2000");
   private static final java.util.regex.Pattern MONEY =
@@ -102,8 +104,7 @@ class EnrollmentChangeService
       for (var line : courseHours) {
         if (line == null || line.curriculumId() == null)
           throw new IllegalArgumentException("课程课时更正需要课程");
-        if (!seen.add(line.curriculumId()))
-          throw new IllegalArgumentException("同一课程不能重复更正课时");
+        if (!seen.add(line.curriculumId())) throw new IllegalArgumentException("同一课程不能重复更正课时");
         hoursValue(line.hours());
       }
     }
@@ -137,12 +138,14 @@ class EnrollmentChangeService
                     command.campusId() == null ? "" : command.campusId().toString(),
                     remark == null ? "" : remark,
                     courseHours == null ? "" : courseHoursJson(courseHours));
-            var prior = previousRequest(verified, command.requestId(), "ENROLLMENT_CORRECTION", digest);
+            var prior =
+                previousRequest(verified, command.requestId(), "ENROLLMENT_CORRECTION", digest);
             if (prior != null) return view(prior);
             if (!"ACTIVE".equals(status) && !"PENDING_AUDIT".equals(status))
               throw new EnrollmentConflict("ENROLLMENT_NOT_ACTIVE");
             var version = enrollment.get("version", Long.class);
-            if (version != command.expectedVersion()) throw new EnrollmentConflict("VERSION_CONFLICT");
+            if (version != command.expectedVersion())
+              throw new EnrollmentConflict("VERSION_CONFLICT");
             var campusId = command.campusId();
             if (campusId != null) schools.requireCampus(schoolId, campusId);
             var consultantId = command.consultantId();
@@ -229,8 +232,7 @@ class EnrollmentChangeService
                 command.expectedVersion(),
                 reason,
                 json(changes));
-            rememberRequest(
-                verified, command.requestId(), "ENROLLMENT_CORRECTION", id, digest);
+            rememberRequest(verified, command.requestId(), "ENROLLMENT_CORRECTION", id, digest);
             audit(
                 actor,
                 "ENROLLMENT_CORRECTED",
@@ -280,6 +282,7 @@ class EnrollmentChangeService
         row.get("actor_id", UUID.class),
         timestamp(row.get("created_at", OffsetDateTime.class)));
   }
+
   // ---------------------------------------------------------------- 退班
 
   @Override
@@ -498,6 +501,7 @@ class EnrollmentChangeService
     if (row == null) throw new AccessDeniedException("退班申请不存在或不可访问");
     return row;
   }
+
   // ---------------------------------------------------------------- 延期
 
   @Override
@@ -522,7 +526,8 @@ class EnrollmentChangeService
             if (!"ACTIVE".equals(enrollment.get("status", String.class)))
               throw new EnrollmentConflict("ENROLLMENT_NOT_ACTIVE");
             var currentUntil = enrollment.get("valid_until", LocalDate.class);
-            if (currentUntil == null) throw new EnrollmentConflict("ENROLLMENT_TERM_NOT_CONFIGURED");
+            if (currentUntil == null)
+              throw new EnrollmentConflict("ENROLLMENT_TERM_NOT_CONFIGURED");
             if (!requestedUntil.isAfter(currentUntil))
               throw new EnrollmentConflict("DEFERRAL_DATE_MUST_EXTEND_TERM");
             if (appliedDeferrals(enrollmentId) >= DEFERRAL_LIMIT)
@@ -597,14 +602,16 @@ class EnrollmentChangeService
             var enrollmentId = row.get("enrollment_id", UUID.class);
             var enrollment = requireEnrollmentForUpdate(enrollmentId);
             var currentUntil = enrollment.get("valid_until", LocalDate.class);
-            if (currentUntil == null) throw new EnrollmentConflict("ENROLLMENT_TERM_NOT_CONFIGURED");
+            if (currentUntil == null)
+              throw new EnrollmentConflict("ENROLLMENT_TERM_NOT_CONFIGURED");
             // 申请后有效期被其他动作改过时不允许按旧基准顺延，避免覆盖别人的延期结果。
             if (!currentUntil.equals(row.get("current_valid_until", LocalDate.class)))
               throw new EnrollmentConflict("DEFERRAL_ENROLLMENT_CHANGED");
             var requestedUntil = row.get("requested_valid_until", LocalDate.class);
             if (!requestedUntil.isAfter(currentUntil))
               throw new EnrollmentConflict("DEFERRAL_DATE_MUST_EXTEND_TERM");
-            if (approvals.consumeDefer(schoolId, enrollmentId, requestedUntil, command.approvalId()))
+            if (approvals.consumeDefer(
+                schoolId, enrollmentId, requestedUntil, command.approvalId()))
               throw new EnrollmentConflict("APPROVAL_ALREADY_USED");
             int updatedEnrollment =
                 sql.execute(
@@ -684,11 +691,13 @@ class EnrollmentChangeService
             .get(0, Integer.class);
     return count == null ? 0 : count;
   }
+
   // ---------------------------------------------------------------- 自选课一次性报价
 
   @Override
   public CustomQuoteView create(CreateCustomQuote command) {
-    if (command == null || command.requestId() == null) throw new IllegalArgumentException("需要请求身份");
+    if (command == null || command.requestId() == null)
+      throw new IllegalArgumentException("需要请求身份");
     if (command.schoolId() == null) throw new IllegalArgumentException("需要学校");
     if (command.studentId() == null) throw new IllegalArgumentException("需要学员");
     if (command.curriculumId() == null) throw new IllegalArgumentException("需要课程");
@@ -757,7 +766,8 @@ class EnrollmentChangeService
                 "CUSTOM_QUOTE_CREATED",
                 id,
                 schoolId,
-                truncate("hours=" + hours.toPlainString() + ",amount=" + amount.toPlainString(), 400));
+                truncate(
+                    "hours=" + hours.toPlainString() + ",amount=" + amount.toPlainString(), 400));
             return customQuoteView(id);
           });
     }
@@ -818,10 +828,7 @@ class EnrollmentChangeService
           } else if (!scope.readableSchoolIds().isEmpty()) {
             // jOOQ 的 DSLContext 没有 JDBC 的 createArrayOf；按可读学校数量展开占位符。
             conditions.add(
-                "q.school_id in ("
-                    + "?"
-                    + ",?".repeat(scope.readableSchoolIds().size() - 1)
-                    + ")");
+                "q.school_id in (" + "?" + ",?".repeat(scope.readableSchoolIds().size() - 1) + ")");
             args.addAll(scope.readableSchoolIds());
           }
           if (studentId != null) {
@@ -872,12 +879,13 @@ class EnrollmentChangeService
     if (row == null) throw new AccessDeniedException("自选课报价不存在或不可访问");
     return row;
   }
+
   // ---------------------------------------------------------------- 事实判定与工具
 
   /** 资金或教务事实：任一存在时报名更正只允许改备注、顾问与校区。 */
   private boolean hasFacts(UUID enrollmentId) {
-    if (payments.allocated(enrollmentId).add(payments.unallocatedDeposit(enrollmentId)).signum() > 0)
-      return true;
+    if (payments.allocated(enrollmentId).add(payments.unallocatedDeposit(enrollmentId)).signum()
+        > 0) return true;
     if (cancelledHours(enrollmentId).signum() > 0) return true;
     Integer memberships =
         sql.fetchOne(
@@ -903,9 +911,7 @@ class EnrollmentChangeService
   }
 
   private BigDecimal remainingHours(UUID enrollmentId) {
-    var row =
-        sql.fetchOne(
-            "select hours from enrollment.enrollment where id=?", enrollmentId);
+    var row = sql.fetchOne("select hours from enrollment.enrollment where id=?", enrollmentId);
     if (row == null) throw new AccessDeniedException("报名不存在或不可访问");
     var remaining = row.get("hours", BigDecimal.class).subtract(cancelledHours(enrollmentId));
     return remaining.signum() < 0 ? BigDecimal.ZERO.setScale(2) : remaining.setScale(2);
@@ -914,8 +920,7 @@ class EnrollmentChangeService
   /** 建议退费：沿用退课时单价口径 净应收 ÷ 总课时，再乘剩余课时；只预览，不落账。 */
   private BigDecimal suggestedRefund(Record enrollment, BigDecimal remaining) {
     var enrollmentId = enrollment.get("id", UUID.class);
-    var netPrice =
-        enrollment.get("price", BigDecimal.class).subtract(discountAmount(enrollmentId));
+    var netPrice = enrollment.get("price", BigDecimal.class).subtract(discountAmount(enrollmentId));
     // 单价口径为「净应收 ÷ 原始总课时」，已经退掉的课时在乘剩余课时时自然被扣除。
     var totalHours = enrollment.get("hours", BigDecimal.class);
     if (totalHours.signum() <= 0 || netPrice.signum() <= 0) return BigDecimal.ZERO.setScale(2);

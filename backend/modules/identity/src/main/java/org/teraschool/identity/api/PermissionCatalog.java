@@ -1075,6 +1075,47 @@ public final class PermissionCatalog {
               "定稿月度运营报告并保存当期快照",
               List.of("统计报表"),
               Scope.SCHOOL,
+              Risk.SENSITIVE),
+          // 月结与成本支出
+          new Action(
+              "FINANCE_SETTLEMENT_READ",
+              "月结与成本",
+              "月结查看",
+              "查看月度预结算口径与已固化、已确认的月度结算快照",
+              List.of("月结与成本"),
+              Scope.SCHOOL,
+              Risk.NORMAL),
+          new Action(
+              "FINANCE_SETTLEMENT_MAINTAIN",
+              "月结与成本",
+              "月结固化与确认",
+              "固化月度结算快照并确认结账，确认后只能经重开后重算",
+              List.of("月结与成本"),
+              Scope.SCHOOL,
+              Risk.SENSITIVE),
+          new Action(
+              "FINANCE_SETTLEMENT_REOPEN",
+              "月结与成本",
+              "月结重开",
+              "重开已确认的月度结算快照；已锁定财务月份不允许重开",
+              List.of("月结与成本"),
+              Scope.SCHOOL,
+              Risk.SENSITIVE),
+          new Action(
+              "EXPENSE_READ",
+              "月结与成本",
+              "成本支出查看",
+              "查看成本支出明细、分类汇总并导出支出报表",
+              List.of("月结与成本"),
+              Scope.SCHOOL,
+              Risk.NORMAL),
+          new Action(
+              "EXPENSE_MAINTAIN",
+              "月结与成本",
+              "成本支出登记与作废",
+              "登记学校或校区的成本支出，并对已登记支出填写原因作废",
+              List.of("月结与成本"),
+              Scope.SCHOOL,
               Risk.SENSITIVE));
 
   /** 全部动作码；授权校验只接受这里的取值。 */
@@ -1211,7 +1252,12 @@ public final class PermissionCatalog {
           "STUDENT_REVIEW",
           "PAYROLL_READ",
           "PAYROLL_MAINTAIN",
-          "COMMISSION_RULE_MAINTAIN");
+          "COMMISSION_RULE_MAINTAIN",
+          "FINANCE_SETTLEMENT_READ",
+          "FINANCE_SETTLEMENT_MAINTAIN",
+          "FINANCE_SETTLEMENT_REOPEN",
+          "EXPENSE_READ",
+          "EXPENSE_MAINTAIN");
 
   /** 明确不随建校铺开的按学校动作；租户级动作不随学校生效，不在此列。 */
   public static final Set<String> SCHOOL_PROVISION_EXCLUDED =

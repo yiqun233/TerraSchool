@@ -21,17 +21,15 @@ import org.springframework.security.core.context.SecurityContextHolder;
 import org.springframework.test.context.DynamicPropertyRegistry;
 import org.springframework.test.context.DynamicPropertySource;
 import org.teraschool.teaching.api.PayrollOperations;
-import org.teraschool.teaching.api.PayrollOperations.PayRuleView;
 import org.teraschool.teaching.api.PayrollOperations.PayrollItemView;
-import org.teraschool.teaching.api.PayrollOperations.PayrollRunView;
 import org.teraschool.teaching.api.PayrollOperations.SavePayRule;
 import org.teraschool.teaching.api.TeachingConflict;
 
 /**
  * 教师课酬（H10-01）：规则优先级、课次与活动取数、NO_RULE、生成/确认、幂等、权限与边界。
  *
- * <p>用例共享一份种子数据并按顺序执行：先生成草稿、验证幂等，再改规则重算，最后确认并读教师本人视角。
- * 规则 C 的生效日刻意放在 6 月，避免改规则把 5 月的 NO_RULE 用例变成有规则。
+ * <p>用例共享一份种子数据并按顺序执行：先生成草稿、验证幂等，再改规则重算，最后确认并读教师本人视角。 规则 C 的生效日刻意放在 6 月，避免改规则把 5 月的 NO_RULE
+ * 用例变成有规则。
  */
 @SpringBootTest(webEnvironment = SpringBootTest.WebEnvironment.RANDOM_PORT)
 @TestMethodOrder(MethodOrderer.OrderAnnotation.class)
@@ -129,9 +127,7 @@ class TeacherPayrollTest {
         TENANT,
         EMP_A);
     for (var action :
-        new String[] {
-          "TEACHING_READ", "TEACHING_MAINTAIN", "PAYROLL_READ", "PAYROLL_MAINTAIN"
-        })
+        new String[] {"TEACHING_READ", "TEACHING_MAINTAIN", "PAYROLL_READ", "PAYROLL_MAINTAIN"})
       grant(OPS, action);
     grant(VIEWER, "TEACHING_READ");
     grant(VIEWER, "PAYROLL_READ");
@@ -159,7 +155,8 @@ class TeacherPayrollTest {
         action);
   }
 
-  static void lesson(UUID id, String day, String hours, String status, UUID teacherId) throws Exception {
+  static void lesson(UUID id, String day, String hours, String status, UUID teacherId)
+      throws Exception {
     update(
         "insert into teaching.lesson(id,tenant_id,class_id,lesson_date,starts_at,ends_at,hours,status,teacher_id,curriculum_id)"
             + " values (?,?,?,?,'09:00','10:00',?,?,?,?)",
@@ -196,7 +193,8 @@ class TeacherPayrollTest {
     var old = SecurityContextHolder.getContext();
     var context = SecurityContextHolder.createEmptyContext();
     context.setAuthentication(
-        new UsernamePasswordAuthenticationToken(EngineeringTest.principal(account), null, List.of()));
+        new UsernamePasswordAuthenticationToken(
+            EngineeringTest.principal(account), null, List.of()));
     SecurityContextHolder.setContext(context);
     try {
       return work.get();
@@ -206,7 +204,11 @@ class TeacherPayrollTest {
   }
 
   private static SavePayRule rule(
-      UUID teacherId, String classModelCode, String lessonRate, String activityRate, UUID requestId) {
+      UUID teacherId,
+      String classModelCode,
+      String lessonRate,
+      String activityRate,
+      UUID requestId) {
     return new SavePayRule(
         SCHOOL, teacherId, classModelCode, lessonRate, activityRate, "2026-01-01", requestId, null);
   }
@@ -215,11 +217,13 @@ class TeacherPayrollTest {
   @Order(1)
   void generatesPayrollByRulePriority() {
     var exact =
-        asActor(OPS, () -> pay.createPayRule(rule(TEACHER_A, "NORMAL", "120.00", "50.00", UUID.randomUUID())));
+        asActor(
+            OPS,
+            () ->
+                pay.createPayRule(rule(TEACHER_A, "NORMAL", "120.00", "50.00", UUID.randomUUID())));
     ruleId = exact.id();
     asActor(
-        OPS,
-        () -> pay.createPayRule(rule(TEACHER_B, null, "60.00", "45.00", UUID.randomUUID())));
+        OPS, () -> pay.createPayRule(rule(TEACHER_B, null, "60.00", "45.00", UUID.randomUUID())));
 
     var run = asActor(OPS, () -> pay.generate(SCHOOL, PERIOD, generateRequestId));
     payrollId = run.id();
@@ -229,7 +233,8 @@ class TeacherPayrollTest {
     assertThat(run.noRuleCount()).isEqualTo(1);
     assertThat(run.totalAmount()).isEqualTo("630.00");
 
-    var bySource = run.items().stream().collect(Collectors.toMap(PayrollItemView::sourceId, item -> item));
+    var bySource =
+        run.items().stream().collect(Collectors.toMap(PayrollItemView::sourceId, item -> item));
     var lessonA = bySource.get(lessonId("2026-05-04"));
     assertThat(lessonA.amount()).isEqualTo("240.00");
     assertThat(lessonA.rate()).isEqualTo("120.00");
@@ -273,33 +278,53 @@ class TeacherPayrollTest {
   @Order(3)
   void payRuleIdempotencyAndVersioning() {
     var requestId = UUID.randomUUID();
-    var created = asActor(OPS, () -> pay.createPayRule(rule(TEACHER_C, null, "70.00", "30.00", requestId)));
-    var replay = asActor(OPS, () -> pay.createPayRule(rule(TEACHER_C, null, "70.00", "30.00", requestId)));
+    var created =
+        asActor(OPS, () -> pay.createPayRule(rule(TEACHER_C, null, "70.00", "30.00", requestId)));
+    var replay =
+        asActor(OPS, () -> pay.createPayRule(rule(TEACHER_C, null, "70.00", "30.00", requestId)));
     assertThat(replay.id()).isEqualTo(created.id());
     assertThatThrownBy(
-            () -> asActor(OPS, () -> pay.createPayRule(rule(TEACHER_C, null, "71.00", "30.00", requestId))))
+            () ->
+                asActor(
+                    OPS,
+                    () -> pay.createPayRule(rule(TEACHER_C, null, "71.00", "30.00", requestId))))
         .isInstanceOf(TeachingConflict.class)
         .hasMessage("IDEMPOTENCY_MISMATCH");
     var updated =
         asActor(
             OPS,
-            () -> pay.updatePayRule(
-                created.id(),
-                new SavePayRule(
-                    SCHOOL, TEACHER_C, null, "75.00", "30.00", "2026-06-01", null, 0L)));
+            () ->
+                pay.updatePayRule(
+                    created.id(),
+                    new SavePayRule(
+                        SCHOOL, TEACHER_C, null, "75.00", "30.00", "2026-06-01", null, 0L)));
     assertThat(updated.version()).isEqualTo(1L);
     assertThat(updated.lessonRate()).isEqualTo("75.00");
     assertThatThrownBy(
-            () -> asActor(
-                OPS,
-                () -> pay.updatePayRule(
-                    created.id(),
-                    new SavePayRule(
-                        SCHOOL, TEACHER_C, null, "80.00", "30.00", "2026-06-01", null, 0L))))
+            () ->
+                asActor(
+                    OPS,
+                    () ->
+                        pay.updatePayRule(
+                            created.id(),
+                            new SavePayRule(
+                                SCHOOL,
+                                TEACHER_C,
+                                null,
+                                "80.00",
+                                "30.00",
+                                "2026-06-01",
+                                null,
+                                0L))))
         .isInstanceOf(TeachingConflict.class)
         .hasMessage("VERSION_CONFLICT");
     assertThatThrownBy(
-            () -> asActor(OPS, () -> pay.createPayRule(rule(TEACHER_C, null, "75.00", "30.00", UUID.randomUUID()))))
+            () ->
+                asActor(
+                    OPS,
+                    () ->
+                        pay.createPayRule(
+                            rule(TEACHER_C, null, "75.00", "30.00", UUID.randomUUID()))))
         .isInstanceOf(TeachingConflict.class)
         .hasMessage("PAY_RULE_EXISTS");
   }
@@ -324,7 +349,12 @@ class TeacherPayrollTest {
   @Order(6)
   void rejectsUnauthorizedAndCrossSchool() {
     assertThatThrownBy(
-            () -> asActor(VIEWER, () -> pay.createPayRule(rule(TEACHER_B, "NORMAL", "90.00", "40.00", UUID.randomUUID()))))
+            () ->
+                asActor(
+                    VIEWER,
+                    () ->
+                        pay.createPayRule(
+                            rule(TEACHER_B, "NORMAL", "90.00", "40.00", UUID.randomUUID()))))
         .isInstanceOf(AccessDeniedException.class);
     assertThatThrownBy(() -> asActor(NOBODY, () -> pay.payrolls(SCHOOL, PERIOD)))
         .isInstanceOf(AccessDeniedException.class);
@@ -339,22 +369,38 @@ class TeacherPayrollTest {
   @Order(7)
   void validatesRatesPeriodAndDates() {
     assertThatThrownBy(
-            () -> asActor(OPS, () -> pay.createPayRule(rule(TEACHER_B, null, "1000001", "0", UUID.randomUUID()))))
+            () ->
+                asActor(
+                    OPS,
+                    () ->
+                        pay.createPayRule(
+                            rule(TEACHER_B, null, "1000001", "0", UUID.randomUUID()))))
         .isInstanceOf(IllegalArgumentException.class)
         .hasMessageContaining("课次费率");
     assertThatThrownBy(
-            () -> asActor(OPS, () -> pay.createPayRule(rule(TEACHER_B, null, "-1", "0", UUID.randomUUID()))))
+            () ->
+                asActor(
+                    OPS,
+                    () -> pay.createPayRule(rule(TEACHER_B, null, "-1", "0", UUID.randomUUID()))))
         .isInstanceOf(IllegalArgumentException.class);
-    assertThatThrownBy(
-            () -> asActor(OPS, () -> pay.generate(SCHOOL, "2026-13", UUID.randomUUID())))
+    assertThatThrownBy(() -> asActor(OPS, () -> pay.generate(SCHOOL, "2026-13", UUID.randomUUID())))
         .isInstanceOf(IllegalArgumentException.class)
         .hasMessageContaining("YYYY-MM");
     assertThatThrownBy(
-            () -> asActor(
-                OPS,
-                () -> pay.createPayRule(
-                    new SavePayRule(
-                        SCHOOL, TEACHER_B, null, "60", "30", "2026/01/01", UUID.randomUUID(), null))))
+            () ->
+                asActor(
+                    OPS,
+                    () ->
+                        pay.createPayRule(
+                            new SavePayRule(
+                                SCHOOL,
+                                TEACHER_B,
+                                null,
+                                "60",
+                                "30",
+                                "2026/01/01",
+                                UUID.randomUUID(),
+                                null))))
         .isInstanceOf(IllegalArgumentException.class)
         .hasMessageContaining("YYYY-MM-DD");
   }

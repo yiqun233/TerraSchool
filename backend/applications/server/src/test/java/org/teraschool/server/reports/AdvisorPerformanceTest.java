@@ -24,11 +24,9 @@ import org.teraschool.server.EngineeringTest;
 import org.teraschool.teaching.api.TeachingConflict;
 
 /**
- * 顾问业绩对账（K19-01）：按顾问/校区归集报名、确认收款与已确认退款，按提成规则算提成，
- * 并覆盖规则维护的幂等、版本、权限、跨校与参数边界。
+ * 顾问业绩对账（K19-01）：按顾问/校区归集报名、确认收款与已确认退款，按提成规则算提成， 并覆盖规则维护的幂等、版本、权限、跨校与参数边界。
  *
- * <p>收款归属同时覆盖「直接指定报名」与「有效分摊」两条路径；顾问归属覆盖
- * 「报名顾问」与「客户负责人回落」两条路径；区间外的报名、收款、退款都不计入。
+ * <p>收款归属同时覆盖「直接指定报名」与「有效分摊」两条路径；顾问归属覆盖 「报名顾问」与「客户负责人回落」两条路径；区间外的报名、收款、退款都不计入。
  * 用例共享一份种子数据并按顺序执行：先读无规则的业绩，再建规则并改为净实收提成。
  */
 @SpringBootTest(webEnvironment = SpringBootTest.WebEnvironment.RANDOM_PORT)
@@ -61,7 +59,6 @@ class AdvisorPerformanceTest {
       R_4 = UUID.randomUUID(),
       R_5 = UUID.randomUUID(),
       RES_1 = UUID.randomUUID();
-
   static final String FROM = "2026-05-01", TO = "2026-05-31";
 
   static UUID ruleId;
@@ -149,14 +146,21 @@ class AdvisorPerformanceTest {
     receipt(R_2, ST_2, "400", "2026-05-12", "CONFIRMED", null);
     update(
         "insert into funds.allocation(tenant_id,receipt_id,enrollment_id,amount,status) values (?,?,?,?, 'ACTIVE')",
-        TENANT, R_2, E_2, new BigDecimal("400"));
+        TENANT,
+        R_2,
+        E_2,
+        new BigDecimal("400"));
     receipt(R_3, ST_1, "300", "2026-05-13", "VOIDED", E_1);
     receipt(R_4, ST_3, "500", "2026-06-02", "CONFIRMED", E_3);
     receipt(R_5, ST_1, "700", "2026-04-30", "CONFIRMED", E_1);
 
     update(
         "insert into funds.reservation(id,tenant_id,student_id,amount,status,refund_id) values (?,?,?,?, 'ACTIVE',?)",
-        RES_1, TENANT, ST_1, new BigDecimal("100"), UUID.randomUUID());
+        RES_1,
+        TENANT,
+        ST_1,
+        new BigDecimal("100"),
+        UUID.randomUUID());
     // 只有 PAID 状态的退款冲减净实收；PREPARED/CANCELLED 与区间外退款都不计。
     refund(E_1, ST_1, RES_1, "100", "PAID", "2026-05-20 12:00:00", R_1);
     refund(E_2, ST_2, RES_1, "50", "PREPARED", null, R_2);
@@ -191,7 +195,13 @@ class AdvisorPerformanceTest {
   }
 
   static void enrollment(
-      UUID id, UUID studentId, String price, String fee, UUID campus, UUID consultant, String createdAt)
+      UUID id,
+      UUID studentId,
+      String price,
+      String fee,
+      UUID campus,
+      UUID consultant,
+      String createdAt)
       throws Exception {
     update(
         "insert into enrollment.enrollment(id,tenant_id,school_id,student_id,product_id,price_version_id,"
@@ -266,7 +276,8 @@ class AdvisorPerformanceTest {
     var old = SecurityContextHolder.getContext();
     var context = SecurityContextHolder.createEmptyContext();
     context.setAuthentication(
-        new UsernamePasswordAuthenticationToken(EngineeringTest.principal(account), null, List.of()));
+        new UsernamePasswordAuthenticationToken(
+            EngineeringTest.principal(account), null, List.of()));
     SecurityContextHolder.setContext(context);
     try {
       return work.get();
@@ -281,7 +292,8 @@ class AdvisorPerformanceTest {
         SCHOOL, rate, basis, effectiveFrom, requestId, expectedVersion);
   }
 
-  static AdvisorPerformance.AdvisorRow row(AdvisorPerformance.AdvisorReport report, UUID consultant) {
+  static AdvisorPerformance.AdvisorRow row(
+      AdvisorPerformance.AdvisorReport report, UUID consultant) {
     return report.rows().stream()
         .filter(item -> consultant.toString().equals(item.consultantId()))
         .findFirst()
@@ -333,12 +345,20 @@ class AdvisorPerformanceTest {
     var report = asActor(MGR, () -> service.report(SCHOOL, FROM, TO, "campus"));
     assertThat(report.groupBy()).isEqualTo("CAMPUS");
     assertThat(report.rows()).hasSize(2);
-    var east = report.rows().stream().filter(r -> EAST.toString().equals(r.campusId())).findFirst().orElseThrow();
+    var east =
+        report.rows().stream()
+            .filter(r -> EAST.toString().equals(r.campusId()))
+            .findFirst()
+            .orElseThrow();
     assertThat(east.campusName()).isEqualTo("东校区");
     assertThat(east.enrollments()).isEqualTo(2);
     assertThat(east.enrollAmount()).isEqualTo("1600.00");
     assertThat(east.netCollected()).isEqualTo("900.00");
-    var west = report.rows().stream().filter(r -> WEST.toString().equals(r.campusId())).findFirst().orElseThrow();
+    var west =
+        report.rows().stream()
+            .filter(r -> WEST.toString().equals(r.campusId()))
+            .findFirst()
+            .orElseThrow();
     assertThat(west.enrollments()).isEqualTo(1);
     assertThat(west.enrollAmount()).isEqualTo("2000.00");
     assertThat(report.totalEnrollAmount()).isEqualTo("3600.00");
@@ -358,7 +378,8 @@ class AdvisorPerformanceTest {
     assertThatThrownBy(() -> asActor(SOLO, () -> service.report(SCHOOL, FROM, TO, "CONSULTANT")))
         .isInstanceOf(AccessDeniedException.class)
         .hasMessageContaining("未绑定员工");
-    assertThatThrownBy(() -> asActor(MGR, () -> service.report(OTHER_SCHOOL, FROM, TO, "CONSULTANT")))
+    assertThatThrownBy(
+            () -> asActor(MGR, () -> service.report(OTHER_SCHOOL, FROM, TO, "CONSULTANT")))
         .isInstanceOf(AccessDeniedException.class)
         .hasMessageContaining("无该学校的顾问业绩权限");
     assertThatThrownBy(() -> asActor(ADVISOR, () -> service.export(SCHOOL, FROM, TO, "CONSULTANT")))
@@ -375,8 +396,13 @@ class AdvisorPerformanceTest {
   void createsRuleIdempotentlyAndValidatesInput() {
     assertThat(asActor(MGR, () -> service.commissionRules(SCHOOL))).isEmpty();
     var requestId = UUID.randomUUID();
-    var created = asActor(MGR, () -> service.create(new AdvisorPerformanceService.SaveRequest(
-        SCHOOL, "0.1", "COLLECTED", "2026-01-01", requestId, null)));
+    var created =
+        asActor(
+            MGR,
+            () ->
+                service.create(
+                    new AdvisorPerformanceService.SaveRequest(
+                        SCHOOL, "0.1", "COLLECTED", "2026-01-01", requestId, null)));
     ruleId = created.id();
     assertThat(created.rate()).isEqualTo("0.1000");
     assertThat(created.basis()).isEqualTo("COLLECTED");
@@ -384,46 +410,122 @@ class AdvisorPerformanceTest {
     assertThat(created.createdByLogin()).isEqualTo("perf-mgr");
     assertThat(created.version()).isZero();
 
-    var replay = asActor(MGR, () -> service.create(new AdvisorPerformanceService.SaveRequest(
-        SCHOOL, "0.1", "COLLECTED", "2026-01-01", requestId, null)));
+    var replay =
+        asActor(
+            MGR,
+            () ->
+                service.create(
+                    new AdvisorPerformanceService.SaveRequest(
+                        SCHOOL, "0.1", "COLLECTED", "2026-01-01", requestId, null)));
     assertThat(replay.id()).isEqualTo(ruleId);
-    assertThatThrownBy(() -> asActor(MGR, () -> service.create(new AdvisorPerformanceService.SaveRequest(
-        SCHOOL, "0.2", "COLLECTED", "2026-01-01", requestId, null))))
+    assertThatThrownBy(
+            () ->
+                asActor(
+                    MGR,
+                    () ->
+                        service.create(
+                            new AdvisorPerformanceService.SaveRequest(
+                                SCHOOL, "0.2", "COLLECTED", "2026-01-01", requestId, null))))
         .isInstanceOf(TeachingConflict.class)
         .hasMessage("IDEMPOTENCY_MISMATCH");
     // 每校只允许一条规则，换一个 requestId 再建应报已存在。
-    assertThatThrownBy(() -> asActor(MGR, () -> service.create(new AdvisorPerformanceService.SaveRequest(
-        SCHOOL, "0.1", "COLLECTED", "2026-01-01", UUID.randomUUID(), null))))
+    assertThatThrownBy(
+            () ->
+                asActor(
+                    MGR,
+                    () ->
+                        service.create(
+                            new AdvisorPerformanceService.SaveRequest(
+                                SCHOOL,
+                                "0.1",
+                                "COLLECTED",
+                                "2026-01-01",
+                                UUID.randomUUID(),
+                                null))))
         .isInstanceOf(TeachingConflict.class)
         .hasMessage("COMMISSION_RULE_EXISTS");
     assertThat(asActor(MGR, () -> service.commissionRules(SCHOOL))).hasSize(1);
 
-    assertThatThrownBy(() -> asActor(MGR, () -> service.create(new AdvisorPerformanceService.SaveRequest(
-        SCHOOL, "1.5", "COLLECTED", "2026-01-01", UUID.randomUUID(), null))))
+    assertThatThrownBy(
+            () ->
+                asActor(
+                    MGR,
+                    () ->
+                        service.create(
+                            new AdvisorPerformanceService.SaveRequest(
+                                SCHOOL,
+                                "1.5",
+                                "COLLECTED",
+                                "2026-01-01",
+                                UUID.randomUUID(),
+                                null))))
         .isInstanceOf(IllegalArgumentException.class)
         .hasMessageContaining("0 到 1");
-    assertThatThrownBy(() -> asActor(MGR, () -> service.create(new AdvisorPerformanceService.SaveRequest(
-        SCHOOL, "0.1", "BOTH", "2026-01-01", UUID.randomUUID(), null))))
+    assertThatThrownBy(
+            () ->
+                asActor(
+                    MGR,
+                    () ->
+                        service.create(
+                            new AdvisorPerformanceService.SaveRequest(
+                                SCHOOL, "0.1", "BOTH", "2026-01-01", UUID.randomUUID(), null))))
         .isInstanceOf(IllegalArgumentException.class)
         .hasMessageContaining("ENROLLED 或 COLLECTED");
-    assertThatThrownBy(() -> asActor(MGR, () -> service.create(new AdvisorPerformanceService.SaveRequest(
-        SCHOOL, "0.1", "COLLECTED", "2026/01/01", UUID.randomUUID(), null))))
+    assertThatThrownBy(
+            () ->
+                asActor(
+                    MGR,
+                    () ->
+                        service.create(
+                            new AdvisorPerformanceService.SaveRequest(
+                                SCHOOL,
+                                "0.1",
+                                "COLLECTED",
+                                "2026/01/01",
+                                UUID.randomUUID(),
+                                null))))
         .isInstanceOf(IllegalArgumentException.class)
         .hasMessageContaining("YYYY-MM-DD");
-    assertThatThrownBy(() -> asActor(MGR, () -> service.create(new AdvisorPerformanceService.SaveRequest(
-        null, "0.1", "COLLECTED", "2026-01-01", UUID.randomUUID(), null))))
+    assertThatThrownBy(
+            () ->
+                asActor(
+                    MGR,
+                    () ->
+                        service.create(
+                            new AdvisorPerformanceService.SaveRequest(
+                                null, "0.1", "COLLECTED", "2026-01-01", UUID.randomUUID(), null))))
         .isInstanceOf(IllegalArgumentException.class)
         .hasMessageContaining("学校必填");
-    assertThatThrownBy(() -> asActor(MGR, () -> service.create(new AdvisorPerformanceService.SaveRequest(
-        SCHOOL, "0.1", "COLLECTED", "2026-01-01", null, null))))
+    assertThatThrownBy(
+            () ->
+                asActor(
+                    MGR,
+                    () ->
+                        service.create(
+                            new AdvisorPerformanceService.SaveRequest(
+                                SCHOOL, "0.1", "COLLECTED", "2026-01-01", null, null))))
         .isInstanceOf(IllegalArgumentException.class)
         .hasMessageContaining("requestId 必填");
-    assertThatThrownBy(() -> asActor(MGR, () -> service.update(null, new AdvisorPerformanceService.SaveRequest(
-        SCHOOL, "0.1", "COLLECTED", "2026-01-01", null, 0L))))
+    assertThatThrownBy(
+            () ->
+                asActor(
+                    MGR,
+                    () ->
+                        service.update(
+                            null,
+                            new AdvisorPerformanceService.SaveRequest(
+                                SCHOOL, "0.1", "COLLECTED", "2026-01-01", null, 0L))))
         .isInstanceOf(IllegalArgumentException.class)
         .hasMessageContaining("id 必填");
-    assertThatThrownBy(() -> asActor(MGR, () -> service.update(UUID.randomUUID(),
-        new AdvisorPerformanceService.SaveRequest(SCHOOL, "0.1", "COLLECTED", "2026-01-01", null, 0L))))
+    assertThatThrownBy(
+            () ->
+                asActor(
+                    MGR,
+                    () ->
+                        service.update(
+                            UUID.randomUUID(),
+                            new AdvisorPerformanceService.SaveRequest(
+                                SCHOOL, "0.1", "COLLECTED", "2026-01-01", null, 0L))))
         .isInstanceOf(TeachingConflict.class)
         .hasMessage("COMMISSION_RULE_NOT_FOUND");
   }
@@ -431,13 +533,26 @@ class AdvisorPerformanceTest {
   @Test
   @Order(5)
   void updatesRuleWithVersionAndUsesEnrolledBasis() {
-    var updated = asActor(MGR, () -> service.update(ruleId, new AdvisorPerformanceService.SaveRequest(
-        SCHOOL, "0.05", "ENROLLED", "2026-01-01", null, 0L)));
+    var updated =
+        asActor(
+            MGR,
+            () ->
+                service.update(
+                    ruleId,
+                    new AdvisorPerformanceService.SaveRequest(
+                        SCHOOL, "0.05", "ENROLLED", "2026-01-01", null, 0L)));
     assertThat(updated.rate()).isEqualTo("0.0500");
     assertThat(updated.basis()).isEqualTo("ENROLLED");
     assertThat(updated.version()).isEqualTo(1);
-    assertThatThrownBy(() -> asActor(MGR, () -> service.update(ruleId, new AdvisorPerformanceService.SaveRequest(
-        SCHOOL, "0.06", "ENROLLED", "2026-01-01", null, 0L))))
+    assertThatThrownBy(
+            () ->
+                asActor(
+                    MGR,
+                    () ->
+                        service.update(
+                            ruleId,
+                            new AdvisorPerformanceService.SaveRequest(
+                                SCHOOL, "0.06", "ENROLLED", "2026-01-01", null, 0L))))
         .isInstanceOf(TeachingConflict.class)
         .hasMessage("VERSION_CONFLICT");
 
@@ -452,16 +567,30 @@ class AdvisorPerformanceTest {
     assertThat(report.totalCommission()).isEqualTo("180.00");
 
     // 把规则挪到无权限的学校应被拒绝，规则仍在原校。
-    assertThatThrownBy(() -> asActor(MGR, () -> service.update(ruleId, new AdvisorPerformanceService.SaveRequest(
-        OTHER_SCHOOL, "0.05", "ENROLLED", "2026-01-01", null, 1L))))
+    assertThatThrownBy(
+            () ->
+                asActor(
+                    MGR,
+                    () ->
+                        service.update(
+                            ruleId,
+                            new AdvisorPerformanceService.SaveRequest(
+                                OTHER_SCHOOL, "0.05", "ENROLLED", "2026-01-01", null, 1L))))
         .isInstanceOf(AccessDeniedException.class)
         .hasMessageContaining("无该学校的顾问业绩权限");
-    assertThat(asActor(MGR, () -> service.commissionRules(SCHOOL)).get(0).schoolId()).isEqualTo(SCHOOL);
+    assertThat(asActor(MGR, () -> service.commissionRules(SCHOOL)).get(0).schoolId())
+        .isEqualTo(SCHOOL);
 
     var exported = asActor(MGR, () -> service.export(SCHOOL, FROM, TO, "CONSULTANT"));
     assertThat(exported.rows()).hasSize(3);
     assertThat(exported.totalCommission()).isEqualTo("180.00");
-    var csv = asActor(MGR, () -> new AdvisorPerformanceHttp(service).export(SCHOOL, FROM, TO, "CONSULTANT").getBody());
+    var csv =
+        asActor(
+            MGR,
+            () ->
+                new AdvisorPerformanceHttp(service)
+                    .export(SCHOOL, FROM, TO, "CONSULTANT")
+                    .getBody());
     assertThat(csv).startsWith("\ufeff顾问,校区,报名数");
     assertThat(csv).contains("顾问甲").contains("合计").contains("180.00");
   }
@@ -469,8 +598,14 @@ class AdvisorPerformanceTest {
   @Test
   @Order(6)
   void refundsOffsetCommissionAndRangeBoundariesHold() {
-    var updated = asActor(MGR, () -> service.update(ruleId, new AdvisorPerformanceService.SaveRequest(
-        SCHOOL, "0.1", "COLLECTED", "2026-01-01", null, 1L)));
+    var updated =
+        asActor(
+            MGR,
+            () ->
+                service.update(
+                    ruleId,
+                    new AdvisorPerformanceService.SaveRequest(
+                        SCHOOL, "0.1", "COLLECTED", "2026-01-01", null, 1L)));
     assertThat(updated.version()).isEqualTo(2);
     var report = asActor(MGR, () -> service.report(SCHOOL, FROM, TO, "CONSULTANT"));
     // 顾问甲净实收 600−100=500，提成 50；若忽略退款会变成 60。
@@ -483,20 +618,25 @@ class AdvisorPerformanceTest {
     assertThatThrownBy(() -> asActor(MGR, () -> service.report(SCHOOL, "", TO, "CONSULTANT")))
         .isInstanceOf(IllegalArgumentException.class)
         .hasMessageContaining("必填");
-    assertThatThrownBy(() -> asActor(MGR, () -> service.report(SCHOOL, "2026-13-01", TO, "CONSULTANT")))
+    assertThatThrownBy(
+            () -> asActor(MGR, () -> service.report(SCHOOL, "2026-13-01", TO, "CONSULTANT")))
         .isInstanceOf(IllegalArgumentException.class)
         .hasMessageContaining("YYYY-MM-DD");
     assertThatThrownBy(() -> asActor(MGR, () -> service.report(SCHOOL, TO, FROM, "CONSULTANT")))
         .isInstanceOf(IllegalArgumentException.class)
         .hasMessageContaining("不能早于");
-    assertThatThrownBy(() -> asActor(MGR, () -> service.report(SCHOOL, "2026-01-01", "2027-01-03", "CONSULTANT")))
+    assertThatThrownBy(
+            () ->
+                asActor(
+                    MGR, () -> service.report(SCHOOL, "2026-01-01", "2027-01-03", "CONSULTANT")))
         .isInstanceOf(IllegalArgumentException.class)
         .hasMessageContaining("367");
     assertThatThrownBy(() -> asActor(MGR, () -> service.report(SCHOOL, FROM, TO, "MONTH")))
         .isInstanceOf(IllegalArgumentException.class)
         .hasMessageContaining("CONSULTANT 或 CAMPUS");
     // 367 天（含首尾）是允许的上限，区间仍能正常返回。
-    var widest = asActor(MGR, () -> service.report(SCHOOL, "2026-01-01", "2027-01-02", "CONSULTANT"));
+    var widest =
+        asActor(MGR, () -> service.report(SCHOOL, "2026-01-01", "2027-01-02", "CONSULTANT"));
     assertThat(widest.rows()).hasSize(3);
   }
 }

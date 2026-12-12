@@ -35,9 +35,8 @@ import org.teraschool.teaching.api.TeachingConflict;
 /**
  * 教师课酬（H10-01）：按作用域规则把课次与教学活动折算成月度课酬单。
  *
- * <p>规则优先级固定为「教师 + 班型 &gt; 教师 &gt; 班型 &gt; 全校默认」，同一作用域取生效日期最新的一条；
- * 没有命中规则不阻断生成，金额记 0 并标 NO_RULE，由教务在确认前补规则后重新生成。
- * 课次按实际授课教师计酬，只统计 CONFIRMED/CLOSED；教学活动优先取登记的 pay_amount，为 0 时回落到活动费率。
+ * <p>规则优先级固定为「教师 + 班型 &gt; 教师 &gt; 班型 &gt; 全校默认」，同一作用域取生效日期最新的一条； 没有命中规则不阻断生成，金额记 0 并标
+ * NO_RULE，由教务在确认前补规则后重新生成。 课次按实际授课教师计酬，只统计 CONFIRMED/CLOSED；教学活动优先取登记的 pay_amount，为 0 时回落到活动费率。
  *
  * <p>生成按「请求号 + 学校 + 月份指纹」幂等，已确认的课酬单不能重新生成；确认后明细一并置为 CONFIRMED。
  */
@@ -451,7 +450,8 @@ class PayrollService implements PayrollOperations {
             var confirmed = ZERO;
             for (var item : items) {
               total = total.add(new BigDecimal(item.amount()));
-              if ("CONFIRMED".equals(item.status())) confirmed = confirmed.add(new BigDecimal(item.amount()));
+              if ("CONFIRMED".equals(item.status()))
+                confirmed = confirmed.add(new BigDecimal(item.amount()));
             }
             return new MyPayrollView(
                 month.toString(),
@@ -469,7 +469,10 @@ class PayrollService implements PayrollOperations {
 
   /** 规则快照：按作用域索引，后出现（生效日期更新）的覆盖先出现的。 */
   private record Rules(
-      Map<String, Rule> exact, Map<UUID, Rule> byTeacher, Map<String, Rule> byClass, Rule fallback) {
+      Map<String, Rule> exact,
+      Map<UUID, Rule> byTeacher,
+      Map<String, Rule> byClass,
+      Rule fallback) {
     static Rules empty() {
       return new Rules(new HashMap<>(), new HashMap<>(), new HashMap<>(), null);
     }
@@ -530,7 +533,8 @@ class PayrollService implements PayrollOperations {
               row.get("activity_rate", BigDecimal.class));
       var teacherId = row.get("teacher_id", UUID.class);
       var classModel = row.get("class_model_code", String.class);
-      if (teacherId != null && classModel != null) exact.put(Rules.key(teacherId, classModel), rule);
+      if (teacherId != null && classModel != null)
+        exact.put(Rules.key(teacherId, classModel), rule);
       else if (teacherId != null) byTeacher.put(teacherId, rule);
       else if (classModel != null) byClass.put(classModel, rule);
       else fallback[0] = rule;
@@ -627,8 +631,7 @@ class PayrollService implements PayrollOperations {
     if (startsAt == null || endsAt == null) return ZERO;
     var minutes = ChronoUnit.MINUTES.between(startsAt, endsAt);
     if (minutes <= 0) return ZERO;
-    return BigDecimal.valueOf(minutes)
-        .divide(BigDecimal.valueOf(60), 2, RoundingMode.HALF_UP);
+    return BigDecimal.valueOf(minutes).divide(BigDecimal.valueOf(60), 2, RoundingMode.HALF_UP);
   }
 
   // endregion
@@ -797,7 +800,8 @@ class PayrollService implements PayrollOperations {
       throw new IllegalArgumentException(label + "必须为数字");
     }
     if (parsed.signum() < 0) throw new IllegalArgumentException(label + "不能为负数");
-    if (parsed.compareTo(MAX_RATE) > 0) throw new IllegalArgumentException(label + "不能超过" + MAX_RATE);
+    if (parsed.compareTo(MAX_RATE) > 0)
+      throw new IllegalArgumentException(label + "不能超过" + MAX_RATE);
     return parsed.setScale(2, RoundingMode.HALF_UP);
   }
 
@@ -848,7 +852,8 @@ class PayrollService implements PayrollOperations {
 
   private static boolean uniqueViolation(Throwable error) {
     for (var cause = error; cause != null; cause = cause.getCause()) {
-      if (cause instanceof SQLException sqlError && "23505".equals(sqlError.getSQLState())) return true;
+      if (cause instanceof SQLException sqlError && "23505".equals(sqlError.getSQLState()))
+        return true;
     }
     return false;
   }

@@ -31,9 +31,7 @@ class EnrollmentChangeHttp {
   }
 
   /** 报名更正：日期、顾问、校区、备注与未产生事实前的课程课时。 */
-  @PutMapping(
-      value = "/api/enrollment/enrollments/{id}/corrections",
-      consumes = "application/json")
+  @PutMapping(value = "/api/enrollment/enrollments/{id}/corrections", consumes = "application/json")
   EnrollmentCorrections.CorrectionView correct(
       @PathVariable UUID id, @RequestBody EnrollmentCorrections.CorrectEnrollment command) {
     return corrections.correct(id, command);
@@ -68,9 +66,7 @@ class EnrollmentChangeHttp {
   }
 
   /** 延期申请：从当前有效期顺延，应用时消耗延期审批。 */
-  @PostMapping(
-      value = "/api/enrollment/enrollments/{id}/deferrals",
-      consumes = "application/json")
+  @PostMapping(value = "/api/enrollment/enrollments/{id}/deferrals", consumes = "application/json")
   @ResponseStatus(org.springframework.http.HttpStatus.CREATED)
   DeferralRequests.DeferralView requestDeferral(
       @PathVariable UUID id, @RequestBody DeferralRequests.RequestDeferral command) {
@@ -82,9 +78,7 @@ class EnrollmentChangeHttp {
     return deferrals.deferrals(id);
   }
 
-  @PostMapping(
-      value = "/api/enrollment/deferrals/{id}/apply",
-      consumes = "application/json")
+  @PostMapping(value = "/api/enrollment/deferrals/{id}/apply", consumes = "application/json")
   DeferralRequests.DeferralView applyDeferral(
       @PathVariable UUID id, @RequestBody DeferralRequests.ApplyDeferral command) {
     return deferrals.apply(id, command);
@@ -98,9 +92,7 @@ class EnrollmentChangeHttp {
     return customQuotes.create(command);
   }
 
-  @PostMapping(
-      value = "/api/enrollment/custom-quotes/{id}/confirm",
-      consumes = "application/json")
+  @PostMapping(value = "/api/enrollment/custom-quotes/{id}/confirm", consumes = "application/json")
   CustomQuotes.CustomQuoteView confirmCustomQuote(
       @PathVariable UUID id, @RequestBody CustomQuotes.ConfirmCustomQuote command) {
     return customQuotes.confirm(id, command);

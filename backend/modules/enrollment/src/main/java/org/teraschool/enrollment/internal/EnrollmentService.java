@@ -555,8 +555,7 @@ public class EnrollmentService implements EnrollmentQueries, EnrollmentCommands,
           var schoolId = quote.get("school_id", UUID.class);
           if (!verified.maintainableSchoolIds().contains(schoolId))
             throw new AccessDeniedException("无该学校的报名登记权限");
-          if (!schoolId.equals(student.schoolId()))
-            throw new AccessDeniedException("学员档案不属于该校");
+          if (!schoolId.equals(student.schoolId())) throw new AccessDeniedException("学员档案不属于该校");
           if (!command.studentId().equals(quote.get("student_id", UUID.class)))
             throw new AccessDeniedException("报价单学员与报名学员不一致");
           if (!schools.require(schoolId).active()) throw new AccessDeniedException("学校已停用，不能登记报名");

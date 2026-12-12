@@ -185,8 +185,7 @@ class ClassWithdrawalTest {
                 funds.createReceipt(
                     new CreateReceipt(
                         UUID.randomUUID(), SCHOOL, student, amount, "CASH", "2026-02-10")));
-    asActor(
-        OPS, () -> funds.allocate(new AllocateReceipt(receipt.id(), enrollmentId, amount)));
+    asActor(OPS, () -> funds.allocate(new AllocateReceipt(receipt.id(), enrollmentId, amount)));
   }
 
   WithdrawalView requestWithdrawal(UUID enrollmentId, UUID classId) {
@@ -195,8 +194,7 @@ class ClassWithdrawalTest {
         () ->
             withdrawals.request(
                 enrollmentId,
-                new RequestWithdrawal(
-                    UUID.randomUUID(), classId, "家长申请退班", "2026-03-01", null)));
+                new RequestWithdrawal(UUID.randomUUID(), classId, "家长申请退班", "2026-03-01", null)));
   }
 
   @Test
@@ -204,8 +202,7 @@ class ClassWithdrawalTest {
     var enrollment = activeEnrollment(freshStudent());
     var classId = classWithMember(enrollment.id());
     var requestId = UUID.randomUUID();
-    var command =
-        new RequestWithdrawal(requestId, classId, "家长申请退班", "2026-03-01", null);
+    var command = new RequestWithdrawal(requestId, classId, "家长申请退班", "2026-03-01", null);
 
     var withdrawal = asActor(OPS, () -> withdrawals.request(enrollment.id(), command));
     assertThat(withdrawal.status()).isEqualTo("PENDING");
@@ -225,9 +222,7 @@ class ClassWithdrawalTest {
     var executed =
         asActor(
             OPS,
-            () ->
-                withdrawals.execute(
-                    withdrawal.id(), new ExecuteWithdrawal(UUID.randomUUID())));
+            () -> withdrawals.execute(withdrawal.id(), new ExecuteWithdrawal(UUID.randomUUID())));
     assertThat(executed.status()).isEqualTo("EXECUTED");
     assertThat(executed.executedBy()).isEqualTo(OPS);
     assertThat(executed.executedAt()).isNotNull();
@@ -290,7 +285,9 @@ class ClassWithdrawalTest {
     var decided =
         asActor(
             APPROVER,
-            () -> approvals.decide(approval.id(), new DecideApproval(approval.version(), "APPROVED", "同意退班")));
+            () ->
+                approvals.decide(
+                    approval.id(), new DecideApproval(approval.version(), "APPROVED", "同意退班")));
     assertThat(decided.status()).isEqualTo("APPROVED");
 
     var withdrawal =
@@ -306,9 +303,7 @@ class ClassWithdrawalTest {
     var executed =
         asActor(
             OPS,
-            () ->
-                withdrawals.execute(
-                    withdrawal.id(), new ExecuteWithdrawal(UUID.randomUUID())));
+            () -> withdrawals.execute(withdrawal.id(), new ExecuteWithdrawal(UUID.randomUUID())));
     assertThat(executed.status()).isEqualTo("EXECUTED");
     // 审批单只能被消耗一次。
     assertThat(approvalUsedAt(approval.id())).isNotNull();
@@ -352,8 +347,7 @@ class ClassWithdrawalTest {
             OPS,
             () ->
                 enrollments.create(
-                    new CreateEnrollment(
-                        UUID.randomUUID(), otherStudent, PRICE, "2026-02-10")));
+                    new CreateEnrollment(UUID.randomUUID(), otherStudent, PRICE, "2026-02-10")));
     assertThatThrownBy(
             () ->
                 asActor(

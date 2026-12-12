@@ -565,7 +565,8 @@ class MonthlyReportTest {
     var csv = asActor(OPS, () -> reports.exportMonthlyCsv(SCHOOL, PERIOD));
     var lines = csv.split("\r\n");
     assertThat(csv).startsWith("\ufeff区块,指标,本月,上月,变化,变化率,单位");
-    assertThat(lines).hasSize(1 + 4 + 4 + 3 + 1 + 3 + 3);
+    // 成本支出块：合并财务流后 finance.expense 上线，运行时并入「费用支出」指标
+    assertThat(lines).hasSize(1 + 4 + 4 + 3 + 2 + 3 + 3);
     assertThat(csv).contains("招生,登记人数,1,1,0,0.00,人");
     assertThat(csv).contains("教师课时,课时,3.50,1.00,2.50,250.00,课时");
   }
