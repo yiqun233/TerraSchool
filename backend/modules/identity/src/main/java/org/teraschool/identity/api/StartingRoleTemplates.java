@@ -129,7 +129,8 @@ public final class StartingRoleTemplates {
                   "FINANCE_REPORT_READ",
                   "REPORT_READ",
                   "REPORT_EXPORT",
-                  "REPORT_TEMPLATE_MAINTAIN")),
+                  "REPORT_TEMPLATE_MAINTAIN",
+                  "REPORT_MONTHLY_FINALIZE")),
           new Template(
               "START_FRONT_DESK",
               "前台",
@@ -191,7 +192,8 @@ public final class StartingRoleTemplates {
                   "ENROLLMENT_PRICE_CORRECT",
                   "FINANCE_REPORT_READ",
                   "REPORT_READ",
-                  "REPORT_EXPORT")),
+                  "REPORT_EXPORT",
+                  "REPORT_MONTHLY_FINALIZE")),
           new Template(
               "START_MARKETING",
               "市场",

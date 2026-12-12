@@ -113,6 +113,11 @@ class Errors {
     return problem(409, error.code());
   }
 
+  @ExceptionHandler(org.teraschool.report.api.ReportConflict.class)
+  ResponseEntity<ProblemDetail> reportConflict(org.teraschool.report.api.ReportConflict error) {
+    return problem(409, error.code());
+  }
+
   @ExceptionHandler(org.teraschool.finance.api.PeriodConflict.class)
   ResponseEntity<ProblemDetail> periodConflict(org.teraschool.finance.api.PeriodConflict error) {
     return problem(409, error.code());

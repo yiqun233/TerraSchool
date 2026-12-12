@@ -56,6 +56,12 @@ class SqlOwnershipTest {
           Map.entry(
               "teaching/SchedulingTaskService.java", Set.of("organization.room")), // 教室优先序由排课界面维护
           Map.entry(
+              "report/MonthlyReportService.java",
+              Set.of("audit.query_event")), // 月报查询、导出与定稿留痕必须与统计报表共用同一查询审计流
+          Map.entry(
+              "report/SalesReportService.java",
+              Set.of("audit.query_event")), // 销售额报表查询与导出的留痕同样写入平台查询审计流
+          Map.entry(
               "teaching/TeachingReporting.java",
               Set.of("audit.query_event"))); // 教师报表查询/导出留痕必须与统计报表共用同一查询审计流
 
@@ -335,6 +341,33 @@ class SqlOwnershipTest {
                   "identity.role_action",
                   "identity.role_campus_scope")),
           Map.entry("product/CampusPriceService.java", Set.of("organization.unit")),
+          Map.entry(
+              "report/MonthlyReportService.java",
+              Set.of(
+                  // 月度运营报告跨招生、报名、资金、财务、教务五域取数，只读事实表与客户转化关系
+                  "admissions.customer",
+                  "admissions.customer_student_link",
+                  "admissions.marketing_campaign",
+                  "audit.query_event",
+                  "enrollment.enrollment",
+                  "finance.expense",
+                  "funds.cash_refund",
+                  "funds.receipt",
+                  "identity.account",
+                  "teaching.class",
+                  "teaching.consumption",
+                  "teaching.lesson")),
+          Map.entry(
+              "report/SalesReportService.java",
+              Set.of(
+                  // 销售额构成按收款分配、退款与报名价格快照归属产品，并回显校区与顾问姓名
+                  "audit.query_event",
+                  "enrollment.enrollment",
+                  "funds.allocation",
+                  "funds.cash_refund",
+                  "funds.receipt",
+                  "organization.employee",
+                  "organization.unit")),
           Map.entry(
               "product/ClassModelService.java",
               Set.of("organization.unit", "teaching.class")), // 班型目录要核验班级类型
@@ -635,6 +668,24 @@ class SqlOwnershipTest {
               "product",
               // 班型目录要核验班级类型，其余产品文件只读组织单元
               Set.of("organization.unit", "teaching.class")),
+          Map.entry(
+              "report",
+              Set.of(
+                  "admissions.customer",
+                  "admissions.customer_student_link",
+                  "admissions.marketing_campaign",
+                  "audit.query_event",
+                  "enrollment.enrollment",
+                  "finance.expense",
+                  "funds.allocation",
+                  "funds.cash_refund",
+                  "funds.receipt",
+                  "identity.account",
+                  "organization.employee",
+                  "organization.unit",
+                  "teaching.class",
+                  "teaching.consumption",
+                  "teaching.lesson")),
           Map.entry(
               "teaching",
               Set.of(

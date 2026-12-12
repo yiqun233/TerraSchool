@@ -469,6 +469,22 @@ export const TENANT_NAV: NavItem[] = [
     visible: (permissions) => granted(permissions, "REPORT_READ"),
   },
   {
+    path: "/reports/monthly",
+    label: "月度运营报告",
+    group: "财务",
+    enabled: true,
+    title: "月度运营报告",
+    visible: (permissions) => granted(permissions, "REPORT_READ"),
+  },
+  {
+    path: "/reports/sales",
+    label: "销售额与业务构成",
+    group: "财务",
+    enabled: true,
+    title: "销售额与业务构成",
+    visible: (permissions) => granted(permissions, "REPORT_READ"),
+  },
+  {
     path: "/permissions",
     label: "权限管理",
     group: "设置",

@@ -111,3 +111,17 @@ it("教师本人权限可进入教务入口且无法进入全校排课和收入�
   expect(paths).not.toContain("/progress");
   expect(paths).not.toContain("/revenue");
 });
+
+it("月度运营报告与销售额报表按 REPORT_READ 显隐", () => {
+  const read = visibleNavigation(permissions(["REPORT_READ"]), false).map(
+    (item) => item.path,
+  );
+  expect(read).toContain("/reports/monthly");
+  expect(read).toContain("/reports/sales");
+
+  const none = visibleNavigation(permissions([]), false).map(
+    (item) => item.path,
+  );
+  expect(none).not.toContain("/reports/monthly");
+  expect(none).not.toContain("/reports/sales");
+});
