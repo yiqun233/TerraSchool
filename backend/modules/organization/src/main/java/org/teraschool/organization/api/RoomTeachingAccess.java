@@ -8,6 +8,7 @@ import java.util.UUID;
 
 /** 教务模块读取和引用教室时复用组织模块的角色校区范围。 */
 public interface RoomTeachingAccess {
+  /** 候选教室；{@code priority} 是教务维护的优先序（数值小者优先），候选已按它排序。 */
   record Candidate(
       UUID id,
       String name,
@@ -16,7 +17,8 @@ public interface RoomTeachingAccess {
       Integer capacity,
       boolean active,
       LocalDate effectiveFrom,
-      LocalDate effectiveTo) {}
+      LocalDate effectiveTo,
+      int priority) {}
 
   /** 在已设置当前租户的事务内，按 TEACHING_READ 或 TEACHING_MAINTAIN 复核校区范围并读取候选。 */
   List<Candidate> candidates(

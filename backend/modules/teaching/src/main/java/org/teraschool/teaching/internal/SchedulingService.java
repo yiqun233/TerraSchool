@@ -238,12 +238,6 @@ public class SchedulingService implements org.teraschool.teaching.api.Scheduling
 
   private SchedulePreview preview(Plan plan, UUID classId) {
     var available = plan.slots().stream().filter(ScheduleSlot::available).count();
-    // 资源选择完成后只读一次选中教室的容量；null 表示未维护，供前端整条方案提示，不逐候选查询。
-    Integer roomCapacity = null;
-    if (plan.roomId() != null) {
-      var room = sql.fetchOne("select capacity from organization.room where id=?", plan.roomId());
-      if (room != null) roomCapacity = room.get("capacity", Integer.class);
-    }
     return new SchedulePreview(
         classId,
         plan.slots().size(),
@@ -251,7 +245,7 @@ public class SchedulingService implements org.teraschool.teaching.api.Scheduling
         plan.slots().size() - (int) available,
         plan.teacherName(),
         plan.roomName(),
-        roomCapacity,
+        plan.roomCapacity(),
         plan.slots());
   }
 
@@ -1039,6 +1033,8 @@ public class SchedulingService implements org.teraschool.teaching.api.Scheduling
       String teacherName,
       UUID roomId,
       String roomName,
+      // 选中教室的容量；null 表示未维护，预览据此警示「容量未知」，而不是拒绝排课。
+      Integer roomCapacity,
       String topic,
       BigDecimal hours,
       List<ScheduleSlot> slots) {}
@@ -1136,6 +1132,19 @@ public class SchedulingService implements org.teraschool.teaching.api.Scheduling
             reservations,
             constraints,
             reservedPeers);
+    // 教室容量未维护时无法按人数判断装不装得下：只降级为 WARN 提示人工核对，不拒绝排课。
+    var memberCount =
+        sql.fetchOne(
+                "select count(*) as total from teaching.enrollment_class where class_id=? and active",
+                classId)
+            .get("total", Long.class);
+    Integer roomCapacity = null;
+    if (assignment.room().id() != null) {
+      var roomRow =
+          sql.fetchOne("select capacity from organization.room where id=?", assignment.room().id());
+      if (roomRow != null) roomCapacity = roomRow.get("capacity", Integer.class);
+    }
+    var capacityUnknown = roomCapacity == null && memberCount != null && memberCount > 0;
     var slots = new ArrayList<ScheduleSlot>();
     for (var date : dates) {
       var clash =
@@ -1160,6 +1169,8 @@ public class SchedulingService implements org.teraschool.teaching.api.Scheduling
                               constraints,
                               reservedPeers)
                           : new Clash(assignment.failureReason(), "HARD");
+      // 容量未维护不构成硬冲突：可用时段保留，只附加告警原因供人工核对。
+      if (clash == null && capacityUnknown) clash = new Clash("ROOM_CAPACITY_UNKNOWN", "WARN");
       var hard = clash != null && "HARD".equals(clash.severity());
       slots.add(
           new ScheduleSlot(
@@ -1179,6 +1190,7 @@ public class SchedulingService implements org.teraschool.teaching.api.Scheduling
         assignment.teacher().name(),
         assignment.room().id(),
         assignment.room().name(),
+        roomCapacity,
         topic,
         hours,
         slots);
@@ -1255,11 +1267,16 @@ public class SchedulingService implements org.teraschool.teaching.api.Scheduling
     if (rooms.isEmpty())
       return new ResourceAssignment(fixedTeacher, fixedRoom, "NO_ROOM_CANDIDATE");
 
+    // 优化目标只影响「哪个教师×教室组合更好」：默认取可用时段最多，COMPACT 取覆盖日期跨度最小。
+    var compact = ScheduleRule.COMPACT.equals(rule.objective());
     ResourceAssignment best = null;
     int bestAvailable = -1;
+    int bestSpan = Integer.MAX_VALUE;
     for (var teacher : teachers) {
       for (var room : rooms) {
         int available = 0;
+        LocalDate firstAvailable = null;
+        LocalDate lastAvailable = null;
         for (var date : dates) {
           var clash =
               conflict(
@@ -1275,10 +1292,23 @@ public class SchedulingService implements org.teraschool.teaching.api.Scheduling
                   reservations,
                   constraints,
                   reservedPeers);
-          if (clash == null || "WARN".equals(clash.severity())) available++;
+          if (clash == null || "WARN".equals(clash.severity())) {
+            available++;
+            if (firstAvailable == null) firstAvailable = date;
+            lastAvailable = date;
+          }
         }
-        if (available > bestAvailable) {
+        var span =
+            firstAvailable == null
+                ? Integer.MAX_VALUE
+                : (int) ChronoUnit.DAYS.between(firstAvailable, lastAvailable);
+        var better =
+            compact
+                ? span < bestSpan || (span == bestSpan && available > bestAvailable)
+                : available > bestAvailable;
+        if (better) {
           bestAvailable = available;
+          bestSpan = span;
           best = new ResourceAssignment(teacher, room, null);
         }
       }
