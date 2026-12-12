@@ -360,6 +360,18 @@ public class SchedulingService implements org.teraschool.teaching.api.Scheduling
                 return blockView(existing.get("id", UUID.class));
               throw new ScheduleConflict("RESOURCE_BLOCK_EXISTS");
             }
+            // 教室已被预订的时段不能再登记为不可用：预订是行政占位，静默作废会让前台与教务各说各话。
+            if (target.roomId() != null
+                && sql.fetchExists(
+                    sql.selectOne()
+                        .from("teaching.room_booking")
+                        .where(
+                            "room_id=? and book_date=? and starts_at<? and ends_at>? and status='ACTIVE'",
+                            target.roomId(),
+                            target.date(),
+                            Time.valueOf(target.endsAt()),
+                            Time.valueOf(target.startsAt()))))
+              throw new ScheduleConflict("ROOM_BOOKING_CONFLICT");
             BlockImpact impact = null;
             if (target.roomId() != null) {
               // 无 TEACHING_READ 时不能仅凭预览是否命中间接得知课程是否存在：
@@ -1485,6 +1497,20 @@ public class SchedulingService implements org.teraschool.teaching.api.Scheduling
       if (blocked != null) {
         if (policy.blockRoomUnavailable()) return new Clash("ROOM_UNAVAILABLE", "HARD");
         warning = mergeWarning(warning, "ROOM_UNAVAILABLE");
+      }
+      // 行政预订一律硬阻断：教室被预订的时段不能自动排进去，学校开关只影响不可用时间的处理。
+      if (roomId != null) {
+        var booked =
+            sql.fetchExists(
+                sql.selectOne()
+                    .from("teaching.room_booking")
+                    .where(
+                        "room_id=? and book_date=? and starts_at<? and ends_at>? and status='ACTIVE'",
+                        roomId,
+                        date,
+                        ends,
+                        starts));
+        if (booked) return new Clash("ROOM_BOOKED", "HARD");
       }
     }
     var issue = constraints.issue(date, startsAt, endsAt, teacherId, null, reservedPeers);

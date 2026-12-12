@@ -637,6 +637,8 @@ class SchedulingTaskService implements SchedulingTaskOperations {
       case "TEACHER_MIN_GAP" -> "两次课间隔过短，请错开时段";
       case "ROOM_CLASH" -> "教室同时段已被占用，请换教室或换时段";
       case "ROOM_UNAVAILABLE" -> "教室当时段不可用，请换教室或先解除教室占用";
+      case "ROOM_BOOKED" -> "教室当时段已被预订，请先撤销预订或换教室";
+      case "ROOM_BOOKING_CONFLICT" -> "教室当时段已有预订，请先撤销预订再登记不可用";
       case "LESSON_OVERLAP" -> "班级同时段已有课次，请换时段";
       case "DUPLICATE" -> "同一天重复排课，请检查规则与已有课次";
       case "CLASS_NOT_ACTIVE" -> "班级不在可排课状态，请先开班或解除锁定";

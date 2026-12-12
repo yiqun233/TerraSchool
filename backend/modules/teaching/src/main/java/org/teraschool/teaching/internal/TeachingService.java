@@ -3177,6 +3177,7 @@ public class TeachingService implements TeachingQueries, TeachingCommands, Consu
       case "TEACHER_UNAVAILABLE" -> "教师该时段不可用";
       case "TEACHER_DISTANCE_CLASH" -> "与上一节课跨校区的通勤时间不足";
       case "ROOM_UNAVAILABLE" -> "教室该时段不可用";
+      case "ROOM_BOOKED" -> "该教室该时段已被预订";
       case "ROOM_OUTSIDE_EFFECTIVE_PERIOD" -> "教室不在有效期内";
       case "RESOURCE_INACTIVE" -> "教室已停用";
       case "CLASS_REST_DAY_CONFLICT" -> "班级休息日";
@@ -4686,10 +4687,17 @@ public class TeachingService implements TeachingQueries, TeachingCommands, Consu
         roomId == null
             ? Map.<LocalDate, List<LocalTime[]>>of()
             : busyByDate(
+                // 教室预订与在用课次占用同一份教室事实，预览判空闲时必须一并计入。
                 "select lesson_date,starts_at,ends_at from teaching.occupied_lesson"
-                    + " where room_id=? and id<>? and lesson_date between ? and ?",
+                    + " where room_id=? and id<>? and lesson_date between ? and ?"
+                    + " union all select book_date as lesson_date,starts_at,ends_at"
+                    + " from teaching.room_booking where room_id=? and status='ACTIVE'"
+                    + " and book_date between ? and ?",
                 roomId,
                 lessonId,
+                start,
+                end,
+                roomId,
                 start,
                 end);
     var blockedTeachers =
@@ -5918,6 +5926,18 @@ public class TeachingService implements TeachingQueries, TeachingCommands, Consu
                       startsAt));
       if (blockRoom && roomUnavailable) throw new TeachingConflict("ROOM_UNAVAILABLE");
       if (!blockRoom && roomUnavailable) codes.add("ROOM_UNAVAILABLE");
+      boolean roomBooked =
+          sql.fetchExists(
+              sql.selectOne()
+                  .from("teaching.room_booking")
+                  .where(
+                      "room_id=? and book_date=? and starts_at<? and ends_at>? and status='ACTIVE'",
+                      roomId,
+                      date,
+                      endsAt,
+                      startsAt));
+      // 行政预订是硬占用：要排课得先撤销预订，不能靠提示放过。
+      if (roomBooked) throw new TeachingConflict("ROOM_BOOKED");
     }
     var constraints = schedulingConstraints.load(classId, date, date);
     // 硬冲突（超计划日期、学员撞课等）照旧阻断；只有通勤类降级为提示 + 留痕（DEC-030）。
