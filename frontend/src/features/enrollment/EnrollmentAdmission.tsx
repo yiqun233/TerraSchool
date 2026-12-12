@@ -22,6 +22,27 @@ import { AttendanceCardPanel } from "./AttendanceCardPanel";
 
 type Context = components["schemas"]["ContractContext"];
 type Contract = components["schemas"]["ContractSummary"];
+/** 合同打印登记：份数、用途与操作人，用于正式交付与套打留痕。 */
+interface ContractPrintRow {
+  id: string;
+  contractId: string;
+  layout?: string;
+  copies: number;
+  purpose?: string;
+  printedAt?: string;
+  printedBy?: string;
+}
+/** 版式与打印次数由合同服务返回；生成类型未覆盖时按可选字段读取。 */
+type ContractRow = Contract & {
+  layout?: string;
+  printCount?: number;
+  lastPrintedAt?: string;
+};
+const layoutLabels: Record<string, string> = {
+  STANDARD: "标准版",
+  FORMAL: "正式交付版",
+  OVERLAY: "套打版",
+};
 type Exception = components["schemas"]["PaymentExceptionInput"];
 type ExceptionRow = components["schemas"]["PaymentExceptionView"];
 const stageLabels: Record<string, string> = {
@@ -41,6 +62,7 @@ export function EnrollmentAdmission({
     "generate" | "external" | Contract
   >();
   const [exceptionOpen, setExceptionOpen] = useState(false);
+  const [printTarget, setPrintTarget] = useState<Contract>();
   const [error, setError] = useState("");
   const contracts = useQuery({
     queryKey: ["enrollment-contracts", id],
@@ -133,9 +155,26 @@ export function EnrollmentAdmission({
                 row.covered?.map((item) => item.productName).join("、"),
             },
             {
+              title: "版式",
+              render: (_: unknown, row: Contract) => {
+                const item = row as ContractRow;
+                return layoutLabels[item.layout ?? "STANDARD"] ?? "标准版";
+              },
+            },
+            {
               title: "签署日期",
               dataIndex: "signedOn",
               render: (date?: string) => date || "待签",
+            },
+            {
+              title: "已打印",
+              render: (_: unknown, row: Contract) => {
+                const item = row as ContractRow;
+                const count = item.printCount ?? 0;
+                return count > 0
+                  ? `${count} 份 · ${item.lastPrintedAt?.slice(0, 10) ?? ""}`
+                  : "未打印";
+              },
             },
             {
               title: "原件",
@@ -161,6 +200,11 @@ export function EnrollmentAdmission({
                   ) : contracts.data?.canWrite && row.generated ? (
                     <Button size="small" onClick={() => setContractMode(row)}>
                       上传已签原件
+                    </Button>
+                  ) : null}
+                  {row.generated && contracts.data?.canWrite ? (
+                    <Button size="small" onClick={() => setPrintTarget(row)}>
+                      打印登记
                     </Button>
                   ) : null}
                 </Space>
@@ -233,6 +277,16 @@ export function EnrollmentAdmission({
               setContractMode(undefined);
               void contracts.refetch();
               void rules.refetch();
+            }}
+          />
+        ) : null}
+        {printTarget ? (
+          <ContractPrintForm
+            contract={printTarget}
+            onClose={() => setPrintTarget(undefined)}
+            onUnauthorized={onUnauthorized}
+            onDone={() => {
+              void contracts.refetch();
             }}
           />
         ) : null}
@@ -631,6 +685,162 @@ function ExceptionForm({
           <Input.TextArea maxLength={500} />
         </Form.Item>
       </Form>
+    </Modal>
+  );
+}
+/**
+ * 合同打印登记：按合同记录交付份数、用途与操作人。
+ *
+ * 合同正文版式由模板决定（标准/正式交付/套打），这里只登记“这一次打印了几份、为什么打印”，
+ * 以便正式交付与套打都有可查的留痕。
+ */
+function ContractPrintForm({
+  contract,
+  onClose,
+  onDone,
+  onUnauthorized,
+}: {
+  contract: Contract;
+  onClose: () => void;
+  onDone: () => void;
+  onUnauthorized: () => void;
+}) {
+  const [form] = Form.useForm();
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState("");
+  const [prints, setPrints] = useState<ContractPrintRow[]>([]);
+  const [loading, setLoading] = useState(true);
+  const request = useRef(newRequestId());
+
+  useEffect(() => {
+    let active = true;
+    void (async () => {
+      try {
+        const response = await fetch(
+          `/api/enrollment/contracts/${encodeURIComponent(contract.id!)}/prints`,
+          { credentials: "same-origin" },
+        );
+        if (response.status === 401) throw new SessionExpired();
+        if (!response.ok) throw new Error("无法读取合同打印记录");
+        const rows = (await response.json()) as ContractPrintRow[];
+        if (active) setPrints(rows);
+      } catch (failure) {
+        if (active) setError(errorMessage(failure, onUnauthorized));
+      } finally {
+        if (active) setLoading(false);
+      }
+    })();
+    return () => {
+      active = false;
+    };
+    // 只在打开该合同时拉一次记录；重放同一请求身份由服务端幂等保证。
+  }, [contract.id, onUnauthorized]);
+
+  async function save(input: { copies: number; purpose: string }) {
+    setBusy(true);
+    setError("");
+    try {
+      const token = await csrf();
+      const response = await fetch(
+        `/api/enrollment/contracts/${encodeURIComponent(contract.id!)}/prints`,
+        {
+          method: "POST",
+          credentials: "same-origin",
+          headers: {
+            "Content-Type": "application/json",
+            [token.headerName!]: token.token!,
+          },
+          body: JSON.stringify({
+            requestId: request.current,
+            copies: input.copies,
+            purpose: input.purpose,
+          }),
+        },
+      );
+      if (response.status === 401) throw new SessionExpired();
+      if (!response.ok)
+        throw new Error(
+          businessError(
+            await response.json().catch(() => null),
+            "登记打印失败",
+          ),
+        );
+      const saved = (await response.json()) as ContractPrintRow;
+      setPrints((current) => [saved, ...current]);
+      request.current = newRequestId();
+      form.setFieldsValue({ copies: 1, purpose: "正式交付" });
+      onDone();
+    } catch (failure) {
+      setError(errorMessage(failure, onUnauthorized));
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  return (
+    <Modal
+      open
+      title="合同打印登记"
+      onCancel={onClose}
+      onOk={() => form.submit()}
+      okText="登记打印"
+      cancelText="关闭"
+      confirmLoading={busy}
+      width={720}
+    >
+      {error ? <Alert type="error" title={error} /> : null}
+      <Form
+        form={form}
+        layout="vertical"
+        initialValues={{ copies: 1, purpose: "正式交付" }}
+        onFinish={(input) => void save(input)}
+      >
+        <Form.Item
+          name="copies"
+          label="打印份数"
+          rules={[
+            { required: true, message: "请填写打印份数" },
+            {
+              validator: (_, value: number) =>
+                value >= 1 && value <= 20
+                  ? Promise.resolve()
+                  : Promise.reject(new Error("打印份数须在 1 至 20 之间")),
+            },
+          ]}
+        >
+          <InputNumber min={1} max={20} precision={0} style={{ width: 160 }} />
+        </Form.Item>
+        <Form.Item
+          name="purpose"
+          label="打印用途"
+          rules={[{ required: true, message: "请填写打印用途" }]}
+        >
+          <Input
+            maxLength={200}
+            placeholder="例如：正式交付、学员留存、学校备案"
+          />
+        </Form.Item>
+      </Form>
+      <Table
+        size="small"
+        rowKey="id"
+        loading={loading}
+        pagination={false}
+        dataSource={prints}
+        locale={{ emptyText: "该合同还没有打印记录" }}
+        columns={[
+          { title: "打印时间", dataIndex: "printedAt" },
+          {
+            title: "版式",
+            dataIndex: "layout",
+            render: (value?: string) =>
+              layoutLabels[value ?? "STANDARD"] ?? "标准版",
+          },
+          { title: "份数", dataIndex: "copies" },
+          { title: "用途", dataIndex: "purpose" },
+          { title: "操作人", dataIndex: "printedBy" },
+        ]}
+      />
     </Modal>
   );
 }

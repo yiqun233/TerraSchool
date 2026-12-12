@@ -38,7 +38,7 @@ class DifferenceLedgerService implements DifferenceLedger, DifferenceQueries, Di
   private static final String REVIEW = "DIFFERENCE_REVIEW";
   private static final Set<String> STATUSES = Set.of("PENDING", "APPROVED", "WRITTEN_OFF");
   private static final Set<String> SOURCES =
-      Set.of(LESSON_CORRECTION, SERVICE_FEE, PRICE_CORRECTION, LESSON_SWAP);
+      Set.of(LESSON_CORRECTION, SERVICE_FEE, PRICE_CORRECTION, LESSON_SWAP, CLASS_TRANSFER);
 
   private final DSLContext sql;
   private final TenantTransactions tx;
@@ -368,6 +368,7 @@ class DifferenceLedgerService implements DifferenceLedger, DifferenceQueries, Di
       case LESSON_CORRECTION -> "课次更正";
       case PRICE_CORRECTION -> "报名原售价纠错";
       case LESSON_SWAP -> "换课差价";
+      case CLASS_TRANSFER -> "转班差价";
       default -> "服务费";
     };
   }

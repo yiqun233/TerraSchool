@@ -98,6 +98,8 @@ class EnrollmentAndReceiptTest {
   @Autowired FormalReceipts formalReceipts;
   @Autowired org.jooq.DSLContext sql;
   @Autowired TenantTransactions tx;
+  @Autowired EnrollmentInsights insights;
+  @Autowired WorkbenchService workbench;
 
   @DynamicPropertySource
   static void config(DynamicPropertyRegistry r) {
@@ -309,7 +311,8 @@ class EnrollmentAndReceiptTest {
                         true,
                         List.of(),
                         true,
-                        List.of())));
+                        List.of(),
+                        "STANDARD")));
     assertThat(draft.status()).isEqualTo("DRAFT");
     assertThat(draft.revision()).isEqualTo(1);
     assertThatThrownBy(
@@ -400,7 +403,8 @@ class EnrollmentAndReceiptTest {
                     true,
                     List.of(),
                     true,
-                    List.of())));
+                    List.of(),
+                    null)));
     asActor(
         TEMPLATE_ADMIN,
         () ->
@@ -1611,5 +1615,187 @@ class EnrollmentAndReceiptTest {
     var balance = get(client, "/api/funds/balance?studentId=" + student);
     assertThat(balance.statusCode()).isEqualTo(200);
     assertThat(json.readTree(balance.body()).get("total").isTextual()).isTrue();
+  }
+
+  @Test
+  void contractPrintRegistersFormalCopiesAndKeepsIdempotency() throws Exception {
+    var studentId = freshStudent();
+    var enrollment = approvedEnrollment(studentId);
+    var templateId = UUID.randomUUID();
+    asActor(
+        TEMPLATE_ADMIN,
+        () ->
+            contracts.saveTemplateDraft(
+                SCHOOL,
+                new EnrollmentContracts.SaveContractTemplateDraft(
+                    templateId,
+                    0L,
+                    "正式交付合同",
+                    "培训服务合同",
+                    "正式版正文",
+                    true,
+                    List.of(),
+                    true,
+                    List.of(),
+                    "FORMAL")));
+    asActor(
+        TEMPLATE_ADMIN,
+        () ->
+            contracts.publishTemplate(
+                SCHOOL, templateId, new EnrollmentContracts.PublishContractTemplateVersion(1L)));
+    var issued =
+        asActor(
+            CLERK,
+            () ->
+                contracts.generate(
+                    enrollment.id(),
+                    new EnrollmentContracts.CreateContract(
+                        UUID.randomUUID(), List.of(enrollment.id()), templateId, 1L)));
+    assertThat(issued.layout()).isEqualTo("FORMAL");
+    var requestId = UUID.randomUUID();
+    var printed =
+        asActor(
+            CLERK,
+            () ->
+                contracts.recordPrint(
+                    issued.id(),
+                    new EnrollmentContracts.RecordContractPrint(requestId, 2, "报名签约中心")));
+    assertThat(printed.copies()).isEqualTo(2);
+    assertThat(printed.layout()).isEqualTo("FORMAL");
+    assertThat(printed.printedBy()).isEqualTo("enrollment-clerk");
+    assertThat(
+            asActor(
+                    CLERK,
+                    () ->
+                        contracts.recordPrint(
+                            issued.id(),
+                            new EnrollmentContracts.RecordContractPrint(requestId, 2, "报名签约中心")))
+                .id())
+        .isEqualTo(printed.id());
+    assertThat(asActor(CLERK, () -> contracts.prints(issued.id()))).hasSize(1);
+    var counted =
+        tx.execute(
+            TENANT,
+            () ->
+                sql.fetchOne(
+                    "select print_count,last_printed_at from enrollment.contract where id=?",
+                    issued.id()));
+    assertThat(counted.get("print_count", Integer.class)).isEqualTo(2);
+    assertThat(counted.get("last_printed_at", java.time.OffsetDateTime.class)).isNotNull();
+    assertThatThrownBy(
+            () ->
+                asActor(
+                    CLERK,
+                    () ->
+                        contracts.recordPrint(
+                            issued.id(),
+                            new EnrollmentContracts.RecordContractPrint(
+                                UUID.randomUUID(), 0, "错误份数"))))
+        .isInstanceOf(IllegalArgumentException.class)
+        .hasMessage("打印份数须在 1 至 20 之间");
+    assertThatThrownBy(
+            () ->
+                asActor(
+                    READER,
+                    () ->
+                        contracts.recordPrint(
+                            issued.id(),
+                            new EnrollmentContracts.RecordContractPrint(
+                                UUID.randomUUID(), 1, "越权打印"))))
+        .isInstanceOf(org.springframework.security.access.AccessDeniedException.class);
+  }
+
+  @Test
+  void feeBreakdownKeepsCourseFeeAndBalanceApartFromLegacyTotal() throws Exception {
+    var studentId = freshStudent();
+    var enrollment = approvedEnrollment(studentId);
+    var receipt = receipt(studentId, "300");
+    allocate(receipt.id(), enrollment.id(), "300");
+    var fee = asActor(CLERK, () -> insights.feeBreakdown(enrollment.id()));
+    assertThat(fee.enrollmentNo()).isEqualTo(enrollment.enrollmentNo());
+    assertThat(fee.courses()).hasSize(1);
+    assertThat(fee.courses().get(0).courseName()).isEqualTo("报名课程");
+    assertThat(fee.courseAmount()).isEqualTo("1000.00");
+    assertThat(fee.serviceFeeAmount()).isEqualTo("0.00");
+    assertThat(fee.receivableAmount()).isEqualTo("1000.00");
+    assertThat(fee.paidAmount()).isEqualTo("300.00");
+    assertThat(fee.balanceAmount()).isEqualTo("700.00");
+    assertThat(fee.legacyMappingNote()).contains("旧系统").contains("课程明细");
+    var csv = asActor(CLERK, () -> insights.feeBreakdownCsv(SCHOOL));
+    assertThat(csv).startsWith("报名编号,学员,商品,课程金额,服务费,附加费,优惠,应收,已收,余额\n");
+    assertThat(csv).contains(enrollment.enrollmentNo());
+    var exported =
+        tx.execute(
+            TENANT,
+            () ->
+                sql.fetchOne(
+                    "select count(*) as total from audit.query_event"
+                        + " where school_id=? and actor_id=? and domain='ENROLLMENT_FEE'",
+                    SCHOOL,
+                    CLERK));
+    assertThat(exported.get("total", Long.class)).isEqualTo(1L);
+    assertThatThrownBy(() -> asActor(CLERK, () -> insights.feeBreakdown(UUID.randomUUID())))
+        .isInstanceOf(RuntimeException.class);
+  }
+
+  @Test
+  void enrollmentTraceChainsLifecycleEventsAndAuditsExport() throws Exception {
+    var studentId = freshStudent();
+    var enrollment = approvedEnrollment(studentId);
+    var receipt = receipt(studentId, "200");
+    allocate(receipt.id(), enrollment.id(), "200");
+    var trace = asActor(CLERK, () -> insights.trace(enrollment.id(), null, null));
+    assertThat(trace.events())
+        .extracting("action")
+        .contains("ENROLLMENT_CREATED", "RECEIPT_CONFIRMED", "ALLOCATION_CREATED");
+    assertThat(trace.events()).extracting("category").contains("报名", "资金");
+    assertThat(trace.events().get(0).happenedAt()).isNotBlank();
+    var csv = asActor(CLERK, () -> insights.traceCsv(enrollment.id(), null, null));
+    assertThat(csv).startsWith("时间,分类,动作,说明,明细,操作人\n").contains("报名创建");
+    var exported =
+        tx.execute(
+            TENANT,
+            () ->
+                sql.fetchOne(
+                    "select count(*) as total from audit.query_event"
+                        + " where domain='ENROLLMENT_TRACE' and actor_id=?",
+                    CLERK));
+    assertThat(exported.get("total", Long.class)).isEqualTo(1L);
+    assertThat(
+            asActor(CLERK, () -> insights.trace(enrollment.id(), "2099-01-01T00:00:00Z", null))
+                .events())
+        .isEmpty();
+  }
+
+  @Test
+  void workbenchListsRoleTodosAndHidesSectionsWithoutPermission() throws Exception {
+    var studentId = freshStudent();
+    enroll(studentId);
+    var view = asActor(CLERK, () -> workbench.view(SCHOOL));
+    assertThat(view.sections())
+        .extracting("kind")
+        .containsExactly("TO_AUDIT", "TO_COLLECT", "TO_ASSIGN", "TO_FOLLOW_UP");
+    assertThat(view.sections().get(0).visible()).isTrue();
+    assertThat(view.sections().get(0).total()).isPositive();
+    assertThat(view.sections().get(2).visible()).isFalse();
+    assertThat(view.sections().get(2).reason()).isEqualTo("当前账号无该分区的读取权限");
+    assertThat(view.sections().get(3).visible()).isFalse();
+    assertThat(view.batchEntries())
+        .extracting("kind")
+        .containsExactly("BATCH_ENROLL", "BATCH_COLLECT", "BATCH_COLLECT_CLASS");
+    assertThat(view.batchEntries().get(0).allowed()).isTrue();
+    assertThat(view.batchEntries().get(1).allowed()).isFalse();
+    assertThat(view.batchEntries().get(2).allowed()).isTrue();
+    assertThat(view.businessDate()).isNotBlank();
+    var outsider = UUID.randomUUID();
+    update(
+        "insert into identity.account(id,tenant_id,login,password_hash) values (?,?,?,?)",
+        outsider,
+        TENANT,
+        "workbench-outsider",
+        "x");
+    assertThatThrownBy(() -> asActor(outsider, () -> workbench.view(SCHOOL)))
+        .isInstanceOf(org.springframework.security.access.AccessDeniedException.class)
+        .hasMessage("无该学校的工作台读取权限");
   }
 }

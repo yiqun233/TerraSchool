@@ -17,6 +17,9 @@ public interface DifferenceLedger {
   /** 换课差价：换入与换出课次的时长差 × 单价，换课登记时写入待审。 */
   String LESSON_SWAP = "LESSON_SWAP";
 
+  /** 跨课程/跨校转班差价：目标价与原冻价之差，转班登记时写入待审。 */
+  String CLASS_TRANSFER = "CLASS_TRANSFER";
+
   /** 登记待审差额；同一来源只保留一条，重复登记返回已有记录。 */
   UUID record(RecordDifference command);
 

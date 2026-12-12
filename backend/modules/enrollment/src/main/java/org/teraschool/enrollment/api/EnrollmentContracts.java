@@ -16,7 +16,8 @@ public interface EnrollmentContracts {
       boolean allProducts,
       List<UUID> productIds,
       String status,
-      boolean active) {
+      boolean active,
+      String layout) {
     public ContractTemplateVersion {
       campusIds = campusIds == null ? List.of() : List.copyOf(campusIds);
       productIds = productIds == null ? List.of() : List.copyOf(productIds);
@@ -64,7 +65,8 @@ public interface EnrollmentContracts {
       boolean allCampuses,
       List<UUID> campusIds,
       boolean allProducts,
-      List<UUID> productIds) {
+      List<UUID> productIds,
+      String layout) {
     public SaveContractTemplateDraft {
       campusIds = campusIds == null ? List.of() : List.copyOf(campusIds);
       productIds = productIds == null ? List.of() : List.copyOf(productIds);
@@ -99,7 +101,10 @@ public interface EnrollmentContracts {
       String signedOn,
       String externalNumber,
       boolean generated,
-      List<ContractEnrollmentOption> covered) {}
+      List<ContractEnrollmentOption> covered,
+      String layout,
+      int printCount,
+      String lastPrintedAt) {}
 
   record ContractContext(
       boolean canWrite,
@@ -112,6 +117,22 @@ public interface EnrollmentContracts {
       UUID requestId, List<UUID> enrollmentIds, UUID templateId, Long templateRevision) {}
 
   record ContractOriginal(String fileName, byte[] content) {}
+
+  /** 合同打印登记：份数与用途用于交付追溯，同一 requestId 重放必须指纹一致。 */
+  record RecordContractPrint(UUID requestId, Integer copies, String purpose) {}
+
+  record ContractPrintRecord(
+      UUID id,
+      UUID contractId,
+      String layout,
+      int copies,
+      String purpose,
+      String printedAt,
+      String printedBy) {}
+
+  ContractPrintRecord recordPrint(UUID contractId, RecordContractPrint input);
+
+  List<ContractPrintRecord> prints(UUID contractId);
 
   ContractTemplateCatalog templateCatalog(UUID schoolId);
 

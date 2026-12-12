@@ -23,6 +23,9 @@ class EnrollmentHttp {
   private final GoodsOrders goodsOrders;
   private final GoodsOrderQueries goodsQueries;
   private final PriceCorrections priceCorrections;
+  private final ClassEnrollmentBatches classBatches;
+  private final ClassBatchCollections classCollections;
+  private final EnrollmentInsights insights;
 
   EnrollmentHttp(
       EnrollmentQueries queries,
@@ -33,7 +36,10 @@ class EnrollmentHttp {
       GroupTrainingCommands groupCommands,
       GoodsOrders goodsOrders,
       GoodsOrderQueries goodsQueries,
-      PriceCorrections priceCorrections) {
+      PriceCorrections priceCorrections,
+      ClassEnrollmentBatches classBatches,
+      ClassBatchCollections classCollections,
+      EnrollmentInsights insights) {
     this.queries = queries;
     this.commands = commands;
     this.teaching = teaching;
@@ -43,8 +49,76 @@ class EnrollmentHttp {
     this.goodsOrders = goodsOrders;
     this.goodsQueries = goodsQueries;
     this.priceCorrections = priceCorrections;
+    this.classBatches = classBatches;
+    this.classCollections = classCollections;
+    this.insights = insights;
   }
 
+  /** 一次选多个班：逐班建立独立报名，后续逐班收款与进班。 */
+  @PostMapping(value = "/api/enrollment/class-batches", consumes = "application/json")
+  @ResponseStatus(org.springframework.http.HttpStatus.CREATED)
+  ClassEnrollmentBatches.ClassBatchView createClassBatch(
+      @RequestBody ClassEnrollmentBatches.CreateClassBatch command) {
+    return classBatches.create(command);
+  }
+
+  @GetMapping("/api/enrollment/class-batches")
+  ClassEnrollmentBatches.ClassBatchPage classBatchList(
+      @RequestParam UUID schoolId,
+      @RequestParam(defaultValue = "") String from,
+      @RequestParam(defaultValue = "") String to,
+      @RequestParam(defaultValue = "0") int page,
+      @RequestParam(defaultValue = "20") int size) {
+    return classBatches.list(schoolId, from, to, page, size);
+  }
+
+  @GetMapping("/api/enrollment/class-batches/{batchId}")
+  ClassEnrollmentBatches.ClassBatchView classBatchDetail(@PathVariable UUID batchId) {
+    return classBatches.detail(batchId);
+  }
+
+  /** 逐班收费：为批次内每条独立报名分别登记收款并分配。 */
+  @PostMapping(
+      value = "/api/enrollment/class-batches/{batchId}/collections",
+      consumes = "application/json")
+  java.util.List<ClassBatchCollections.CollectResult> collectClassBatch(
+      @PathVariable UUID batchId, @RequestBody ClassBatchCollections.CollectClassBatch command) {
+    return classCollections.collect(batchId, command);
+  }
+
+  /** 报名费用与课程明细分列视图：课程、服务费、附加费、优惠、已收与余额。 */
+  @GetMapping("/api/enrollment/enrollments/{id}/fee-breakdown")
+  EnrollmentInsights.FeeBreakdown feeBreakdown(@PathVariable UUID id) {
+    return insights.feeBreakdown(id);
+  }
+
+  @GetMapping(value = "/api/enrollment/fee-breakdown/export", produces = "text/csv; charset=UTF-8")
+  org.springframework.http.ResponseEntity<String> exportFeeBreakdown(@RequestParam UUID schoolId) {
+    return org.springframework.http.ResponseEntity.ok()
+        .header("Content-Disposition", "attachment; filename=\"enrollment-fee-breakdown.csv\"")
+        .body(insights.feeBreakdownCsv(schoolId));
+  }
+
+  /** 报名轨迹时间线：创建、审核、改价、收款、分配、退款、转班、反审核、合同与优惠核销。 */
+  @GetMapping("/api/enrollment/enrollments/{id}/trace")
+  EnrollmentInsights.EnrollmentTrace trace(
+      @PathVariable UUID id,
+      @RequestParam(defaultValue = "") String from,
+      @RequestParam(defaultValue = "") String to) {
+    return insights.trace(id, from, to);
+  }
+
+  @GetMapping(
+      value = "/api/enrollment/enrollments/{id}/trace/export",
+      produces = "text/csv; charset=UTF-8")
+  org.springframework.http.ResponseEntity<String> exportTrace(
+      @PathVariable UUID id,
+      @RequestParam(defaultValue = "") String from,
+      @RequestParam(defaultValue = "") String to) {
+    return org.springframework.http.ResponseEntity.ok()
+        .header("Content-Disposition", "attachment; filename=\"enrollment-trace.csv\"")
+        .body(insights.traceCsv(id, from, to));
+  }
   @GetMapping("/api/enrollment/capabilities")
   EnrollmentCapabilities capabilities() {
     return queries.capabilities();
