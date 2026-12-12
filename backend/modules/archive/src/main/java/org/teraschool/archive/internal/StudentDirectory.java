@@ -1015,24 +1015,170 @@ public class StudentDirectory implements StudentQueries, StudentCommands {
           var primary = requireReadable(scope, primaryStudentId);
           var schoolId = primary.get("school_id", UUID.class);
           return sql.fetch(
-                  "select m.id,m.source_student_id,s.student_no,s.name,s.version,m.created_at,m.reversed_at"
-                      + " from archive.student_merge m join archive.student s"
-                      + " on s.id=m.source_student_id and s.tenant_id=m.tenant_id"
+                  MERGE_RECORD_SELECT
                       + " where m.primary_student_id=? order by m.created_at desc,m.id",
                   primaryStudentId)
-              .map(
-                  row ->
-                      new StudentMergeHistory(
-                          row.get("id", UUID.class),
-                          row.get("source_student_id", UUID.class),
-                          row.get("student_no", String.class),
-                          row.get("name", String.class),
-                          row.get("version", Long.class),
-                          row.get("created_at", java.time.OffsetDateTime.class).toString(),
-                          row.get("reversed_at", java.time.OffsetDateTime.class) == null
-                              ? null
-                              : row.get("reversed_at", java.time.OffsetDateTime.class).toString()));
+              .map(this::mergeRecord);
         });
+  }
+
+  @Override
+  public StudentMergePage mergeRecords(
+      UUID schoolId, String from, String to, String status, int page, int size) {
+    if (page < 0 || page > 100000 || size < 1 || size > 100)
+      throw new IllegalArgumentException("分页超出范围");
+    if (schoolId == null) throw new IllegalArgumentException("需要学校");
+    var window = mergeWindow(from, to, status);
+    var scope = actors.requireResourceScope("STUDENT");
+    if (!scope.readableSchoolIds().contains(schoolId))
+      throw new AccessDeniedException("无该学校的学员读取权限");
+    return tx.execute(
+        scope.tenantId(),
+        () -> {
+          var args = new ArrayList<Object>();
+          args.add(scope.tenantId());
+          args.add(schoolId);
+          args.addAll(window.args());
+          long total =
+              sql.fetchOne(
+                      "select count(*) from archive.student_merge m join archive.student p"
+                          + " on p.id=m.primary_student_id and p.tenant_id=m.tenant_id"
+                          + mergeWhere(window),
+                      args.toArray())
+                  .get(0, Long.class);
+          var pageArgs = new ArrayList<>(args);
+          pageArgs.add(size);
+          pageArgs.add((long) page * size);
+          var items =
+              sql.fetch(
+                      MERGE_RECORD_SELECT
+                          + mergeWhere(window)
+                          + " order by m.created_at desc,m.id"
+                          + " limit ? offset ?",
+                      pageArgs.toArray())
+                  .map(this::mergeRecord);
+          return new StudentMergePage(items, page, size, total);
+        });
+  }
+
+  @Override
+  public String mergeRecordsCsv(UUID schoolId, String from, String to, String status) {
+    if (schoolId == null) throw new IllegalArgumentException("需要学校");
+    var window = mergeWindow(from, to, status);
+    var scope = actors.requireResourceScope("STUDENT");
+    if (!scope.readableSchoolIds().contains(schoolId))
+      throw new AccessDeniedException("无该学校的学员读取权限");
+    return tx.execute(
+        scope.tenantId(),
+        () -> {
+          var args = new ArrayList<Object>();
+          args.add(scope.tenantId());
+          args.add(schoolId);
+          args.addAll(window.args());
+          var rows =
+              sql.fetch(
+                      MERGE_RECORD_SELECT
+                          + mergeWhere(window)
+                          + " order by m.created_at desc,m.id limit 5001",
+                      args.toArray())
+                  .map(this::mergeRecord);
+          org.teraschool.platform.api.CsvExport.requireComplete(rows.size());
+          var csv = new StringBuilder();
+          csv.append("合并时间,原档学员号,原档姓名,主档学员号,主档姓名,操作人,合并原因,状态,撤销时间,撤销人,撤销原因").append(NEWLINE);
+          for (var row : rows)
+            csv.append(cell(row.mergedAt()))
+                .append(',')
+                .append(cell(row.sourceStudentNo()))
+                .append(',')
+                .append(cell(row.sourceName()))
+                .append(',')
+                .append(cell(row.primaryStudentNo()))
+                .append(',')
+                .append(cell(row.primaryName()))
+                .append(',')
+                .append(cell(row.operatorName()))
+                .append(',')
+                .append(cell(row.reason()))
+                .append(',')
+                .append(row.reversedAt() == null ? "有效" : "已撤销")
+                .append(',')
+                .append(cell(row.reversedAt()))
+                .append(',')
+                .append(cell(row.reversedByName()))
+                .append(',')
+                .append(cell(row.reverseReason()))
+                .append(NEWLINE);
+          audit(scope, "STUDENT_EXPORTED", schoolId, schoolId, "merge_records=" + rows.size());
+          return csv.toString();
+        });
+  }
+
+  private static final String MERGE_RECORD_SELECT =
+      "select m.id,m.source_student_id,s.student_no as source_no,s.name as source_name,"
+          + "s.version as source_version,m.primary_student_id,p.student_no as primary_no,"
+          + "p.name as primary_name,operator.login as operator_login,m.reason,m.created_at,"
+          + "m.reversed_at,reverser.login as reversed_login,m.reverse_reason"
+          + " from archive.student_merge m"
+          + " join archive.student s on s.id=m.source_student_id and s.tenant_id=m.tenant_id"
+          + " join archive.student p on p.id=m.primary_student_id and p.tenant_id=m.tenant_id"
+          + " left join identity.account operator on operator.tenant_id=m.tenant_id"
+          + " and operator.id=m.actor_id"
+          + " left join identity.account reverser on reverser.tenant_id=m.tenant_id"
+          + " and reverser.id=m.reversed_by";
+
+  private static String mergeWhere(MergeWindow window) {
+    return " where m.tenant_id=? and p.school_id=?" + window.where();
+  }
+
+  private record MergeWindow(String where, List<Object> args) {}
+
+  private static MergeWindow mergeWindow(String from, String to, String status) {
+    var where = new StringBuilder();
+    var args = new ArrayList<Object>();
+    var start = mergeDate(from);
+    var end = mergeDate(to);
+    if (start != null) {
+      where.append(" and m.created_at>=?").append("::date");
+      args.add(start.toString());
+    }
+    if (end != null) {
+      where.append(" and m.created_at<(?::date + 1)");
+      args.add(end.toString());
+    }
+    var cleanStatus = status == null ? "" : status.strip().toUpperCase(Locale.ROOT);
+    if (!Set.of("", "ACTIVE", "REVERSED").contains(cleanStatus))
+      throw new IllegalArgumentException("合并状态无效");
+    if ("ACTIVE".equals(cleanStatus)) where.append(" and m.reversed_at is null");
+    if ("REVERSED".equals(cleanStatus)) where.append(" and m.reversed_at is not null");
+    return new MergeWindow(where.toString(), args);
+  }
+
+  private static LocalDate mergeDate(String value) {
+    if (value == null || value.isBlank()) return null;
+    try {
+      return LocalDate.parse(value.strip());
+    } catch (DateTimeParseException error) {
+      throw new IllegalArgumentException("日期格式无效");
+    }
+  }
+
+  private StudentMergeHistory mergeRecord(Record row) {
+    var reversedAt = row.get("reversed_at", java.time.OffsetDateTime.class);
+    return new StudentMergeHistory(
+        row.get("id", UUID.class),
+        row.get("source_student_id", UUID.class),
+        row.get("source_no", String.class),
+        row.get("source_name", String.class),
+        row.get("source_version", Long.class),
+        row.get("primary_student_id", UUID.class),
+        row.get("primary_no", String.class),
+        row.get("primary_name", String.class),
+        row.get("operator_login", String.class),
+        row.get("reason", String.class),
+        row.get("created_at", java.time.OffsetDateTime.class).toString(),
+        reversedAt == null ? null : reversedAt.toString(),
+        row.get("reversed_login", String.class),
+        row.get("reverse_reason", String.class));
   }
 
   private StudentMergeResult mergeResult(UUID mergeId) {
@@ -2097,7 +2243,13 @@ public class StudentDirectory implements StudentQueries, StudentCommands {
         student,
         school,
         fields,
-        RequestTrace.id());
+        traceId());
+  }
+
+  /** 审计的 trace 列不允许为空；非请求线程（测试、批处理、导出任务）退回独立编号。 */
+  private static UUID traceId() {
+    var trace = RequestTrace.id();
+    return trace == null ? UUID.randomUUID() : trace;
   }
 
   /** 带字段级变前变后的审计写入；detail 为 jsonb，敏感值在写入前已脱敏。 */
@@ -2113,7 +2265,7 @@ public class StudentDirectory implements StudentQueries, StudentCommands {
         school,
         fields,
         detail,
-        RequestTrace.id());
+        traceId());
   }
 
   /** 档案更新的字段级前后值；证件号、电话、邮箱、生日按 Masking 规则脱敏。 */

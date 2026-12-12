@@ -1,0 +1,301 @@
+import { useState } from "react";
+import { useQuery } from "@tanstack/react-query";
+import { Alert, Button, Select, Space, Table, Tag, Typography } from "antd";
+import type { ColumnsType } from "antd/es/table";
+import { api } from "../../shared/http";
+import {
+  LoadingBlock,
+  Page,
+  PageHeader,
+  Panel,
+  StatStrip,
+  StateBlock,
+  Toolbar,
+} from "../../shared/ui/Page";
+
+interface TodoItem {
+  kind: string;
+  enrollmentId?: string;
+  studentId?: string;
+  studentName?: string;
+  reference?: string;
+  amount?: string;
+  detail?: string;
+  dueAt?: string;
+  route?: string;
+}
+
+interface TodoSection {
+  kind: string;
+  label: string;
+  total: number;
+  items: TodoItem[];
+  visible: boolean;
+  reason?: string;
+}
+
+interface BatchEntry {
+  kind: string;
+  label: string;
+  description: string;
+  endpoint: string;
+  allowed: boolean;
+  requiredAction: string;
+}
+
+interface WorkbenchView {
+  schoolId: string;
+  generatedAt: string;
+  businessDate: string;
+  sections: TodoSection[];
+  batchEntries: BatchEntry[];
+}
+
+const SECTION_HINT: Record<string, string> = {
+  TO_AUDIT: "已提交但未审核的报名，审核后才进入收款与分班。",
+  TO_COLLECT: "应收大于已分配收款的报名，按差额继续收款。",
+  TO_ASSIGN: "已生效但还没有在班关系的报名，去教务安排进班。",
+  TO_FOLLOW_UP: "跟进计划今天到期或已逾期的客户。",
+};
+
+const BATCH_ROUTE: Record<string, string> = {
+  BATCH_ENROLL: "/enrollment/class-batches",
+  BATCH_COLLECT: "/finance/receipt-reviews",
+  BATCH_COLLECT_CLASS: "/enrollment/class-batches",
+};
+
+/**
+ * 统一工作台：只做岗位待办清单与批量办理入口，不另做首页。
+ *
+ * 四类待办各自按权限判定可见；无权限的分区显示原因而不是伪装成没有数据。
+ */
+export function WorkbenchPage({
+  onUnauthorized,
+}: {
+  onUnauthorized: () => void;
+}) {
+  const [schoolId, setSchoolId] = useState<string>();
+
+  const capabilities = useQuery({
+    queryKey: ["enrollment-capabilities"],
+    queryFn: async ({ signal }) => {
+      const { data, response } = await api.GET("/api/enrollment/capabilities", {
+        signal,
+      });
+      if (response.status === 401) {
+        onUnauthorized();
+        throw new Error("登录已失效，请重新登录");
+      }
+      if (!response.ok || !data) throw new Error("无法读取报名权限");
+      return data;
+    },
+  });
+  const schools = capabilities.data?.schools ?? [];
+  const current = schoolId ?? schools[0]?.id;
+
+  const result = useQuery({
+    queryKey: ["workbench", current],
+    enabled: Boolean(current),
+    queryFn: async ({ signal }): Promise<WorkbenchView> => {
+      const response = await fetch(
+        `/api/workbench?schoolId=${encodeURIComponent(current!)}`,
+        { credentials: "same-origin", signal },
+      );
+      if (response.status === 401) {
+        onUnauthorized();
+        throw new Error("登录已失效，请重新登录");
+      }
+      if (!response.ok) throw new Error("无法读取工作台待办");
+      return (await response.json()) as WorkbenchView;
+    },
+  });
+
+  if (capabilities.isPending)
+    return (
+      <Page>
+        <PageHeader title="工作台" description="正在确认可查看的学校…" />
+        <LoadingBlock>正在确认可查看的学校…</LoadingBlock>
+      </Page>
+    );
+  if (capabilities.error)
+    return (
+      <Page>
+        <PageHeader title="工作台" description="岗位待办与批量办理入口。" />
+        <Panel>
+          <StateBlock
+            title="无法读取工作台权限"
+            hint={capabilities.error.message}
+            action={
+              <Button onClick={() => void capabilities.refetch()}>重试</Button>
+            }
+          />
+        </Panel>
+      </Page>
+    );
+  if (schools.length === 0)
+    return (
+      <Page>
+        <PageHeader title="工作台" description="岗位待办与批量办理入口。" />
+        <Panel>
+          <StateBlock
+            title="当前范围内没有学校"
+            hint="工作台按学校聚合待办；请先建校并给账号分配学校范围。"
+          />
+        </Panel>
+      </Page>
+    );
+
+  const sections = result.data?.sections ?? [];
+  const total = sections.reduce((sum, item) => sum + item.total, 0);
+
+  const columns = (): ColumnsType<TodoItem> => [
+    {
+      title: "学员 / 单号",
+      render: (_: unknown, row) => (
+        <Space direction="vertical" size={0}>
+          <Typography.Text>{row.studentName || "—"}</Typography.Text>
+          <Typography.Text type="secondary">
+            {row.reference || "—"}
+          </Typography.Text>
+        </Space>
+      ),
+    },
+    {
+      title: "金额",
+      dataIndex: "amount",
+      render: (value?: string) => value || "—",
+    },
+    {
+      title: "说明",
+      dataIndex: "detail",
+      render: (value?: string) => value || "—",
+    },
+    {
+      title: "到期 / 时间",
+      dataIndex: "dueAt",
+      render: (value?: string) => value || "—",
+    },
+  ];
+
+  return (
+    <Page>
+      <PageHeader
+        title="工作台"
+        description={`岗位待办与批量办理入口。业务日期 ${result.data?.businessDate ?? "—"}`}
+        actions={
+          <Button
+            onClick={() => void result.refetch()}
+            loading={result.isFetching}
+          >
+            刷新
+          </Button>
+        }
+      />
+      <Toolbar>
+        <Select
+          aria-label="归属学校"
+          style={{ width: 220 }}
+          value={current}
+          options={schools.map((item) => ({
+            value: item.id,
+            label: item.name,
+          }))}
+          onChange={(value) => setSchoolId(value)}
+        />
+      </Toolbar>
+      <StatStrip
+        items={[
+          { label: "待办条目", value: total },
+          ...sections
+            .filter((item) => item.visible)
+            .map((item) => ({ label: item.label, value: item.total })),
+        ]}
+      />
+      {result.error ? (
+        <Panel>
+          <StateBlock
+            title="待办加载失败"
+            hint={result.error.message}
+            action={<Button onClick={() => void result.refetch()}>重试</Button>}
+          />
+        </Panel>
+      ) : (
+        <Space direction="vertical" size={16} style={{ width: "100%" }}>
+          {sections.map((section) => (
+            <Panel
+              key={section.kind}
+              ariaLabel={section.label}
+              head={
+                <Typography.Text strong>
+                  {section.label}（{section.total}）
+                </Typography.Text>
+              }
+            >
+              {!section.visible ? (
+                <Typography.Text type="secondary">
+                  {section.reason || "当前账号无该分区的读取权限"}
+                </Typography.Text>
+              ) : (
+                <>
+                  <Typography.Paragraph type="secondary">
+                    {SECTION_HINT[section.kind] ?? ""}
+                  </Typography.Paragraph>
+                  <Table
+                    rowKey={(row) =>
+                      `${row.kind}-${row.enrollmentId ?? row.studentId ?? row.reference}`
+                    }
+                    loading={result.isPending}
+                    dataSource={section.items}
+                    columns={columns()}
+                    pagination={false}
+                    size="small"
+                    locale={{
+                      emptyText:
+                        section.kind === "TO_FOLLOW_UP"
+                          ? "今天没有需要跟进的客户"
+                          : "当前没有待办",
+                    }}
+                  />
+                </>
+              )}
+            </Panel>
+          ))}
+        </Space>
+      )}
+      <Panel
+        ariaLabel="批量办理"
+        head={<Typography.Text strong>批量办理</Typography.Text>}
+      >
+        <Space direction="vertical" size={12} style={{ width: "100%" }}>
+          {(result.data?.batchEntries ?? []).map((entry) => (
+            <Space key={entry.kind} wrap>
+              <Tag color={entry.allowed ? "blue" : "default"}>
+                {entry.label}
+              </Tag>
+              <Typography.Text type="secondary">
+                {entry.description}（需 {entry.requiredAction}）
+              </Typography.Text>
+              {entry.allowed ? (
+                <Button
+                  size="small"
+                  href={BATCH_ROUTE[entry.kind] ?? entry.endpoint}
+                >
+                  去办理
+                </Button>
+              ) : (
+                <Typography.Text type="secondary">无权限</Typography.Text>
+              )}
+            </Space>
+          ))}
+        </Space>
+      </Panel>
+      <Alert
+        type="info"
+        showIcon
+        title="口径"
+        description="待审核=已提交未审核；待收款=应收减有效分配大于 0；待分配=已生效且无在班关系；待跟进=跟进计划今天到期或已逾期。每个分区最多展示 20 条，完整清单请进对应页面。"
+        style={{ marginTop: 16 }}
+      />
+    </Page>
+  );
+}

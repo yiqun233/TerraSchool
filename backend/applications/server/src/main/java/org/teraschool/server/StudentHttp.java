@@ -100,6 +100,29 @@ class StudentHttp {
     return queries.mergeHistory(id);
   }
 
+  /** 学校级合并记录：原档-主档关系、操作人、时间与撤销留痕，可筛选。 */
+  @GetMapping("/api/archive/merge-records")
+  StudentMergePage mergeRecords(
+      @RequestParam UUID schoolId,
+      @RequestParam(defaultValue = "") String from,
+      @RequestParam(defaultValue = "") String to,
+      @RequestParam(defaultValue = "") String status,
+      @RequestParam(defaultValue = "0") int page,
+      @RequestParam(defaultValue = "20") int size) {
+    return queries.mergeRecords(schoolId, from, to, status, page, size);
+  }
+
+  @GetMapping(value = "/api/archive/merge-records/export", produces = "text/csv; charset=UTF-8")
+  org.springframework.http.ResponseEntity<String> exportMergeRecords(
+      @RequestParam UUID schoolId,
+      @RequestParam(defaultValue = "") String from,
+      @RequestParam(defaultValue = "") String to,
+      @RequestParam(defaultValue = "") String status) {
+    return org.springframework.http.ResponseEntity.ok()
+        .header("Content-Disposition", "attachment; filename=\"student-merge-records.csv\"")
+        .body(queries.mergeRecordsCsv(schoolId, from, to, status));
+  }
+
   @PostMapping(value = "/api/archive/students", consumes = "application/json")
   @ResponseStatus(org.springframework.http.HttpStatus.CREATED)
   StudentCreation create(@RequestBody CreateStudent command) {

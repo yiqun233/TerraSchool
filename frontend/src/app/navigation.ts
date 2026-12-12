@@ -45,8 +45,14 @@ export const TENANT_NAV: NavItem[] = [
     path: "/workbench",
     label: "工作台",
     group: "日常",
-    enabled: false,
+    enabled: true,
     title: "工作台",
+    // 岗位待办按分区各自校验权限：任一业务读权限即可进入，缺权限的分区显示原因。
+    visible: (permissions) =>
+      granted(permissions, "ENROLLMENT_READ") ||
+      granted(permissions, "TEACHING_READ") ||
+      granted(permissions, "FUNDS_READ") ||
+      granted(permissions, "CUSTOMER_READ"),
   },
   {
     path: "/channels",
@@ -165,6 +171,14 @@ export const TENANT_NAV: NavItem[] = [
     visible: (permissions) => granted(permissions, "STUDENT_READ"),
   },
   {
+    path: "/students/merge-records",
+    label: "合并记录",
+    group: "招生",
+    enabled: true,
+    title: "学员合并记录",
+    visible: (permissions) => granted(permissions, "STUDENT_READ"),
+  },
+  {
     path: "/products",
     label: "课程与产品",
     group: "教务",
@@ -178,6 +192,22 @@ export const TENANT_NAV: NavItem[] = [
     group: "教务",
     enabled: true,
     title: "报名与收款",
+    visible: (permissions) => granted(permissions, "ENROLLMENT_READ"),
+  },
+  {
+    path: "/enrollment/class-batches",
+    label: "按班报名",
+    group: "教务",
+    enabled: true,
+    title: "按班报名",
+    visible: (permissions) => granted(permissions, "ENROLLMENT_MAINTAIN"),
+  },
+  {
+    path: "/enrollment/insights",
+    label: "报名明细与轨迹",
+    group: "教务",
+    enabled: true,
+    title: "报名明细与轨迹",
     visible: (permissions) => granted(permissions, "ENROLLMENT_READ"),
   },
   {

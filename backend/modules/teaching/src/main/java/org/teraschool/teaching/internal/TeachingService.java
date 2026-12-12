@@ -19,6 +19,7 @@ import org.teraschool.archive.api.StudentAccess;
 import org.teraschool.enrollment.api.AdmissionGate.Checkpoint;
 import org.teraschool.enrollment.api.EnrollmentAccess;
 import org.teraschool.enrollment.api.EnrollmentQueries;
+import org.teraschool.finance.api.DifferenceLedger;
 import org.teraschool.finance.api.PeriodGate;
 import org.teraschool.identity.api.Actor;
 import org.teraschool.identity.api.CurrentActor;
@@ -29,6 +30,7 @@ import org.teraschool.organization.api.SchoolAccess;
 import org.teraschool.platform.api.RequestTrace;
 import org.teraschool.platform.api.TenantTransactions;
 import org.teraschool.product.api.CurriculumAccess;
+import org.teraschool.product.api.PriceAccess;
 import org.teraschool.teaching.api.*;
 
 /**
@@ -54,6 +56,8 @@ public class TeachingService implements TeachingQueries, TeachingCommands, Consu
   private final StudentAccess students;
   private final ApprovalGate approvals;
   private final PeriodGate periods;
+  private final PriceAccess prices;
+  private final DifferenceLedger differences;
   private final TeachingLookups lookups;
   private final TeachingReporting reporting;
   private final TeachingAdmission admission;
@@ -78,6 +82,8 @@ public class TeachingService implements TeachingQueries, TeachingCommands, Consu
       StudentAccess students,
       ApprovalGate approvals,
       PeriodGate periods,
+      PriceAccess prices,
+      DifferenceLedger differences,
       TeachingLookups lookups,
       TeachingReporting reporting,
       TeachingAdmission admission,
@@ -100,6 +106,8 @@ public class TeachingService implements TeachingQueries, TeachingCommands, Consu
     this.students = students;
     this.approvals = approvals;
     this.periods = periods;
+    this.prices = prices;
+    this.differences = differences;
     this.lookups = lookups;
     this.reporting = reporting;
     this.admission = admission;
@@ -2207,6 +2215,7 @@ public class TeachingService implements TeachingQueries, TeachingCommands, Consu
               enrollmentId.toString(),
               command.expectedFromClassId().toString(),
               command.toClassId().toString(),
+              Objects.toString(command.toPriceVersionId(), ""),
               Objects.toString(command.approvalId(), ""),
               reason);
       return tx.execute(
@@ -2228,9 +2237,12 @@ public class TeachingService implements TeachingQueries, TeachingCommands, Consu
                 requireClassForMaintenance(verifiedTeaching, command.expectedFromClassId());
             var target = requireClassForMaintenance(verifiedTeaching, command.toClassId());
             var schoolId = source.get("school_id", UUID.class);
-            if (!verified.schools().contains(schoolId)
-                || !schoolId.equals(target.get("school_id", UUID.class)))
-              throw new AccessDeniedException("转班仅支持同校班级");
+            var targetSchoolId = target.get("school_id", UUID.class);
+            if (!verified.schools().contains(schoolId))
+              throw new AccessDeniedException("报名不属于可管理学校");
+            if (!schools.require(schoolId).active()) throw new AccessDeniedException("学校已停用，不能转班");
+            if (!schoolId.equals(targetSchoolId) && !schools.require(targetSchoolId).active())
+              throw new AccessDeniedException("目标学校已停用，不能转班");
             if (!schools.require(schoolId).active()) throw new AccessDeniedException("学校已停用，不能转班");
             if (!Set.of("ACTIVE", "STARTED").contains(source.get("status", String.class))
                 || !Set.of("ACTIVE", "STARTED").contains(target.get("status", String.class)))
@@ -2240,9 +2252,32 @@ public class TeachingService implements TeachingQueries, TeachingCommands, Consu
               throw new AccessDeniedException("报名不属于该学校");
             if (!"ACTIVE".equals(enrollment.status()))
               throw new TeachingConflict("ENROLLMENT_NOT_ACTIVE");
-            if (!Objects.equals(
-                source.get("curriculum_id", UUID.class), target.get("curriculum_id", UUID.class)))
-              throw new TeachingConflict("TRANSFER_CURRICULUM_MISMATCH");
+            var sourceCurriculum = source.get("curriculum_id", UUID.class);
+            var targetCurriculum = target.get("curriculum_id", UUID.class);
+            // 同校同课程是零差价转班；跨课程或跨校必须按目标价格版本核算补收或退差。
+            var feeDelta = BigDecimal.ZERO.setScale(2);
+            var hoursDelta = BigDecimal.ZERO.setScale(2);
+            var settlementDirection = "NONE";
+            if (!schoolId.equals(targetSchoolId)
+                || !Objects.equals(sourceCurriculum, targetCurriculum)) {
+              if (command.toPriceVersionId() == null)
+                throw new TeachingConflict("TRANSFER_PRICE_VERSION_REQUIRED");
+              var targetPrice = prices.require(command.toPriceVersionId());
+              if (!targetSchoolId.equals(targetPrice.schoolId())
+                  || !Objects.equals(targetCurriculum, targetPrice.curriculumId())
+                  || !"PUBLISHED".equals(targetPrice.status()))
+                throw new TeachingConflict("TRANSFER_PRICE_VERSION_MISMATCH");
+              feeDelta =
+                  new BigDecimal(targetPrice.price())
+                      .subtract(enrollment.price())
+                      .setScale(2, RoundingMode.HALF_UP);
+              hoursDelta =
+                  new BigDecimal(targetPrice.hours())
+                      .subtract(enrollment.hours())
+                      .setScale(2, RoundingMode.HALF_UP);
+              settlementDirection =
+                  feeDelta.signum() > 0 ? "CHARGE" : feeDelta.signum() < 0 ? "REFUND" : "NONE";
+            }
             resolveAutoMode(enrollment, command.toClassId());
             var membership =
                 sql.fetchOne(
@@ -2268,7 +2303,7 @@ public class TeachingService implements TeachingQueries, TeachingCommands, Consu
                 "ENROLLMENT_TRANSFER",
                 schoolId,
                 enrollmentId,
-                BigDecimal.ZERO,
+                feeDelta.abs(),
                 command.approvalId());
             admission.joined(command.toClassId(), enrollmentId, verified.accountId());
             endMembership(enrollmentId, command.expectedFromClassId(), "TRANSFERRED", reason);
@@ -2282,16 +2317,51 @@ public class TeachingService implements TeachingQueries, TeachingCommands, Consu
                     enrollmentId,
                     command.toClassId());
             if (joined != 1) throw new TeachingConflict("TARGET_CLASS_ALREADY_ACTIVE");
+            var transferId = UUID.randomUUID();
             sql.execute(
-                "insert into teaching.class_transfer(tenant_id,enrollment_id,from_class_id,to_class_id,"
-                    + "approval_id,reason,actor_id) values (?,?,?,?,?,?,?)",
+                "insert into teaching.class_transfer(id,tenant_id,enrollment_id,from_class_id,"
+                    + "to_class_id,approval_id,reason,actor_id,from_school_id,to_school_id,"
+                    + "from_curriculum_id,to_curriculum_id,to_price_version_id,fee_delta,"
+                    + "settlement_direction,approval_amount)"
+                    + " values (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
+                transferId,
                 scope.tenantId(),
                 enrollmentId,
                 command.expectedFromClassId(),
                 command.toClassId(),
                 command.approvalId(),
                 reason,
-                scope.accountId());
+                scope.accountId(),
+                schoolId,
+                targetSchoolId,
+                sourceCurriculum,
+                targetCurriculum,
+                command.toPriceVersionId(),
+                feeDelta,
+                settlementDirection,
+                feeDelta.abs());
+            if (feeDelta.signum() != 0) {
+              var differenceId =
+                  differences.record(
+                      new DifferenceLedger.RecordDifference(
+                          schoolId,
+                          DifferenceLedger.CLASS_TRANSFER,
+                          transferId,
+                          enrollmentId,
+                          command.toClassId(),
+                          null,
+                          feeDelta,
+                          hoursDelta,
+                          "转班差价："
+                              + source.get("name", String.class)
+                              + "→"
+                              + target.get("name", String.class)));
+              if (differenceId != null)
+                sql.execute(
+                    "update teaching.class_transfer set difference_id=? where id=?",
+                    differenceId,
+                    transferId);
+            }
             rememberRequest(
                 verifiedTeaching,
                 command.requestId(),
@@ -2303,7 +2373,10 @@ public class TeachingService implements TeachingQueries, TeachingCommands, Consu
                 "ENROLLMENT_CLASS_TRANSFERRED",
                 enrollmentId,
                 schoolId,
-                command.expectedFromClassId() + "->" + command.toClassId());
+                command.expectedFromClassId()
+                    + "->"
+                    + command.toClassId()
+                    + (feeDelta.signum() == 0 ? "" : "；差价" + feeDelta.toPlainString()));
             return classView(
                 requireClass(verifiedTeaching, command.toClassId()),
                 schools.require(schoolId).name());

@@ -10,7 +10,9 @@ import java.time.LocalDate;
 import java.util.ArrayList;
 import java.util.HashSet;
 import java.util.HexFormat;
+import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
 import java.util.UUID;
@@ -40,14 +42,30 @@ class ContractService implements EnrollmentContracts {
   private static final String TEMPLATE_PUBLISH = "CONTRACT_TEMPLATE_PUBLISH";
   private static final String CONTRACT_USE = "CONTRACT_USE";
   private static final Pattern TEMPLATE_VARIABLE = Pattern.compile("\\{\\{([^{}]+)}}");
+  private static final Set<String> LAYOUTS = Set.of("STANDARD", "FORMAL", "OVERLAY");
   private static final Set<String> TEMPLATE_VARIABLES =
       Set.of(
           "contract.number",
           "contract.date",
+          "contract.hours",
+          "contract.price",
+          "contract.serviceFee",
+          "contract.discount",
+          "contract.totalAmount",
+          "contract.validUntil",
+          "contract.enrolledOn",
+          "contract.consultant",
           "school.name",
+          "school.fullName",
+          "school.city",
+          "school.phone",
           "campus.name",
+          "campus.address",
+          "campus.phone",
+          "campus.contactPhone",
           "signingParty",
           "student.name",
+          "student.no",
           "enrollment.items");
   private final DSLContext sql;
   private final TenantTransactions tx;
@@ -91,7 +109,7 @@ class ContractService implements EnrollmentContracts {
           var canPublish = hasActionInTransaction(TEMPLATE_PUBLISH, schoolId);
           var templates =
               sql.fetch(
-                      "select c.id,c.tenant_id,c.school_id,c.name,c.active,v.revision,v.title,v.terms,v.all_campuses,v.all_products,v.status"
+                      "select c.id,c.tenant_id,c.school_id,c.name,c.active,v.revision,v.title,v.terms,v.all_campuses,v.all_products,v.status,v.layout"
                           + " from enrollment.contract_template_catalog c"
                           + " join lateral (select * from enrollment.contract_template_version v"
                           + " where v.tenant_id=c.tenant_id and v.template_id=c.id"
@@ -135,6 +153,7 @@ class ContractService implements EnrollmentContracts {
     var name = text(input.name(), 100);
     var title = text(input.title(), 120);
     var terms = text(input.terms(), 16000);
+    var layout = layout(input.layout());
     validateTemplateScope(
         input.allCampuses(), input.campusIds(), input.allProducts(), input.productIds());
     validateTemplateVariables(terms);
@@ -168,7 +187,7 @@ class ContractService implements EnrollmentContracts {
           } else {
             draft =
                 sql.fetchOne(
-                    "select revision,title,terms,all_campuses,all_products from enrollment.contract_template_version"
+                    "select revision,title,terms,all_campuses,all_products,layout from enrollment.contract_template_version"
                         + " where template_id=? and status='DRAFT' for update",
                     input.templateId());
             var latest =
@@ -187,6 +206,7 @@ class ContractService implements EnrollmentContracts {
                   && name.equals(catalog.get("name", String.class))
                   && title.equals(draft.get("title", String.class))
                   && terms.equals(draft.get("terms", String.class))
+                  && layout.equals(draft.get("layout", String.class))
                   && input.allCampuses() == draft.get("all_campuses", Boolean.class)
                   && input.allProducts() == draft.get("all_products", Boolean.class)
                   && sameScopeIds(input.templateId(), currentRevision, campuses, products))
@@ -204,8 +224,8 @@ class ContractService implements EnrollmentContracts {
             revision = currentRevision + 1;
             sql.execute(
                 "insert into enrollment.contract_template_version"
-                    + " (tenant_id,school_id,template_id,revision,title,terms,all_campuses,all_products,status,created_by)"
-                    + " values (?,?,?,?,?,?,?,?,'DRAFT',?)",
+                    + " (tenant_id,school_id,template_id,revision,title,terms,all_campuses,all_products,"
+                    + "status,created_by,layout) values (?,?,?,?,?,?,?,?,'DRAFT',?,?)",
                 verified.tenantId(),
                 schoolId,
                 input.templateId(),
@@ -214,7 +234,8 @@ class ContractService implements EnrollmentContracts {
                 terms,
                 input.allCampuses(),
                 input.allProducts(),
-                verified.accountId());
+                verified.accountId(),
+                layout);
           } else {
             revision = currentRevision + 1;
             sql.execute(
@@ -226,13 +247,14 @@ class ContractService implements EnrollmentContracts {
                 input.templateId(),
                 currentRevision);
             sql.execute(
-                "update enrollment.contract_template_version set revision=?,title=?,terms=?,all_campuses=?,all_products=?"
-                    + " where template_id=? and revision=? and status='DRAFT'",
+                "update enrollment.contract_template_version set revision=?,title=?,terms=?,all_campuses=?,"
+                    + "all_products=?,layout=? where template_id=? and revision=? and status='DRAFT'",
                 revision,
                 title,
                 terms,
                 input.allCampuses(),
                 input.allProducts(),
+                layout,
                 input.templateId(),
                 currentRevision);
           }
@@ -261,7 +283,7 @@ class ContractService implements EnrollmentContracts {
           var draft =
               sql.fetchOne(
                   "select c.id,c.tenant_id,c.school_id,c.name,c.active,v.revision,v.title,v.terms,"
-                      + " v.all_campuses,v.all_products,v.status"
+                      + " v.all_campuses,v.all_products,v.status,v.layout"
                       + " from enrollment.contract_template_version v"
                       + " join enrollment.contract_template_catalog c"
                       + " on c.tenant_id=v.tenant_id and c.id=v.template_id"
@@ -419,14 +441,21 @@ class ContractService implements EnrollmentContracts {
           }
           requireTemplateApplies(template, covered);
           requireConsistentSigningParty(schoolId, enrollment.campusId(), covered);
+          var previewValues = contractVariables(schoolId, enrollment, covered, "预览合同编号");
           var preview =
               printer.render(
                   template.title(),
                   "预览合同编号",
-                  contractFields(schoolId, enrollment, covered, "预览合同编号"),
+                  printFields(
+                      contractFields(schoolId, enrollment, covered, "预览合同编号"),
+                      template.layout(),
+                      previewValues),
                   contractRows(covered),
-                  renderTemplateVariables(
-                      template.terms(), schoolId, enrollment, covered, "预览合同编号"));
+                  printTerms(
+                      renderTemplateVariables(
+                          template.terms(), schoolId, enrollment, covered, "预览合同编号"),
+                      template.layout(),
+                      previewValues));
           documents.audit(
               verified.tenantId(),
               schoolId,
@@ -572,6 +601,7 @@ class ContractService implements EnrollmentContracts {
                   signedOn == null ? LocalDate.now() : signedOn);
           String generatedKey = null;
           String signedKey = null;
+          String layout = "STANDARD";
           ContractTemplateVersion selectedTemplate = null;
           if (revision != null) {
             selectedTemplate = templateVersion(templateId, revision);
@@ -579,7 +609,10 @@ class ContractService implements EnrollmentContracts {
               throw new EnrollmentConflict("TEMPLATE_NOT_PUBLISHED");
             requireTemplateApplies(selectedTemplate, covered);
             requireConsistentSigningParty(school, enrollment.campusId(), covered);
-            var fields = contractFields(school, enrollment, covered, number);
+            layout = selectedTemplate.layout();
+            var values = contractVariables(school, enrollment, covered, number);
+            var fields =
+                printFields(contractFields(school, enrollment, covered, number), layout, values);
             generatedKey =
                 documents.storePdf(
                     verified.tenantId(),
@@ -589,8 +622,11 @@ class ContractService implements EnrollmentContracts {
                         number,
                         fields,
                         contractRows(covered),
-                        renderTemplateVariables(
-                            selectedTemplate.terms(), school, enrollment, covered, number)));
+                        printTerms(
+                            renderTemplateVariables(
+                                selectedTemplate.terms(), school, enrollment, covered, number),
+                            layout,
+                            values)));
           } else {
             signedKey = documents.storePdf(verified.tenantId(), "signed-contracts", signedPdf);
           }
@@ -598,8 +634,8 @@ class ContractService implements EnrollmentContracts {
               "insert into enrollment.contract"
                   + " (id,tenant_id,school_id,student_id,number,template_id,template_revision,campus_id,"
                   + " campus_name_snapshot,signing_party_snapshot,student_name_snapshot,generated_key,signed_key,signed_hash,"
-                  + " signed_on,external_number,request_id,request_hash,created_by,signed_by)"
-                  + " values (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
+                  + " signed_on,external_number,request_id,request_hash,created_by,signed_by,layout)"
+                  + " values (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
               id,
               verified.tenantId(),
               school,
@@ -619,7 +655,8 @@ class ContractService implements EnrollmentContracts {
               requestId,
               requestHash,
               verified.accountId(),
-              signedOn == null ? null : verified.accountId());
+              signedOn == null ? null : verified.accountId(),
+              layout);
           for (var item : covered) {
             sql.execute(
                 "insert into enrollment.contract_item"
@@ -749,7 +786,7 @@ class ContractService implements EnrollmentContracts {
     return sql
         .fetch(
             "select c.id,c.tenant_id,c.school_id,c.name,c.active,v.revision,v.title,v.terms,"
-                + " v.all_campuses,v.all_products,v.status"
+                + " v.all_campuses,v.all_products,v.status,v.layout"
                 + " from enrollment.contract_template_catalog c"
                 + " join lateral (select * from enrollment.contract_template_version v"
                 + " where v.tenant_id=c.tenant_id and v.template_id=c.id and v.status='PUBLISHED'"
@@ -770,7 +807,7 @@ class ContractService implements EnrollmentContracts {
     var row =
         sql.fetchOne(
             "select c.id,c.tenant_id,c.school_id,c.name,c.active,v.revision,v.title,v.terms,"
-                + " v.all_campuses,v.all_products,v.status"
+                + " v.all_campuses,v.all_products,v.status,v.layout"
                 + " from enrollment.contract_template_catalog c"
                 + " join enrollment.contract_template_version v"
                 + " on v.tenant_id=c.tenant_id and v.template_id=c.id"
@@ -810,7 +847,8 @@ class ContractService implements EnrollmentContracts {
         row.get("all_products", Boolean.class),
         productIds,
         row.get("status", String.class),
-        row.get("active", Boolean.class));
+        row.get("active", Boolean.class),
+        row.get("layout", String.class));
   }
 
   private void insertTemplateScopes(
@@ -958,19 +996,8 @@ class ContractService implements EnrollmentContracts {
       EnrollmentAccess.EnrollmentRef enrollment,
       List<ContractEnrollmentOption> covered,
       String number) {
-    var values =
-        Map.of(
-            "contract.number", number,
-            "contract.date", LocalDate.now().toString(),
-            "school.name", schools.require(school).name(),
-            "campus.name", java.util.Objects.toString(campusName(enrollment.campusId()), ""),
-            "signingParty", signingParty(school, enrollment.campusId()),
-            "student.name", students.require(enrollment.studentId()).name(),
-            "enrollment.items",
-                covered.stream()
-                    .map(item -> item.productName() + "（" + item.amount() + "元）")
-                    .collect(java.util.stream.Collectors.joining("；")));
     var matcher = TEMPLATE_VARIABLE.matcher(terms);
+    var values = contractVariables(school, enrollment, covered, number);
     var rendered = new StringBuffer();
     while (matcher.find()) {
       var value = values.get(matcher.group(1));
@@ -979,6 +1006,128 @@ class ContractService implements EnrollmentContracts {
     }
     matcher.appendTail(rendered);
     return rendered.toString();
+  }
+
+  /**
+   * 合同模板变量取值：复刻旧版式的学校、校区、学员、金额与有效期信息。
+   *
+   * <p>学校行只允许城市与联系电话，校区行才有地址与电话，两者分别取单位档案的真实字段，不做跨层级回退。
+   */
+  private Map<String, String> contractVariables(
+      UUID school,
+      EnrollmentAccess.EnrollmentRef enrollment,
+      List<ContractEnrollmentOption> covered,
+      String number) {
+    var schoolRow =
+        sql.fetchOne(
+            "select name,full_name,city,contact_phone from organization.unit where id=?", school);
+    String campusName = null;
+    String campusAddress = null;
+    String campusPhone = null;
+    String campusContact = null;
+    if (enrollment.campusId() != null) {
+      var campusRow =
+          sql.fetchOne(
+              "select name,address,phone,contact_phone from organization.unit"
+                  + " where id=? and kind='CAMPUS'",
+              enrollment.campusId());
+      if (campusRow != null) {
+        campusName = campusRow.get("name", String.class);
+        campusAddress = campusRow.get("address", String.class);
+        campusPhone = campusRow.get("phone", String.class);
+        campusContact = campusRow.get("contact_phone", String.class);
+      }
+    }
+    var student = students.require(enrollment.studentId());
+    var consultantName = consultantName(enrollment.id());
+    var total =
+        covered.stream()
+            .map(item -> new BigDecimal(item.amount()))
+            .reduce(BigDecimal.ZERO, BigDecimal::add)
+            .setScale(2, java.math.RoundingMode.HALF_UP);
+    var values = new LinkedHashMap<String, String>();
+    values.put("contract.number", number);
+    values.put("contract.date", LocalDate.now().toString());
+    values.put("contract.hours", plain(enrollment.hours()));
+    values.put("contract.price", plain(enrollment.price()));
+    values.put("contract.serviceFee", plain(enrollment.serviceFee()));
+    values.put("contract.discount", plain(enrollment.discount()));
+    values.put("contract.totalAmount", total.toPlainString());
+    values.put(
+        "contract.validUntil",
+        enrollment.validUntil() == null ? "" : enrollment.validUntil().toString());
+    values.put("contract.enrolledOn", enrolledOn(covered));
+    values.put("contract.consultant", value(consultantName));
+    values.put("school.name", schoolRow.get("name", String.class));
+    values.put("school.fullName", value(schoolRow.get("full_name", String.class)));
+    values.put("school.city", value(schoolRow.get("city", String.class)));
+    values.put("school.phone", value(schoolRow.get("contact_phone", String.class)));
+    values.put("campus.name", value(campusName));
+    values.put("campus.address", value(campusAddress));
+    values.put("campus.phone", value(campusPhone));
+    values.put("campus.contactPhone", value(campusContact));
+    values.put("signingParty", signingParty(school, enrollment.campusId()));
+    values.put("student.name", student.name());
+    values.put("student.no", value(student.studentNo()));
+    values.put(
+        "enrollment.items",
+        covered.stream()
+            .map(item -> item.productName() + "（" + item.amount() + "元）")
+            .collect(java.util.stream.Collectors.joining("；")));
+    return values;
+  }
+
+  private String consultantName(UUID enrollmentId) {
+    var row =
+        sql.fetchOne(
+            "select e.consultant_id,emp.name from enrollment.enrollment e"
+                + " left join organization.employee emp"
+                + " on emp.tenant_id=e.tenant_id and emp.id=e.consultant_id where e.id=?",
+            enrollmentId);
+    if (row == null) return null;
+    return row.get("name", String.class);
+  }
+
+  private static String enrolledOn(List<ContractEnrollmentOption> covered) {
+    return covered.isEmpty() ? "" : covered.getLast().enrollmentDate();
+  }
+
+  private static String plain(BigDecimal value) {
+    return value == null ? "" : value.setScale(2, java.math.RoundingMode.HALF_UP).toPlainString();
+  }
+
+  private static String value(String text) {
+    return text == null ? "" : text;
+  }
+
+  private static String layout(String value) {
+    if (value == null || value.isBlank()) return "STANDARD";
+    var normalized = value.strip().toUpperCase(Locale.ROOT);
+    if (!LAYOUTS.contains(normalized)) throw new IllegalArgumentException("合同版式只能是标准版、正式交付版或套打版");
+    return normalized;
+  }
+
+  private static List<List<String>> printFields(
+      List<List<String>> base, String layout, Map<String, String> values) {
+    if (!"FORMAL".equals(layout)) return base;
+    var fields = new ArrayList<>(base);
+    fields.add(List.of("合同金额合计（元）", values.get("contract.totalAmount")));
+    fields.add(List.of("有效期至", values.get("contract.validUntil")));
+    fields.add(List.of("学员编号", values.get("student.no")));
+    return fields;
+  }
+
+  private static String printTerms(String terms, String layout, Map<String, String> values) {
+    if ("FORMAL".equals(layout))
+      return terms
+          + "\n\n甲方（盖章）："
+          + values.get("signingParty")
+          + "\n乙方（签字）："
+          + values.get("student.name")
+          + "\n签署日期："
+          + values.get("contract.date");
+    if ("OVERLAY".equals(layout)) return terms + "\n\n【套打版】按预印纸张位置打印，打印后核对套打对齐与份数。";
+    return terms;
   }
 
   private static void validateTemplateVariables(String terms) {
@@ -1119,6 +1268,8 @@ class ContractService implements EnrollmentContracts {
                         item.get("product_id", UUID.class),
                         item.get("campus_id", UUID.class),
                         item.get("campus_name_snapshot", String.class)));
+    var printCount = row.get("print_count", Integer.class);
+    var lastPrintedAt = row.get("last_printed_at", java.time.OffsetDateTime.class);
     return new ContractSummary(
         id,
         row.get("number", String.class),
@@ -1127,7 +1278,126 @@ class ContractService implements EnrollmentContracts {
         signedOn == null ? null : signedOn.toString(),
         row.get("external_number", String.class),
         row.get("generated_key") != null,
-        covered);
+        covered,
+        row.get("layout", String.class),
+        printCount == null ? 0 : printCount,
+        lastPrintedAt == null ? null : lastPrintedAt.toString());
+  }
+
+  @Override
+  public ContractPrintRecord recordPrint(UUID contractId, RecordContractPrint input) {
+    if (input == null || input.requestId() == null)
+      throw new IllegalArgumentException("打印登记需要请求编号");
+    int copies = input.copies() == null ? 1 : input.copies();
+    if (copies < 1 || copies > 20) throw new IllegalArgumentException("打印份数须在 1 至 20 之间");
+    var purpose = text(input.purpose() == null ? "正式交付" : input.purpose(), 200);
+    var actor = actors.requireAction(READ);
+    actors.requireAction(CONTRACT_USE);
+    return tx.execute(
+        actor.tenantId(),
+        () -> {
+          var school = contractSchool(contractId);
+          var verified = lockAndAuthorize(actor, READ, school);
+          requireScope(actors.requireActionInTransaction(CONTRACT_USE), school);
+          var contract = requireContract(contractId);
+          var requestHash =
+              hash((contractId + "|" + copies + "|" + purpose).getBytes(StandardCharsets.UTF_8));
+          var previous =
+              sql.fetchOne(
+                  "select p.*,a.login as printed_by from enrollment.contract_print p"
+                      + " left join identity.account a"
+                      + " on a.tenant_id=p.tenant_id and a.id=p.actor_id"
+                      + " where p.request_id=?",
+                  input.requestId().toString());
+          if (previous != null) {
+            if (!requestHash.equals(previous.get("fingerprint", String.class))
+                || !contractId.equals(previous.get("contract_id", UUID.class)))
+              throw new EnrollmentConflict("IDEMPOTENCY_MISMATCH");
+            return printView(
+                previous,
+                previous.get("printed_by", String.class),
+                previous.get("printed_at", java.time.OffsetDateTime.class));
+          }
+          var id = UUID.randomUUID();
+          var layout = layout(contract.get("layout", String.class));
+          sql.execute(
+              "insert into enrollment.contract_print"
+                  + " (id,tenant_id,contract_id,layout,copies,purpose,request_id,fingerprint,actor_id)"
+                  + " values (?,?,?,?,?,?,?,?,?)",
+              id,
+              verified.tenantId(),
+              contractId,
+              layout,
+              copies,
+              purpose,
+              input.requestId().toString(),
+              requestHash,
+              verified.accountId());
+          sql.execute(
+              "update enrollment.contract set print_count=print_count+?,"
+                  + " last_printed_at=CURRENT_TIMESTAMP where id=?",
+              copies,
+              contractId);
+          audit(
+              verified,
+              school,
+              contractId,
+              "CONTRACT_PRINTED",
+              "layout=" + layout + ",copies=" + copies + ",purpose=" + purpose);
+          var saved =
+              sql.fetchOne(
+                  "select p.*,a.login as printed_by from enrollment.contract_print p"
+                      + " left join identity.account a"
+                      + " on a.tenant_id=p.tenant_id and a.id=p.actor_id"
+                      + " where p.id=?",
+                  id);
+          return printView(
+              saved,
+              saved.get("printed_by", String.class),
+              saved.get("printed_at", java.time.OffsetDateTime.class));
+        });
+  }
+
+  @Override
+  public List<ContractPrintRecord> prints(UUID contractId) {
+    var actor = actors.requireAction(READ);
+    return tx.execute(
+        actor.tenantId(),
+        () -> {
+          var school = contractSchool(contractId);
+          lockAndAuthorize(actor, READ, school);
+          return List.copyOf(
+              sql.fetch(
+                      "select p.*,a.login as printed_by from enrollment.contract_print p"
+                          + " left join identity.account a"
+                          + " on a.tenant_id=p.tenant_id and a.id=p.actor_id"
+                          + " where p.contract_id=? order by p.printed_at desc,p.id",
+                      contractId)
+                  .map(
+                      row ->
+                          printView(
+                              row,
+                              row.get("printed_by", String.class),
+                              row.get("printed_at", java.time.OffsetDateTime.class))));
+        });
+  }
+
+  private UUID contractSchool(UUID contractId) {
+    var row = sql.fetchOne("select school_id from enrollment.contract where id=?", contractId);
+    if (row == null) throw new AccessDeniedException("合同不存在或不可访问");
+    return row.get("school_id", UUID.class);
+  }
+
+  private ContractPrintRecord printView(
+      Record row, String printedBy, java.time.OffsetDateTime printedAt) {
+    return new ContractPrintRecord(
+        row.get("id", UUID.class),
+        row.get("contract_id", UUID.class),
+        row.get("layout", String.class),
+        row.get("copies", Integer.class) == null ? 0 : row.get("copies", Integer.class),
+        row.get("purpose", String.class),
+        printedAt == null ? null : printedAt.toString(),
+        printedBy);
   }
 
   private void audit(Actor actor, UUID school, UUID id, String action, String detail) {

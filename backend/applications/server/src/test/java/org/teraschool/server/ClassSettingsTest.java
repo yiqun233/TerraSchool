@@ -1088,7 +1088,7 @@ class ClassSettingsTest {
             commands.transferMember(
                 enrollment,
                 new TransferClassMember(
-                    UUID.randomUUID(), source.id(), target.id(), null, "家长换班")));
+                    UUID.randomUUID(), source.id(), target.id(), null, null, "家长换班")));
     assertThat(membershipColumn(source.id(), enrollment, "active")).isEqualTo(false);
     assertThat(membershipColumn(source.id(), enrollment, "left_kind")).isEqualTo("TRANSFERRED");
     assertThat(String.valueOf(membershipColumn(source.id(), enrollment, "left_on")))

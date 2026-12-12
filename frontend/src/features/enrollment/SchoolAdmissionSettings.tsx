@@ -649,11 +649,18 @@ type ContractTemplateFormValues = {
   name: string;
   title: string;
   terms: string;
+  /** 打印版式：标准版 / 正式交付版 / 套打版（DEC-044 通用版式） */
+  layout: string;
   allCampuses: boolean;
   campusIds: string[];
   allProducts: boolean;
   productIds: string[];
 };
+const LAYOUT_OPTIONS = [
+  { value: "STANDARD", label: "标准版（A4 单页正文）" },
+  { value: "FORMAL", label: "正式交付版（含金额合计与签署区）" },
+  { value: "OVERLAY", label: "套打版（对应旧版套打纸）" },
+];
 
 function ContractTemplateWorkspace({
   school,
@@ -708,23 +715,26 @@ function ContractTemplateWorkspace({
       const token = await csrf();
       const templateId =
         selected?.templateId ?? (newTemplateId.current ??= newRequestId());
+      // 版式随草稿一起保存：同一模板的不同版本可以分别采用标准/正式交付/套打版。
+      const draft = {
+        templateId,
+        expectedRevision: selected?.revision ?? 0,
+        name: values.name,
+        title: values.title,
+        terms: values.terms,
+        layout: values.layout || "STANDARD",
+        allCampuses: values.allCampuses,
+        campusIds: values.allCampuses ? [] : values.campusIds,
+        allProducts: values.allProducts,
+        productIds: values.allProducts ? [] : values.productIds,
+      };
       const saved = checked(
         await api.PUT(
           "/api/enrollment/schools/{school}/contract-templates/{templateId}/draft",
           {
             params: { path: { school, templateId } },
             headers: { [token.headerName!]: token.token! },
-            body: {
-              templateId,
-              expectedRevision: selected?.revision ?? 0,
-              name: values.name,
-              title: values.title,
-              terms: values.terms,
-              allCampuses: values.allCampuses,
-              campusIds: values.allCampuses ? [] : values.campusIds,
-              allProducts: values.allProducts,
-              productIds: values.allProducts ? [] : values.productIds,
-            },
+            body: draft,
           },
         ),
         "保存合同草稿失败",
@@ -855,6 +865,9 @@ function ContractTemplateWorkspace({
     name: selected?.name ?? "",
     title: selected?.title ?? "",
     terms: selected?.terms ?? "",
+    layout:
+      (selected as unknown as { layout?: string } | undefined)?.layout ??
+      "STANDARD",
     allCampuses: selected?.allCampuses ?? true,
     campusIds: selected?.campusIds ?? [],
     allProducts: selected?.allProducts ?? true,
@@ -927,10 +940,25 @@ function ContractTemplateWorkspace({
             >
               <Input.TextArea maxLength={16000} rows={9} />
             </Form.Item>
+            <Form.Item
+              name="layout"
+              label="打印版式"
+              tooltip="正式交付版会补金额合计、有效期与签署区；套打版按旧套打纸留白，不追求像素级一致。"
+            >
+              <Select options={LAYOUT_OPTIONS} style={{ maxWidth: 320 }} />
+            </Form.Item>
             <Typography.Paragraph type="secondary">
               可用变量：{"{{contract.number}}"}、{"{{contract.date}}"}、
-              {"{{school.name}}"}、{"{{campus.name}}"}、{"{{signingParty}}"}、
-              {"{{student.name}}"}、{"{{enrollment.items}}"}。未知变量不能保存。
+              {"{{contract.totalAmount}}"}、{"{{contract.hours}}"}、
+              {"{{contract.price}}"}、{"{{contract.serviceFee}}"}、
+              {"{{contract.discount}}"}、{"{{contract.validUntil}}"}、
+              {"{{contract.enrolledOn}}"}、{"{{contract.consultant}}"}、
+              {"{{school.name}}"}、{"{{school.fullName}}"}、{"{{school.city}}"}
+              、{"{{school.phone}}"}、{"{{campus.name}}"}、
+              {"{{campus.address}}"}、{"{{campus.phone}}"}、
+              {"{{campus.contactPhone}}"}、{"{{signingParty}}"}、
+              {"{{student.name}}"}、{"{{student.no}}"}、{"{{enrollment.items}}"}
+              。未知变量不能保存。
             </Typography.Paragraph>
             <Space wrap align="start">
               <Form.Item name="allCampuses" valuePropName="checked">

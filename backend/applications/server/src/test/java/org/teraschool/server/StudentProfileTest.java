@@ -1703,6 +1703,81 @@ class StudentProfileTest {
   }
 
   @Test
+  void mergeRecordsListOperatorReverseTrailAndCsvForSchool() throws Exception {
+    var source =
+        asActor(
+            MAINTAINER, () -> commands.create(commandWithPhone("合并记录原档", "13800009101")).profile());
+    var primary =
+        asActor(
+            MAINTAINER, () -> commands.create(commandWithPhone("合并记录主档", "13800009102")).profile());
+    var merged =
+        asActor(
+            MAINTAINER,
+            () ->
+                commands.merge(
+                    source.id(),
+                    new MergeStudent(
+                        UUID.randomUUID(),
+                        primary.id(),
+                        source.version(),
+                        primary.version(),
+                        "记录合并")));
+    // 有效合并：展示原档-主档关系、操作人登录名与合并原因。
+    var active =
+        asActor(MAINTAINER, () -> queries.mergeRecords(SCHOOL, null, null, "ACTIVE", 0, 10))
+            .items();
+    assertThat(active)
+        .anySatisfy(
+            item -> {
+              assertThat(item.mergeId()).isEqualTo(merged.mergeId());
+              assertThat(item.sourceStudentNo()).isEqualTo(source.studentNo());
+              assertThat(item.primaryStudentNo()).isEqualTo(primary.studentNo());
+              assertThat(item.primaryName()).isEqualTo("合并记录主档");
+              assertThat(item.operatorName()).isEqualTo("archive-staff");
+              assertThat(item.reason()).isEqualTo("记录合并");
+              assertThat(item.reversedAt()).isNull();
+            });
+    var activeCsv =
+        asActor(MAINTAINER, () -> queries.mergeRecordsCsv(SCHOOL, null, null, "ACTIVE"));
+    assertThat(activeCsv).contains("原档学员号").contains(source.studentNo()).contains("有效");
+
+    // 撤销后记录不删除：状态改为已撤销并留下撤销人、原因与撤销时间。
+    asActor(
+        MAINTAINER,
+        () ->
+            commands.reverseMerge(
+                source.id(),
+                new ReverseStudentMerge(UUID.randomUUID(), merged.sourceVersion(), "重复核销")));
+    assertThat(
+            asActor(MAINTAINER, () -> queries.mergeRecords(SCHOOL, null, null, "ACTIVE", 0, 10))
+                .items())
+        .noneSatisfy(item -> assertThat(item.mergeId()).isEqualTo(merged.mergeId()));
+    var reversed =
+        asActor(MAINTAINER, () -> queries.mergeRecords(SCHOOL, null, null, "REVERSED", 0, 10))
+            .items();
+    assertThat(reversed)
+        .anySatisfy(
+            item -> {
+              assertThat(item.mergeId()).isEqualTo(merged.mergeId());
+              assertThat(item.reversedAt()).isNotBlank();
+              assertThat(item.reversedByName()).isEqualTo("archive-staff");
+              assertThat(item.reverseReason()).isEqualTo("重复核销");
+            });
+    // 跨租户账号、非法状态与越界分页都要拒绝。
+    assertThatThrownBy(
+            () -> asActor(OTHER_ACCOUNT, () -> queries.mergeRecords(SCHOOL, null, null, "", 0, 10)))
+        .isInstanceOf(org.springframework.security.access.AccessDeniedException.class);
+    assertThatThrownBy(
+            () -> asActor(MAINTAINER, () -> queries.mergeRecords(SCHOOL, null, null, "BAD", 0, 10)))
+        .isInstanceOf(IllegalArgumentException.class)
+        .hasMessageContaining("合并状态无效");
+    assertThatThrownBy(
+            () -> asActor(MAINTAINER, () -> queries.mergeRecords(SCHOOL, null, null, "", 0, 0)))
+        .isInstanceOf(IllegalArgumentException.class)
+        .hasMessageContaining("分页超出范围");
+  }
+
+  @Test
   void mergeMovesContactLinksToPrimaryAndRestoresExactLinksOnReverse() throws Exception {
     var source =
         asActor(

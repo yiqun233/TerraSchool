@@ -204,6 +204,17 @@ class AdmissionHttp {
     return contracts.recordSignature(id, signedOn, pdf.getBytes());
   }
 
+  @PostMapping(value = "/api/enrollment/contracts/{id}/prints", consumes = "application/json")
+  EnrollmentContracts.ContractPrintRecord recordPrint(
+      @PathVariable UUID id, @RequestBody EnrollmentContracts.RecordContractPrint input) {
+    return contracts.recordPrint(id, input);
+  }
+
+  @GetMapping("/api/enrollment/contracts/{id}/prints")
+  List<EnrollmentContracts.ContractPrintRecord> prints(@PathVariable UUID id) {
+    return contracts.prints(id);
+  }
+
   @GetMapping(value = "/api/enrollment/contracts/{id}/original", produces = "application/pdf")
   ResponseEntity<byte[]> download(
       @PathVariable UUID id, @RequestParam(defaultValue = "false") boolean signed) {

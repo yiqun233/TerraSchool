@@ -55,6 +55,29 @@ const EnrollmentPage = lazy(async () => {
   return { default: withUnauthorized(EnrollmentWorkspace) };
 });
 
+const WorkbenchPage = lazy(async () => {
+  const { WorkbenchPage } = await import("../features/workbench/WorkbenchPage");
+  return { default: withUnauthorized(WorkbenchPage) };
+});
+
+const ClassBatchPage = lazy(async () => {
+  const { ClassBatchWorkspace } =
+    await import("../features/enrollment/ClassBatchWorkspace");
+  return { default: withUnauthorized(ClassBatchWorkspace) };
+});
+
+const EnrollmentInsightsRoute = lazy(async () => {
+  const { EnrollmentInsightsPage } =
+    await import("../features/enrollment/EnrollmentInsightsPage");
+  return { default: withUnauthorized(EnrollmentInsightsPage) };
+});
+
+const MergeRecordsRoute = lazy(async () => {
+  const { MergeRecordsPage } =
+    await import("../features/archive/MergeRecordsPage");
+  return { default: withUnauthorized(MergeRecordsPage) };
+});
+
 const TeachingPage = lazy(async () => {
   const { TeachingWorkspace } =
     await import("../features/teaching/TeachingWorkspace");
@@ -509,6 +532,7 @@ export const router = createBrowserRouter([
     errorElement: <RouteError />,
     children: [
       { index: true, element: <StartPage /> },
+      { path: "workbench", element: <WorkbenchPage /> },
       { path: "start", element: <PendingAccessPage /> },
       { path: "organization", element: <OrganizationPage /> },
       { path: "employees", element: <EmployeesPage /> },
@@ -530,8 +554,11 @@ export const router = createBrowserRouter([
       { path: "campaigns", element: <CampaignsPage /> },
       { path: "customers/team-summary", element: <TeamSummaryPage /> },
       { path: "students", element: <StudentsPage /> },
+      { path: "students/merge-records", element: <MergeRecordsRoute /> },
       { path: "products", element: <ProductsPage /> },
       { path: "enrollment", element: <EnrollmentPage /> },
+      { path: "enrollment/class-batches", element: <ClassBatchPage /> },
+      { path: "enrollment/insights", element: <EnrollmentInsightsRoute /> },
       { path: "promotions", element: <PromotionsPage /> },
       { path: "teaching", element: <TeachingPage /> },
       {

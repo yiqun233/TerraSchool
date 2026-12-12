@@ -147,6 +147,7 @@ export function TeachingWorkspace({
   const [classId, setClassId] = useState<string>();
   const [transferTargetClassId, setTransferTargetClassId] = useState<string>();
   const [transferApprovalId, setTransferApprovalId] = useState("");
+  const [transferPriceVersionId, setTransferPriceVersionId] = useState("");
   const [withdrawalTarget, setWithdrawalTarget] = useState<string>();
   const [withdrawalApprovalId, setWithdrawalApprovalId] = useState("");
   const [withdrawalReasonCode, setWithdrawalReasonCode] = useState("");
@@ -260,12 +261,11 @@ export function TeachingWorkspace({
     },
   });
   const selectedClass = classes.data?.find((item) => item.id === classId);
+  // 跨课程、跨校转班靠目标价格版本算差价，所以目标班不再限定同课程，课程名在选项里标出。
   const transferTargets =
     classes.data?.filter(
       (item) =>
-        item.id !== classId &&
-        SCHEDULABLE_CLASS_STATUS.has(item.status ?? "") &&
-        item.curriculumId === selectedClass?.curriculumId,
+        item.id !== classId && SCHEDULABLE_CLASS_STATUS.has(item.status ?? ""),
     ) ?? [];
   const curricula = useQuery({
     queryKey: ["teaching-curricula", current],
@@ -680,7 +680,7 @@ export function TeachingWorkspace({
     if (!classId || !transferTargetClassId) return;
     const reason = window.prompt("请输入转班原因")?.trim();
     if (!reason) return;
-    const fingerprint = `${classId}|${transferTargetClassId}|${transferApprovalId.trim()}|${reason}`;
+    const fingerprint = `${classId}|${transferTargetClassId}|${transferPriceVersionId.trim()}|${transferApprovalId.trim()}|${reason}`;
     const previous = transferRequests.current.get(enrollmentId);
     const requestId =
       previous?.fingerprint === fingerprint
@@ -699,6 +699,7 @@ export function TeachingWorkspace({
             requestId,
             expectedFromClassId: classId,
             toClassId: transferTargetClassId,
+            toPriceVersionId: transferPriceVersionId.trim() || undefined,
             approvalId: transferApprovalId.trim() || undefined,
             reason,
           },
@@ -710,13 +711,14 @@ export function TeachingWorkspace({
       }
       if (!response.ok) {
         setError(
-          "转班失败：请核对目标班状态、同课条件和已批准的转班审批单。原请求可重试。",
+          "转班失败：请核对目标班状态、跨课程时的目标价格版本、差价审批金额。原请求可重试。",
         );
         return;
       }
       transferRequests.current.delete(enrollmentId);
       setTransferTargetClassId(undefined);
       setTransferApprovalId("");
+      setTransferPriceVersionId("");
       await Promise.all([
         queryClient.invalidateQueries({ queryKey: ["teaching-members"] }),
         queryClient.invalidateQueries({ queryKey: ["teaching-classes"] }),
@@ -1466,10 +1468,13 @@ export function TeachingWorkspace({
                             }
                             style={{ width: 220 }}
                           >
-                            <option value="">选择同课程目标班</option>
+                            <option value="">选择目标班级</option>
                             {transferTargets.map((item) => (
                               <option key={item.id} value={item.id!}>
                                 {item.name}
+                                {item.curriculumName
+                                  ? `（${item.curriculumName}）`
+                                  : ""}
                               </option>
                             ))}
                           </select>
@@ -1479,6 +1484,15 @@ export function TeachingWorkspace({
                             value={transferApprovalId}
                             onChange={(event) =>
                               setTransferApprovalId(event.target.value)
+                            }
+                            style={{ width: 260 }}
+                          />
+                          <Input
+                            aria-label="目标价格版本编号"
+                            placeholder="跨课程转班填写目标价格版本"
+                            value={transferPriceVersionId}
+                            onChange={(event) =>
+                              setTransferPriceVersionId(event.target.value)
                             }
                             style={{ width: 260 }}
                           />

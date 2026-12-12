@@ -611,7 +611,7 @@ class FinancePeriodTest {
     assertThat(approval.amount()).isEqualTo("0.00");
     var pendingTransfer =
         new TransferClassMember(
-            UUID.randomUUID(), source.id(), target.id(), approval.id(), "同课程换班");
+            UUID.randomUUID(), source.id(), target.id(), null, approval.id(), "同课程换班");
     assertThatThrownBy(
             () -> asActor(OPS, () -> teaching.transferMember(enrollment.id(), pendingTransfer)))
         .isInstanceOf(ApprovalConflict.class)
@@ -635,7 +635,7 @@ class FinancePeriodTest {
                     approval.id(), new DecideApproval(approval.version(), "APPROVED", "同意")));
     var approvedTransfer =
         new TransferClassMember(
-            pendingTransfer.requestId(), source.id(), target.id(), approved.id(), "同课程换班");
+            pendingTransfer.requestId(), source.id(), target.id(), null, approved.id(), "同课程换班");
 
     var ready = new CountDownLatch(2);
     var start = new CountDownLatch(1);
@@ -681,6 +681,7 @@ class FinancePeriodTest {
                                 approvedTransfer.requestId(),
                                 source.id(),
                                 target.id(),
+                                null,
                                 null,
                                 "改参重放"))))
         .isInstanceOf(TeachingConflict.class)
@@ -745,7 +746,7 @@ class FinancePeriodTest {
                     pending.id(), new DecideApproval(pending.version(), "APPROVED", "同意")));
     var command =
         new TransferClassMember(
-            UUID.randomUUID(), source.id(), target.id(), approved.id(), "目标班已满");
+            UUID.randomUUID(), source.id(), target.id(), null, approved.id(), "目标班已满");
     assertThatThrownBy(() -> asActor(OPS, () -> teaching.transferMember(enrollment.id(), command)))
         .isInstanceOf(TeachingConflict.class)
         .hasMessage("CLASS_CAPACITY_REACHED");

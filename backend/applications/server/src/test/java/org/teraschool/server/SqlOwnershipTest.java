@@ -115,6 +115,8 @@ class SqlOwnershipTest {
           Map.entry(
               "archive/StudentDirectory.java",
               Set.of(
+                  // 合并记录要展示操作人与撤销人，只读账户登录名
+                  "identity.account",
                   "identity.account_permission",
                   "identity.account_role",
                   "identity.permission_role",
@@ -135,7 +137,18 @@ class SqlOwnershipTest {
                   "teaching.class",
                   "teaching.enrollment_class")),
           Map.entry(
-              "enrollment/ContractService.java", Set.of("organization.unit", "product.product")),
+              "enrollment/ContractService.java",
+              Set.of(
+                  // 合同变量要取签约顾问姓名与企业全称，打印登记回读操作人登录名
+                  "identity.account",
+                  "organization.employee",
+                  "organization.unit",
+                  "product.product")),
+          Map.entry(
+              "enrollment/ClassEnrollmentService.java",
+              Set.of(
+                  // 按班报名要核验班级课程与学员学籍
+                  "archive.student", "product.curriculum", "teaching.class")),
           Map.entry(
               "enrollment/DepositService.java",
               Set.of(
@@ -456,6 +469,7 @@ class SqlOwnershipTest {
           Map.entry(
               "archive",
               Set.of(
+                  "identity.account",
                   "identity.account_permission",
                   "identity.account_role",
                   "identity.permission_role",
@@ -476,6 +490,8 @@ class SqlOwnershipTest {
                   "admissions.deposit_order",
                   "archive.student",
                   "funds.receipt",
+                  // 合同变量与打印登记回读签约顾问、操作人
+                  "identity.account",
                   "organization.employee",
                   "organization.unit",
                   "product.curriculum",

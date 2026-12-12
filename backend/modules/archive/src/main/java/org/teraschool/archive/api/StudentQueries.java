@@ -69,4 +69,10 @@ public interface StudentQueries {
       java.util.Set<String> exposedFields);
 
   java.util.List<StudentMergeHistory> mergeHistory(UUID primaryStudentId);
+
+  /** 学校级合并记录：按合并时间倒序，含撤销留痕，供查询与导出。 */
+  StudentMergePage mergeRecords(
+      UUID schoolId, String from, String to, String status, int page, int size);
+
+  String mergeRecordsCsv(UUID schoolId, String from, String to, String status);
 }
