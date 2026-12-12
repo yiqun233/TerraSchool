@@ -37,6 +37,17 @@ const OrganizationPage = lazy(async () => {
   return { default: OrganizationDirectory };
 });
 
+const PortalTimetablePage = lazy(async () => {
+  const { PortalTimetable } = await import("../features/portal/PortalTimetable");
+  return { default: withUnauthorized(PortalTimetable) };
+});
+
+const PortalNotificationsPage = lazy(async () => {
+  const { PortalNotifications } =
+    await import("../features/portal/PortalNotifications");
+  return { default: withUnauthorized(PortalNotifications) };
+});
+
 const StudentsPage = lazy(async () => {
   const { StudentDirectory } =
     await import("../features/archive/StudentDirectory");
@@ -471,9 +482,9 @@ const PermissionsPage = lazy(async () => {
  * 而不是落进一个必然 403 的业务页。
  */
 function StartPage() {
-  const { permissions, permissionsLoading } = useSession();
+  const { session, permissions, permissionsLoading } = useSession();
   if (permissionsLoading) return <LoadingBlock>正在确认可用范围…</LoadingBlock>;
-  return <Navigate to={startPath(permissions)} replace />;
+  return <Navigate to={startPath(permissions, session.accountKind)} replace />;
 }
 
 function NotFound() {
@@ -558,6 +569,9 @@ export const router = createBrowserRouter([
       { path: "deposits", element: <DepositsPage /> },
       { path: "campaigns", element: <CampaignsPage /> },
       { path: "customers/team-summary", element: <TeamSummaryPage /> },
+      { path: "portal", element: <Navigate to="/portal/timetable" replace /> },
+      { path: "portal/timetable", element: <PortalTimetablePage /> },
+      { path: "portal/notifications", element: <PortalNotificationsPage /> },
       { path: "students", element: <StudentsPage /> },
       { path: "students/merge-records", element: <MergeRecordsRoute /> },
       { path: "products", element: <ProductsPage /> },

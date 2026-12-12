@@ -14,5 +14,7 @@ public record SessionContext(
     String login,
     /** 顶栏显示名；组织模块能定位到在职员工时用员工姓名，否则回登录名。 */
     String displayName,
+    /** 账号类型：STAFF 进后台，STUDENT/GUARDIAN 进学员门户；只用于路由，不当作授权依据。 */
+    String accountKind,
     boolean tenantAdmin,
     boolean passwordChangeRequired) {}

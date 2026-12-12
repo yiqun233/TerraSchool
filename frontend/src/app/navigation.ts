@@ -500,6 +500,34 @@ export const TENANT_NAV: NavItem[] = [
   },
 ];
 
+/**
+ * 门户账号（学员、家长）的导航：只有两块只读入口。
+ *
+ * <p>这不是“藏起后台菜单”的临时做法——门户账号本就没有任何后台动作授权，
+ * 单独一张表才能保证以后新增的后台页面不会意外出现在家长眼前。
+ */
+export const PORTAL_NAV: NavItem[] = [
+  {
+    path: "/portal/timetable",
+    label: "我的课表",
+    group: "日常",
+    enabled: true,
+    title: "我的课表",
+  },
+  {
+    path: "/portal/notifications",
+    label: "我的消息",
+    group: "日常",
+    enabled: true,
+    title: "我的消息",
+  },
+];
+
+/** 学员与家长共用同一套门户页面，仅数据范围不同。 */
+export function isPortalAccount(accountKind?: string) {
+  return accountKind === "STUDENT" || accountKind === "GUARDIAN";
+}
+
 export const TENANT_GROUPS: NavGroup[] = [
   "日常",
   "招生",
@@ -511,7 +539,7 @@ export const TENANT_GROUPS: NavGroup[] = [
 ];
 
 export function findNav(pathname: string): NavItem | undefined {
-  return TENANT_NAV.find(
+  return [...TENANT_NAV, ...PORTAL_NAV].find(
     (item) => pathname === item.path || pathname.startsWith(`${item.path}/`),
   );
 }
@@ -519,7 +547,10 @@ export function findNav(pathname: string): NavItem | undefined {
 export function visibleNavigation(
   permissions: CurrentPermissions | null,
   tenantAdmin: boolean,
+  accountKind?: string,
 ) {
+  // 门户账号只看门户：后台页面即使将来漏配 visible，也不会混进他们的侧栏。
+  if (isPortalAccount(accountKind)) return PORTAL_NAV;
   return TENANT_NAV.filter(
     (item) => !item.visible || item.visible(permissions, tenantAdmin),
   );
@@ -535,7 +566,12 @@ export function visibleNavigation(
  * <p>租户管理员还没有学校时仍先落到组织目录：全体动作虽然已开通，但业务页此时没有
  * 任何数据范围，直接进去只会看到空列表，先建校才是下一步。
  */
-export function startPath(permissions: CurrentPermissions | null): string {
+export function startPath(
+  permissions: CurrentPermissions | null,
+  accountKind?: string,
+): string {
+  // 学员/家长没有后台权限，落到后台只会吃 403；他们的首页就是课表。
+  if (isPortalAccount(accountKind)) return "/portal/timetable";
   if (
     permissions?.tenantAdmin &&
     (permissions.readableSchoolIds?.length ?? 0) === 0

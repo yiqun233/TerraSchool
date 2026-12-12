@@ -352,6 +352,8 @@ class SqlOwnershipTest {
           Map.entry(
               "teaching/LessonExceptions.java", Set.of("archive.student", "enrollment.enrollment")),
           Map.entry("teaching/LessonPricing.java", Set.of("enrollment.hours_cancellation")),
+          // 门户课表按绑定学员查在读班课次，只读报名的上课关系（学员与绑定关系经由 archive 公开契约取得）。
+          Map.entry("teaching/PortalTimetableService.java", Set.of("enrollment.enrollment")),
           Map.entry(
               "teaching/LessonSwapService.java",
               Set.of("archive.student", "enrollment.enrollment", "identity.account")),
