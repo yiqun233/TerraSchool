@@ -28,6 +28,7 @@ import { RoomPriorityTab } from "./RoomPriorityTab";
 import { TeacherActivityTab } from "./TeacherActivityTab";
 import { TeacherAvailabilityTab } from "./TeacherAvailabilityTab";
 import { TeacherLeaveTab } from "./TeacherLeaveTab";
+import { DailyDigestSettingPanel } from "./TeacherAttendancePanels";
 
 type ResourceBlockView = components["schemas"]["ResourceBlockView"];
 type ResourceBlockPreview = components["schemas"]["ResourceBlockPreview"];
@@ -368,6 +369,18 @@ export function SchedulingSettings({
                 canMaintain={canMaintain}
                 onError={setError}
                 onMessage={setMessage}
+                onUnauthorized={onUnauthorized}
+              />
+            ),
+          },
+          {
+            key: "daily-digest",
+            label: "日课表推送",
+            children: (
+              <DailyDigestSettingPanel
+                key={schoolId}
+                schoolId={schoolId}
+                canMaintain={canMaintain}
                 onUnauthorized={onUnauthorized}
               />
             ),

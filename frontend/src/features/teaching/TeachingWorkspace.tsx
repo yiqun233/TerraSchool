@@ -65,6 +65,10 @@ import {
   TeachingOverviewPanel,
 } from "./TeachingReportPanels";
 import { LessonSwapPanel } from "./LessonSwapPanel";
+import {
+  TeacherAttendancePanel,
+  TeacherCheckInPanel,
+} from "./TeacherAttendancePanels";
 import type { components } from "../../shared/generated/api";
 import type {
   LessonView,
@@ -182,6 +186,7 @@ export function TeachingWorkspace({
   const [scheduling, setScheduling] = useState(false);
   const [batchScheduling, setBatchScheduling] = useState(false);
   const [settingsOpen, setSettingsOpen] = useState(false);
+  const [attendanceOpen, setAttendanceOpen] = useState(false);
   const [attendanceFor, setAttendanceFor] = useState<LessonView | null>(null);
   const [seatHoldsOpen, setSeatHoldsOpen] = useState(false);
   const [personalAttendance, setPersonalAttendance] = useState(false);
@@ -1083,6 +1088,10 @@ export function TeachingWorkspace({
         <PageHeader title="我的课表" />
         {error ? <Alert title={error} type="error" showIcon /> : null}
         {teacherPanels}
+        <TeacherCheckInPanel
+          schoolId={current ?? ""}
+          onUnauthorized={onUnauthorized}
+        />
         {attendanceEditor}
       </Page>
     );
@@ -1122,7 +1131,12 @@ export function TeachingWorkspace({
               </>
             ) : null}
             {capabilities.data?.canRead && current && school ? (
-              <Button onClick={() => setSettingsOpen(true)}>排课设置</Button>
+              <>
+                <Button onClick={() => setSettingsOpen(true)}>排课设置</Button>
+                <Button onClick={() => setAttendanceOpen(true)}>
+                  教师考勤
+                </Button>
+              </>
             ) : null}
             {current ? (
               <Button onClick={() => setExceptionPolicySchool(current)}>
@@ -1970,6 +1984,41 @@ export function TeachingWorkspace({
           onClose={() => setSettingsOpen(false)}
           onUnauthorized={() => void onUnauthorized()}
         />
+      ) : null}
+      {attendanceOpen && current ? (
+        <Drawer
+          title="教师考勤"
+          open
+          size="large"
+          onClose={() => setAttendanceOpen(false)}
+        >
+          <Tabs
+            defaultActiveKey="attendance"
+            items={[
+              {
+                key: "attendance",
+                label: "考勤台账与申诉",
+                children: (
+                  <TeacherAttendancePanel
+                    schoolId={current}
+                    canMaintain={Boolean(school?.maintainable)}
+                    onUnauthorized={() => void onUnauthorized()}
+                  />
+                ),
+              },
+              {
+                key: "mine",
+                label: "我的签到",
+                children: (
+                  <TeacherCheckInPanel
+                    schoolId={current}
+                    onUnauthorized={() => void onUnauthorized()}
+                  />
+                ),
+              },
+            ]}
+          />
+        </Drawer>
       ) : null}
       {scheduling && classId ? (
         <SchedulePlanner

@@ -177,7 +177,9 @@ class TeachingNotices implements BusinessNotificationPublisher {
 
   @Override
   public void publishSystem(BusinessNotice notice) {
-    if (notice == null || !"CUSTOMER_RECYCLE_REMINDER".equals(notice.kind()))
+    if (notice == null
+        || !("CUSTOMER_RECYCLE_REMINDER".equals(notice.kind())
+            || "TEACHER_DAILY_DIGEST".equals(notice.kind())))
       throw new IllegalArgumentException("系统通知类型不受支持");
     publish(notice, true);
   }
