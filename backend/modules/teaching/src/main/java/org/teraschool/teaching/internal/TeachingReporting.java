@@ -18,6 +18,8 @@ import org.teraschool.identity.api.CurrentActor;
 import org.teraschool.identity.api.EntityIdScope;
 import org.teraschool.identity.api.ResourceScope;
 import org.teraschool.organization.api.RoomTeachingAccess;
+import org.teraschool.platform.api.CsvExport;
+import org.teraschool.platform.api.RequestTrace;
 import org.teraschool.platform.api.TenantTransactions;
 import org.teraschool.teaching.api.*;
 
@@ -384,86 +386,585 @@ class TeachingReporting {
         });
   }
 
-  public StudentConsumptionPage studentConsumption(UUID schoolId, int page, int size) {
+  public StudentConsumptionPage studentConsumption(
+      UUID schoolId,
+      String fromText,
+      String toText,
+      UUID studentId,
+      UUID enrollmentId,
+      UUID classId,
+      Integer settlementMode,
+      int page,
+      int size) {
     if (schoolId == null) throw new IllegalArgumentException("需要学校");
     if (page < 0 || page > 100000 || size < 1 || size > 100)
       throw new IllegalArgumentException("分页超出范围");
+    var range = consumptionRange(fromText, toText);
     var teachingScope = actors.requireResourceScope("TEACHING");
     var fundsActor = actors.requireAction("FUNDS_READ");
+    var reportActor = actors.requireAction("FINANCE_REPORT_READ");
     if (!teachingScope.tenantId().equals(fundsActor.tenantId())
+        || !teachingScope.tenantId().equals(reportActor.tenantId())
         || !teachingScope.readableSchoolIds().contains(schoolId)
-        || !fundsActor.schools().contains(schoolId))
+        || !fundsActor.schools().contains(schoolId)
+        || !reportActor.schools().contains(schoolId))
       throw new AccessDeniedException("无该学校学员消费报表权限");
     return tx.execute(
         teachingScope.tenantId(),
         () -> {
-          var verifiedTeaching = actors.requireResourceScopeInTransaction("TEACHING");
-          var verifiedFunds = actors.requireActionInTransaction("FUNDS_READ");
-          if (!verifiedTeaching.readableSchoolIds().contains(schoolId)
-              || !verifiedFunds.schools().contains(schoolId))
-            throw new AccessDeniedException("无该学校学员消费报表权限");
-          var curriculumScope = curriculumReadScope(schoolId);
-          var allowedCurricula =
-              curriculumScope.unrestricted()
-                  ? null
-                  : curriculumScope.ids().stream().sorted().toList();
-          var bases = enrollmentQueries.consumptionBase(schoolId, allowedCurricula, page, size);
-          var studentIds =
-              bases.items().stream().map(EnrollmentQueries.ConsumptionBase::studentId).toList();
-          var studentNames = students.names(studentIds);
-          var totals = new HashMap<UUID, BigDecimal[]>();
-          if (!bases.items().isEmpty()) {
-            var placeholders = String.join(",", Collections.nCopies(bases.items().size(), "?"));
-            var ids =
-                bases.items().stream()
-                    .map(EnrollmentQueries.ConsumptionBase::enrollmentId)
-                    .toList();
-            var rows =
-                sql.fetch(
-                    "select enrollment_id,coalesce(sum(hours),0) as consumed_hours,"
-                        + "coalesce(sum(amount),0) as consumed_amount from teaching.consumption"
-                        + " where enrollment_id in ("
-                        + placeholders
-                        + ") group by enrollment_id",
-                    ids.toArray());
-            for (var row : rows)
-              totals.put(
-                  row.get("enrollment_id", UUID.class),
-                  new BigDecimal[] {
-                    row.get("consumed_hours", BigDecimal.class),
-                    row.get("consumed_amount", BigDecimal.class)
-                  });
-          }
-          var items =
-              bases.items().stream()
-                  .map(
-                      base -> {
-                        var amounts =
-                            totals.getOrDefault(
-                                base.enrollmentId(),
-                                new BigDecimal[] {BigDecimal.ZERO, BigDecimal.ZERO});
-                        var consumedHours = amounts[0];
-                        var remaining =
-                            new BigDecimal(base.purchasedHours())
-                                .subtract(consumedHours)
-                                .subtract(new BigDecimal(base.cancelledHours()));
-                        return new StudentConsumptionRow(
-                            base.enrollmentId(),
-                            base.studentId(),
-                            studentNames.getOrDefault(base.studentId(), ""),
-                            base.status(),
-                            base.settlementMode(),
-                            base.price(),
-                            base.purchasedHours(),
-                            lookups.hours(consumedHours),
-                            lookups.money(amounts[1]),
-                            base.cancelledHours(),
-                            lookups.hours(remaining));
-                      })
-                  .toList();
-          return new StudentConsumptionPage(items, bases.page(), bases.size(), bases.total());
+          requireConsumptionReportScopeInTransaction(schoolId);
+          return consumptionPage(
+              schoolId,
+              range,
+              new EnrollmentQueries.ConsumptionFilter(
+                  studentId, enrollmentId, classId, settlementMode),
+              page,
+              size);
         });
   }
+
+  /**
+   * 学员消费汇总：按报名、学员、结算方式或消费月份分组，逐组给出人数、报名数和各类消费金额。
+   *
+   * <p>月份分组按五类组件的发生月份切桶，因此同一条报名会出现在多个月份行里；其余分组按报名整体归属，
+   * 没有区间内消费的报名仍保留一行零值，保证「汇总合计 = 明细合计」。
+   */
+  public StudentConsumptionSummary studentConsumptionSummary(
+      UUID schoolId, String fromText, String toText, String groupByText) {
+    if (schoolId == null) throw new IllegalArgumentException("需要学校");
+    var range = consumptionRange(fromText, toText);
+    var groupBy = consumptionGrouping(groupByText);
+    var teachingScope = actors.requireResourceScope("TEACHING");
+    var fundsActor = actors.requireAction("FUNDS_READ");
+    var reportActor = actors.requireAction("FINANCE_REPORT_READ");
+    if (!teachingScope.tenantId().equals(fundsActor.tenantId())
+        || !teachingScope.tenantId().equals(reportActor.tenantId())
+        || !teachingScope.readableSchoolIds().contains(schoolId)
+        || !fundsActor.schools().contains(schoolId)
+        || !reportActor.schools().contains(schoolId))
+      throw new AccessDeniedException("无该学校学员消费报表权限");
+    return tx.execute(
+        teachingScope.tenantId(),
+        () -> {
+          requireConsumptionReportScopeInTransaction(schoolId);
+          return consumptionSummary(schoolId, range, groupBy);
+        });
+  }
+
+  /** 学员消费明细 CSV：翻页取数保证与明细接口同口径，超过 5000 行按导出上限拒绝。 */
+  public String exportStudentConsumptionCsv(
+      UUID schoolId,
+      String fromText,
+      String toText,
+      UUID studentId,
+      UUID enrollmentId,
+      UUID classId,
+      Integer settlementMode) {
+    if (schoolId == null) throw new IllegalArgumentException("需要学校");
+    var range = consumptionRange(fromText, toText);
+    var teachingScope = actors.requireResourceScope("TEACHING");
+    var fundsActor = actors.requireAction("FUNDS_READ");
+    var reportActor = actors.requireAction("FINANCE_REPORT_READ");
+    if (!teachingScope.tenantId().equals(fundsActor.tenantId())
+        || !teachingScope.tenantId().equals(reportActor.tenantId())
+        || !teachingScope.readableSchoolIds().contains(schoolId)
+        || !fundsActor.schools().contains(schoolId)
+        || !reportActor.schools().contains(schoolId))
+      throw new AccessDeniedException("无该学校学员消费报表权限");
+    try (var ignored = RequestTrace.open(RequestTrace.Source.APPLICATION)) {
+      return tx.execute(
+          teachingScope.tenantId(),
+          () -> {
+            var verified = actors.requireResourceScopeInTransaction("TEACHING");
+            requireConsumptionReportScopeInTransaction(schoolId);
+            var filter =
+                new EnrollmentQueries.ConsumptionFilter(
+                    studentId, enrollmentId, classId, settlementMode);
+            var csv = new StringBuilder("\ufeff");
+            csv.append("学员,报名编号,报名状态,结算方式,应收,已退金额,课次消费金额,")
+                .append("课次消费课时,服务费消费金额,额外消费金额,差额,净消费合计,")
+                .append("剩余课时,剩余应收\r\n");
+            var rows = 0;
+            for (var page = 0; ; page++) {
+              var items = consumptionPage(schoolId, range, filter, page, 100).items();
+              if (items.isEmpty()) break;
+              CsvExport.requireComplete(rows + items.size());
+              for (var item : items) {
+                csv.append(CsvExport.cell(item.studentName()))
+                    .append(',')
+                    .append(CsvExport.cell(item.enrollmentId().toString()))
+                    .append(',')
+                    .append(CsvExport.cell(item.enrollmentStatus()))
+                    .append(',')
+                    .append(item.settlementMode())
+                    .append(',')
+                    .append(item.price())
+                    .append(',')
+                    .append(item.refundedAmount())
+                    .append(',')
+                    .append(item.consumedAmount())
+                    .append(',')
+                    .append(item.consumedHours())
+                    .append(',')
+                    .append(item.serviceFeeAmount())
+                    .append(',')
+                    .append(item.extraAmount())
+                    .append(',')
+                    .append(item.differenceAmount())
+                    .append(',')
+                    .append(item.netConsumption())
+                    .append(',')
+                    .append(item.remainingHours())
+                    .append(',')
+                    .append(item.remainingReceivable())
+                    .append("\r\n");
+              }
+              rows += items.size();
+            }
+            auditTeachingExport(verified, schoolId, "CONSUMPTION_EXPORTED", "rows=" + rows);
+            return csv.toString();
+          });
+    }
+  }
+
+  /** 学员消费汇总 CSV：表头与汇总接口一致，末行是全校合计。 */
+  public String exportStudentConsumptionSummaryCsv(
+      UUID schoolId, String fromText, String toText, String groupByText) {
+    if (schoolId == null) throw new IllegalArgumentException("需要学校");
+    var range = consumptionRange(fromText, toText);
+    var groupBy = consumptionGrouping(groupByText);
+    var teachingScope = actors.requireResourceScope("TEACHING");
+    var fundsActor = actors.requireAction("FUNDS_READ");
+    var reportActor = actors.requireAction("FINANCE_REPORT_READ");
+    if (!teachingScope.tenantId().equals(fundsActor.tenantId())
+        || !teachingScope.tenantId().equals(reportActor.tenantId())
+        || !teachingScope.readableSchoolIds().contains(schoolId)
+        || !fundsActor.schools().contains(schoolId)
+        || !reportActor.schools().contains(schoolId))
+      throw new AccessDeniedException("无该学校学员消费报表权限");
+    try (var ignored = RequestTrace.open(RequestTrace.Source.APPLICATION)) {
+      return tx.execute(
+          teachingScope.tenantId(),
+          () -> {
+            var verified = actors.requireResourceScopeInTransaction("TEACHING");
+            requireConsumptionReportScopeInTransaction(schoolId);
+            var summary = consumptionSummary(schoolId, range, groupBy);
+            var csv = new StringBuilder("\ufeff");
+            csv.append("分组,人数,报名数,课次消费课时,课次消费金额,服务费消费金额,")
+                .append("额外消费金额,已退金额,差额,净消费合计\r\n");
+            CsvExport.requireComplete(summary.rows().size() + 1);
+            for (var row : summary.rows()) appendSummaryCsvRow(csv, row);
+            appendSummaryCsvRow(csv, summary.total());
+            auditTeachingExport(
+                verified,
+                schoolId,
+                "CONSUMPTION_SUMMARY_EXPORTED",
+                "group_by=" + summary.groupBy() + ";rows=" + summary.rows().size());
+            return csv.toString();
+          });
+    }
+  }
+
+  private static void appendSummaryCsvRow(
+      StringBuilder csv, StudentConsumptionSummaryRow row) {
+    csv.append(CsvExport.cell(row.groupLabel()))
+        .append(',')
+        .append(row.studentCount())
+        .append(',')
+        .append(row.enrollmentCount())
+        .append(',')
+        .append(row.consumedHours())
+        .append(',')
+        .append(row.lessonAmount())
+        .append(',')
+        .append(row.serviceFeeAmount())
+        .append(',')
+        .append(row.extraAmount())
+        .append(',')
+        .append(row.refundedAmount())
+        .append(',')
+        .append(row.differenceAmount())
+        .append(',')
+        .append(row.netConsumption())
+        .append("\r\n");
+  }
+
+  /** 事务内复核：教务学校范围、资金读取、学员消费报表动作三签一致，否则拒绝。 */
+  private void requireConsumptionReportScopeInTransaction(UUID schoolId) {
+    var teachingScope = actors.requireResourceScopeInTransaction("TEACHING");
+    var fundsActor = actors.requireActionInTransaction("FUNDS_READ");
+    var reportActor = actors.requireActionInTransaction("FINANCE_REPORT_READ");
+    if (!teachingScope.readableSchoolIds().contains(schoolId)
+        || !fundsActor.schools().contains(schoolId)
+        || !reportActor.schools().contains(schoolId))
+      throw new AccessDeniedException("无该学校学员消费报表权限");
+  }
+
+  private StudentConsumptionPage consumptionPage(
+      UUID schoolId,
+      ConsumptionRange range,
+      EnrollmentQueries.ConsumptionFilter filter,
+      int page,
+      int size) {
+    var curriculumScope = curriculumReadScope(schoolId);
+    var allowedCurricula =
+        curriculumScope.unrestricted() ? null : curriculumScope.ids().stream().sorted().toList();
+    var bases = enrollmentQueries.consumptionBase(schoolId, allowedCurricula, filter, page, size);
+    var enrollmentIds =
+        bases.items().stream().map(EnrollmentQueries.ConsumptionBase::enrollmentId).toList();
+    var totals = consumptionTotals(schoolId, range, enrollmentIds);
+    // 剩余课时与剩余应收是时点余额，不能因为查询区间变窄而变小，因此另按全量事件再聚合一次。
+    var balances =
+        consumptionTotals(schoolId, new ConsumptionRange(null, null), enrollmentIds);
+    var studentIds =
+        bases.items().stream().map(EnrollmentQueries.ConsumptionBase::studentId).toList();
+    var studentNames = students.names(studentIds);
+    var items =
+        bases.items().stream()
+            .map(
+                base ->
+                    consumptionRow(
+                        base,
+                        totals.get(base.enrollmentId()),
+                        balances.get(base.enrollmentId()),
+                        studentNames))
+            .toList();
+    return new StudentConsumptionPage(items, bases.page(), bases.size(), bases.total());
+  }
+
+  /**
+   * 组装明细行：净消费合计把课次、服务费、额外和带符号差额相加；剩余应收再扣掉已退回学员的钱。
+   *
+   * <p>剩余课时沿用「已购 − 已消费 − 已取消」，与既有报名对账口径一致。
+   */
+  private StudentConsumptionRow consumptionRow(
+      EnrollmentQueries.ConsumptionBase base,
+      ConsumptionTotals totals,
+      ConsumptionTotals balance,
+      Map<UUID, String> studentNames) {
+    var amounts = totals == null ? ConsumptionTotals.EMPTY : totals;
+    var balanceAmounts = balance == null ? ConsumptionTotals.EMPTY : balance;
+    var net =
+        amounts.lessonAmount()
+            .add(amounts.serviceFee())
+            .add(amounts.extra())
+            .add(amounts.difference());
+    var balanceNet =
+        balanceAmounts
+            .lessonAmount()
+            .add(balanceAmounts.serviceFee())
+            .add(balanceAmounts.extra())
+            .add(balanceAmounts.difference());
+    var remainingHours =
+        new BigDecimal(base.purchasedHours())
+            .subtract(balanceAmounts.hours())
+            .subtract(new BigDecimal(base.cancelledHours()));
+    var remainingReceivable =
+        new BigDecimal(base.price()).subtract(balanceAmounts.refunded()).subtract(balanceNet);
+    return new StudentConsumptionRow(
+        base.enrollmentId(),
+        base.studentId(),
+        studentNames.getOrDefault(base.studentId(), ""),
+        base.status(),
+        base.settlementMode(),
+        base.price(),
+        base.purchasedHours(),
+        lookups.hours(amounts.hours()),
+        lookups.money(amounts.lessonAmount()),
+        base.cancelledHours(),
+        lookups.hours(remainingHours),
+        lookups.money(amounts.refunded()),
+        lookups.money(amounts.serviceFee()),
+        lookups.money(amounts.extra()),
+        lookups.money(amounts.difference()),
+        lookups.money(net),
+        lookups.money(remainingReceivable));
+  }
+
+  private Map<UUID, ConsumptionTotals> consumptionTotals(
+      UUID schoolId, ConsumptionRange range, List<UUID> enrollmentIds) {
+    var totals = new HashMap<UUID, ConsumptionTotals>();
+    if (enrollmentIds.isEmpty()) return totals;
+    var arguments = new ArrayList<Object>();
+    var cte = consumptionEventCte(schoolId, range, enrollmentIds, arguments);
+    var rows =
+        sql.fetch(
+            cte
+                + " select enrollment_id,coalesce(sum(hours),0) as consumed_hours,"
+                + "coalesce(sum(lesson_amount),0) as lesson_amount,"
+                + "coalesce(sum(service_fee),0) as service_fee,"
+                + "coalesce(sum(extra),0) as extra,"
+                + "coalesce(sum(difference),0) as difference,"
+                + "coalesce(sum(refunded),0) as refunded from events group by enrollment_id",
+            arguments.toArray());
+    for (var row : rows)
+      totals.put(
+          row.get("enrollment_id", UUID.class),
+          new ConsumptionTotals(
+              row.get("consumed_hours", BigDecimal.class),
+              row.get("lesson_amount", BigDecimal.class),
+              row.get("service_fee", BigDecimal.class),
+              row.get("extra", BigDecimal.class),
+              row.get("difference", BigDecimal.class),
+              row.get("refunded", BigDecimal.class)));
+    return totals;
+  }
+
+  /**
+   * 公共 CTE：先把学校（含教学项目范围）内的报名取出，再把五类金额事件按各自发生日展开。
+   *
+   * <p>发生日归属：课次消费取课次日期（期初消耗退化为 opening_occurred_on），服务费取 consumed_on，
+   * 额外消费取 occurred_on，差额取台账期间首日，现金退款取 Asia/Shanghai 支付日期。日期参数追加在
+   * enrollmentIds 之后，调用方必须按此顺序补参。
+   */
+  private String consumptionEventCte(
+      UUID schoolId,
+      ConsumptionRange range,
+      List<UUID> enrollmentIds,
+      List<Object> arguments) {
+    var curriculumScope = curriculumReadScope(schoolId);
+    arguments.add(schoolId);
+    var scopePredicate = new StringBuilder();
+    if (!curriculumScope.unrestricted()) {
+      var ids = curriculumScope.ids().stream().sorted().toList();
+      if (ids.isEmpty()) {
+        scopePredicate.append(" and false");
+      } else {
+        var marks = String.join(",", Collections.nCopies(ids.size(), "?"));
+        scopePredicate
+            .append(" and exists(select 1 from enrollment.enrollment_course visible_course")
+            .append(" where visible_course.enrollment_id=e.id and visible_course.curriculum_id")
+            .append(" in (")
+            .append(marks)
+            .append(")) and not exists(select 1 from enrollment.enrollment_course hidden_course")
+            .append(" where hidden_course.enrollment_id=e.id")
+            .append(" and hidden_course.curriculum_id not in (")
+            .append(marks)
+            .append("))");
+        arguments.addAll(ids);
+        arguments.addAll(ids);
+      }
+    }
+    if (enrollmentIds != null) {
+      var marks = String.join(",", Collections.nCopies(enrollmentIds.size(), "?"));
+      scopePredicate.append(" and e.id in (").append(marks).append(")");
+      arguments.addAll(enrollmentIds);
+    }
+    var datePredicate = new StringBuilder();
+    if (range.from() != null) {
+      datePredicate.append(" and occurred_on >= ?");
+      arguments.add(range.from());
+    }
+    if (range.to() != null) {
+      datePredicate.append(" and occurred_on <= ?");
+      arguments.add(range.to());
+    }
+    return "with scoped as (select e.id as enrollment_id,e.student_id,e.settlement_mode"
+        + " from enrollment.enrollment e where e.school_id=?"
+        + scopePredicate
+        + "), events as (select * from ("
+        + "select sc.enrollment_id,sc.student_id,sc.settlement_mode,"
+        + "coalesce(l.lesson_date,c.opening_occurred_on) as occurred_on,c.hours as hours,"
+        + "c.amount as lesson_amount,0::numeric as service_fee,0::numeric as extra,"
+        + "0::numeric as difference,0::numeric as refunded"
+        + " from scoped sc join teaching.consumption c on c.enrollment_id=sc.enrollment_id"
+        + " left join teaching.lesson l on l.id=c.lesson_id"
+        + " union all select sc.enrollment_id,sc.student_id,sc.settlement_mode,s.consumed_on,"
+        + "0::numeric,0::numeric,s.amount,0::numeric,0::numeric,0::numeric"
+        + " from scoped sc join enrollment.service_fee_consumption s"
+        + " on s.enrollment_id=sc.enrollment_id where s.status='APPROVED'"
+        + " union all select sc.enrollment_id,sc.student_id,sc.settlement_mode,x.occurred_on,"
+        + "0::numeric,0::numeric,0::numeric,x.amount,0::numeric,0::numeric"
+        + " from scoped sc join enrollment.extra_consumption x"
+        + " on x.enrollment_id=sc.enrollment_id where x.status='APPROVED'"
+        + " union all select sc.enrollment_id,sc.student_id,sc.settlement_mode,"
+        + "to_date(d.period || '-01','YYYY-MM-DD'),0::numeric,0::numeric,0::numeric,0::numeric,"
+        + "d.amount_delta,0::numeric from scoped sc join finance.difference_ledger d"
+        + " on d.enrollment_id=sc.enrollment_id where d.status='APPROVED'"
+        + " union all select sc.enrollment_id,sc.student_id,sc.settlement_mode,"
+        + "(r.paid_at at time zone 'Asia/Shanghai')::date,0::numeric,0::numeric,0::numeric,"
+        + "0::numeric,0::numeric,r.amount from scoped sc join funds.cash_refund r"
+        + " on r.enrollment_id=sc.enrollment_id where r.status='PAID'"
+        + ") raw where true"
+        + datePredicate
+        + ")";
+  }
+
+  private static String perEnrollmentCte() {
+    return ", per_enrollment as (select s.enrollment_id,s.student_id,s.settlement_mode,"
+        + "coalesce(sum(ev.hours),0) as hours_,"
+        + "coalesce(sum(ev.lesson_amount),0) as lesson_amount,"
+        + "coalesce(sum(ev.service_fee),0) as service_fee,"
+        + "coalesce(sum(ev.extra),0) as extra,"
+        + "coalesce(sum(ev.refunded),0) as refunded,"
+        + "coalesce(sum(ev.difference),0) as difference"
+        + " from scoped s left join events ev on ev.enrollment_id=s.enrollment_id"
+        + " group by s.enrollment_id,s.student_id,s.settlement_mode)";
+  }
+
+  private static String summaryAggregates() {
+    return " count(distinct student_id) as student_count,"
+        + " count(distinct enrollment_id) as enrollment_count,"
+        + " coalesce(sum(hours_),0) as consumed_hours,"
+        + " coalesce(sum(lesson_amount),0) as lesson_amount,"
+        + " coalesce(sum(service_fee),0) as service_fee,"
+        + " coalesce(sum(extra),0) as extra,"
+        + " coalesce(sum(refunded),0) as refunded,"
+        + " coalesce(sum(difference),0) as difference from per_enrollment";
+  }
+
+  private StudentConsumptionSummary consumptionSummary(
+      UUID schoolId, ConsumptionRange range, String groupBy) {
+    var rowArguments = new ArrayList<Object>();
+    var rowsSql = consumptionSummaryRowsSql(schoolId, range, groupBy, rowArguments);
+    var rows =
+        sql.fetch(rowsSql, rowArguments.toArray()).map(row -> summaryRow(row));
+    var totalArguments = new ArrayList<Object>();
+    var totalSql = consumptionSummaryTotalSql(schoolId, range, groupBy, totalArguments);
+    var total = summaryRow(sql.fetchOne(totalSql, totalArguments.toArray()));
+    return new StudentConsumptionSummary(
+        range.from() == null ? null : range.from().toString(),
+        range.to() == null ? null : range.to().toString(),
+        groupBy,
+        rows,
+        total);
+  }
+
+  private String consumptionSummaryRowsSql(
+      UUID schoolId, ConsumptionRange range, String groupBy, List<Object> arguments) {
+    var cte = consumptionEventCte(schoolId, range, null, arguments);
+    if (groupBy.equals("MONTH"))
+      return cte
+          + " select to_char(occurred_on,'YYYY-MM') as group_key,"
+          + " to_char(occurred_on,'YYYY-MM') as group_label,"
+          + " count(distinct student_id) as student_count,"
+          + " count(distinct enrollment_id) as enrollment_count,"
+          + " coalesce(sum(hours),0) as consumed_hours,"
+          + " coalesce(sum(lesson_amount),0) as lesson_amount,"
+          + " coalesce(sum(service_fee),0) as service_fee,"
+          + " coalesce(sum(extra),0) as extra,"
+          + " coalesce(sum(refunded),0) as refunded,"
+          + " coalesce(sum(difference),0) as difference"
+          + " from events where occurred_on is not null group by 1 order by 1";
+    if (groupBy.equals("MODE"))
+      return cte
+          + perEnrollmentCte()
+          + " select per_enrollment.settlement_mode::text as group_key,"
+          + " case per_enrollment.settlement_mode"
+          + " when 0 then '自动' when 1 then '平均价格' when 2 then '课程匹配'"
+          + " when 3 then '完全匹配' when 4 then '平均价格·退课时后实际费用'"
+          + " when 5 then '完全匹配·退课时后实际费用'"
+          + " else '模式' || per_enrollment.settlement_mode end as group_label,"
+          + summaryAggregates()
+          + " group by 1,2 order by 1";
+    if (groupBy.equals("STUDENT"))
+      return cte
+          + perEnrollmentCte()
+          + " select per_enrollment.student_id::text as group_key,"
+          + " coalesce(student.name,'') as group_label,"
+          + summaryAggregates()
+          + " left join archive.student student on student.id=per_enrollment.student_id"
+          + " group by 1,2 order by 2,1";
+    return cte
+        + perEnrollmentCte()
+        + " select per_enrollment.enrollment_id::text as group_key,"
+        + " coalesce(student.name,'') || ' / '"
+        + " || left(per_enrollment.enrollment_id::text,8) as group_label,"
+        + summaryAggregates()
+        + " left join archive.student student on student.id=per_enrollment.student_id"
+        + " group by 1,2 order by 2,1";
+  }
+
+  private String consumptionSummaryTotalSql(
+      UUID schoolId, ConsumptionRange range, String groupBy, List<Object> arguments) {
+    var cte = consumptionEventCte(schoolId, range, null, arguments);
+    if (groupBy.equals("MONTH"))
+      return cte
+          + " select 'TOTAL' as group_key,'合计' as group_label,"
+          + " count(distinct student_id) as student_count,"
+          + " count(distinct enrollment_id) as enrollment_count,"
+          + " coalesce(sum(hours),0) as consumed_hours,"
+          + " coalesce(sum(lesson_amount),0) as lesson_amount,"
+          + " coalesce(sum(service_fee),0) as service_fee,"
+          + " coalesce(sum(extra),0) as extra,"
+          + " coalesce(sum(refunded),0) as refunded,"
+          + " coalesce(sum(difference),0) as difference"
+          + " from events where occurred_on is not null";
+    return cte
+        + perEnrollmentCte()
+        + " select 'TOTAL' as group_key,'合计' as group_label,"
+        + summaryAggregates();
+  }
+
+  private StudentConsumptionSummaryRow summaryRow(org.jooq.Record row) {
+    var hours = row.get("consumed_hours", BigDecimal.class);
+    var lesson = row.get("lesson_amount", BigDecimal.class);
+    var serviceFee = row.get("service_fee", BigDecimal.class);
+    var extra = row.get("extra", BigDecimal.class);
+    var refunded = row.get("refunded", BigDecimal.class);
+    var difference = row.get("difference", BigDecimal.class);
+    return new StudentConsumptionSummaryRow(
+        row.get("group_key", String.class),
+        row.get("group_label", String.class),
+        row.get("student_count", Long.class),
+        row.get("enrollment_count", Long.class),
+        lookups.hours(hours),
+        lookups.money(lesson),
+        lookups.money(serviceFee),
+        lookups.money(extra),
+        lookups.money(refunded),
+        lookups.money(difference),
+        lookups.money(lesson.add(serviceFee).add(extra).add(difference)));
+  }
+
+  private void auditTeachingExport(
+      ResourceScope scope, UUID schoolId, String action, String changedFields) {
+    sql.execute(
+        "insert into audit.teaching_event(tenant_id,actor_id,action,resource_id,school_id,"
+            + "changed_fields,trace_id) values (?,?,?,?,?,?,?)",
+        scope.tenantId(),
+        scope.accountId(),
+        action,
+        schoolId,
+        schoolId,
+        changedFields,
+        RequestTrace.id());
+  }
+
+  private static ConsumptionRange consumptionRange(String fromText, String toText) {
+    var from = fromText == null || fromText.isBlank() ? null : workbenchDate(fromText);
+    var to = toText == null || toText.isBlank() ? null : workbenchDate(toText);
+    if (from != null && to != null && to.isBefore(from))
+      throw new IllegalArgumentException("结束日期不能早于起始日期");
+    return new ConsumptionRange(from, to);
+  }
+
+  private static String consumptionGrouping(String input) {
+    var value =
+        input == null || input.isBlank() ? "ENROLLMENT" : input.trim().toUpperCase(Locale.ROOT);
+    if (!value.equals("ENROLLMENT")
+        && !value.equals("STUDENT")
+        && !value.equals("MODE")
+        && !value.equals("MONTH"))
+      throw new IllegalArgumentException("分组维度须为 ENROLLMENT、STUDENT、MODE 或 MONTH");
+    return value;
+  }
+
+  private record ConsumptionRange(LocalDate from, LocalDate to) {}
+
+  private record ConsumptionTotals(
+      BigDecimal hours,
+      BigDecimal lessonAmount,
+      BigDecimal serviceFee,
+      BigDecimal extra,
+      BigDecimal difference,
+      BigDecimal refunded) {
+    private static final ConsumptionTotals EMPTY =
+        new ConsumptionTotals(
+            BigDecimal.ZERO, BigDecimal.ZERO, BigDecimal.ZERO, BigDecimal.ZERO, BigDecimal.ZERO,
+            BigDecimal.ZERO);
+  }
+
 
   public ClassConsumptionReport classConsumptionReport(
       UUID schoolId, String fromText, String toText) {
@@ -561,7 +1062,6 @@ class TeachingReporting {
                       + " as reason_summary from (select reason_code,reason_label_snapshot,count(*) as reason_total"
                       + " from teaching.effective_attendance where lesson_id=l.id and reason_code is not null"
                       + " group by reason_code,reason_label_snapshot) reason_count) reason_summary on true"
-                      + " where c.school_id=? and l.lesson_date between ? and ?"
                       + " and (cast(? as text) is null or exists (select 1 from teaching.effective_attendance reason_filter"
                       + " where reason_filter.lesson_id=l.id and reason_filter.reason_code=cast(? as text)))"
                       + curriculumPredicate

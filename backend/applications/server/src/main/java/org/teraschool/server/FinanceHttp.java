@@ -14,16 +14,19 @@ class FinanceHttp {
   private final PeriodLockPreviewQueries previews;
   private final PeriodCommands commands;
   private final FinancialReportQueries reports;
+  private final BalanceCheckQueries balanceChecks;
 
   FinanceHttp(
       PeriodQueries queries,
       PeriodLockPreviewQueries previews,
       PeriodCommands commands,
-      FinancialReportQueries reports) {
+      FinancialReportQueries reports,
+      BalanceCheckQueries balanceChecks) {
     this.queries = queries;
     this.previews = previews;
     this.commands = commands;
     this.reports = reports;
+    this.balanceChecks = balanceChecks;
   }
 
   @GetMapping("/api/finance/capabilities")
@@ -65,6 +68,32 @@ class FinanceHttp {
             "Content-Disposition",
             "attachment; filename=\"collection-summary.csv\"")
         .body(reports.exportCollectionSummaryCsv(schoolId, from, to, groupBy));
+  }
+
+  /** 资金课时对账：filter=mismatch 只返回有差异的报名，all 返回全部；汇总不受分页影响。 */
+  @GetMapping("/api/finance/reports/balance-check")
+  BalanceCheckReport balanceCheck(
+      @RequestParam UUID schoolId,
+      @RequestParam String from,
+      @RequestParam String to,
+      @RequestParam(defaultValue = "mismatch") String filter,
+      @RequestParam(defaultValue = "0") int page,
+      @RequestParam(defaultValue = "50") int size) {
+    return balanceChecks.balanceCheck(schoolId, from, to, filter, page, size);
+  }
+
+  /** 对账差异明细 CSV：UTF-8 BOM、单次最多 5000 行，导出写审计。 */
+  @GetMapping(
+      value = "/api/finance/reports/balance-check/export",
+      produces = "text/csv; charset=UTF-8")
+  ResponseEntity<String> exportBalanceCheck(
+      @RequestParam UUID schoolId,
+      @RequestParam String from,
+      @RequestParam String to,
+      @RequestParam(defaultValue = "mismatch") String filter) {
+    return ResponseEntity.ok()
+        .header("Content-Disposition", "attachment; filename=\"balance-check.csv\"")
+        .body(balanceChecks.exportBalanceCheckCsv(schoolId, from, to, filter));
   }
 
   @GetMapping("/api/finance/reports/daily-overview")

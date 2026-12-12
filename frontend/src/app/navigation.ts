@@ -345,6 +345,22 @@ export const TENANT_NAV: NavItem[] = [
     visible: (permissions) => granted(permissions, "FUNDS_READ"),
   },
   {
+    path: "/finance/consumption",
+    label: "学员消费",
+    group: "财务",
+    enabled: true,
+    title: "学员消费",
+    visible: (permissions) => granted(permissions, "FINANCE_REPORT_READ"),
+  },
+  {
+    path: "/finance/balance-check",
+    label: "资金课时对账",
+    group: "财务",
+    enabled: true,
+    title: "资金课时对账",
+    visible: (permissions) => granted(permissions, "FINANCE_REPORT_READ"),
+  },
+  {
     path: "/finance/settlement",
     label: "结算工作台",
     group: "财务",

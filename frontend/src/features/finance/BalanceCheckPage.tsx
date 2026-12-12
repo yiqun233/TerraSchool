@@ -1,0 +1,378 @@
+import { useState } from "react";
+import { useQuery } from "@tanstack/react-query";
+import { Alert, Button, Input, Segmented, Select, Space, Table, Typography } from "antd";
+import type { TableColumnsType } from "antd";
+import { api, downloadCsv } from "../../shared/http";
+import { Page, PageHeader, PageState, StatStrip, Toolbar } from "../../shared/ui/Page";
+import { useSession } from "../../app/session";
+
+/** 全校区间汇总块；金额与课时都是后端格式化好的十进制字符串。 */
+interface BalanceCheckSummary {
+  schoolId: string;
+  from: string;
+  to: string;
+  openingAmount: string;
+  receiptAmount: string;
+  cashRefundAmount: string;
+  allocatedAmount: string;
+  accountBalanceAmount: string;
+  receivableAmount: string;
+  consumedAmount: string;
+  refundedAmount: string;
+  bookDifferenceAmount: string;
+  purchasedHours: string;
+  consumedHours: string;
+  cancelledHours: string;
+  remainingHours: string;
+}
+
+interface BalanceCheckRow {
+  enrollmentId: string;
+  studentId: string;
+  studentName: string;
+  campusName: string;
+  settlementMode: number;
+  receivableAmount: string;
+  receivedAmount: string;
+  allocatedAmount: string;
+  consumedAmount: string;
+  refundedAmount: string;
+  accountBalanceAmount: string;
+  fundDifferenceAmount: string;
+  purchasedHours: string;
+  consumedHours: string;
+  remainingHours: string;
+  hoursDifference: string;
+}
+
+interface BalanceCheckGroup {
+  dimension: string;
+  key: string;
+  label: string;
+  rowCount: number;
+  fundDifferenceAmount: string;
+  hoursDifference: string;
+}
+
+interface BalanceCheckReport {
+  summary: BalanceCheckSummary;
+  rows: BalanceCheckRow[];
+  page: number;
+  size: number;
+  total: number;
+  settlementModeGroups: BalanceCheckGroup[];
+  campusGroups: BalanceCheckGroup[];
+}
+
+const FILTERS = [
+  { value: "mismatch", label: "只看差异" },
+  { value: "all", label: "全部报名" },
+] as const;
+
+type Filter = (typeof FILTERS)[number]["value"];
+
+const MODE_TEXT: Record<number, string> = {
+  0: "自动",
+  1: "平均价格",
+  2: "课程匹配",
+  3: "完全匹配",
+  4: "平均价格·退课后实际费用",
+  5: "完全匹配·退课后实际费用",
+};
+
+function monthRange() {
+  const now = new Date();
+  const year = now.getFullYear();
+  const month = String(now.getMonth() + 1).padStart(2, "0");
+  const end = new Date(year, now.getMonth() + 1, 0).getDate();
+  return {
+    from: year + "-" + month + "-01",
+    to: year + "-" + month + "-" + String(end).padStart(2, "0"),
+  };
+}
+
+async function readJson<T>(path: string, onUnauthorized: () => void): Promise<T> {
+  const response = await fetch(path, { credentials: "include" });
+  if (response.status === 401) {
+    onUnauthorized();
+    throw new Error("登录已失效，请重新登录");
+  }
+  if (response.status === 403)
+    throw new Error("当前账号没有资金课时对账权限（需要财务报表查看与资金查看）");
+  if (!response.ok) {
+    const problem = (await response.json().catch(() => null)) as {
+      detail?: string;
+    } | null;
+    throw new Error(problem?.detail ?? "无法读取对账报表");
+  }
+  return (await response.json()) as T;
+}
+
+/**
+ * 资金、课时与差异核对（H14-01）。
+ *
+ * <p>顶部汇总不受分页影响；明细只列有差异的报名（可切到全部），差异分组给出按结算方式与按校区的小计。
+ * 对账只读，锁月期间也能查。
+ */
+export function BalanceCheckPage({
+  onUnauthorized,
+}: {
+  onUnauthorized: () => void;
+}) {
+  const { permissions } = useSession();
+  const [schoolId, setSchoolId] = useState<string>();
+  const [range, setRange] = useState(monthRange);
+  const [filter, setFilter] = useState<Filter>("mismatch");
+  const [page, setPage] = useState(0);
+  const [size, setSize] = useState(50);
+
+  const capabilities = useQuery({
+    queryKey: ["funds-capabilities"],
+    queryFn: async ({ signal }) => {
+      const { data, response } = await api.GET("/api/funds/capabilities", { signal });
+      if (response.status === 401) {
+        onUnauthorized();
+        throw new Error("登录已失效，请重新登录");
+      }
+      if (!response.ok || !data) throw new Error("无法读取学校范围");
+      return data;
+    },
+  });
+
+  const schools = capabilities.data?.schools ?? [];
+  const current = schoolId ?? schools[0]?.id;
+  const canExport = !!permissions?.grantedActions?.includes("FINANCE_REPORT_READ");
+  const validRange = !!range.from && !!range.to && range.from <= range.to;
+
+  const report = useQuery({
+    queryKey: ["balance-check", current, range.from, range.to, filter, page, size],
+    enabled: !!current && validRange,
+    queryFn: () => {
+      const query = new URLSearchParams({
+        schoolId: current!,
+        from: range.from,
+        to: range.to,
+        filter,
+        page: String(page),
+        size: String(size),
+      });
+      return readJson<BalanceCheckReport>(
+        "/api/finance/reports/balance-check?" + query.toString(),
+        onUnauthorized,
+      );
+    },
+  });
+
+  function exportCsv() {
+    const query = new URLSearchParams({
+      schoolId: current!,
+      from: range.from,
+      to: range.to,
+      filter,
+    });
+    void downloadCsv(
+      "/api/finance/reports/balance-check/export?" + query.toString(),
+      "资金课时对账-" + range.from + "-" + range.to + ".csv",
+    );
+  }
+
+  if (capabilities.error)
+    return (
+      <PageState
+        title="资金课时对账"
+        description="正在确认当前账号的学校范围。"
+        stateTitle="无法读取学校范围"
+        stateHint={capabilities.error.message}
+        action={<Button onClick={() => void capabilities.refetch()}>重试</Button>}
+      />
+    );
+  if (capabilities.isPending)
+    return <PageState title="资金课时对账" description="正在读取学校范围。" loading />;
+  if (schools.length === 0)
+    return (
+      <PageState
+        title="资金课时对账"
+        stateTitle="当前范围内没有可查看的学校"
+        stateHint="请先建校并给账号分配学校范围，对账报表才会可用。"
+      />
+    );
+
+  const summary = report.data?.summary;
+  const rows = report.data?.rows ?? [];
+  const groupColumns: TableColumnsType<BalanceCheckGroup> = [
+    { title: "分组", dataIndex: "label" },
+    { title: "条数", dataIndex: "rowCount", align: "right" },
+    {
+      title: "资金差异合计",
+      dataIndex: "fundDifferenceAmount",
+      align: "right",
+      className: "ts-numeric",
+    },
+    {
+      title: "课时差异合计",
+      dataIndex: "hoursDifference",
+      align: "right",
+      className: "ts-numeric",
+    },
+  ];
+
+  return (
+    <Page>
+      <PageHeader
+        title="资金课时对账"
+        description="从原始凭证重算资金与课时平衡：账面差异 = 实收 − 现金退款 − 已消费 − 账户余额；资金差异 = 已收 − 已分配，课时差异 = 已购课时 − 已取消课时 − 已排课程课时。"
+        actions={
+          <Space>
+            <Button onClick={() => void report.refetch()} loading={report.isFetching}>
+              刷新
+            </Button>
+            {canExport ? <Button onClick={exportCsv}>导出 CSV</Button> : null}
+          </Space>
+        }
+      />
+      <Toolbar>
+        <Select
+          aria-label="归属学校"
+          style={{ width: 200 }}
+          value={current}
+          options={schools.map((item) => ({ value: item.id, label: item.name }))}
+          onChange={(value) => {
+            setSchoolId(value);
+            setPage(0);
+          }}
+        />
+        <Input
+          aria-label="开始日期"
+          type="date"
+          value={range.from}
+          onChange={(event) => {
+            setRange((value) => ({ ...value, from: event.target.value }));
+            setPage(0);
+          }}
+        />
+        <Input
+          aria-label="结束日期"
+          type="date"
+          value={range.to}
+          onChange={(event) => {
+            setRange((value) => ({ ...value, to: event.target.value }));
+            setPage(0);
+          }}
+        />
+        <Segmented
+          value={filter}
+          options={FILTERS.map((item) => ({ value: item.value, label: item.label }))}
+          onChange={(value) => {
+            setFilter(value as Filter);
+            setPage(0);
+          }}
+        />
+      </Toolbar>
+      {report.error ? <Alert type="error" showIcon title={report.error.message} /> : null}
+      <StatStrip
+        items={[
+          { label: "期初", value: summary?.openingAmount ?? "0.00" },
+          { label: "实收", value: summary?.receiptAmount ?? "0.00" },
+          { label: "现金退款", value: summary?.cashRefundAmount ?? "0.00" },
+          { label: "有效分配", value: summary?.allocatedAmount ?? "0.00" },
+          { label: "账户余额", value: summary?.accountBalanceAmount ?? "0.00" },
+          { label: "应收总额", value: summary?.receivableAmount ?? "0.00" },
+          { label: "已消费", value: summary?.consumedAmount ?? "0.00" },
+          { label: "已退总额", value: summary?.refundedAmount ?? "0.00" },
+          { label: "账面差异", value: summary?.bookDifferenceAmount ?? "0.00" },
+          { label: "已购课时", value: summary?.purchasedHours ?? "0.0" },
+          { label: "已消费课时", value: summary?.consumedHours ?? "0.0" },
+          { label: "已取消课时", value: summary?.cancelledHours ?? "0.0" },
+          { label: "剩余课时", value: summary?.remainingHours ?? "0.0" },
+        ]}
+      />
+      <Table<BalanceCheckRow>
+        rowKey={(row) => row.enrollmentId}
+        size="small"
+        loading={report.isFetching}
+        dataSource={rows}
+        pagination={{
+          current: page + 1,
+          pageSize: size,
+          total: report.data?.total ?? 0,
+          showSizeChanger: false,
+          onChange: (next, nextSize) => {
+            setPage(next - 1);
+            setSize(nextSize);
+          },
+        }}
+        scroll={{ x: 1560 }}
+        columns={[
+          { title: "学员", dataIndex: "studentName", fixed: "left", width: 120 },
+          {
+            title: "模式",
+            dataIndex: "settlementMode",
+            width: 150,
+            render: (value: number) => MODE_TEXT[value] ?? "模式" + value,
+          },
+          {
+            title: "校区",
+            dataIndex: "campusName",
+            width: 120,
+            render: (value: string) => value || "未分配校区",
+          },
+          { title: "应收", dataIndex: "receivableAmount", align: "right", className: "ts-numeric" },
+          { title: "已收", dataIndex: "receivedAmount", align: "right", className: "ts-numeric" },
+          { title: "已分配", dataIndex: "allocatedAmount", align: "right", className: "ts-numeric" },
+          { title: "已消费", dataIndex: "consumedAmount", align: "right", className: "ts-numeric" },
+          { title: "已退", dataIndex: "refundedAmount", align: "right", className: "ts-numeric" },
+          {
+            title: "账户余额",
+            dataIndex: "accountBalanceAmount",
+            align: "right",
+            className: "ts-numeric",
+          },
+          {
+            title: "资金差异",
+            dataIndex: "fundDifferenceAmount",
+            align: "right",
+            className: "ts-numeric",
+          },
+          { title: "已购课时", dataIndex: "purchasedHours", align: "right", className: "ts-numeric" },
+          { title: "已消费课时", dataIndex: "consumedHours", align: "right", className: "ts-numeric" },
+          { title: "剩余课时", dataIndex: "remainingHours", align: "right", className: "ts-numeric" },
+          {
+            title: "课时差异",
+            dataIndex: "hoursDifference",
+            align: "right",
+            className: "ts-numeric",
+          },
+        ]}
+        footer={() =>
+          rows.length === 0 ? (
+            <Typography.Text type="secondary">
+              {filter === "mismatch" ? "该区间没有资金或课时差异。" : "没有报名数据。"}
+            </Typography.Text>
+          ) : (
+            <Typography.Text type="secondary">
+              {"共 " + (report.data?.total ?? 0) + " 条差异；账面差异 " + (summary?.bookDifferenceAmount ?? "0.00")}
+            </Typography.Text>
+          )
+        }
+      />
+      <Table<BalanceCheckGroup>
+        rowKey={(row) => row.dimension + "-" + row.key + "-mode"}
+        size="small"
+        loading={report.isFetching}
+        title={() => <Typography.Text strong>按结算方式的差异小计</Typography.Text>}
+        dataSource={report.data?.settlementModeGroups ?? []}
+        pagination={false}
+        columns={groupColumns}
+      />
+      <Table<BalanceCheckGroup>
+        rowKey={(row) => row.dimension + "-" + row.key + "-campus"}
+        size="small"
+        loading={report.isFetching}
+        title={() => <Typography.Text strong>按校区的差异小计</Typography.Text>}
+        dataSource={report.data?.campusGroups ?? []}
+        pagination={false}
+        columns={groupColumns}
+      />
+    </Page>
+  );
+}
