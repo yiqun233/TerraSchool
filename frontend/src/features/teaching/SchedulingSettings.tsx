@@ -23,7 +23,9 @@ import { api, csrf } from "../../shared/http";
 import { newRequestId } from "../../shared/ids";
 import type { components } from "../../shared/generated/api";
 import { RoomAdjustmentsTab } from "./RoomAdjustmentsTab";
+import { TeacherActivityTab } from "./TeacherActivityTab";
 import { TeacherAvailabilityTab } from "./TeacherAvailabilityTab";
+import { TeacherLeaveTab } from "./TeacherLeaveTab";
 
 type ResourceBlockView = components["schemas"]["ResourceBlockView"];
 type ResourceBlockPreview = components["schemas"]["ResourceBlockPreview"];
@@ -317,6 +319,34 @@ export function SchedulingSettings({
             label: "教师可授时段",
             children: (
               <TeacherAvailabilityTab
+                key={schoolId}
+                schoolId={schoolId}
+                canMaintain={canMaintain}
+                onError={setError}
+                onMessage={setMessage}
+                onUnauthorized={onUnauthorized}
+              />
+            ),
+          },
+          {
+            key: "teacher-leave",
+            label: "教师休假",
+            children: (
+              <TeacherLeaveTab
+                key={schoolId}
+                schoolId={schoolId}
+                canMaintain={canMaintain}
+                onError={setError}
+                onMessage={setMessage}
+                onUnauthorized={onUnauthorized}
+              />
+            ),
+          },
+          {
+            key: "teacher-activity",
+            label: "活动与酬劳",
+            children: (
+              <TeacherActivityTab
                 key={schoolId}
                 schoolId={schoolId}
                 canMaintain={canMaintain}
