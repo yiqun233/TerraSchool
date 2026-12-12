@@ -22,18 +22,14 @@ class CampusTrialCourseHttp {
   }
 
   @GetMapping("/campuses/{campusId}/trial-courses")
-  ResponseEntity<CampusTrialCourses.CampusTrialCoursesView> list(
-      @PathVariable UUID campusId) {
-    return ResponseEntity.ok()
-        .cacheControl(CacheControl.noStore())
-        .body(courses.list(campusId));
+  ResponseEntity<CampusTrialCourses.CampusTrialCoursesView> list(@PathVariable UUID campusId) {
+    return ResponseEntity.ok().cacheControl(CacheControl.noStore()).body(courses.list(campusId));
   }
 
   /** 集合替换天然幂等：请求体是替换后的完整课程标识列表，响应返回最新勾选视图。 */
   @PutMapping(value = "/campuses/{campusId}/trial-courses", consumes = "application/json")
   CampusTrialCourses.CampusTrialCoursesView save(
-      @PathVariable UUID campusId,
-      @RequestBody CampusTrialCourses.SaveCampusTrialCourses input) {
+      @PathVariable UUID campusId, @RequestBody CampusTrialCourses.SaveCampusTrialCourses input) {
     return courses.save(campusId, input);
   }
 }

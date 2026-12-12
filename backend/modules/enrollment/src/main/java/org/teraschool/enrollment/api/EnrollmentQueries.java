@@ -45,11 +45,7 @@ public interface EnrollmentQueries {
 
   /** 带学员/报名/班级/结算方式过滤的消费基底；过滤先于计数和分页，保证合计与翻页一致。 */
   ConsumptionBasePage consumptionBase(
-      UUID schoolId,
-      List<UUID> curriculumIds,
-      ConsumptionFilter filter,
-      int page,
-      int size);
+      UUID schoolId, List<UUID> curriculumIds, ConsumptionFilter filter, int page, int size);
 
   EnrollmentView detail(UUID id);
 

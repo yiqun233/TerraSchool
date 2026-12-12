@@ -13,7 +13,6 @@ import java.util.HashMap;
 import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
-import java.util.Map;
 import java.util.Set;
 import java.util.UUID;
 import org.jooq.DSLContext;
@@ -40,10 +39,8 @@ import org.teraschool.platform.api.TenantTransactions;
 /**
  * 团体培训付款与分摊。
  *
- * <p>团体付款是一笔班费而不是某个学员的收款：登记后按人数或课时分摊到当前在场成员报名，
- * 分摊合计必须与付款金额分毫不差，四舍五入的尾差统一落给最后一名成员（按报名号排序）。
- * 成员退出或转入不自动改账，由财务先看影响预览再手工重算；重算整体替换旧明细并留下审计。
- * 已关联收款单的团培付款会在收入报表里从个人收款口径剔除，避免同笔钱被计两次。
+ * <p>团体付款是一笔班费而不是某个学员的收款：登记后按人数或课时分摊到当前在场成员报名， 分摊合计必须与付款金额分毫不差，四舍五入的尾差统一落给最后一名成员（按报名号排序）。
+ * 成员退出或转入不自动改账，由财务先看影响预览再手工重算；重算整体替换旧明细并留下审计。 已关联收款单的团培付款会在收入报表里从个人收款口径剔除，避免同笔钱被计两次。
  */
 @Service
 class GroupTrainingService implements GroupTrainingQueries, GroupTrainingCommands {
@@ -139,7 +136,12 @@ class GroupTrainingService implements GroupTrainingQueries, GroupTrainingCommand
     var fingerprint =
         fingerprint(
             "GROUP_PAYMENT",
-            classId, payerName, amount.toPlainString(), method, occurredOn.toString(), command.receiptId());
+            classId,
+            payerName,
+            amount.toPlainString(),
+            method,
+            occurredOn.toString(),
+            command.receiptId());
     try (var ignored = RequestTrace.open(RequestTrace.Source.APPLICATION)) {
       var actor = actors.requireAction("FUNDS_RECEIPT");
       return tx.execute(
@@ -151,7 +153,8 @@ class GroupTrainingService implements GroupTrainingQueries, GroupTrainingCommand
             if (!verified.schools().contains(room.schoolId))
               throw new AccessDeniedException("无该学校的团体付款登记权限");
             requireGroupTraining(room);
-            var replay = previousRequest(verified, command.requestId(), fingerprint, "GROUP_PAYMENT");
+            var replay =
+                previousRequest(verified, command.requestId(), fingerprint, "GROUP_PAYMENT");
             if (replay != null) return view(requirePayment(replay), true);
             if (!schools.require(room.schoolId).active())
               throw new AccessDeniedException("学校已停用，不能登记团体付款");
@@ -177,7 +180,8 @@ class GroupTrainingService implements GroupTrainingQueries, GroupTrainingCommand
             var members = members(classId);
             if (members.isEmpty()) throw new EnrollmentConflict("GROUP_CLASS_NO_MEMBERS");
             var shares = split(amount, members, allocationMethod);
-            allocateRows(verified.tenantId(), paymentId, classId, members, shares, allocationMethod);
+            allocateRows(
+                verified.tenantId(), paymentId, classId, members, shares, allocationMethod);
             rememberRequest(verified, command.requestId(), "GROUP_PAYMENT", paymentId, fingerprint);
             audit(
                 verified,
@@ -191,8 +195,7 @@ class GroupTrainingService implements GroupTrainingQueries, GroupTrainingCommand
   }
 
   @Override
-  public GroupPaymentView reallocateGroupPayment(
-      UUID paymentId, ReallocateGroupPayment command) {
+  public GroupPaymentView reallocateGroupPayment(UUID paymentId, ReallocateGroupPayment command) {
     if (paymentId == null || command == null) throw new IllegalArgumentException("需要团体付款单和分摊方式");
     if (command.requestId() == null) throw new IllegalArgumentException("需要请求号");
     var allocationMethod = allocationMethod(command.allocationMethod());
@@ -211,20 +214,22 @@ class GroupTrainingService implements GroupTrainingQueries, GroupTrainingCommand
             requireGroupTraining(room);
             if (!"CONFIRMED".equals(payment.status))
               throw new EnrollmentConflict("GROUP_PAYMENT_NOT_CONFIRMED");
-            var replay = previousRequest(verified, command.requestId(), fingerprint, "GROUP_REALLOCATE");
+            var replay =
+                previousRequest(verified, command.requestId(), fingerprint, "GROUP_REALLOCATE");
             if (replay != null) return view(requirePayment(paymentId), true);
             periods.requireOpen(room.schoolId, payment.occurredOn);
             var members = members(payment.classId);
             if (members.isEmpty()) throw new EnrollmentConflict("GROUP_CLASS_NO_MEMBERS");
             var shares = split(payment.amount, members, allocationMethod);
             sql.execute(
-                "delete from enrollment.group_training_allocation where payment_id=?",
-                paymentId);
-            allocateRows(verified.tenantId(), paymentId, payment.classId, members, shares, allocationMethod);
+                "delete from enrollment.group_training_allocation where payment_id=?", paymentId);
+            allocateRows(
+                verified.tenantId(), paymentId, payment.classId, members, shares, allocationMethod);
             sql.execute(
                 "update enrollment.group_training_payment set version=version+1 where id=?",
                 paymentId);
-            rememberRequest(verified, command.requestId(), "GROUP_REALLOCATE", paymentId, fingerprint);
+            rememberRequest(
+                verified, command.requestId(), "GROUP_REALLOCATE", paymentId, fingerprint);
             audit(
                 verified,
                 "GROUP_PAYMENT_REALLOCATED",
@@ -252,8 +257,7 @@ class GroupTrainingService implements GroupTrainingQueries, GroupTrainingCommand
     var result = new ArrayList<BigDecimal>();
     var allocated = ZERO;
     for (int i = 0; i < members.size() - 1; i++) {
-      var share =
-          amount.multiply(weights.get(i)).divide(total, 2, RoundingMode.HALF_UP);
+      var share = amount.multiply(weights.get(i)).divide(total, 2, RoundingMode.HALF_UP);
       result.add(share);
       allocated = allocated.add(share);
     }
@@ -274,8 +278,7 @@ class GroupTrainingService implements GroupTrainingQueries, GroupTrainingCommand
 
   private static BigDecimal weight(Member member, String allocationMethod) {
     if ("HEADCOUNT".equals(allocationMethod)) return BigDecimal.ONE;
-    var remaining =
-        member.hours.subtract(member.cancelledHours).subtract(member.consumedHours);
+    var remaining = member.hours.subtract(member.cancelledHours).subtract(member.consumedHours);
     return remaining.signum() > 0 ? remaining : BigDecimal.ZERO;
   }
 
@@ -316,7 +319,10 @@ class GroupTrainingService implements GroupTrainingQueries, GroupTrainingCommand
     }
     var memberById = new HashMap<UUID, Member>();
     for (var member : members) memberById.put(member.enrollmentId, member);
-    var shares = members.isEmpty() ? List.<BigDecimal>of() : split(payment.amount, members, allocationMethod);
+    var shares =
+        members.isEmpty()
+            ? List.<BigDecimal>of()
+            : split(payment.amount, members, allocationMethod);
     var next = new HashMap<UUID, BigDecimal>();
     for (int i = 0; i < members.size(); i++) next.put(members.get(i).enrollmentId, shares.get(i));
     var keys = new LinkedHashSet<UUID>();
@@ -487,8 +493,7 @@ class GroupTrainingService implements GroupTrainingQueries, GroupTrainingCommand
 
   // ---------------------------------------------------------------- 幂等与审计
 
-  private UUID previousRequest(
-      Actor actor, UUID requestId, String fingerprint, String kind) {
+  private UUID previousRequest(Actor actor, UUID requestId, String fingerprint, String kind) {
     var row =
         sql.fetchOne(
             "select kind,fingerprint,resource_id from enrollment.creation_request"

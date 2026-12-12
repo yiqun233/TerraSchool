@@ -31,8 +31,7 @@ import org.teraschool.platform.api.TenantTransactions;
 /**
  * 差额台账：课次更正与服务费差额回记原财务月，财务独立复核后确认追加或核销。
  *
- * <p>台账本身只保存“应追加的金额与课时差额”，不对教务课时消费重复落账；课次更正批准时已由教务写入消费差额，
- * 这里批准表示财务认可该差额并允许回记原月。锁月时拒绝，必须走期间解锁后重新审核。
+ * <p>台账本身只保存“应追加的金额与课时差额”，不对教务课时消费重复落账；课次更正批准时已由教务写入消费差额， 这里批准表示财务认可该差额并允许回记原月。锁月时拒绝，必须走期间解锁后重新审核。
  */
 @Service
 class DifferenceLedgerService implements DifferenceLedger, DifferenceQueries, DifferenceCommands {
@@ -136,8 +135,7 @@ class DifferenceLedgerService implements DifferenceLedger, DifferenceQueries, Di
   }
 
   @Override
-  public String exportCsv(
-      UUID schoolId, String status, String from, String to, String sourceType) {
+  public String exportCsv(UUID schoolId, String status, String from, String to, String sourceType) {
     var actor = actors.requireAction(REVIEW);
     requireSchool(actor, schoolId);
     try (var trace = RequestTrace.open(RequestTrace.Source.APPLICATION)) {
@@ -212,9 +210,11 @@ class DifferenceLedgerService implements DifferenceLedger, DifferenceQueries, Di
                 && actor.accountId().equals(row.get("reviewed_by", UUID.class))
                 && reason.equals(row.get("review_reason", String.class)))
               return view(requireForUpdate(id));
-            if (!"PENDING".equals(current) && !("APPROVED".equals(current) && "WRITTEN_OFF".equals(target)))
+            if (!"PENDING".equals(current)
+                && !("APPROVED".equals(current) && "WRITTEN_OFF".equals(target)))
               throw new PeriodConflict("DIFFERENCE_ALREADY_REVIEWED");
-            periods.requireOpen(schoolId, YearMonth.parse(row.get("period", String.class)).atDay(1));
+            periods.requireOpen(
+                schoolId, YearMonth.parse(row.get("period", String.class)).atDay(1));
             var updated =
                 sql.execute(
                     "update finance.difference_ledger set status=?,review_reason=?,reviewed_by=?,"
@@ -225,28 +225,27 @@ class DifferenceLedgerService implements DifferenceLedger, DifferenceQueries, Di
                     id,
                     current);
             if (updated == 0) throw new PeriodConflict("DIFFERENCE_ALREADY_REVIEWED");
-            var action = "APPROVED".equals(target) ? "DIFFERENCE_APPROVED" : "DIFFERENCE_WRITTEN_OFF";
+            var action =
+                "APPROVED".equals(target) ? "DIFFERENCE_APPROVED" : "DIFFERENCE_WRITTEN_OFF";
             audit(
                 actor,
                 action,
                 id,
                 schoolId,
                 row.get("amount_delta", BigDecimal.class),
-                "period=" + row.get("period", String.class)
-                    + ",source=" + row.get("source_type", String.class)
-                    + ",hours=" + row.get("hours_delta", BigDecimal.class).toPlainString());
+                "period="
+                    + row.get("period", String.class)
+                    + ",source="
+                    + row.get("source_type", String.class)
+                    + ",hours="
+                    + row.get("hours_delta", BigDecimal.class).toPlainString());
             return view(requireForUpdate(id));
           });
     }
   }
 
   private List<DifferenceView> rows(
-      UUID schoolId,
-      String status,
-      String from,
-      String to,
-      String sourceType,
-      Actor actor) {
+      UUID schoolId, String status, String from, String to, String sourceType, Actor actor) {
     var where = new StringBuilder(" where period>=? and period<=?");
     var params = new ArrayList<Object>();
     params.add(from == null || from.isBlank() ? "0000-01" : month(from, "开始财务月"));
@@ -257,7 +256,8 @@ class DifferenceLedgerService implements DifferenceLedger, DifferenceQueries, Di
     } else if (actor.schools().isEmpty()) {
       throw new AccessDeniedException("无财务学校范围");
     } else {
-      where.append(" and school_id in (")
+      where
+          .append(" and school_id in (")
           .append(String.join(",", java.util.Collections.nCopies(actor.schools().size(), "?")))
           .append(")");
       params.addAll(actor.schools());
@@ -308,9 +308,7 @@ class DifferenceLedgerService implements DifferenceLedger, DifferenceQueries, Di
   }
 
   private Record requireForUpdate(UUID id) {
-    var row =
-        sql.fetchOne(
-            "select * from finance.difference_ledger where id=? for update", id);
+    var row = sql.fetchOne("select * from finance.difference_ledger where id=? for update", id);
     if (row == null) throw new IllegalArgumentException("差额台账不存在");
     return row;
   }
@@ -379,8 +377,10 @@ class DifferenceLedgerService implements DifferenceLedger, DifferenceQueries, Di
   private String csv(String value) {
     if (value == null) return "";
     var safe = value.replace("\"", "\"\"");
-    if (value.startsWith("=") || value.startsWith("+") || value.startsWith("-") || value.startsWith("@"))
-      safe = "'" + safe;
+    if (value.startsWith("=")
+        || value.startsWith("+")
+        || value.startsWith("-")
+        || value.startsWith("@")) safe = "'" + safe;
     return "\"" + safe + "\"";
   }
 
@@ -393,5 +393,4 @@ class DifferenceLedgerService implements DifferenceLedger, DifferenceQueries, Di
       throw new IllegalStateException(unsupported);
     }
   }
-
 }

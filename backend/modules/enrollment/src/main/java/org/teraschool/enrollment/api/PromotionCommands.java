@@ -54,7 +54,11 @@ public interface PromotionCommands {
 
   /** 核销结果：优惠额、核销后的应收与规则快照，均为可直接展示的文本。 */
   record RedeemResult(
-      String couponCode, String discountAmount, String netAmount, String ruleSnapshot, long version) {}
+      String couponCode,
+      String discountAmount,
+      String netAmount,
+      String ruleSnapshot,
+      long version) {}
 
   PromotionQueries.PromotionView create(PromotionCreate command);
 

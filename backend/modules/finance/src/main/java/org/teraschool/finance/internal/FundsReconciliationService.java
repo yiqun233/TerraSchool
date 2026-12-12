@@ -224,16 +224,14 @@ class FundsReconciliationService implements FinancialReportQueries {
         () -> {
           schools.lockTenant(permission.tenantId());
           var verified = actors.requireActionInTransaction("FUNDS_READ");
-          if (!verified.schools().contains(schoolId))
-            throw new AccessDeniedException("无该学校资金报表权限");
+          if (!verified.schools().contains(schoolId)) throw new AccessDeniedException("无该学校资金报表权限");
           var amountTypes = actors.requireAmountTypeScopeInTransaction(schoolId, false);
           return summarize(schoolId, start, end, dimension, amountTypes);
         });
   }
 
   @Override
-  public String exportCollectionSummaryCsv(
-      UUID schoolId, String from, String to, String groupBy) {
+  public String exportCollectionSummaryCsv(UUID schoolId, String from, String to, String groupBy) {
     var dimension = dimension(groupBy);
     var start = reportDate(from, "起始日期");
     var end = reportDate(to, "结束日期");
@@ -367,12 +365,16 @@ class FundsReconciliationService implements FinancialReportQueries {
                   + codedValueFilter("r.purpose", amountTypes)
                   + " group by 1 order by 1",
               binds.toArray())) {
-        Object key = "DAY".equals(dimension) ? row.get("key1", LocalDate.class).toString() : row.get("key1", String.class);
+        Object key =
+            "DAY".equals(dimension)
+                ? row.get("key1", LocalDate.class).toString()
+                : row.get("key1", String.class);
         var acc = accumulator.computeIfAbsent(key, ignored -> new Accumulator());
         acc.receiptCount += row.get("cnt", Long.class);
         acc.receiptAmount = acc.receiptAmount.add(row.get("total", BigDecimal.class));
       }
-      var refundKey = "DAY".equals(dimension) ? "(cr.paid_at at time zone 'Asia/Shanghai')::date" : "'CASH'";
+      var refundKey =
+          "DAY".equals(dimension) ? "(cr.paid_at at time zone 'Asia/Shanghai')::date" : "'CASH'";
       var refundBinds = new java.util.ArrayList<Object>();
       refundBinds.add(schoolId);
       refundBinds.add(start);
@@ -384,7 +386,10 @@ class FundsReconciliationService implements FinancialReportQueries {
                   + " as key1,count(*) as cnt,coalesce(sum(cr.amount),0) as total from funds.cash_refund cr "
                   + "where cr.school_id=? and cr.status='PAID' and (cr.paid_at at time zone 'Asia/Shanghai')::date between ? and ? group by 1 order by 1",
               refundBinds.toArray())) {
-        Object key = "DAY".equals(dimension) ? row.get("key1", LocalDate.class).toString() : row.get("key1", String.class);
+        Object key =
+            "DAY".equals(dimension)
+                ? row.get("key1", LocalDate.class).toString()
+                : row.get("key1", String.class);
         var acc = accumulator.computeIfAbsent(key, ignored -> new Accumulator());
         acc.refundCount += row.get("cnt", Long.class);
         acc.refundAmount = acc.refundAmount.add(row.get("total", BigDecimal.class));
@@ -412,10 +417,7 @@ class FundsReconciliationService implements FinancialReportQueries {
               money(net)));
     }
     return new CollectionSummary(
-        rows,
-        money(receiptTotal),
-        money(refundTotal),
-        money(receiptTotal.subtract(refundTotal)));
+        rows, money(receiptTotal), money(refundTotal), money(receiptTotal.subtract(refundTotal)));
   }
 
   private static String dimension(String groupBy) {
@@ -433,6 +435,7 @@ class FundsReconciliationService implements FinancialReportQueries {
     private BigDecimal refundAmount = BigDecimal.ZERO;
     private String campusName;
   }
+
   private LocalDate reportDate(String value, String label) {
     try {
       return LocalDate.parse(value);

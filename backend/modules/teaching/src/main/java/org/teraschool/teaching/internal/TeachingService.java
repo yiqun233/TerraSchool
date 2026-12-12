@@ -2605,8 +2605,7 @@ public class TeachingService implements TeachingQueries, TeachingCommands, Consu
             audit(verified, "LESSON_RESCHEDULED", id, schoolId, "schedule");
             writebacks.recordNotConfigured(
                 verified.tenantId(), verified.accountId(), id, "RESCHEDULE");
-            var noticeBody =
-                "课次 " + oldDate + " " + oldStartsAt + " 已调整到 " + date + " " + startsAt;
+            var noticeBody = "课次 " + oldDate + " " + oldStartsAt + " 已调整到 " + date + " " + startsAt;
             // 操作人、课次教师与校内教务都该知道课表变了；一次投递按收件人去重。
             notices.sendToSchoolStaff(
                 verified,
@@ -3071,13 +3070,9 @@ public class TeachingService implements TeachingQueries, TeachingCommands, Consu
   private static String issueMessage(SchedulingConstraints.Issue issue) {
     var label = slotConflictLabel(issue.code());
     if (issue.neededMinutes() == null || issue.availableMinutes() == null) return label;
-    return label
-        + "（需要 "
-        + issue.neededMinutes()
-        + " 分钟，可用 "
-        + issue.availableMinutes()
-        + " 分钟）";
+    return label + "（需要 " + issue.neededMinutes() + " 分钟，可用 " + issue.availableMinutes() + " 分钟）";
   }
+
   private static String slotConflictLabel(String code) {
     return switch (code) {
       case "TEACHER_CLASH" -> "教师已有课";
@@ -3341,8 +3336,7 @@ public class TeachingService implements TeachingQueries, TeachingCommands, Consu
     var begin = businessDate(from, "开始日期");
     var end = businessDate(to, "结束日期");
     if (end.isBefore(begin)) throw new IllegalArgumentException("结束日期不能早于开始日期");
-    if (ChronoUnit.DAYS.between(begin, end) > 61)
-      throw new IllegalArgumentException("一次最多查看 62 天");
+    if (ChronoUnit.DAYS.between(begin, end) > 61) throw new IllegalArgumentException("一次最多查看 62 天");
     var filter = type == null ? "" : type.strip().toUpperCase(Locale.ROOT);
     return tx.execute(
         scope.tenantId(),
@@ -4050,6 +4044,7 @@ public class TeachingService implements TeachingQueries, TeachingCommands, Consu
   private static String conflictSeverity(String type) {
     return "TRAVEL_TOO_SHORT".equals(type) ? "WARN" : "ERROR";
   }
+
   /** 冲突中心按“类型 + 课次对”去重；两节课的先后不影响去重键。 */
   private static void addPairConflict(
       List<SchoolConflict> out, Set<String> seen, String type, String message, Record row) {
@@ -4159,7 +4154,9 @@ public class TeachingService implements TeachingQueries, TeachingCommands, Consu
         () -> {
           var facts = loadSlotFacts(scope, lessonId, start, end);
           var options = new ArrayList<MoveOption>();
-          for (var date = start; !date.isAfter(end) && options.size() < 2000; date = date.plusDays(1)) {
+          for (var date = start;
+              !date.isAfter(end) && options.size() < 2000;
+              date = date.plusDays(1)) {
             int daily = 0;
             for (var space : facts.spaces()) {
               if (daily >= 60 || options.size() >= 2000) break;
@@ -4353,7 +4350,8 @@ public class TeachingService implements TeachingQueries, TeachingCommands, Consu
                         row ->
                             row.code().equals(stamp.code())
                                 && Math.abs(
-                                        java.time.Duration.between(row.at(), stamp.at()).toSeconds())
+                                        java.time.Duration.between(row.at(), stamp.at())
+                                            .toSeconds())
                                     <= 5);
             if (!duplicated) stamps.add(stamp);
           }
@@ -4373,7 +4371,8 @@ public class TeachingService implements TeachingQueries, TeachingCommands, Consu
   }
 
   /** 处理轨迹的一条记录：时间戳、去重用动作码与展示条目。 */
-  private record TimelineStamp(java.time.OffsetDateTime at, String code, LessonTimelineEntry entry) {}
+  private record TimelineStamp(
+      java.time.OffsetDateTime at, String code, LessonTimelineEntry entry) {}
 
   /** 课次级审计动作白名单：只把和课次本身相关的动作并进轨迹。 */
   private static final List<String> LESSON_AUDIT_ACTIONS =
@@ -4395,8 +4394,7 @@ public class TeachingService implements TeachingQueries, TeachingCommands, Consu
   /** 同一份动作清单拼成 SQL 数组字面量：取值全部来自代码常量，不拼用户输入。 */
   private static final String LESSON_AUDIT_ACTION_ARRAY =
       "array["
-          + String.join(
-              ",", LESSON_AUDIT_ACTIONS.stream().map(code -> "'" + code + "'").toList())
+          + String.join(",", LESSON_AUDIT_ACTIONS.stream().map(code -> "'" + code + "'").toList())
           + "]";
 
   /** 轨迹动作的中文标签；表格里直接展示这一列。 */
@@ -4648,10 +4646,7 @@ public class TeachingService implements TeachingQueries, TeachingCommands, Consu
         LocalDate.now());
   }
 
-  /**
-   * 单个落点的判定：顺序与发布闸门 assertSlotFree 对齐（停课、休息日、计划、时段、本班、教师、教室、不可用、
-   * 校区约束），只在约束类提示上区分硬冲突与警告。
-   */
+  /** 单个落点的判定：顺序与发布闸门 assertSlotFree 对齐（停课、休息日、计划、时段、本班、教师、教室、不可用、 校区约束），只在约束类提示上区分硬冲突与警告。 */
   private SlotVerdict judgeSlot(
       SlotFacts facts,
       LocalDate date,
@@ -4666,9 +4661,7 @@ public class TeachingService implements TeachingQueries, TeachingCommands, Consu
           "OTHER", "CLASS_REST_DAY_CONFLICT", slotConflictLabel("CLASS_REST_DAY_CONFLICT"));
     if (!facts.constraints().period().contains(date))
       return new SlotVerdict(
-          "OTHER",
-          "LESSON_OUTSIDE_CLASS_PLAN",
-          slotConflictLabel("LESSON_OUTSIDE_CLASS_PLAN"));
+          "OTHER", "LESSON_OUTSIDE_CLASS_PLAN", slotConflictLabel("LESSON_OUTSIDE_CLASS_PLAN"));
     if (targetFinish.isAfter(spaceFinish)) return new SlotVerdict("OTHER", null, "课次时长超过该时段");
     if (overlaps(facts.own().get(date), begin, targetFinish, 0))
       return new SlotVerdict("CLASS_OCCUPIED", null, "本班该时段已有课次");
@@ -4689,22 +4682,16 @@ public class TeachingService implements TeachingQueries, TeachingCommands, Consu
     if ("ROOM_SEAT_NOT_ENOUGH".equals(facts.capacityIssue()))
       return new SlotVerdict(
           "ROOM_CLASH", facts.capacityIssue(), slotConflictLabel(facts.capacityIssue()));
-    if (facts.blockTeacher()
-        && overlaps(facts.blockedTeachers().get(date), begin, targetFinish, 0))
+    if (facts.blockTeacher() && overlaps(facts.blockedTeachers().get(date), begin, targetFinish, 0))
       return new SlotVerdict(
           "TEACHER_CLASH", "TEACHER_UNAVAILABLE", slotConflictLabel("TEACHER_UNAVAILABLE"));
     if (facts.blockRoom() && overlaps(facts.blockedRooms().get(date), begin, targetFinish, 0))
       return new SlotVerdict(
           "ROOM_CLASH", "ROOM_UNAVAILABLE", slotConflictLabel("ROOM_UNAVAILABLE"));
     var issue =
-        facts.constraints()
-            .issue(
-                date,
-                begin,
-                targetFinish,
-                facts.teacherId(),
-                facts.lessonId(),
-                List.of());
+        facts
+            .constraints()
+            .issue(date, begin, targetFinish, facts.teacherId(), facts.lessonId(), List.of());
     if (issue != null) {
       var message = issueMessage(issue);
       if (!issue.warning()) {
@@ -4722,10 +4709,10 @@ public class TeachingService implements TeachingQueries, TeachingCommands, Consu
       return new SlotVerdict(
           "FREE", "TEACHER_UNAVAILABLE", slotConflictLabel("TEACHER_UNAVAILABLE"));
     if (overlaps(facts.blockedRooms().get(date), begin, targetFinish, 0))
-      return new SlotVerdict(
-          "FREE", "ROOM_UNAVAILABLE", slotConflictLabel("ROOM_UNAVAILABLE"));
+      return new SlotVerdict("FREE", "ROOM_UNAVAILABLE", slotConflictLabel("ROOM_UNAVAILABLE"));
     if (facts.capacityIssue() != null)
-      return new SlotVerdict("FREE", facts.capacityIssue(), slotConflictLabel(facts.capacityIssue()));
+      return new SlotVerdict(
+          "FREE", facts.capacityIssue(), slotConflictLabel(facts.capacityIssue()));
     return new SlotVerdict("FREE", null, null);
   }
 
@@ -4893,6 +4880,7 @@ public class TeachingService implements TeachingQueries, TeachingCommands, Consu
     var offset = (int) java.time.temporal.ChronoUnit.DAYS.between(windowStart, first);
     return chain.size() * 1000 + span * 10 + Math.max(offset, 0);
   }
+
   /** 搜索用的课次占用快照。 */
   private record LessonSlot(
       UUID lessonId,
@@ -6051,8 +6039,7 @@ public class TeachingService implements TeachingQueries, TeachingCommands, Consu
                   command.expectedVersion());
           if (updated != 1) throw new TeachingConflict("VERSION_CONFLICT");
           audit(record, "ATTENDANCE_CONFIRMED", id, schoolId, "attendance");
-          writebacks.recordNotConfigured(
-              record.tenantId(), record.accountId(), id, "ATTENDANCE");
+          writebacks.recordNotConfigured(record.tenantId(), record.accountId(), id, "ATTENDANCE");
           return lessonView(requireLessonForUpdate(id, "ATTENDANCE_RECORD"));
         });
   }
@@ -6495,7 +6482,8 @@ public class TeachingService implements TeachingQueries, TeachingCommands, Consu
           audit(verified, action, id, schoolId, "status");
           // 发布是课次对外同步的触发点之一；DEC-038 未接入外部系统，只留“未配置”事实。
           if ("PUBLISHED".equals(to))
-            writebacks.recordNotConfigured(verified.tenantId(), verified.accountId(), id, "PUBLISH");
+            writebacks.recordNotConfigured(
+                verified.tenantId(), verified.accountId(), id, "PUBLISH");
           if (sql.fetchOne("select 1 from teaching.lesson_makeup where makeup_lesson_id=?", id)
               != null) {
             var className =

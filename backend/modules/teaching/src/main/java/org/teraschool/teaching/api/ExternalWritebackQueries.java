@@ -15,8 +15,7 @@ public interface ExternalWritebackQueries {
   List<String> TARGET_SYSTEMS = List.of("CLASSIN", "ZWWL", "GENERIC");
 
   /** 对应课次操作；与课次发布、调课、换教室、取消、考勤确认一一对应。 */
-  List<String> OPERATIONS =
-      List.of("PUBLISH", "RESCHEDULE", "ROOM_CHANGE", "CANCEL", "ATTENDANCE");
+  List<String> OPERATIONS = List.of("PUBLISH", "RESCHEDULE", "ROOM_CHANGE", "CANCEL", "ATTENDANCE");
 
   /** 回写状态；当前只会出现 NOT_CONFIGURED。 */
   List<String> STATUSES = List.of("NOT_CONFIGURED", "SKIPPED", "SUCCESS", "FAILED");

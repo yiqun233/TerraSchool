@@ -187,9 +187,7 @@ class DifferenceLedgerTest {
                         "课",
                         "1.00")));
     var published =
-        asActor(
-            OPS,
-            () -> teaching.publishLesson(draft.id(), new LessonVersion(draft.version())));
+        asActor(OPS, () -> teaching.publishLesson(draft.id(), new LessonVersion(draft.version())));
     var confirmed =
         asActor(
             OPS,
@@ -305,8 +303,7 @@ class DifferenceLedgerTest {
                 correction.id(),
                 new LessonCorrections.ReviewLessonCorrection(
                     LessonCorrections.ReviewAction.REJECT, "不予更正")));
-    assertThat(pendingDifferences())
-        .noneMatch(entry -> entry.sourceId().equals(correction.id()));
+    assertThat(pendingDifferences()).noneMatch(entry -> entry.sourceId().equals(correction.id()));
   }
 
   @Test

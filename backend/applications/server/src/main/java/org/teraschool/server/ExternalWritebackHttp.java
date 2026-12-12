@@ -10,8 +10,8 @@ import org.teraschool.teaching.api.ExternalWritebackQueries;
 /**
  * 课次外部回写日志的 HTTP 适配。
  *
- * <p>DEC-038 明确当前不对接外部排课系统，因此日志里只会出现“未发起外部请求”的 NOT_CONFIGURED 事实；
- * 查询权限用 AUDIT_READ（这是审计页），按学校范围过滤，避免跨校查看课次标识。
+ * <p>DEC-038 明确当前不对接外部排课系统，因此日志里只会出现“未发起外部请求”的 NOT_CONFIGURED 事实； 查询权限用
+ * AUDIT_READ（这是审计页），按学校范围过滤，避免跨校查看课次标识。
  */
 @RestController
 @RequestMapping(produces = "application/json")

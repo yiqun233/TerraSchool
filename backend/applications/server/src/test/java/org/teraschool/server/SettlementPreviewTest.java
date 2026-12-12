@@ -5,7 +5,6 @@ import static org.teraschool.server.EngineeringTest.activateTestClass;
 import static org.teraschool.server.EngineeringTest.update;
 
 import java.math.BigDecimal;
-import java.time.LocalDate;
 import java.time.YearMonth;
 import java.util.*;
 import java.util.function.Supplier;
@@ -22,10 +21,7 @@ import org.teraschool.funds.api.*;
 import org.teraschool.product.api.*;
 import org.teraschool.teaching.api.*;
 
-/**
- * 模式 4/5 结算试算：退款前按剩余应收与剩余课时复算实际单价、实际费用与尾差，
- * 退款后自动留一条结算调整记录，并与资金侧退费金额保持同一口径。
- */
+/** 模式 4/5 结算试算：退款前按剩余应收与剩余课时复算实际单价、实际费用与尾差， 退款后自动留一条结算调整记录，并与资金侧退费金额保持同一口径。 */
 @SpringBootTest(webEnvironment = SpringBootTest.WebEnvironment.RANDOM_PORT)
 class SettlementPreviewTest {
   static final UUID TENANT = UUID.randomUUID(),
@@ -58,20 +54,30 @@ class SettlementPreviewTest {
     EngineeringTest.seedExplicitApprovalPolicy(TENANT, SCHOOL);
     update(
         "insert into product.curriculum(id,tenant_id,school_id,name) values (?,?,?,'语文')",
-        CHINESE, TENANT, SCHOOL);
+        CHINESE,
+        TENANT,
+        SCHOOL);
     update(
         "insert into product.curriculum(id,tenant_id,school_id,name) values (?,?,?,'数学')",
-        MATH, TENANT, SCHOOL);
+        MATH,
+        TENANT,
+        SCHOOL);
     update(
         "insert into product.product(id,tenant_id,school_id,curriculum_id,name,settlement_mode)"
             + " values (?,?,?,?,'结算试算产品',4)",
-        PRODUCT, TENANT, SCHOOL, CHINESE);
+        PRODUCT,
+        TENANT,
+        SCHOOL,
+        CHINESE);
     var encoder =
         org.springframework.security.crypto.factory.PasswordEncoderFactories
             .createDelegatingPasswordEncoder();
     update(
         "insert into identity.account(id,tenant_id,login,password_hash) values (?,?,?,?)",
-        OPS, TENANT, "settle-ops", encoder.encode(PASSWORD));
+        OPS,
+        TENANT,
+        "settle-ops",
+        encoder.encode(PASSWORD));
     for (var action :
         new String[] {
           "PRODUCT_READ", "PRODUCT_MAINTAIN", "PRICE_PUBLISH", "ENROLLMENT_READ",
@@ -82,7 +88,10 @@ class SettlementPreviewTest {
       update(
           "insert into identity.account_permission(tenant_id,account_id,school_id,action,effect)"
               + " values (?,?,?,?,'ALLOW')",
-          TENANT, OPS, SCHOOL, action);
+          TENANT,
+          OPS,
+          SCHOOL,
+          action);
   }
 
   <T> T asActor(UUID account, Supplier<T> work) {
@@ -115,7 +124,8 @@ class SettlementPreviewTest {
                         null,
                         "2026-01-01",
                         null)));
-    asActor(OPS, () -> catalog.publishPriceVersion(draft.id(), new ExpectedVersion(draft.version())));
+    asActor(
+        OPS, () -> catalog.publishPriceVersion(draft.id(), new ExpectedVersion(draft.version())));
     return draft.id();
   }
 
@@ -148,7 +158,12 @@ class SettlementPreviewTest {
               () ->
                   funds.createReceipt(
                       new CreateReceipt(
-                          UUID.randomUUID(), SCHOOL, student, receiptAmount, "CASH", "2026-02-10")));
+                          UUID.randomUUID(),
+                          SCHOOL,
+                          student,
+                          receiptAmount,
+                          "CASH",
+                          "2026-02-10")));
       asActor(
           OPS,
           () -> funds.allocate(new AllocateReceipt(receipt.id(), approved.id(), receiptAmount)));
@@ -183,11 +198,19 @@ class SettlementPreviewTest {
       update(
           "insert into product.product_composition(tenant_id,product_id,curriculum_id,hours,amount)"
               + " values (?,?,?,?,?)",
-          TENANT, bundle, course.curriculumId(), new BigDecimal(course.hours()), new BigDecimal(course.amount()));
-    var price = courses.stream().map(course -> new BigDecimal(course.amount()))
-        .reduce(BigDecimal.ZERO, BigDecimal::add);
-    var hours = courses.stream().map(course -> new BigDecimal(course.hours()))
-        .reduce(BigDecimal.ZERO, BigDecimal::add);
+          TENANT,
+          bundle,
+          course.curriculumId(),
+          new BigDecimal(course.hours()),
+          new BigDecimal(course.amount()));
+    var price =
+        courses.stream()
+            .map(course -> new BigDecimal(course.amount()))
+            .reduce(BigDecimal.ZERO, BigDecimal::add);
+    var hours =
+        courses.stream()
+            .map(course -> new BigDecimal(course.hours()))
+            .reduce(BigDecimal.ZERO, BigDecimal::add);
     var draft =
         asActor(
             OPS,
@@ -203,7 +226,8 @@ class SettlementPreviewTest {
                         null,
                         "2026-01-01",
                         null)));
-    asActor(OPS, () -> catalog.publishPriceVersion(draft.id(), new ExpectedVersion(draft.version())));
+    asActor(
+        OPS, () -> catalog.publishPriceVersion(draft.id(), new ExpectedVersion(draft.version())));
     var student = UUID.randomUUID();
     update(
         "insert into archive.student(id,tenant_id,student_no,name,sex,school_id) values (?,?,?,?,?,?)",
@@ -218,9 +242,11 @@ class SettlementPreviewTest {
             OPS,
             () ->
                 enrollments.create(
-                    new CreateEnrollment(UUID.randomUUID(), student, draft.id(), "2026-02-10", courses)));
+                    new CreateEnrollment(
+                        UUID.randomUUID(), student, draft.id(), "2026-02-10", courses)));
     var approved =
-        asActor(OPS, () -> enrollments.approve(created.id(), new EnrollmentVersion(created.version())));
+        asActor(
+            OPS, () -> enrollments.approve(created.id(), new EnrollmentVersion(created.version())));
     if (receiptAmount != null) {
       var receipt =
           asActor(
@@ -228,7 +254,12 @@ class SettlementPreviewTest {
               () ->
                   funds.createReceipt(
                       new CreateReceipt(
-                          UUID.randomUUID(), SCHOOL, student, receiptAmount, "CASH", "2026-02-10")));
+                          UUID.randomUUID(),
+                          SCHOOL,
+                          student,
+                          receiptAmount,
+                          "CASH",
+                          "2026-02-10")));
       asActor(
           OPS,
           () -> funds.allocate(new AllocateReceipt(receipt.id(), approved.id(), receiptAmount)));
@@ -263,7 +294,8 @@ class SettlementPreviewTest {
                         "课",
                         hours)));
     var published =
-        asActor(OPS, () -> teaching.publishLesson(lesson.id(), new LessonVersion(lesson.version())));
+        asActor(
+            OPS, () -> teaching.publishLesson(lesson.id(), new LessonVersion(lesson.version())));
     var confirmed =
         asActor(
             OPS,
@@ -273,7 +305,8 @@ class SettlementPreviewTest {
                     new ConfirmAttendance(
                         published.version(),
                         List.of(new AttendanceInput(enrollment.id(), "PRESENT")))));
-    asActor(OPS, () -> teaching.closeLesson(confirmed.id(), new LessonVersion(confirmed.version())));
+    asActor(
+        OPS, () -> teaching.closeLesson(confirmed.id(), new LessonVersion(confirmed.version())));
   }
 
   @Test
@@ -321,7 +354,9 @@ class SettlementPreviewTest {
     var enrollment = enrollment(4, "1000.00", "100.00", "1000.00");
     asActor(
         OPS,
-        () -> enrollments.applyDiscount(enrollment.id(), new ApplyDiscount(UUID.randomUUID(), "100.00", "优惠")));
+        () ->
+            enrollments.applyDiscount(
+                enrollment.id(), new ApplyDiscount(UUID.randomUUID(), "100.00", "优惠")));
     consume(enrollment, "10.00");
     // 退 30 课时自定义退 250 元：净费用 900 元 − 已消费 90 元 − 已退 250 元 = 剩余应收 560 元；
     // (900−250)÷(100−30) = 9.285714 元/课时 × 剩余 60 课时 = 557.14 元，尾差 −2.86 元。
@@ -342,7 +377,9 @@ class SettlementPreviewTest {
     var enrollment =
         bundleEnrollment(
             5,
-            List.of(new CourseLine(CHINESE, "60.00", "600.00"), new CourseLine(MATH, "40.00", "400.00")),
+            List.of(
+                new CourseLine(CHINESE, "60.00", "600.00"),
+                new CourseLine(MATH, "40.00", "400.00")),
             "1000.00");
     refund(enrollment, "20.00", "200.00", CHINESE);
     var preview = asActor(OPS, () -> settlement.settlementPreview(enrollment.id(), "5"));
@@ -369,11 +406,15 @@ class SettlementPreviewTest {
     var enrollment =
         bundleEnrollment(
             5,
-            List.of(new CourseLine(CHINESE, "60.00", "600.00"), new CourseLine(MATH, "40.00", "400.00")),
+            List.of(
+                new CourseLine(CHINESE, "60.00", "600.00"),
+                new CourseLine(MATH, "40.00", "400.00")),
             "1000.00");
     asActor(
         OPS,
-        () -> enrollments.applyDiscount(enrollment.id(), new ApplyDiscount(UUID.randomUUID(), "100.00", "优惠")));
+        () ->
+            enrollments.applyDiscount(
+                enrollment.id(), new ApplyDiscount(UUID.randomUUID(), "100.00", "优惠")));
     var preview = asActor(OPS, () -> settlement.settlementPreview(enrollment.id(), "5"));
     assertThat(preview.discount()).isEqualTo("100.00");
     assertThat(preview.netPrice()).isEqualTo("900.00");
@@ -388,10 +429,8 @@ class SettlementPreviewTest {
     var enrollment = enrollment(4, "1000.00", "100.00", "1000.00");
     var requestId = UUID.randomUUID();
     var command = new CancelHoursAndReturnCommand(requestId, "10.00", "退课", null, null, "100.00");
-    var first =
-        asActor(OPS, () -> funds.cancelHoursAndReturnToAccount(enrollment.id(), command));
-    var replay =
-        asActor(OPS, () -> funds.cancelHoursAndReturnToAccount(enrollment.id(), command));
+    var first = asActor(OPS, () -> funds.cancelHoursAndReturnToAccount(enrollment.id(), command));
+    var replay = asActor(OPS, () -> funds.cancelHoursAndReturnToAccount(enrollment.id(), command));
     assertThat(replay).isEqualTo(first);
     assertThat(asActor(OPS, () -> settlement.settlementAdjustments(enrollment.id()))).hasSize(1);
   }
@@ -402,7 +441,9 @@ class SettlementPreviewTest {
     var period = YearMonth.now().toString();
     update(
         "insert into finance.period(tenant_id,school_id,period,status) values (?,?,?,'LOCKED')",
-        TENANT, SCHOOL, period);
+        TENANT,
+        SCHOOL,
+        period);
     try {
       var preview = asActor(OPS, () -> settlement.settlementPreview(enrollment.id(), "4"));
       assertThat(preview.periodLocked()).isTrue();
@@ -413,7 +454,9 @@ class SettlementPreviewTest {
     } finally {
       update(
           "delete from finance.period where tenant_id=? and school_id=? and period=?",
-          TENANT, SCHOOL, period);
+          TENANT,
+          SCHOOL,
+          period);
     }
   }
 

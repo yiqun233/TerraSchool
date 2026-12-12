@@ -247,7 +247,8 @@ class LessonCorrectionService implements LessonCorrections {
                 impact.pricingSource());
             // 课次更正提交即登记财务差额（DEC-036）：财务独立复核后按原月追加金额与课时。
             var amountDelta =
-                new BigDecimal(impact.afterAmount()).subtract(new BigDecimal(impact.beforeAmount()));
+                new BigDecimal(impact.afterAmount())
+                    .subtract(new BigDecimal(impact.beforeAmount()));
             var hoursDelta =
                 new BigDecimal(impact.afterHours()).subtract(new BigDecimal(impact.beforeHours()));
             if (amountDelta.signum() != 0 || hoursDelta.signum() != 0)

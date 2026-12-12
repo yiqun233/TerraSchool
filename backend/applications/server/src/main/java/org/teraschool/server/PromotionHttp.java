@@ -70,9 +70,7 @@ class PromotionHttp {
   }
 
   /** 选用活动或券核销到报名：写 discount 事实、负向应收与审计，超应收直接 409。 */
-  @PostMapping(
-      value = "/api/enrollment/enrollments/{id}/promotions",
-      consumes = "application/json")
+  @PostMapping(value = "/api/enrollment/enrollments/{id}/promotions", consumes = "application/json")
   ResponseEntity<PromotionCommands.RedeemResult> redeem(
       @PathVariable UUID id, @RequestBody PromotionCommands.ApplyPromotion command) {
     return noStore(commands.redeem(id, command));

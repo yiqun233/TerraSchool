@@ -19,7 +19,6 @@ import java.time.LocalDate;
 import java.time.temporal.TemporalAdjusters;
 import java.util.ArrayList;
 import java.util.List;
-import java.util.Map;
 import java.util.UUID;
 import java.util.function.Supplier;
 import org.junit.jupiter.api.BeforeAll;
@@ -83,35 +82,60 @@ class RoomPriorityTest {
     for (var school : List.of(SCHOOL, OTHER_SCHOOL))
       update(
           "insert into organization.unit(id,tenant_id,school_id,kind,name) values (?,?,?,'SCHOOL',?)",
-          school, TENANT, school, "教室优先序学校-" + school);
-    for (var campus : List.of(new UUID[] {CAMPUS, SCHOOL}, new UUID[] {CAMPUS2, SCHOOL},
-        new UUID[] {OTHER_CAMPUS, OTHER_SCHOOL}))
+          school,
+          TENANT,
+          school,
+          "教室优先序学校-" + school);
+    for (var campus :
+        List.of(
+            new UUID[] {CAMPUS, SCHOOL},
+            new UUID[] {CAMPUS2, SCHOOL},
+            new UUID[] {OTHER_CAMPUS, OTHER_SCHOOL}))
       update(
           "insert into organization.unit(id,tenant_id,school_id,kind,name) values (?,?,?,'CAMPUS',?)",
-          campus[0], TENANT, campus[1], "教室优先序校区-" + campus[0]);
+          campus[0],
+          TENANT,
+          campus[1],
+          "教室优先序校区-" + campus[0]);
     update(
         "insert into product.curriculum(id,tenant_id,school_id,name) values (?,?,?,'教室优先序课程')",
-        CURRICULUM, TENANT, SCHOOL);
+        CURRICULUM,
+        TENANT,
+        SCHOOL);
     update(
         "insert into organization.teacher(id,tenant_id,school_id,name) values (?,?,?,'优先序教师')",
-        TEACHER, TENANT, SCHOOL);
-    for (var room : List.of(
-        new Object[] {ROOM_A, CAMPUS, "甲教室", 30},
-        new Object[] {ROOM_B, CAMPUS, "乙教室", 30},
-        new Object[] {ROOM_C, CAMPUS2, "丙教室", 10}))
+        TEACHER,
+        TENANT,
+        SCHOOL);
+    for (var room :
+        List.of(
+            new Object[] {ROOM_A, CAMPUS, "甲教室", 30},
+            new Object[] {ROOM_B, CAMPUS, "乙教室", 30},
+            new Object[] {ROOM_C, CAMPUS2, "丙教室", 10}))
       update(
           "insert into organization.room(id,tenant_id,school_id,campus_id,name,capacity)"
               + " values (?,?,?,?,?,?)",
-          room[0], TENANT, SCHOOL, room[1], room[2], room[3]);
+          room[0],
+          TENANT,
+          SCHOOL,
+          room[1],
+          room[2],
+          room[3]);
     update(
         "insert into organization.room(id,tenant_id,school_id,campus_id,name,capacity)"
             + " values (?,?,?,?,'他校教室',30)",
-        ROOM_OTHER, TENANT, OTHER_SCHOOL, OTHER_CAMPUS);
+        ROOM_OTHER,
+        TENANT,
+        OTHER_SCHOOL,
+        OTHER_CAMPUS);
     var encoder = PasswordEncoderFactories.createDelegatingPasswordEncoder();
     for (var account : List.of(OPS, READER, NOBODY))
       update(
           "insert into identity.account(id,tenant_id,login,password_hash) values (?,?,?,?)",
-          account, TENANT, loginOf(account), encoder.encode(password(account)));
+          account,
+          TENANT,
+          loginOf(account),
+          encoder.encode(password(account)));
     for (var action : List.of("TEACHING_READ", "TEACHING_MAINTAIN")) grant(OPS, SCHOOL, action);
     grant(READER, SCHOOL, "TEACHING_READ");
   }
@@ -121,12 +145,15 @@ class RoomPriorityTest {
     var all = as(OPS, () -> tasks.rooms(SCHOOL, null));
     assertThat(all).extracting(RoomPriorityView::id).contains(ROOM_A, ROOM_B, ROOM_C);
     assertThat(all)
-        .extracting(RoomPriorityView::name, RoomPriorityView::campusName, RoomPriorityView::priority)
+        .extracting(
+            RoomPriorityView::name, RoomPriorityView::campusName, RoomPriorityView::priority)
         .contains(
             tuple("甲教室", "教室优先序校区-" + CAMPUS, 100),
             tuple("乙教室", "教室优先序校区-" + CAMPUS, 100),
             tuple("丙教室", "教室优先序校区-" + CAMPUS2, 100));
-    assertThat(all).filteredOn(room -> room.id().equals(ROOM_C)).singleElement()
+    assertThat(all)
+        .filteredOn(room -> room.id().equals(ROOM_C))
+        .singleElement()
         .satisfies(room -> assertThat(room.capacity()).isEqualTo(10));
 
     // 按校区过滤时只返回该校区教室；同优先级下顺序由名称决定（中文排序依库排序规则），这里只校验集合。
@@ -145,11 +172,18 @@ class RoomPriorityTest {
 
   @Test
   void priorityUpdateReordersCandidatesAndDrivesAutoAssignment() throws Exception {
-    var updated = as(OPS, () -> tasks.saveRoomPriority(new RoomPriorityCommand(
-        UUID.randomUUID(), SCHOOL, List.of(
-            new RoomPriorityItem(ROOM_B, 1),
-            new RoomPriorityItem(ROOM_A, 2),
-            new RoomPriorityItem(ROOM_C, 3)))));
+    var updated =
+        as(
+            OPS,
+            () ->
+                tasks.saveRoomPriority(
+                    new RoomPriorityCommand(
+                        UUID.randomUUID(),
+                        SCHOOL,
+                        List.of(
+                            new RoomPriorityItem(ROOM_B, 1),
+                            new RoomPriorityItem(ROOM_A, 2),
+                            new RoomPriorityItem(ROOM_C, 3)))));
     assertThat(updated.updated()).isEqualTo(3);
     assertThat(as(OPS, () -> tasks.rooms(SCHOOL, CAMPUS)))
         .extracting(RoomPriorityView::id)
@@ -161,25 +195,32 @@ class RoomPriorityTest {
     assertThat(first.roomName()).isEqualTo("乙教室");
 
     // 谁排第一就自动选谁：把甲教室提到最前，同一个班级的预览改选甲教室。
-    as(OPS, () -> tasks.saveRoomPriority(new RoomPriorityCommand(
-        UUID.randomUUID(), SCHOOL, List.of(
-            new RoomPriorityItem(ROOM_A, 1),
-            new RoomPriorityItem(ROOM_B, 2)))));
+    as(
+        OPS,
+        () ->
+            tasks.saveRoomPriority(
+                new RoomPriorityCommand(
+                    UUID.randomUUID(),
+                    SCHOOL,
+                    List.of(new RoomPriorityItem(ROOM_A, 1), new RoomPriorityItem(ROOM_B, 2)))));
     var second = as(OPS, () -> scheduling.preview(classId, autoRule(day)));
     assertThat(second.roomName()).isEqualTo("甲教室");
   }
 
   @Test
   void prioritySaveIsIdempotentAndValidatesInput() throws Exception {
-    var auditBefore = count(
-        "select count(*) from audit.teaching_event where tenant_id=? and action='ROOM_PRIORITY_UPDATED'",
-        TENANT);
+    var auditBefore =
+        count(
+            "select count(*) from audit.teaching_event where tenant_id=? and action='ROOM_PRIORITY_UPDATED'",
+            TENANT);
     var versionA = version(ROOM_A);
     var versionC = version(ROOM_C);
     var requestId = UUID.randomUUID();
-    var command = new RoomPriorityCommand(
-        requestId, SCHOOL,
-        List.of(new RoomPriorityItem(ROOM_A, 5), new RoomPriorityItem(ROOM_C, 6)));
+    var command =
+        new RoomPriorityCommand(
+            requestId,
+            SCHOOL,
+            List.of(new RoomPriorityItem(ROOM_A, 5), new RoomPriorityItem(ROOM_C, 6)));
 
     var first = as(OPS, () -> tasks.saveRoomPriority(command));
     assertThat(first.updated()).isEqualTo(2);
@@ -194,27 +235,30 @@ class RoomPriorityTest {
     var replay = as(OPS, () -> tasks.saveRoomPriority(command));
     assertThat(replay.updated()).isEqualTo(2);
     assertThat(version(ROOM_A)).isEqualTo(versionA + 1);
-    assertThat(count(
-            "select count(*) from audit.teaching_event where tenant_id=? and action='ROOM_PRIORITY_UPDATED'",
-            TENANT))
+    assertThat(
+            count(
+                "select count(*) from audit.teaching_event where tenant_id=? and action='ROOM_PRIORITY_UPDATED'",
+                TENANT))
         .isEqualTo(auditBefore + 1);
 
-    var mismatched = new RoomPriorityCommand(
-        requestId, SCHOOL, List.of(new RoomPriorityItem(ROOM_A, 7)));
+    var mismatched =
+        new RoomPriorityCommand(requestId, SCHOOL, List.of(new RoomPriorityItem(ROOM_A, 7)));
     assertThatThrownBy(() -> as(OPS, () -> tasks.saveRoomPriority(mismatched)))
         .isInstanceOf(TeachingConflict.class)
         .satisfies(
             error ->
                 assertThat(((TeachingConflict) error).code()).isEqualTo("IDEMPOTENCY_MISMATCH"));
 
-    var zeroPriority = new RoomPriorityCommand(
-        UUID.randomUUID(), SCHOOL, List.of(new RoomPriorityItem(ROOM_A, 0)));
+    var zeroPriority =
+        new RoomPriorityCommand(
+            UUID.randomUUID(), SCHOOL, List.of(new RoomPriorityItem(ROOM_A, 0)));
     assertThatThrownBy(() -> as(OPS, () -> tasks.saveRoomPriority(zeroPriority)))
         .isInstanceOf(IllegalArgumentException.class);
-    var duplicated = new RoomPriorityCommand(
-        UUID.randomUUID(),
-        SCHOOL,
-        List.of(new RoomPriorityItem(ROOM_A, 1), new RoomPriorityItem(ROOM_A, 2)));
+    var duplicated =
+        new RoomPriorityCommand(
+            UUID.randomUUID(),
+            SCHOOL,
+            List.of(new RoomPriorityItem(ROOM_A, 1), new RoomPriorityItem(ROOM_A, 2)));
     assertThatThrownBy(() -> as(OPS, () -> tasks.saveRoomPriority(duplicated)))
         .isInstanceOf(IllegalArgumentException.class);
     var empty = new RoomPriorityCommand(UUID.randomUUID(), SCHOOL, List.of());
@@ -230,8 +274,9 @@ class RoomPriorityTest {
 
   @Test
   void priorityMaintenanceRequiresMaintainAndAccessibleRooms() throws Exception {
-    var command = new RoomPriorityCommand(
-        UUID.randomUUID(), SCHOOL, List.of(new RoomPriorityItem(ROOM_B, 9)));
+    var command =
+        new RoomPriorityCommand(
+            UUID.randomUUID(), SCHOOL, List.of(new RoomPriorityItem(ROOM_B, 9)));
     assertThatThrownBy(() -> as(READER, () -> tasks.saveRoomPriority(command)))
         .isInstanceOf(AccessDeniedException.class);
     assertThatThrownBy(() -> as(NOBODY, () -> tasks.saveRoomPriority(command)))
@@ -239,24 +284,27 @@ class RoomPriorityTest {
     assertThat(as(READER, () -> tasks.rooms(SCHOOL, null))).isNotEmpty();
 
     // 别的学校的教室不能借本次请求改序。
-    var foreignRoom = new RoomPriorityCommand(
-        UUID.randomUUID(), SCHOOL, List.of(new RoomPriorityItem(ROOM_OTHER, 1)));
+    var foreignRoom =
+        new RoomPriorityCommand(
+            UUID.randomUUID(), SCHOOL, List.of(new RoomPriorityItem(ROOM_OTHER, 1)));
     assertThatThrownBy(() -> as(OPS, () -> tasks.saveRoomPriority(foreignRoom)))
         .isInstanceOf(AccessDeniedException.class);
-    var foreignSchool = new RoomPriorityCommand(
-        UUID.randomUUID(), OTHER_SCHOOL, List.of(new RoomPriorityItem(ROOM_A, 1)));
+    var foreignSchool =
+        new RoomPriorityCommand(
+            UUID.randomUUID(), OTHER_SCHOOL, List.of(new RoomPriorityItem(ROOM_A, 1)));
     assertThatThrownBy(() -> as(OPS, () -> tasks.saveRoomPriority(foreignSchool)))
         .isInstanceOf(AccessDeniedException.class);
 
     var reader = login(loginOf(READER), READER_PASSWORD);
     assertThat(get(reader, "/api/teaching/rooms?schoolId=" + SCHOOL).statusCode()).isEqualTo(200);
     assertThat(
-            get(login(loginOf(NOBODY), NOBODY_PASSWORD),
-                    "/api/teaching/rooms?schoolId=" + SCHOOL)
+            get(login(loginOf(NOBODY), NOBODY_PASSWORD), "/api/teaching/rooms?schoolId=" + SCHOOL)
                 .statusCode())
         .isEqualTo(403);
-    var body = MAPPER.writeValueAsString(new RoomPriorityCommand(
-        UUID.randomUUID(), SCHOOL, List.of(new RoomPriorityItem(ROOM_B, 1))));
+    var body =
+        MAPPER.writeValueAsString(
+            new RoomPriorityCommand(
+                UUID.randomUUID(), SCHOOL, List.of(new RoomPriorityItem(ROOM_B, 1))));
     assertThat(post(reader, "/api/teaching/rooms/priority", body).statusCode()).isEqualTo(403);
   }
 
@@ -281,8 +329,12 @@ class RoomPriorityTest {
 
   private UUID newClass() {
     var id =
-        as(OPS, () -> teaching.createClass(
-            new CreateClass(UUID.randomUUID(), SCHOOL, CURRICULUM, "优先序班级" + UUID.randomUUID())))
+        as(
+                OPS,
+                () ->
+                    teaching.createClass(
+                        new CreateClass(
+                            UUID.randomUUID(), SCHOOL, CURRICULUM, "优先序班级" + UUID.randomUUID())))
             .id();
     EngineeringTest.activateTestClass(id);
     return id;
@@ -331,15 +383,15 @@ class RoomPriorityTest {
     var token = MAPPER.readTree(csrf.body()).get("token").asText();
     var response =
         client.send(
-            HttpRequest.newBuilder(
-                    URI.create("http://127.0.0.1:" + port + "/api/session/login"))
+            HttpRequest.newBuilder(URI.create("http://127.0.0.1:" + port + "/api/session/login"))
                 .header("Content-Type", "application/x-www-form-urlencoded")
                 .header("X-CSRF-TOKEN", token)
-                .POST(HttpRequest.BodyPublishers.ofString(
-                    "username="
-                        + URLEncoder.encode(username, StandardCharsets.UTF_8)
-                        + "&password="
-                        + URLEncoder.encode(password, StandardCharsets.UTF_8)))
+                .POST(
+                    HttpRequest.BodyPublishers.ofString(
+                        "username="
+                            + URLEncoder.encode(username, StandardCharsets.UTF_8)
+                            + "&password="
+                            + URLEncoder.encode(password, StandardCharsets.UTF_8)))
                 .build(),
             HttpResponse.BodyHandlers.ofString());
     assertThat(response.statusCode()).isEqualTo(204);
@@ -362,7 +414,10 @@ class RoomPriorityTest {
   private static void grant(UUID account, UUID school, String action) throws Exception {
     update(
         "insert into identity.account_permission(tenant_id,account_id,school_id,action,effect) values (?,?,?,?,'ALLOW')",
-        TENANT, account, school, action);
+        TENANT,
+        account,
+        school,
+        action);
   }
 
   static String loginOf(UUID account) {

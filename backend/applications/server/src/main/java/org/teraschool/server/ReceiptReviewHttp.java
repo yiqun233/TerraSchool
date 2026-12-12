@@ -31,9 +31,7 @@ class ReceiptReviewHttp {
     throw new IllegalArgumentException("模式须为 SUMMARY 或 DETAIL");
   }
 
-  @GetMapping(
-      value = "/api/funds/receipt-reviews/export",
-      produces = "text/csv; charset=UTF-8")
+  @GetMapping(value = "/api/funds/receipt-reviews/export", produces = "text/csv; charset=UTF-8")
   ResponseEntity<String> export(
       @RequestParam UUID schoolId,
       @RequestParam String from,

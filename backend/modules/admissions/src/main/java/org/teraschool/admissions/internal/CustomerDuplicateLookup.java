@@ -36,7 +36,8 @@ class CustomerDuplicateLookup {
             schoolId,
             normalizedPhone);
     if (row == null) return DuplicateScope.NONE;
-    if (Boolean.TRUE.equals(row.get("same_school", Boolean.class))) return DuplicateScope.SAME_SCHOOL;
+    if (Boolean.TRUE.equals(row.get("same_school", Boolean.class)))
+      return DuplicateScope.SAME_SCHOOL;
     if (Boolean.TRUE.equals(row.get("other_school", Boolean.class)))
       return DuplicateScope.OTHER_SCHOOL;
     return DuplicateScope.NONE;

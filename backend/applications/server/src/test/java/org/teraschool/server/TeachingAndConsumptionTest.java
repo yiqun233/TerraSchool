@@ -684,10 +684,7 @@ class TeachingAndConsumptionTest {
                                 + " and recipient_account_id=? and event_key=?",
                             TENANT,
                             TEACHER,
-                            "teaching:school:LESSON_RESCHEDULED:"
-                                + lesson.id()
-                                + ":"
-                                + requestId)
+                            "teaching:school:LESSON_RESCHEDULED:" + lesson.id() + ":" + requestId)
                         .get(0, Long.class)))
         .isEqualTo(1L);
   }

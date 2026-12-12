@@ -166,11 +166,7 @@ public class EnrollmentService implements EnrollmentQueries, EnrollmentCommands,
 
   @Override
   public ConsumptionBasePage consumptionBase(
-      UUID schoolId,
-      List<UUID> curriculumIds,
-      ConsumptionFilter filter,
-      int page,
-      int size) {
+      UUID schoolId, List<UUID> curriculumIds, ConsumptionFilter filter, int page, int size) {
     if (schoolId == null) throw new IllegalArgumentException("需要学校");
     if (page < 0 || page > 100000 || size < 1 || size > 100)
       throw new IllegalArgumentException("分页超出范围");
@@ -179,7 +175,8 @@ public class EnrollmentService implements EnrollmentQueries, EnrollmentCommands,
             || curriculumIds.stream().anyMatch(Objects::isNull)
             || new HashSet<>(curriculumIds).size() != curriculumIds.size()))
       throw new IllegalArgumentException("教学项目范围无效");
-    if (filter != null && filter.settlementMode() != null
+    if (filter != null
+        && filter.settlementMode() != null
         && (filter.settlementMode() < 0 || filter.settlementMode() > 5))
       throw new IllegalArgumentException("结算方式无效");
     var scope = actors.requireResourceScope("ENROLLMENT");
@@ -233,7 +230,8 @@ public class EnrollmentService implements EnrollmentQueries, EnrollmentCommands,
           var predicate = predicates.toString();
           var total =
               sql.fetchOne(
-                      "select count(*) from enrollment.enrollment e where e.school_id=?" + predicate,
+                      "select count(*) from enrollment.enrollment e where e.school_id=?"
+                          + predicate,
                       args.toArray())
                   .get(0, Long.class);
           args.add(size);
@@ -1054,9 +1052,7 @@ public class EnrollmentService implements EnrollmentQueries, EnrollmentCommands,
                   .subtract(serviceFeeReduced(id))
                   .subtract(serviceFeeConsumed(id))
                   .max(BigDecimal.ZERO);
-          if (items.size() == 1
-              && remainingAfter.signum() == 0
-              && itemResidual.signum() != 0)
+          if (items.size() == 1 && remainingAfter.signum() == 0 && itemResidual.signum() != 0)
             differences.record(
                 new org.teraschool.finance.api.DifferenceLedger.RecordDifference(
                     schoolId,

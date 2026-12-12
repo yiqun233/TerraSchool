@@ -6,8 +6,8 @@ import java.util.UUID;
 /**
  * 校区可预约试听课程范围的读写契约。
  *
- * <p>读取返回本校全部试听课程（含已停用课程）并标出当前校区是否选中；保存是集合替换，天然幂等。
- * 读取要求 TRIAL_READ，保存要求 TRIAL_MAINTAIN，并受校区所属学校的可见范围限制。
+ * <p>读取返回本校全部试听课程（含已停用课程）并标出当前校区是否选中；保存是集合替换，天然幂等。 读取要求 TRIAL_READ，保存要求
+ * TRIAL_MAINTAIN，并受校区所属学校的可见范围限制。
  */
 public interface CampusTrialCourses {
   /** 单门试听课程在校区配置中的视图；selected 表示该校区已勾选。 */

@@ -130,9 +130,7 @@ class TeachingHttp {
       @RequestParam(defaultValue = "") String to,
       @RequestParam(defaultValue = "ENROLLMENT") String groupBy) {
     return org.springframework.http.ResponseEntity.ok()
-        .header(
-            "Content-Disposition",
-            "attachment; filename=\"student-consumption-summary.csv\"")
+        .header("Content-Disposition", "attachment; filename=\"student-consumption-summary.csv\"")
         .body(queries.exportStudentConsumptionSummaryCsv(schoolId, from, to, groupBy));
   }
 

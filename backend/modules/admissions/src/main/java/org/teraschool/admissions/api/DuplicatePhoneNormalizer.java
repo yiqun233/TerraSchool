@@ -5,8 +5,7 @@ import java.util.regex.Pattern;
 /**
  * 客户联系电话规范化：判重只比较规范化后的号码，避免空格、横线、括号和 86 前缀造成漏判。
  *
- * <p>规则：中国大陆手机统一为 11 位（去掉 +86、0086 与分隔符）；座机保留区号与横线；
- * 其他国际号码保留加号与数字。无法识别的输入只做分隔符清理，由调用方的格式校验拒绝。
+ * <p>规则：中国大陆手机统一为 11 位（去掉 +86、0086 与分隔符）；座机保留区号与横线； 其他国际号码保留加号与数字。无法识别的输入只做分隔符清理，由调用方的格式校验拒绝。
  */
 public final class DuplicatePhoneNormalizer {
   private static final Pattern MOBILE = Pattern.compile("1[3-9]\\d{9}");

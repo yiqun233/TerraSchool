@@ -27,8 +27,7 @@ class WebSecurity {
   private static final java.util.Set<String> SESSION_ENTRY_ALLOWED =
       java.util.Set.of("/api/session/csrf", "/api/session/login", "/api/session/logout");
 
-  private static final org.slf4j.Logger LOG =
-      org.slf4j.LoggerFactory.getLogger(WebSecurity.class);
+  private static final org.slf4j.Logger LOG = org.slf4j.LoggerFactory.getLogger(WebSecurity.class);
 
   private final RejectedRequestAudit audit;
   private final org.teraschool.identity.api.CurrentActor actors;
@@ -128,8 +127,8 @@ class WebSecurity {
   /**
    * 记录成功的员工登录。
    *
-   * <p>登录名本身全局唯一，认证通过后的 principal 形如“账号id~凭据版本”，这里只取账号 id；租户与登录名由日志服务按账号回读。
-   * 强制改密不是登录失败：它在后续过滤器里以 PASSWORD_CHANGE_REQUIRED 拒绝业务接口，并由 RejectedRequestAudit 留痕，因此不写登录事件。
+   * <p>登录名本身全局唯一，认证通过后的 principal 形如“账号id~凭据版本”，这里只取账号 id；租户与登录名由日志服务按账号回读。 强制改密不是登录失败：它在后续过滤器里以
+   * PASSWORD_CHANGE_REQUIRED 拒绝业务接口，并由 RejectedRequestAudit 留痕，因此不写登录事件。
    */
   private void recordLoginSuccess(
       jakarta.servlet.http.HttpServletRequest request,

@@ -48,8 +48,7 @@ class SqlOwnershipTest {
               "finance/FundsReconciliationService.java",
               Set.of("audit.funds_event")), // 对账结论写入资金审计流
           Map.entry(
-              "finance/BalanceCheckService.java",
-              Set.of("audit.funds_event")), // 资金课时对账导出写入资金审计流
+              "finance/BalanceCheckService.java", Set.of("audit.funds_event")), // 资金课时对账导出写入资金审计流
           Map.entry(
               "finance/DifferenceLedgerService.java",
               Set.of("audit.funds_event")), // 差额台账审批结论写入资金审计流
@@ -70,8 +69,7 @@ class SqlOwnershipTest {
           Map.entry("finance/DifferenceLedgerService.java", Set.of("audit.funds_event")),
           Map.entry("identity/LoginEventService.java", Set.of("organization.unit")),
           Map.entry(
-              "teaching/ExternalWritebacks.java",
-              Set.of("identity.account", "organization.unit")),
+              "teaching/ExternalWritebacks.java", Set.of("identity.account", "organization.unit")),
           Map.entry(
               "admissions/CampaignService.java",
               Set.of("identity.account", "organization.employee")),
@@ -353,8 +351,7 @@ class SqlOwnershipTest {
           Map.entry("teaching/SchedulingTaskService.java", Set.of("organization.room")),
           // 外部写入回执需要读取操作账号与学校档案（既有实现，同步登记）。
           Map.entry(
-              "teaching/ExternalWritebacks.java",
-              Set.of("identity.account", "organization.unit")),
+              "teaching/ExternalWritebacks.java", Set.of("identity.account", "organization.unit")),
           Map.entry(
               "teaching/TeacherCourseEligibility.java",
               Set.of(

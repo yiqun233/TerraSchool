@@ -353,8 +353,7 @@ class TeachingNotificationSettings implements NotificationSettings {
     var matcher = java.util.regex.Pattern.compile("\\{\\{([^}]+)}}").matcher(combined);
     var residual = new StringBuffer();
     while (matcher.find()) {
-      if (!allowed.contains(matcher.group(1)))
-        throw new IllegalArgumentException("该消息类型不支持此模板变量");
+      if (!allowed.contains(matcher.group(1))) throw new IllegalArgumentException("该消息类型不支持此模板变量");
       matcher.appendReplacement(residual, "");
     }
     matcher.appendTail(residual);

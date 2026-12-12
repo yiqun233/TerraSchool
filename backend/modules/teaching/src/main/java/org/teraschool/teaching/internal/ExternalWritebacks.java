@@ -1,6 +1,5 @@
 package org.teraschool.teaching.internal;
 
-import java.time.LocalDate;
 import java.time.OffsetDateTime;
 import java.time.ZoneId;
 import java.time.format.DateTimeFormatter;
@@ -27,8 +26,7 @@ import org.teraschool.teaching.api.ExternalWritebackQueries;
 /**
  * 课次外部回写日志：写入点在课次业务事务内，查询给审计页面使用。
  *
- * <p>DEC-038 明确不实现外部系统对接，因此每次课次操作只记一条“未配置”事实，不发起任何外部请求；日志写入放在保存点里，
- * 失败只记服务端日志，绝不能连累课次主流程一起回滚。
+ * <p>DEC-038 明确不实现外部系统对接，因此每次课次操作只记一条“未配置”事实，不发起任何外部请求；日志写入放在保存点里， 失败只记服务端日志，绝不能连累课次主流程一起回滚。
  */
 @Service
 public class ExternalWritebacks implements ExternalWritebackQueries {
@@ -36,7 +34,8 @@ public class ExternalWritebacks implements ExternalWritebackQueries {
   private static final String STATUS_NOT_CONFIGURED = "NOT_CONFIGURED";
   private static final String TARGET_SYSTEM = "GENERIC";
   private static final ZoneId ZONE = ZoneId.of("Asia/Shanghai");
-  private static final DateTimeFormatter CSV_TIME = DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm:ss");
+  private static final DateTimeFormatter CSV_TIME =
+      DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm:ss");
   private static final int DEFAULT_PAGE_SIZE = 20;
   private static final int MAX_RANGE_DAYS = 367;
 
@@ -46,7 +45,10 @@ public class ExternalWritebacks implements ExternalWritebackQueries {
   private final TransactionTemplate savepoint;
 
   public ExternalWritebacks(
-      CurrentActor actors, TenantTransactions tx, DSLContext sql, PlatformTransactionManager manager) {
+      CurrentActor actors,
+      TenantTransactions tx,
+      DSLContext sql,
+      PlatformTransactionManager manager) {
     this.actors = actors;
     this.tx = tx;
     this.sql = sql;
@@ -192,16 +194,16 @@ public class ExternalWritebacks implements ExternalWritebackQueries {
           args.add(CsvExport.MAX_ROWS + 1);
           var rows =
               sql.fetch(
-                      "select w.lesson_id,c.name as class_name,u.name as school_name,w.target_system,"
-                          + "w.operation,w.status,w.request_summary,w.response_summary,a.login as actor_login,"
-                          + "w.occurred_at from teaching.external_writeback_log w"
-                          + " left join teaching.class c on c.id=w.class_id"
-                          + " left join organization.unit u on u.id=w.school_id"
-                          + " left join identity.account a on a.id=w.actor_id"
-                          + " where "
-                          + String.join(" and ", where)
-                          + " order by w.occurred_at desc,w.id desc limit ?",
-                      args.toArray());
+                  "select w.lesson_id,c.name as class_name,u.name as school_name,w.target_system,"
+                      + "w.operation,w.status,w.request_summary,w.response_summary,a.login as actor_login,"
+                      + "w.occurred_at from teaching.external_writeback_log w"
+                      + " left join teaching.class c on c.id=w.class_id"
+                      + " left join organization.unit u on u.id=w.school_id"
+                      + " left join identity.account a on a.id=w.actor_id"
+                      + " where "
+                      + String.join(" and ", where)
+                      + " order by w.occurred_at desc,w.id desc limit ?",
+                  args.toArray());
           CsvExport.requireComplete(rows.size());
           var csv = new StringBuilder("\ufeff");
           csv.append("课次编号,班级,学校,目标系统,操作,状态,请求摘要,响应摘要,操作人,发生时间\r\n");
@@ -225,7 +227,8 @@ public class ExternalWritebacks implements ExternalWritebackQueries {
                 .append(',')
                 .append(CsvExport.cell(row.get("actor_login", String.class)))
                 .append(',')
-                .append(occurredAt == null ? "" : CSV_TIME.format(occurredAt.atZoneSameInstant(ZONE)))
+                .append(
+                    occurredAt == null ? "" : CSV_TIME.format(occurredAt.atZoneSameInstant(ZONE)))
                 .append("\r\n");
           }
           return csv.toString();
@@ -246,22 +249,30 @@ public class ExternalWritebacks implements ExternalWritebackQueries {
 
   private ExternalWritebackFilter normalizeFilter(ExternalWritebackFilter filter) {
     var value =
-        filter == null ? new ExternalWritebackFilter(null, null, null, null, null, null, 0, 0) : filter;
+        filter == null
+            ? new ExternalWritebackFilter(null, null, null, null, null, null, 0, 0)
+            : filter;
     String status = null;
     if (value.status() != null && !value.status().isBlank()) {
       status = value.status().strip().toUpperCase(java.util.Locale.ROOT);
       if (!STATUSES.contains(status)) throw new IllegalArgumentException("回写状态无效");
     }
     if (value.from() != null && value.to() != null) {
-      if (value.to().isBefore(value.from()))
-        throw new IllegalArgumentException("结束日期不能早于起始日期");
+      if (value.to().isBefore(value.from())) throw new IllegalArgumentException("结束日期不能早于起始日期");
       if (ChronoUnit.DAYS.between(value.from(), value.to()) > MAX_RANGE_DAYS)
         throw new IllegalArgumentException("外部回写日志日期范围不能超过" + (MAX_RANGE_DAYS + 1) + "天");
     }
     int page = Math.max(value.page(), 0);
     int size = value.size() <= 0 ? DEFAULT_PAGE_SIZE : Math.min(value.size(), MAX_PAGE_SIZE);
     return new ExternalWritebackFilter(
-        value.lessonId(), value.classId(), value.schoolId(), status, value.from(), value.to(), page, size);
+        value.lessonId(),
+        value.classId(),
+        value.schoolId(),
+        status,
+        value.from(),
+        value.to(),
+        page,
+        size);
   }
 
   private void apply(ExternalWritebackFilter filter, List<String> where, List<Object> args) {

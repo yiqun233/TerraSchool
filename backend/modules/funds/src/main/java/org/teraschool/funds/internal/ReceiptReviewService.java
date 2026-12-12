@@ -149,39 +149,58 @@ public class ReceiptReviewService implements ReceiptReviewQueries, ReceiptReview
     int rows;
     if ("SUMMARY".equals(wanted)) {
       var summaries = summaries(schoolId, from, to);
-      builder
-          .append("收款日期,收款方式,学校,校区,笔数,金额\r\n");
+      builder.append("收款日期,收款方式,学校,校区,笔数,金额\r\n");
       for (var row : summaries) {
         builder
-            .append(CsvExport.cell(row.day())).append(',')
-            .append(CsvExport.cell(row.method())).append(',')
-            .append(CsvExport.cell(row.schoolName())).append(',')
-            .append(CsvExport.cell(row.campusName())).append(',')
-            .append(row.receiptCount()).append(',')
-            .append(CsvExport.cell(row.amount())).append("\r\n");
+            .append(CsvExport.cell(row.day()))
+            .append(',')
+            .append(CsvExport.cell(row.method()))
+            .append(',')
+            .append(CsvExport.cell(row.schoolName()))
+            .append(',')
+            .append(CsvExport.cell(row.campusName()))
+            .append(',')
+            .append(row.receiptCount())
+            .append(',')
+            .append(CsvExport.cell(row.amount()))
+            .append("\r\n");
       }
       rows = summaries.size();
     } else {
       var details = details(schoolId, from, to);
-      builder
-          .append("收款编号,学员号,学员姓名,报名号,商品,学校,校区,金额,方式,到账日,状态,审核状态,审核日期,审核人,审核时间\r\n");
+      builder.append("收款编号,学员号,学员姓名,报名号,商品,学校,校区,金额,方式,到账日,状态,审核状态,审核日期,审核人,审核时间\r\n");
       for (var row : details) {
         builder
-            .append(CsvExport.cell(row.receiptId().toString())).append(',')
-            .append(CsvExport.cell(row.studentNo())).append(',')
-            .append(CsvExport.cell(row.studentName())).append(',')
-            .append(CsvExport.cell(row.enrollmentNo())).append(',')
-            .append(CsvExport.cell(row.productName())).append(',')
-            .append(CsvExport.cell(row.schoolName())).append(',')
-            .append(CsvExport.cell(row.campusName())).append(',')
-            .append(CsvExport.cell(row.amount())).append(',')
-            .append(CsvExport.cell(row.method())).append(',')
-            .append(CsvExport.cell(row.occurredOn())).append(',')
-            .append(CsvExport.cell(row.status())).append(',')
-            .append(row.reviewed() ? "已审核" : "待审核").append(',')
-            .append(CsvExport.cell(row.reviewedOn())).append(',')
-            .append(CsvExport.cell(row.reviewedBy())).append(',')
-            .append(CsvExport.cell(row.reviewedAt())).append("\r\n");
+            .append(CsvExport.cell(row.receiptId().toString()))
+            .append(',')
+            .append(CsvExport.cell(row.studentNo()))
+            .append(',')
+            .append(CsvExport.cell(row.studentName()))
+            .append(',')
+            .append(CsvExport.cell(row.enrollmentNo()))
+            .append(',')
+            .append(CsvExport.cell(row.productName()))
+            .append(',')
+            .append(CsvExport.cell(row.schoolName()))
+            .append(',')
+            .append(CsvExport.cell(row.campusName()))
+            .append(',')
+            .append(CsvExport.cell(row.amount()))
+            .append(',')
+            .append(CsvExport.cell(row.method()))
+            .append(',')
+            .append(CsvExport.cell(row.occurredOn()))
+            .append(',')
+            .append(CsvExport.cell(row.status()))
+            .append(',')
+            .append(row.reviewed() ? "已审核" : "待审核")
+            .append(',')
+            .append(CsvExport.cell(row.reviewedOn()))
+            .append(',')
+            .append(CsvExport.cell(row.reviewedBy()))
+            .append(',')
+            .append(CsvExport.cell(row.reviewedAt()))
+            .append("\r\n");
       }
       rows = details.size();
     }
@@ -191,8 +210,13 @@ public class ReceiptReviewService implements ReceiptReviewQueries, ReceiptReview
         () -> {
           var actor = actors.requireActionInTransaction("RECEIPT_REVIEW");
           audit(
-              scope.tenantId(), actor.accountId(), "RECEIPT_REVIEWS_EXPORTED", schoolId, schoolId,
-              null, "mode=" + wanted + ";rows=" + total);
+              scope.tenantId(),
+              actor.accountId(),
+              "RECEIPT_REVIEWS_EXPORTED",
+              schoolId,
+              schoolId,
+              null,
+              "mode=" + wanted + ";rows=" + total);
           return null;
         });
     return builder.toString();
@@ -206,7 +230,8 @@ public class ReceiptReviewService implements ReceiptReviewQueries, ReceiptReview
   }
 
   private ReceiptReviewBatchResult confirmBatchWithTrace(ConfirmReceiptReviews command) {
-    if (command == null || command.requestId() == null) throw new IllegalArgumentException("需要请求身份");
+    if (command == null || command.requestId() == null)
+      throw new IllegalArgumentException("需要请求身份");
     var ids = new ArrayList<UUID>();
     if (command.receiptIds() != null) {
       for (var id : command.receiptIds()) {
@@ -231,7 +256,10 @@ public class ReceiptReviewService implements ReceiptReviewQueries, ReceiptReview
           var verified = actors.requireActionInTransaction("RECEIPT_REVIEW");
           var previous =
               previousRequest(
-                  scope.tenantId(), actor.accountId(), command.requestId(), fp,
+                  scope.tenantId(),
+                  actor.accountId(),
+                  command.requestId(),
+                  fp,
                   "RECEIPT_REVIEW_BATCH");
           if (previous != null) return replay(scope.tenantId(), ids);
           var reviewed = new ArrayList<UUID>();
@@ -241,7 +269,8 @@ public class ReceiptReviewService implements ReceiptReviewQueries, ReceiptReview
                 sql.fetchOne(
                     "select school_id, status, amount from funds.receipt"
                         + " where tenant_id=? and id=?",
-                    scope.tenantId(), id);
+                    scope.tenantId(),
+                    id);
             if (receipt == null) throw new FundsConflict("RECEIPT_NOT_FOUND");
             if (!"CONFIRMED".equals(receipt.get("status", String.class)))
               throw new FundsConflict("RECEIPT_NOT_CONFIRMED");
@@ -251,19 +280,30 @@ public class ReceiptReviewService implements ReceiptReviewQueries, ReceiptReview
                 sql.execute(
                     "insert into funds.receipt_review(receipt_id,tenant_id,reviewed_by)"
                         + " values(?,?,?) on conflict (receipt_id) do nothing",
-                    id, scope.tenantId(), actor.accountId());
+                    id,
+                    scope.tenantId(),
+                    actor.accountId());
             if (inserted == 1) {
               reviewed.add(id);
               audit(
-                  scope.tenantId(), actor.accountId(), "RECEIPT_REVIEWED", id, schoolId,
-                  receipt.get("amount", BigDecimal.class), "reviewed_on=" + LocalDate.now());
+                  scope.tenantId(),
+                  actor.accountId(),
+                  "RECEIPT_REVIEWED",
+                  id,
+                  schoolId,
+                  receipt.get("amount", BigDecimal.class),
+                  "reviewed_on=" + LocalDate.now());
             } else {
               already.add(id);
             }
           }
           rememberRequest(
-              scope.tenantId(), actor.accountId(), command.requestId(), "RECEIPT_REVIEW_BATCH",
-              ids.get(0), fp);
+              scope.tenantId(),
+              actor.accountId(),
+              command.requestId(),
+              "RECEIPT_REVIEW_BATCH",
+              ids.get(0),
+              fp);
           return new ReceiptReviewBatchResult(reviewed, already);
         });
   }
@@ -280,8 +320,9 @@ public class ReceiptReviewService implements ReceiptReviewQueries, ReceiptReview
       throw new IllegalArgumentException("需要请求身份与收款");
     var reviewedOn = requiredDate(command.reviewedOn(), "审核日期");
     var reason = requiredText(command.reason(), 300, "更正原因");
-    var fp = fingerprint(
-        "RECEIPT_REVIEW_DATE", command.receiptId().toString(), reviewedOn.toString(), reason);
+    var fp =
+        fingerprint(
+            "RECEIPT_REVIEW_DATE", command.receiptId().toString(), reviewedOn.toString(), reason);
     var scope = actors.requireResourceScope("FUNDS");
     var actor = actors.requireAction("RECEIPT_REVIEW_DATE_CORRECT");
     return tx.execute(
@@ -291,7 +332,10 @@ public class ReceiptReviewService implements ReceiptReviewQueries, ReceiptReview
           var verified = actors.requireActionInTransaction("RECEIPT_REVIEW_DATE_CORRECT");
           var previous =
               previousRequest(
-                  scope.tenantId(), actor.accountId(), command.requestId(), fp,
+                  scope.tenantId(),
+                  actor.accountId(),
+                  command.requestId(),
+                  fp,
                   "RECEIPT_REVIEW_DATE");
           if (previous != null) return detailOf(scope.tenantId(), command.receiptId());
           var row =
@@ -299,20 +343,31 @@ public class ReceiptReviewService implements ReceiptReviewQueries, ReceiptReview
                   "select rr.reviewed_on, r.school_id, r.amount from funds.receipt_review rr"
                       + " join funds.receipt r on r.tenant_id=rr.tenant_id and r.id=rr.receipt_id"
                       + " where rr.tenant_id=? and rr.receipt_id=? for update of rr",
-                  scope.tenantId(), command.receiptId());
+                  scope.tenantId(),
+                  command.receiptId());
           if (row == null) throw new FundsConflict("RECEIPT_NOT_REVIEWED");
           var schoolId = row.get("school_id", UUID.class);
           requireSchool(verified.schools(), schoolId);
           var before = row.get("reviewed_on", LocalDate.class);
           sql.execute(
               "update funds.receipt_review set reviewed_on=? where tenant_id=? and receipt_id=?",
-              reviewedOn, scope.tenantId(), command.receiptId());
+              reviewedOn,
+              scope.tenantId(),
+              command.receiptId());
           rememberRequest(
-              scope.tenantId(), actor.accountId(), command.requestId(), "RECEIPT_REVIEW_DATE",
-              command.receiptId(), fp);
+              scope.tenantId(),
+              actor.accountId(),
+              command.requestId(),
+              "RECEIPT_REVIEW_DATE",
+              command.receiptId(),
+              fp);
           audit(
-              scope.tenantId(), actor.accountId(), "RECEIPT_REVIEW_DATE_CORRECTED",
-              command.receiptId(), schoolId, row.get("amount", BigDecimal.class),
+              scope.tenantId(),
+              actor.accountId(),
+              "RECEIPT_REVIEW_DATE_CORRECTED",
+              command.receiptId(),
+              schoolId,
+              row.get("amount", BigDecimal.class),
               "reviewed_on:" + before + "->" + reviewedOn + ";reason=" + reason);
           return detailOf(scope.tenantId(), command.receiptId());
         });
@@ -332,9 +387,7 @@ public class ReceiptReviewService implements ReceiptReviewQueries, ReceiptReview
   }
 
   private ReceiptReviewDetail detailOf(UUID tenant, UUID receiptId) {
-    var row =
-        sql.fetchOne(
-            detailSql() + " where r.tenant_id=? and r.id=?", tenant, receiptId);
+    var row = sql.fetchOne(detailSql() + " where r.tenant_id=? and r.id=?", tenant, receiptId);
     if (row == null) throw new FundsConflict("RECEIPT_NOT_FOUND");
     return detailView(row);
   }
@@ -392,7 +445,10 @@ public class ReceiptReviewService implements ReceiptReviewQueries, ReceiptReview
 
   private static void appendSchoolFilter(
       StringBuilder where, List<Object> params, String column, Set<UUID> schoolIds) {
-    where.append(" and ").append(column).append(" in (")
+    where
+        .append(" and ")
+        .append(column)
+        .append(" in (")
         .append(String.join(",", java.util.Collections.nCopies(schoolIds.size(), "?")))
         .append(")");
     params.addAll(schoolIds);
@@ -408,7 +464,9 @@ public class ReceiptReviewService implements ReceiptReviewQueries, ReceiptReview
         sql.fetchOne(
             "select kind, resource_id, fingerprint from funds.receipt_review_request"
                 + " where tenant_id=? and actor_id=? and request_id=?",
-            tenant, actor, requestId);
+            tenant,
+            actor,
+            requestId);
     if (row == null) return null;
     if (!kind.equals(row.get("kind", String.class))
         || !fingerprint.equals(row.get("fingerprint", String.class)))
@@ -421,17 +479,33 @@ public class ReceiptReviewService implements ReceiptReviewQueries, ReceiptReview
     sql.execute(
         "insert into funds.receipt_review_request"
             + "(tenant_id,actor_id,request_id,kind,resource_id,fingerprint) values(?,?,?,?,?,?)",
-        tenant, actor, requestId, kind, resourceId, fingerprint);
+        tenant,
+        actor,
+        requestId,
+        kind,
+        resourceId,
+        fingerprint);
   }
 
   private void audit(
-      UUID tenant, UUID actor, String action, UUID resource, UUID school, BigDecimal amount,
+      UUID tenant,
+      UUID actor,
+      String action,
+      UUID resource,
+      UUID school,
+      BigDecimal amount,
       String fields) {
     sql.execute(
         "insert into audit.funds_event(tenant_id,actor_id,action,resource_id,school_id,amount,"
             + "changed_fields,trace_id) values(?,?,?,?,?,?,?,?)",
-        tenant, actor, action, resource, school, amount,
-        fields.length() > 400 ? fields.substring(0, 400) : fields, RequestTrace.id());
+        tenant,
+        actor,
+        action,
+        resource,
+        school,
+        amount,
+        fields.length() > 400 ? fields.substring(0, 400) : fields,
+        RequestTrace.id());
   }
 
   private static LocalDate requiredDate(String value, String label) {

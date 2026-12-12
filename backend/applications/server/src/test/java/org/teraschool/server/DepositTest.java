@@ -173,9 +173,10 @@ class DepositTest {
         post(
             client,
             "/api/enrollment/deposits",
-            json().writeValueAsString(
-                new DepositCommands.DepositCreate(
-                    requestId, CUSTOMER_A, "500.00", "CASH", "SK-001", today(), null, "首期定金")),
+            json()
+                .writeValueAsString(
+                    new DepositCommands.DepositCreate(
+                        requestId, CUSTOMER_A, "500.00", "CASH", "SK-001", today(), null, "首期定金")),
             token);
     assertThat(first.statusCode()).as(first.body()).isEqualTo(201);
     var created = json().readTree(first.body());
@@ -189,9 +190,10 @@ class DepositTest {
         post(
             client,
             "/api/enrollment/deposits",
-            json().writeValueAsString(
-                new DepositCommands.DepositCreate(
-                    requestId, CUSTOMER_A, "500.00", "CASH", "SK-001", today(), null, "首期定金")),
+            json()
+                .writeValueAsString(
+                    new DepositCommands.DepositCreate(
+                        requestId, CUSTOMER_A, "500.00", "CASH", "SK-001", today(), null, "首期定金")),
             token);
     // 与既有多数写接口一致：幂等重放仍以 201 返回同一张定金单。
     assertThat(replay.statusCode()).isEqualTo(201);
@@ -200,17 +202,19 @@ class DepositTest {
         post(
             client,
             "/api/enrollment/deposits",
-            json().writeValueAsString(
-                new DepositCommands.DepositCreate(
-                    requestId, CUSTOMER_A, "600.00", "CASH", "SK-001", today(), null, "首期定金")),
+            json()
+                .writeValueAsString(
+                    new DepositCommands.DepositCreate(
+                        requestId, CUSTOMER_A, "600.00", "CASH", "SK-001", today(), null, "首期定金")),
             token);
     assertThat(mismatch.statusCode()).isEqualTo(409);
     assertThat(json().readTree(mismatch.body()).get("code").asText())
         .isEqualTo("IDEMPOTENCY_MISMATCH");
-    assertThat(scalar(
-            "select count(*) from audit.enrollment_event"
-                + " where action='DEPOSIT_CREATED' and resource_id=?",
-            id))
+    assertThat(
+            scalar(
+                "select count(*) from audit.enrollment_event"
+                    + " where action='DEPOSIT_CREATED' and resource_id=?",
+                id))
         .isEqualTo(1L);
   }
 
@@ -241,10 +245,11 @@ class DepositTest {
     assertThat(view.get("enrollmentId").asText()).isEqualTo(ENROLLMENT_A.toString());
     assertThat(view.get("enrollmentNo").asText()).isEqualTo("E-DEP-A");
     assertThat(view.get("version").asInt()).isEqualTo(1);
-    assertThat(scalar(
-            "select count(*) from audit.enrollment_event"
-                + " where action='DEPOSIT_APPLIED' and resource_id=?",
-            id))
+    assertThat(
+            scalar(
+                "select count(*) from audit.enrollment_event"
+                    + " where action='DEPOSIT_APPLIED' and resource_id=?",
+                id))
         .isEqualTo(1L);
     var again =
         post(
@@ -253,8 +258,7 @@ class DepositTest {
             "{\"expectedVersion\":1,\"enrollmentId\":\"" + ENROLLMENT_A + "\"}",
             token);
     assertThat(again.statusCode()).isEqualTo(409);
-    assertThat(json().readTree(again.body()).get("code").asText())
-        .isEqualTo("DEPOSIT_NOT_HOLD");
+    assertThat(json().readTree(again.body()).get("code").asText()).isEqualTo("DEPOSIT_NOT_HOLD");
   }
 
   @Test
@@ -273,11 +277,12 @@ class DepositTest {
     var view = json().readTree(refunded.body());
     assertThat(view.get("status").asText()).isEqualTo("REFUNDED");
     assertThat(view.get("version").asInt()).isEqualTo(1);
-    assertThat(scalar(
-            "select count(*) from audit.enrollment_event"
-                + " where action='DEPOSIT_REFUNDED' and resource_id=?"
-                + " and changed_fields like '%客户放弃报名%'",
-            id))
+    assertThat(
+            scalar(
+                "select count(*) from audit.enrollment_event"
+                    + " where action='DEPOSIT_REFUNDED' and resource_id=?"
+                    + " and changed_fields like '%客户放弃报名%'",
+                id))
         .isEqualTo(1L);
     var apply =
         post(
@@ -286,8 +291,7 @@ class DepositTest {
             "{\"expectedVersion\":1,\"enrollmentId\":\"" + ENROLLMENT_A + "\"}",
             token);
     assertThat(apply.statusCode()).isEqualTo(409);
-    assertThat(json().readTree(apply.body()).get("code").asText())
-        .isEqualTo("DEPOSIT_NOT_HOLD");
+    assertThat(json().readTree(apply.body()).get("code").asText()).isEqualTo("DEPOSIT_NOT_HOLD");
   }
 
   @Test
@@ -303,8 +307,7 @@ class DepositTest {
             "{\"expectedVersion\":9,\"enrollmentId\":\"" + ENROLLMENT_A + "\"}",
             token);
     assertThat(apply.statusCode()).isEqualTo(409);
-    assertThat(json().readTree(apply.body()).get("code").asText())
-        .isEqualTo("VERSION_CONFLICT");
+    assertThat(json().readTree(apply.body()).get("code").asText()).isEqualTo("VERSION_CONFLICT");
     var refund =
         post(
             client,
@@ -312,12 +315,14 @@ class DepositTest {
             "{\"expectedVersion\":9,\"reason\":\"退单\"}",
             token);
     assertThat(refund.statusCode()).isEqualTo(409);
-    assertThat(json().readTree(refund.body()).get("code").asText())
-        .isEqualTo("VERSION_CONFLICT");
+    assertThat(json().readTree(refund.body()).get("code").asText()).isEqualTo("VERSION_CONFLICT");
     var list =
-        json().readTree(
-            get(client, "/api/enrollment/deposits?schoolId=" + SCHOOL + "&customerId=" + CUSTOMER_A)
-                .body());
+        json()
+            .readTree(
+                get(
+                        client,
+                        "/api/enrollment/deposits?schoolId=" + SCHOOL + "&customerId=" + CUSTOMER_A)
+                    .body());
     var item = find(list, id);
     assertThat(item.get("status").asText()).isEqualTo("HOLD");
     assertThat(item.get("version").asInt()).isZero();
@@ -333,21 +338,29 @@ class DepositTest {
           post(
               client,
               "/api/enrollment/deposits",
-              json().writeValueAsString(
-                  new DepositCommands.DepositCreate(
-                      UUID.randomUUID(), CUSTOMER_A, amount, "CASH", null, today(), null, null)),
+              json()
+                  .writeValueAsString(
+                      new DepositCommands.DepositCreate(
+                          UUID.randomUUID(),
+                          CUSTOMER_A,
+                          amount,
+                          "CASH",
+                          null,
+                          today(),
+                          null,
+                          null)),
               token);
       assertThat(response.statusCode()).as("金额 %s", amount).isEqualTo(400);
-      assertThat(json().readTree(response.body()).get("code").asText())
-          .isEqualTo("INVALID_INPUT");
+      assertThat(json().readTree(response.body()).get("code").asText()).isEqualTo("INVALID_INPUT");
     }
     var missingPaidAt =
         post(
             client,
             "/api/enrollment/deposits",
-            json().writeValueAsString(
-                new DepositCommands.DepositCreate(
-                    UUID.randomUUID(), CUSTOMER_A, "100.00", "CASH", null, null, null, null)),
+            json()
+                .writeValueAsString(
+                    new DepositCommands.DepositCreate(
+                        UUID.randomUUID(), CUSTOMER_A, "100.00", "CASH", null, null, null, null)),
             token);
     assertThat(missingPaidAt.statusCode()).isEqualTo(400);
   }
@@ -363,13 +376,20 @@ class DepositTest {
         post(
             client,
             "/api/enrollment/deposits",
-            json().writeValueAsString(
-                new DepositCommands.DepositCreate(
-                    UUID.randomUUID(), CUSTOMER_A, "100.00", "CASH", null, today(), null, null)),
+            json()
+                .writeValueAsString(
+                    new DepositCommands.DepositCreate(
+                        UUID.randomUUID(),
+                        CUSTOMER_A,
+                        "100.00",
+                        "CASH",
+                        null,
+                        today(),
+                        null,
+                        null)),
             token);
     assertThat(forbidden.statusCode()).isEqualTo(403);
-    assertThat(json().readTree(forbidden.body()).get("code").asText())
-        .isEqualTo("ACCESS_DENIED");
+    assertThat(json().readTree(forbidden.body()).get("code").asText()).isEqualTo("ACCESS_DENIED");
   }
 
   @Test
@@ -377,48 +397,53 @@ class DepositTest {
   void httpExpiringBeforeFiltersAndFlagsOverdue() throws Exception {
     var client = login(CLERK_LOGIN);
     var token = csrf(client);
-    var overdueId =
-        createDeposit(
-            client, token, CUSTOMER_A, "200.00", day(-5), day(-3));
-    var futureId =
-        createDeposit(client, token, CUSTOMER_A, "260.00", today(), day(3));
+    var overdueId = createDeposit(client, token, CUSTOMER_A, "200.00", day(-5), day(-3));
+    var futureId = createDeposit(client, token, CUSTOMER_A, "260.00", today(), day(3));
     var page =
-        json().readTree(
-            get(
-                    client,
-                    "/api/enrollment/deposits?schoolId="
-                        + SCHOOL
-                        + "&status=HOLD&expiringBefore="
-                        + today())
-                .body());
+        json()
+            .readTree(
+                get(
+                        client,
+                        "/api/enrollment/deposits?schoolId="
+                            + SCHOOL
+                            + "&status=HOLD&expiringBefore="
+                            + today())
+                    .body());
     assertThat(page.get("total").asLong()).isPositive();
     var overdue = find(page, overdueId);
     assertThat(overdue.get("overdue").asBoolean()).isTrue();
     assertThat(overdue.get("expiresAt").asText()).isEqualTo(day(-3));
     assertThat(contains(page, futureId)).isFalse();
     var all =
-        json().readTree(
-            get(client, "/api/enrollment/deposits?schoolId=" + SCHOOL + "&status=HOLD").body());
+        json()
+            .readTree(
+                get(client, "/api/enrollment/deposits?schoolId=" + SCHOOL + "&status=HOLD").body());
     assertThat(find(all, futureId).get("overdue").asBoolean()).isFalse();
   }
 
   private UUID createDeposit(
-      HttpClient client, String token, UUID customer, String amount, String paidAt, String expiresAt)
+      HttpClient client,
+      String token,
+      UUID customer,
+      String amount,
+      String paidAt,
+      String expiresAt)
       throws Exception {
     var response =
         post(
             client,
             "/api/enrollment/deposits",
-            json().writeValueAsString(
-                new DepositCommands.DepositCreate(
-                    UUID.randomUUID(),
-                    customer,
-                    amount,
-                    "CASH",
-                    null,
-                    paidAt,
-                    expiresAt,
-                    null)),
+            json()
+                .writeValueAsString(
+                    new DepositCommands.DepositCreate(
+                        UUID.randomUUID(),
+                        customer,
+                        amount,
+                        "CASH",
+                        null,
+                        paidAt,
+                        expiresAt,
+                        null)),
             token);
     assertThat(response.statusCode()).as(response.body()).isEqualTo(201);
     return UUID.fromString(json().readTree(response.body()).get("id").asText());

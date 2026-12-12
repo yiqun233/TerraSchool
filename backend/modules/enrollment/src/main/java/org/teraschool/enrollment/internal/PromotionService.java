@@ -30,12 +30,11 @@ import org.teraschool.platform.api.TenantTransactions;
 /**
  * 优惠活动与优惠券。
  *
- * <p>活动只提供规则，优惠金额仍然落到既有的一次性减免事实上：核销时写一条 {@code enrollment.discount}
- * （动作 {@code PROMOTION}）、一条负向应收调整、核销记录与审计，因此应收口径、减免守卫与期间锁校验都
- * 与人工减免共用同一条路径，不另立一套应收。
+ * <p>活动只提供规则，优惠金额仍然落到既有的一次性减免事实上：核销时写一条 {@code enrollment.discount} （动作 {@code
+ * PROMOTION}）、一条负向应收调整、核销记录与审计，因此应收口径、减免守卫与期间锁校验都 与人工减免共用同一条路径，不另立一套应收。
  *
- * <p>叠加顺序固定为「活动/券 → 人工减免」：活动核销只看核销当时的应收余额，人工减免再看剩余应收，
- * 两者都以 {@code enrollment.charge} 汇总为准；退款不返券，券状态只在核销时变化。
+ * <p>叠加顺序固定为「活动/券 → 人工减免」：活动核销只看核销当时的应收余额，人工减免再看剩余应收， 两者都以 {@code enrollment.charge}
+ * 汇总为准；退款不返券，券状态只在核销时变化。
  */
 @Service
 class PromotionService implements PromotionQueries, PromotionCommands {
@@ -44,7 +43,8 @@ class PromotionService implements PromotionQueries, PromotionCommands {
   private static final Set<String> KINDS = Set.of("PERCENTAGE", "FIXED");
   private static final Set<String> APPLIES_TO = Set.of("TUITION", "SERVICE_FEE", "ALL");
   private static final Set<String> STATUSES = Set.of("DRAFT", "ACTIVE", "DISABLED");
-  private static final Set<String> COUPON_STATUSES = Set.of("ISSUED", "REDEEMED", "VOID", "EXPIRED");
+  private static final Set<String> COUPON_STATUSES =
+      Set.of("ISSUED", "REDEEMED", "VOID", "EXPIRED");
   private static final BigDecimal HUNDRED = new BigDecimal("100");
   private static final BigDecimal MAX_MONEY = new BigDecimal("999999999999.99");
   private static final int MAX_TOTAL_LIMIT = 100_000;
@@ -138,8 +138,7 @@ class PromotionService implements PromotionQueries, PromotionCommands {
               reader.schools().stream()
                   .filter(names::containsKey)
                   .sorted(
-                      Comparator.comparing((UUID key) -> names.get(key))
-                          .thenComparing(key -> key))
+                      Comparator.comparing((UUID key) -> names.get(key)).thenComparing(key -> key))
                   .map(key -> new SchoolOption(key, names.get(key)))
                   .toList();
           return new PromotionCapabilities(options);
@@ -150,7 +149,8 @@ class PromotionService implements PromotionQueries, PromotionCommands {
   public List<CouponView> coupons(UUID promotionId, String status) {
     if (promotionId == null) throw new IllegalArgumentException("需要优惠活动");
     var filter = status == null || status.isBlank() ? null : status.strip();
-    if (filter != null && !COUPON_STATUSES.contains(filter)) throw new IllegalArgumentException("券状态无效");
+    if (filter != null && !COUPON_STATUSES.contains(filter))
+      throw new IllegalArgumentException("券状态无效");
     var reader = actors.requireAction("PROMOTION_READ");
     return tx.execute(
         reader.tenantId(),
@@ -163,12 +163,15 @@ class PromotionService implements PromotionQueries, PromotionCommands {
           var bindings = new ArrayList<Object>();
           bindings.add(campaign.get("id", UUID.class));
           if (filter != null) {
-            query.append(" and (case when coupon.status='ISSUED' and campaign.valid_to<current_date");
+            query.append(
+                " and (case when coupon.status='ISSUED' and campaign.valid_to<current_date");
             query.append(" then 'EXPIRED' else coupon.status end)=?");
             bindings.add(filter);
           }
           query.append(" order by coupon.issued_at desc,coupon.code");
-          return sql.fetch(query.toString(), bindings.toArray()).stream().map(this::couponView).toList();
+          return sql.fetch(query.toString(), bindings.toArray()).stream()
+              .map(this::couponView)
+              .toList();
         });
   }
 
@@ -375,7 +378,9 @@ class PromotionService implements PromotionQueries, PromotionCommands {
       var amount = command.amountOff() == null ? null : positiveMoney(command.amountOff(), "优惠金额");
       var appliesTo = command.appliesTo() == null ? null : appliesTo(command.appliesTo());
       var minReceivable =
-          command.minReceivable() == null ? null : nonnegativeMoney(command.minReceivable(), "最低应收门槛");
+          command.minReceivable() == null
+              ? null
+              : nonnegativeMoney(command.minReceivable(), "最低应收门槛");
       if (command.validFrom() != null
           && command.validTo() != null
           && command.validTo().isBefore(command.validFrom()))
@@ -407,7 +412,9 @@ class PromotionService implements PromotionQueries, PromotionCommands {
           () -> {
             schools.lockTenant(tenantId);
             var verified = actors.requireActionInTransaction("PROMOTION_MAINTAIN");
-            sql.execute("select pg_advisory_xact_lock(hashtextextended(?,0))", accountId + ":" + command.requestId());
+            sql.execute(
+                "select pg_advisory_xact_lock(hashtextextended(?,0))",
+                accountId + ":" + command.requestId());
             var prior = priorRequest(verified, command.requestId(), digest);
             if (prior != null) {
               if (!id.equals(prior.get("resource_id", UUID.class)))
@@ -442,11 +449,19 @@ class PromotionService implements PromotionQueries, PromotionCommands {
             var newAppliesTo = appliesTo == null ? row.get("applies_to", String.class) : appliesTo;
             var newMinReceivable =
                 minReceivable == null ? row.get("min_receivable", BigDecimal.class) : minReceivable;
-            var newFrom = command.validFrom() == null ? row.get("valid_from", LocalDate.class) : command.validFrom();
-            var newTo = command.validTo() == null ? row.get("valid_to", LocalDate.class) : command.validTo();
+            var newFrom =
+                command.validFrom() == null
+                    ? row.get("valid_from", LocalDate.class)
+                    : command.validFrom();
+            var newTo =
+                command.validTo() == null
+                    ? row.get("valid_to", LocalDate.class)
+                    : command.validTo();
             if (newTo.isBefore(newFrom)) throw new IllegalArgumentException("活动结束日期不能早于开始日期");
             var newLimit =
-                command.totalLimit() == null ? row.get("total_limit", Integer.class) : command.totalLimit();
+                command.totalLimit() == null
+                    ? row.get("total_limit", Integer.class)
+                    : command.totalLimit();
             if (newLimit < row.get("used_count", Integer.class))
               throw new PromotionConflict("PROMOTION_LIMIT_BELOW_USED");
             var newStatus = status == null ? row.get("status", String.class) : status;
@@ -628,7 +643,8 @@ class PromotionService implements PromotionQueries, PromotionCommands {
             if (!schools.require(schoolId).active())
               throw new AccessDeniedException("学校已停用，不能核销优惠");
             var prior = priorRequest(verified, command.requestId(), digest);
-            if (prior != null) return replayRedeem(prior.get("resource_id", UUID.class), enrollmentId);
+            if (prior != null)
+              return replayRedeem(prior.get("resource_id", UUID.class), enrollmentId);
             if (!"ACTIVE".equals(enrollment.get("status", String.class)))
               throw new PromotionConflict("ENROLLMENT_NOT_ACTIVE");
             periods.requireOpen(schoolId, LocalDate.now());
@@ -675,7 +691,8 @@ class PromotionService implements PromotionQueries, PromotionCommands {
               throw new PromotionConflict("PROMOTION_NOT_STARTED");
             if (today.isAfter(campaign.get("valid_to", LocalDate.class)))
               throw new PromotionConflict("PROMOTION_EXPIRED");
-            if (campaign.get("used_count", Integer.class) >= campaign.get("total_limit", Integer.class))
+            if (campaign.get("used_count", Integer.class)
+                >= campaign.get("total_limit", Integer.class))
               throw new PromotionConflict("PROMOTION_EXHAUSTED");
             if (sql.fetchExists(
                 sql.selectOne()
@@ -684,14 +701,14 @@ class PromotionService implements PromotionQueries, PromotionCommands {
                         "tenant_id=? and enrollment_id=? and campaign_id=?",
                         tenantId,
                         enrollmentId,
-                        campaignId)))
-              throw new PromotionConflict("PROMOTION_ALREADY_APPLIED");
+                        campaignId))) throw new PromotionConflict("PROMOTION_ALREADY_APPLIED");
             var outstanding = netAmount(enrollmentId);
             var threshold = campaign.get("min_receivable", BigDecimal.class);
             if (outstanding.compareTo(threshold) < 0)
               throw new PromotionConflict("PROMOTION_BELOW_MIN_RECEIVABLE");
             var appliesTo = campaign.get("applies_to", String.class);
-            var base = baseAmount(appliesTo, outstanding, serviceFeeRemaining(enrollment, enrollmentId));
+            var base =
+                baseAmount(appliesTo, outstanding, serviceFeeRemaining(enrollment, enrollmentId));
             if (base.signum() <= 0) throw new PromotionConflict("PROMOTION_NO_RECEIVABLE");
             var kind = campaign.get("kind", String.class);
             var percent = campaign.get("percent_off", BigDecimal.class);
@@ -766,7 +783,8 @@ class PromotionService implements PromotionQueries, PromotionCommands {
                 enrollmentId,
                 amount.negate(),
                 clip("优惠活动:" + (code == null ? campaignName : code), 200));
-            sql.execute("update enrollment.enrollment set version=version+1 where id=?", enrollmentId);
+            sql.execute(
+                "update enrollment.enrollment set version=version+1 where id=?", enrollmentId);
             var redemptionId = UUID.randomUUID();
             sql.execute(
                 "insert into enrollment.promotion_redemption(id,tenant_id,campaign_id,coupon_id,"
@@ -950,7 +968,8 @@ class PromotionService implements PromotionQueries, PromotionCommands {
   }
 
   /** 优惠基数：全部=当前应收、学费=应收减服务费剩余、服务费=两者较小值。 */
-  private BigDecimal baseAmount(String appliesTo, BigDecimal outstanding, BigDecimal serviceFeeLeft) {
+  private BigDecimal baseAmount(
+      String appliesTo, BigDecimal outstanding, BigDecimal serviceFeeLeft) {
     if ("TUITION".equals(appliesTo)) {
       var tuition = outstanding.subtract(serviceFeeLeft);
       return tuition.signum() < 0 ? BigDecimal.ZERO : tuition;
@@ -982,7 +1001,8 @@ class PromotionService implements PromotionQueries, PromotionCommands {
     return row;
   }
 
-  private void remember(Actor actor, UUID requestId, String kind, UUID resource, String fingerprint) {
+  private void remember(
+      Actor actor, UUID requestId, String kind, UUID resource, String fingerprint) {
     sql.execute(
         "insert into enrollment.promotion_request(id,tenant_id,actor_id,request_id,kind,resource_id,"
             + "fingerprint) values (?,?,?,?,?,?,?)",
@@ -1033,7 +1053,8 @@ class PromotionService implements PromotionQueries, PromotionCommands {
   private String fingerprint(String... parts) {
     var text = String.join("\u001f", parts);
     try {
-      var digest = MessageDigest.getInstance("SHA-256").digest(text.getBytes(StandardCharsets.UTF_8));
+      var digest =
+          MessageDigest.getInstance("SHA-256").digest(text.getBytes(StandardCharsets.UTF_8));
       var hex = new StringBuilder(digest.length * 2);
       for (byte value : digest) hex.append(String.format(Locale.ROOT, "%02x", value));
       return hex.toString();
@@ -1152,7 +1173,8 @@ class PromotionService implements PromotionQueries, PromotionCommands {
 
   private boolean uniqueViolation(Throwable error) {
     for (Throwable cause = error; cause != null; cause = cause.getCause())
-      if (cause instanceof SQLException sqlError && "23505".equals(sqlError.getSQLState())) return true;
+      if (cause instanceof SQLException sqlError && "23505".equals(sqlError.getSQLState()))
+        return true;
     return false;
   }
 }

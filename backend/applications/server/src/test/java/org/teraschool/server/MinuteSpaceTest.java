@@ -238,8 +238,7 @@ class MinuteSpaceTest {
                     READER,
                     () ->
                         settings.updateMinuteSpaces(
-                            SCHOOL,
-                            new UpdateMinuteSpaces(UUID.randomUUID(), List.of(), null))))
+                            SCHOOL, new UpdateMinuteSpaces(UUID.randomUUID(), List.of(), null))))
         .isInstanceOf(AccessDeniedException.class);
     assertThat(as(READER, () -> settings.minuteSpaces(SCHOOL))).isNotNull();
 
@@ -308,7 +307,8 @@ class MinuteSpaceTest {
             "select count(*) as total from teaching.school_minute_space where school_id=?", SCHOOL);
     var requests =
         sqlRows(
-            "select count(*) as total from teaching.minute_space_request where school_id=?", SCHOOL);
+            "select count(*) as total from teaching.minute_space_request where school_id=?",
+            SCHOOL);
     var replay = as(OPS, () -> settings.updateMinuteSpaces(SCHOOL, command));
     // 同请求号原样重试：返回首次版本，且不再产生新的模板行与请求记录。
     assertThat(replay.version()).isEqualTo(first.version());

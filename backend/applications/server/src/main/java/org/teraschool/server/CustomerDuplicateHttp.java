@@ -21,8 +21,7 @@ class CustomerDuplicateHttp {
   private final CustomerDuplicates duplicates;
   private final CustomerDuplicateExceptions exceptions;
 
-  CustomerDuplicateHttp(
-      CustomerDuplicates duplicates, CustomerDuplicateExceptions exceptions) {
+  CustomerDuplicateHttp(CustomerDuplicates duplicates, CustomerDuplicateExceptions exceptions) {
     this.duplicates = duplicates;
     this.exceptions = exceptions;
   }

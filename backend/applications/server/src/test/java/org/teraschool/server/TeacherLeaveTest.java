@@ -117,10 +117,7 @@ class TeacherLeaveTest {
         SCHOOL,
         "休假老师",
         SELF);
-    update(
-        "update organization.teacher set employee_id=? where id=?",
-        selfEmployee,
-        TEACHER);
+    update("update organization.teacher set employee_id=? where id=?", selfEmployee, TEACHER);
     update(
         "insert into organization.employee(id,tenant_id,school_id,name,account_id) values (?,?,?,?,?)",
         UUID.randomUUID(),
@@ -204,9 +201,7 @@ class TeacherLeaveTest {
 
   private List<ResourceBlockView> blocksOn(LocalDate day, boolean includeRevoked) {
     return asActor(
-            OPS,
-            () ->
-                scheduling.blocks(SCHOOL, day.toString(), day.toString(), includeRevoked))
+            OPS, () -> scheduling.blocks(SCHOOL, day.toString(), day.toString(), includeRevoked))
         .stream()
         .filter(block -> TEACHER.equals(teacherOf(block)))
         .toList();
@@ -265,8 +260,7 @@ class TeacherLeaveTest {
             OPS,
             () ->
                 leaves.decideLeave(
-                    created.id(),
-                    new DecideTeacherLeave("APPROVED", "同意", UUID.randomUUID())));
+                    created.id(), new DecideTeacherLeave("APPROVED", "同意", UUID.randomUUID())));
     assertThat(approved.status()).isEqualTo("APPROVED");
     assertThat(approved.occupancyBlockIds()).hasSize(1);
     assertThat(approved.decisionNote()).isEqualTo("同意");
@@ -275,33 +269,40 @@ class TeacherLeaveTest {
         .isEqualByComparingTo("1");
 
     var blocks = blocksOn(day, false);
-    assertThat(blocks).singleElement().satisfies(block -> {
-      assertThat(block.reason()).isEqualTo("教师休假：年假");
-      assertThat(block.revoked()).isFalse();
-      assertThat(block.teacherId()).isEqualTo(TEACHER);
-    });
+    assertThat(blocks)
+        .singleElement()
+        .satisfies(
+            block -> {
+              assertThat(block.reason()).isEqualTo("教师休假：年假");
+              assertThat(block.revoked()).isFalse();
+              assertThat(block.teacherId()).isEqualTo(TEACHER);
+            });
     var blocked = asActor(OPS, () -> scheduling.preview(classId, rule(day)));
     assertThat(blocked.available()).isZero();
-    assertThat(blocked.slots()).singleElement().satisfies(slot -> {
-      assertThat(slot.available()).isFalse();
-      assertThat(slot.reason()).isEqualTo("TEACHER_UNAVAILABLE");
-    });
+    assertThat(blocked.slots())
+        .singleElement()
+        .satisfies(
+            slot -> {
+              assertThat(slot.available()).isFalse();
+              assertThat(slot.reason()).isEqualTo("TEACHER_UNAVAILABLE");
+            });
 
     var cancelled =
         asActor(
             OPS,
             () ->
                 leaves.decideLeave(
-                    created.id(),
-                    new DecideTeacherLeave("CANCELLED", "教师撤回", UUID.randomUUID())));
+                    created.id(), new DecideTeacherLeave("CANCELLED", "教师撤回", UUID.randomUUID())));
     assertThat(cancelled.status()).isEqualTo("CANCELLED");
     assertThat(cancelled.occupancyBlockIds()).isEmpty();
     assertThat(blocksOn(day, false)).isEmpty();
-    assertThat(blocksOn(day, true)).singleElement().satisfies(block -> assertThat(block.revoked()).isTrue());
+    assertThat(blocksOn(day, true))
+        .singleElement()
+        .satisfies(block -> assertThat(block.revoked()).isTrue());
     var restored = asActor(OPS, () -> scheduling.preview(classId, rule(day)));
     assertThat(restored.available()).isEqualTo(1);
   }
-  
+
   @Test
   void replayReturnsSameResultAndDifferentFactsMismatch() {
     var day = LocalDate.now().plusDays(31);
@@ -337,15 +338,13 @@ class TeacherLeaveTest {
             OPS,
             () ->
                 leaves.decideLeave(
-                    first.id(),
-                    new DecideTeacherLeave("APPROVED", "同意", approveRequest)));
+                    first.id(), new DecideTeacherLeave("APPROVED", "同意", approveRequest)));
     var approveReplay =
         asActor(
             OPS,
             () ->
                 leaves.decideLeave(
-                    first.id(),
-                    new DecideTeacherLeave("APPROVED", "同意", approveRequest)));
+                    first.id(), new DecideTeacherLeave("APPROVED", "同意", approveRequest)));
     assertThat(approveReplay.occupancyBlockIds()).isEqualTo(approved.occupancyBlockIds());
     assertThatThrownBy(
             () ->
@@ -353,8 +352,7 @@ class TeacherLeaveTest {
                     OPS,
                     () ->
                         leaves.decideLeave(
-                            first.id(),
-                            new DecideTeacherLeave("REJECTED", "同意", approveRequest))))
+                            first.id(), new DecideTeacherLeave("REJECTED", "同意", approveRequest))))
         .isInstanceOf(TeachingConflict.class)
         .hasMessage("IDEMPOTENCY_MISMATCH");
 
@@ -364,8 +362,7 @@ class TeacherLeaveTest {
             OPS,
             () ->
                 leaves.decideLeave(
-                    first.id(),
-                    new DecideTeacherLeave("CANCELLED", "撤回", cancelRequest)));
+                    first.id(), new DecideTeacherLeave("CANCELLED", "撤回", cancelRequest)));
     assertThat(cancelled.status()).isEqualTo("CANCELLED");
     assertThatThrownBy(
             () ->
@@ -455,8 +452,7 @@ class TeacherLeaveTest {
                         null,
                         "住院",
                         UUID.randomUUID())));
-    assertThat(balanceRow(TEACHER, day.getYear(), "SICK").pendingDays())
-        .isEqualByComparingTo("2");
+    assertThat(balanceRow(TEACHER, day.getYear(), "SICK").pendingDays()).isEqualByComparingTo("2");
     assertThatThrownBy(
             () ->
                 asActor(
@@ -474,8 +470,7 @@ class TeacherLeaveTest {
             OPS,
             () ->
                 leaves.decideLeave(
-                    created.id(),
-                    new DecideTeacherLeave("REJECTED", "超额度", UUID.randomUUID())));
+                    created.id(), new DecideTeacherLeave("REJECTED", "超额度", UUID.randomUUID())));
     assertThat(rejected.status()).isEqualTo("REJECTED");
     assertThat(rejected.occupancyBlockIds()).isEmpty();
     assertThat(balanceRow(TEACHER, day.getYear(), "SICK").pendingDays()).isZero();
@@ -541,13 +536,15 @@ class TeacherLeaveTest {
             OPS,
             () ->
                 leaves.decideLeave(
-                    created.id(),
-                    new DecideTeacherLeave("APPROVED", "同意", UUID.randomUUID())));
+                    created.id(), new DecideTeacherLeave("APPROVED", "同意", UUID.randomUUID())));
     assertThat(approved.occupancyBlockIds()).hasSize(1);
-    assertThat(blocksOn(day, false)).singleElement().satisfies(block -> {
-      assertThat(block.startsAt()).isEqualTo("09:00");
-      assertThat(block.endsAt()).isEqualTo("12:00");
-    });
+    assertThat(blocksOn(day, false))
+        .singleElement()
+        .satisfies(
+            block -> {
+              assertThat(block.startsAt()).isEqualTo("09:00");
+              assertThat(block.endsAt()).isEqualTo("12:00");
+            });
   }
 
   @Test
@@ -557,7 +554,8 @@ class TeacherLeaveTest {
         OPS,
         () ->
             scheduling.createBlock(
-                new ResourceBlock(SCHOOL, TEACHER, null, day.toString(), "08:00", "12:00", "教师活动")));
+                new ResourceBlock(
+                    SCHOOL, TEACHER, null, day.toString(), "08:00", "12:00", "教师活动")));
     var created =
         asActor(
             OPS,
@@ -585,9 +583,10 @@ class TeacherLeaveTest {
         .hasMessage("TEACHER_LEAVE_OCCUPIED");
     var stillPending =
         asActor(
-            OPS,
-            () -> leaves.leaves(SCHOOL, day.toString(), day.toString(), "PENDING", TEACHER));
-    assertThat(stillPending).singleElement().satisfies(view -> assertThat(view.status()).isEqualTo("PENDING"));
+            OPS, () -> leaves.leaves(SCHOOL, day.toString(), day.toString(), "PENDING", TEACHER));
+    assertThat(stillPending)
+        .singleElement()
+        .satisfies(view -> assertThat(view.status()).isEqualTo("PENDING"));
   }
 
   @Test
@@ -610,8 +609,7 @@ class TeacherLeaveTest {
                                 "只读越权",
                                 UUID.randomUUID()))))
         .isInstanceOf(AccessDeniedException.class);
-    assertThatThrownBy(
-            () -> asActor(VIEWER, () -> leaves.leaves(OTHER_SCHOOL, "", "", null, null)))
+    assertThatThrownBy(() -> asActor(VIEWER, () -> leaves.leaves(OTHER_SCHOOL, "", "", null, null)))
         .isInstanceOf(AccessDeniedException.class);
     assertThatThrownBy(
             () -> asActor(VIEWER, () -> leaves.leaveBalance(OTHER_SCHOOL, TEACHER, day.getYear())))
@@ -653,7 +651,12 @@ class TeacherLeaveTest {
         .isInstanceOf(TeachingConflict.class)
         .hasMessage("TEACHER_LEAVE_TYPE_INVALID");
     assertThatThrownBy(
-            () -> asActor(OPS, () -> leaves.leaves(SCHOOL, day.toString(), day.minusDays(1).toString(), null, null)))
+            () ->
+                asActor(
+                    OPS,
+                    () ->
+                        leaves.leaves(
+                            SCHOOL, day.toString(), day.minusDays(1).toString(), null, null)))
         .isInstanceOf(IllegalArgumentException.class);
   }
 
@@ -680,8 +683,7 @@ class TeacherLeaveTest {
     assertThat(created.status()).isEqualTo("PENDING");
     assertThat(created.reason()).isEqualTo("本人请假");
     assertThat(
-            asActor(
-                SELF, () -> leaves.leaves(SCHOOL, day.toString(), day.toString(), null, null)))
+            asActor(SELF, () -> leaves.leaves(SCHOOL, day.toString(), day.toString(), null, null)))
         .singleElement()
         .satisfies(view -> assertThat(view.teacherId()).isEqualTo(TEACHER));
     var balance = asActor(SELF, () -> leaves.leaveBalance(SCHOOL, null, day.getYear()));
@@ -758,8 +760,7 @@ class TeacherLeaveTest {
             OPS,
             () ->
                 leaves.decideLeave(
-                    created.id(),
-                    new DecideTeacherLeave("APPROVED", "同意", UUID.randomUUID())));
+                    created.id(), new DecideTeacherLeave("APPROVED", "同意", UUID.randomUUID())));
     assertThat(approved.occupancyBlockIds()).hasSize(1);
     var blockId = approved.occupancyBlockIds().getFirst();
     assertThatThrownBy(() -> asActor(OPS, () -> scheduling.deleteBlock(blockId)))
@@ -771,8 +772,7 @@ class TeacherLeaveTest {
             OPS,
             () ->
                 leaves.decideLeave(
-                    created.id(),
-                    new DecideTeacherLeave("CANCELLED", "改期", UUID.randomUUID())));
+                    created.id(), new DecideTeacherLeave("CANCELLED", "改期", UUID.randomUUID())));
     assertThat(cancelled.status()).isEqualTo("CANCELLED");
     assertThat(blocksOn(day, false)).isEmpty();
   }

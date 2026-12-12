@@ -24,8 +24,7 @@ import tools.jackson.databind.json.JsonMapper;
 /**
  * 学员登录日志（M07-02）：当前没有学员端登录入口（N02-01 未开发），只承接查询与空态，不伪造任何记录。
  *
- * <p>同一张 identity.login_event 表按 subject_type 区分员工与学员；本类同时验证学员端点不会被员工事件污染，
- * 以及审计权限与学校范围对学员日志同样生效。
+ * <p>同一张 identity.login_event 表按 subject_type 区分员工与学员；本类同时验证学员端点不会被员工事件污染， 以及审计权限与学校范围对学员日志同样生效。
  */
 @SpringBootTest(webEnvironment = SpringBootTest.WebEnvironment.RANDOM_PORT)
 @TestMethodOrder(MethodOrderer.OrderAnnotation.class)
@@ -90,7 +89,8 @@ class StudentLoginScopeTest {
     var previous = SecurityContextHolder.getContext();
     var context = SecurityContextHolder.createEmptyContext();
     context.setAuthentication(
-        new UsernamePasswordAuthenticationToken(EngineeringTest.principal(account), null, List.of()));
+        new UsernamePasswordAuthenticationToken(
+            EngineeringTest.principal(account), null, List.of()));
     SecurityContextHolder.setContext(context);
     try {
       return work.get();
@@ -206,7 +206,8 @@ class StudentLoginScopeTest {
             VIEWER,
             () ->
                 logins.list(
-                    new LoginEventQueries.LoginEventFilter(null, "STUDENT", login, null, null, null, 0, 20)));
+                    new LoginEventQueries.LoginEventFilter(
+                        null, "STUDENT", login, null, null, null, 0, 20)));
     assertThat(studentPage.total()).isZero();
     assertThat(studentPage.items()).isEmpty();
 
@@ -215,7 +216,8 @@ class StudentLoginScopeTest {
             VIEWER,
             () ->
                 logins.list(
-                    new LoginEventQueries.LoginEventFilter(null, "EMPLOYEE", login, null, null, null, 0, 20)));
+                    new LoginEventQueries.LoginEventFilter(
+                        null, "EMPLOYEE", login, null, null, null, 0, 20)));
     assertThat(employeePage.total()).isEqualTo(1);
     assertThat(employeePage.items().getFirst().subjectType()).isEqualTo("EMPLOYEE");
 
@@ -224,7 +226,8 @@ class StudentLoginScopeTest {
             VIEWER,
             () ->
                 logins.exportCsv(
-                    new LoginEventQueries.LoginEventFilter(null, "STUDENT", login, null, null, null, 0, 0)));
+                    new LoginEventQueries.LoginEventFilter(
+                        null, "STUDENT", login, null, null, null, 0, 0)));
     assertThat(studentCsv).doesNotContain(login);
   }
 
@@ -244,7 +247,8 @@ class StudentLoginScopeTest {
             VIEWER,
             () ->
                 logins.list(
-                    new LoginEventQueries.LoginEventFilter(null, "STUDENT", login, null, null, null, 0, 20)));
+                    new LoginEventQueries.LoginEventFilter(
+                        null, "STUDENT", login, null, null, null, 0, 20)));
     assertThat(studentPage.total()).isEqualTo(1);
     var row = studentPage.items().getFirst();
     assertThat(row.subjectType()).isEqualTo("STUDENT");
@@ -256,7 +260,8 @@ class StudentLoginScopeTest {
             VIEWER,
             () ->
                 logins.list(
-                    new LoginEventQueries.LoginEventFilter(null, "EMPLOYEE", login, null, null, null, 0, 20)));
+                    new LoginEventQueries.LoginEventFilter(
+                        null, "EMPLOYEE", login, null, null, null, 0, 20)));
     assertThat(employeePage.total()).isZero();
 
     var viewer = loggedIn(loginName(VIEWER), VIEWER_PASSWORD);
@@ -286,7 +291,9 @@ class StudentLoginScopeTest {
 
     // 学校范围之外的筛选条件直接 403，不会因为“登录事件没有学校列”而绕过授权。
     var viewer = loggedIn(loginName(VIEWER), VIEWER_PASSWORD);
-    assertThat(get(viewer, "/api/audit/student-login-events?schoolId=" + UUID.randomUUID()).statusCode())
+    assertThat(
+            get(viewer, "/api/audit/student-login-events?schoolId=" + UUID.randomUUID())
+                .statusCode())
         .isEqualTo(403);
   }
 }

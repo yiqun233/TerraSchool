@@ -31,8 +31,7 @@ import org.teraschool.platform.api.TenantTransactions;
  * 收入下钻：把资金流水折算成「报名级收入」再按班级/校区/月份汇总。
  *
  * <p>学费与服务费来自有效分配到报名的已确认收款，按报名价费比例拆分；团体培训按分摊明细计入成员报名，
- * 被团培付款单关联的收款会从个人收款口径剔除，避免同一笔钱被计两次；更正差额取课次更正审核通过后的金额净差。
- * 报表只读，锁定月不阻断查询，但也不允许借报表写入任何资金事实。
+ * 被团培付款单关联的收款会从个人收款口径剔除，避免同一笔钱被计两次；更正差额取课次更正审核通过后的金额净差。 报表只读，锁定月不阻断查询，但也不允许借报表写入任何资金事实。
  */
 @Service
 class RevenueReportService implements RevenueReportQueries {
@@ -128,8 +127,7 @@ class RevenueReportService implements RevenueReportQueries {
   }
 
   @Override
-  public SchoolRevenueReport schoolRevenue(
-      UUID schoolId, String from, String to, String groupBy) {
+  public SchoolRevenueReport schoolRevenue(UUID schoolId, String from, String to, String groupBy) {
     var dimension = dimension(groupBy);
     var range = range(from, to, "学校收入");
     if (schoolId == null) throw new IllegalArgumentException("需要学校");
@@ -167,6 +165,7 @@ class RevenueReportService implements RevenueReportQueries {
               details(rows));
         });
   }
+
   @Override
   public String exportClassRevenueCsv(UUID schoolId, UUID classId, String from, String to) {
     var report = classRevenue(schoolId, classId, from, to);
@@ -187,7 +186,10 @@ class RevenueReportService implements RevenueReportQueries {
     csv.append("类别,学员,报名编号,来源类型,来源单据,财务月,发生日期,校区,班级,金额\r\n");
     for (var row : report.details()) csv.append(detailCsv(row));
     csv.append("合计,,,,,,,,,").append(report.total()).append("\r\n");
-    audit(schoolId, report.to(), "school;group_by=" + report.groupBy() + ";rows=" + report.details().size());
+    audit(
+        schoolId,
+        report.to(),
+        "school;group_by=" + report.groupBy() + ";rows=" + report.details().size());
     return csv.toString();
   }
 
@@ -196,8 +198,7 @@ class RevenueReportService implements RevenueReportQueries {
     var period = YearMonth.from(LocalDate.parse(to)).toString();
     try (var ignored = RequestTrace.open(RequestTrace.Source.APPLICATION)) {
       var permission = actors.requireAction("FINANCE_REPORT_READ");
-      if (!permission.schools().contains(schoolId))
-        throw new AccessDeniedException("无该学校收入报表权限");
+      if (!permission.schools().contains(schoolId)) throw new AccessDeniedException("无该学校收入报表权限");
       tx.execute(
           permission.tenantId(),
           () -> {
@@ -234,7 +235,8 @@ class RevenueReportService implements RevenueReportQueries {
           schools.lockTenant(permission.tenantId());
           var verified = actors.requireActionInTransaction("FINANCE_REPORT_READ");
           var periodVerified = actors.requireActionInTransaction("PERIOD_READ");
-          if (!verified.schools().contains(schoolId) || !periodVerified.schools().contains(schoolId))
+          if (!verified.schools().contains(schoolId)
+              || !periodVerified.schools().contains(schoolId))
             throw new AccessDeniedException("无该学校收入报表权限");
           // 金额类型范围按报表动作本身计算，避免隐式要求额外的收款查看权限。
           var amountTypes =
@@ -403,8 +405,7 @@ class RevenueReportService implements RevenueReportQueries {
   private static String sourceLabel(Row row) {
     return switch (row.sourceType()) {
       case "RECEIPT" -> "收款 " + row.occurredOn();
-      case "GROUP_PAYMENT" ->
-          row.payerName() == null ? "团培付款" : "团培付款 · " + row.payerName();
+      case "GROUP_PAYMENT" -> row.payerName() == null ? "团培付款" : "团培付款 · " + row.payerName();
       default -> "课次更正 " + row.occurredOn();
     };
   }

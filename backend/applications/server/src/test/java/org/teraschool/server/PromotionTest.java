@@ -3,7 +3,6 @@ package org.teraschool.server;
 import static org.assertj.core.api.Assertions.*;
 import static org.teraschool.server.EngineeringTest.update;
 
-import java.math.BigDecimal;
 import java.net.CookieManager;
 import java.net.CookiePolicy;
 import java.net.URI;
@@ -41,8 +40,7 @@ import org.teraschool.enrollment.api.PromotionQueries;
 /**
  * 优惠活动与优惠券：百分比/固定额计算、门槛与有效期、总量与券状态、叠加人工减免的上限、幂等与权限。
  *
- * <p>优惠一律落到既有的一次性减免事实上，因此用例同时核对 {@code enrollment.discount}、应收调整行、
- * 核销记录与审计四份证据；券的一次性由状态机与唯一核销索引保证。
+ * <p>优惠一律落到既有的一次性减免事实上，因此用例同时核对 {@code enrollment.discount}、应收调整行、 核销记录与审计四份证据；券的一次性由状态机与唯一核销索引保证。
  */
 @SpringBootTest(webEnvironment = SpringBootTest.WebEnvironment.RANDOM_PORT)
 class PromotionTest {
@@ -148,8 +146,7 @@ class PromotionTest {
           "ENROLLMENT_MAINTAIN",
           "ENROLLMENT_APPROVE",
           "ENROLLMENT_DISCOUNT"
-        })
-      grant(ADMIN, SCHOOL, action);
+        }) grant(ADMIN, SCHOOL, action);
     grant(READER, SCHOOL, "PROMOTION_READ");
     grant(READER, SCHOOL, "ENROLLMENT_READ");
     grant(OUTSIDER, OTHER_SCHOOL, "PROMOTION_READ");
@@ -190,9 +187,15 @@ class PromotionTest {
     assertThat(redemptions.get(0).baseAmount()).isEqualTo("2000.00");
     assertThat(redemptions.get(0).discountAmount()).isEqualTo("200.00");
     assertThat(redemptions.get(0).reason()).isEqualTo("开学季优惠");
-    assertThat(count("select count(*) from enrollment.discount where enrollment_id=? and action='PROMOTION'", enrollment.id()))
+    assertThat(
+            count(
+                "select count(*) from enrollment.discount where enrollment_id=? and action='PROMOTION'",
+                enrollment.id()))
         .isEqualTo(1);
-    assertThat(count("select count(*) from enrollment.charge where enrollment_id=? and kind='ADJUSTMENT' and amount=-200.00", enrollment.id()))
+    assertThat(
+            count(
+                "select count(*) from enrollment.charge where enrollment_id=? and kind='ADJUSTMENT' and amount=-200.00",
+                enrollment.id()))
         .isEqualTo(1);
     assertThat(auditCount("PROMOTION_REDEEMED", enrollment.id())).isEqualTo(1);
     assertThat(auditCount("PROMOTION_CREATED", campaign.id())).isEqualTo(1);
@@ -290,8 +293,7 @@ class PromotionTest {
             ADMIN,
             () ->
                 promotions.update(
-                    notStartedOriginalId,
-                    statusCommand("ACTIVE", notStartedVersion)));
+                    notStartedOriginalId, statusCommand("ACTIVE", notStartedVersion)));
     var notStartedId = notStarted.id();
     var notStartedFirst = approvedEnrollment(PRICE);
     assertThatThrownBy(
@@ -325,9 +327,7 @@ class PromotionTest {
                         TODAY.minusDays(1),
                         10)));
     var expiredId = expired.id();
-    asActor(
-        ADMIN,
-        () -> promotions.update(expiredId, statusCommand("ACTIVE", expired.version())));
+    asActor(ADMIN, () -> promotions.update(expiredId, statusCommand("ACTIVE", expired.version())));
     var issued =
         asActor(
             ADMIN,
@@ -350,8 +350,7 @@ class PromotionTest {
                             new PromotionCommands.ApplyPromotion(
                                 UUID.randomUUID(), expiredId, code, "过期券", null))))
         .isInstanceOfSatisfying(
-            PromotionConflict.class,
-            error -> assertThat(error.code()).isEqualTo("COUPON_EXPIRED"));
+            PromotionConflict.class, error -> assertThat(error.code()).isEqualTo("COUPON_EXPIRED"));
   }
 
   @Test
@@ -420,8 +419,7 @@ class PromotionTest {
 
   @Test
   void couponBatchIsUniqueAndRedeemsOnlyOnce() throws Exception {
-    var campaign =
-        activePromotion("券活动", "PERCENTAGE", "20", null, "ALL", "0", 100);
+    var campaign = activePromotion("券活动", "PERCENTAGE", "20", null, "ALL", "0", 100);
     var issued =
         asActor(
             ADMIN,
@@ -430,7 +428,10 @@ class PromotionTest {
                     campaign.id(), new PromotionCommands.CouponIssue(UUID.randomUUID(), 3, null)));
     assertThat(issued.codes()).hasSize(3).doesNotHaveDuplicates();
     assertThat(issued.codes()).allSatisfy(code -> assertThat(code).hasSize(12));
-    assertThat(count("select count(*) from enrollment.promotion_coupon where campaign_id=?", campaign.id()))
+    assertThat(
+            count(
+                "select count(*) from enrollment.promotion_coupon where campaign_id=?",
+                campaign.id()))
         .isEqualTo(3);
     var code = issued.codes().get(0);
     var lookup = asActor(ADMIN, () -> promotionQueries.coupon(code));
@@ -449,8 +450,7 @@ class PromotionTest {
                         UUID.randomUUID(), null, " " + code.toLowerCase() + " ", "券核销", null)));
     assertThat(result.couponCode()).isEqualTo(code);
     assertThat(result.discountAmount()).isEqualTo("400.00");
-    assertThat(asActor(ADMIN, () -> promotionQueries.coupon(code)).status())
-        .isEqualTo("REDEEMED");
+    assertThat(asActor(ADMIN, () -> promotionQueries.coupon(code)).status()).isEqualTo("REDEEMED");
     var coupons = asActor(ADMIN, () -> promotionQueries.coupons(campaign.id(), "REDEEMED"));
     assertThat(coupons).hasSize(1);
     assertThat(coupons.get(0).redeemedEnrollmentId()).isEqualTo(first.id());
@@ -549,8 +549,7 @@ class PromotionTest {
                     ADMIN,
                     () ->
                         enrollments.applyDiscount(
-                            enrollment.id(),
-                            new ApplyDiscount(UUID.randomUUID(), "0.01", "超出应收"))))
+                            enrollment.id(), new ApplyDiscount(UUID.randomUUID(), "0.01", "超出应收"))))
         .isInstanceOfSatisfying(
             EnrollmentConflict.class,
             error -> assertThat(error.code()).isEqualTo("DISCOUNT_EXCEED_RECEIVABLE"));
@@ -627,20 +626,19 @@ class PromotionTest {
             error -> assertThat(error.code()).isEqualTo("IDEMPOTENCY_MISMATCH"));
 
     var campaignId = created.id();
-    asActor(
-        ADMIN,
-        () -> promotions.update(campaignId, statusCommand("ACTIVE", created.version())));
+    asActor(ADMIN, () -> promotions.update(campaignId, statusCommand("ACTIVE", created.version())));
     var enrollment = approvedEnrollment(PRICE);
     var redeemRequest = UUID.randomUUID();
     var redeem =
-        new PromotionCommands.ApplyPromotion(
-            redeemRequest, campaignId, null, "幂等核销", null);
+        new PromotionCommands.ApplyPromotion(redeemRequest, campaignId, null, "幂等核销", null);
     var first = asActor(ADMIN, () -> promotions.redeem(enrollment.id(), redeem));
     var replay = asActor(ADMIN, () -> promotions.redeem(enrollment.id(), redeem));
     assertThat(replay.discountAmount()).isEqualTo(first.discountAmount());
     assertThat(replay.netAmount()).isEqualTo(first.netAmount());
     assertThat(auditCount("PROMOTION_REDEEMED", enrollment.id())).isEqualTo(1);
-    assertThat(count("select count(*) from enrollment.discount where enrollment_id=?", enrollment.id()))
+    assertThat(
+            count(
+                "select count(*) from enrollment.discount where enrollment_id=?", enrollment.id()))
         .isEqualTo(1);
     assertThatThrownBy(
             () ->
@@ -660,7 +658,9 @@ class PromotionTest {
     var issued = asActor(ADMIN, () -> promotions.issueCoupons(campaignId, issue));
     var reissued = asActor(ADMIN, () -> promotions.issueCoupons(campaignId, issue));
     assertThat(reissued.codes()).containsExactlyElementsOf(issued.codes());
-    assertThat(count("select count(*) from enrollment.promotion_coupon where campaign_id=?", campaignId))
+    assertThat(
+            count(
+                "select count(*) from enrollment.promotion_coupon where campaign_id=?", campaignId))
         .isEqualTo(2);
   }
 
@@ -731,10 +731,7 @@ class PromotionTest {
             error -> assertThat(error.code()).isEqualTo("PROMOTION_NAME_CONFLICT"));
     var campaignId = campaign.id();
     assertThatThrownBy(
-            () ->
-                asActor(
-                    ADMIN,
-                    () -> promotions.update(campaignId, statusCommand("ACTIVE", 99))))
+            () -> asActor(ADMIN, () -> promotions.update(campaignId, statusCommand("ACTIVE", 99))))
         .isInstanceOfSatisfying(
             PromotionConflict.class,
             error -> assertThat(error.code()).isEqualTo("VERSION_CONFLICT"));
@@ -944,12 +941,10 @@ class PromotionTest {
         .isEqualTo(200);
     assertThat(post(reader, "/api/enrollment/promotions", body).statusCode()).isEqualTo(403);
     var createdId = MAPPER.readTree(created.body()).get("id").asText();
-    assertThat(
-            get(admin, "/api/enrollment/promotions/" + createdId + "/coupons").statusCode())
+    assertThat(get(admin, "/api/enrollment/promotions/" + createdId + "/coupons").statusCode())
         .isEqualTo(200);
     var issue =
-        MAPPER.writeValueAsString(
-            Map.of("requestId", UUID.randomUUID().toString(), "quantity", 2));
+        MAPPER.writeValueAsString(Map.of("requestId", UUID.randomUUID().toString(), "quantity", 2));
     var issued = post(admin, "/api/enrollment/promotions/" + createdId + "/coupons", issue);
     assertThat(issued.statusCode()).isEqualTo(201);
     var code = MAPPER.readTree(issued.body()).get("codes").get(0).asText();
@@ -973,10 +968,10 @@ class PromotionTest {
             ADMIN,
             () ->
                 enrollments.create(
-                    new CreateEnrollment(UUID.randomUUID(), student, priceVersionId, "2026-02-10")));
+                    new CreateEnrollment(
+                        UUID.randomUUID(), student, priceVersionId, "2026-02-10")));
     return asActor(
-        ADMIN,
-        () -> enrollments.approve(created.id(), new EnrollmentVersion(created.version())));
+        ADMIN, () -> enrollments.approve(created.id(), new EnrollmentVersion(created.version())));
   }
 
   private PromotionQueries.PromotionView activePromotion(
@@ -1006,8 +1001,7 @@ class PromotionTest {
                         TODAY.plusDays(30),
                         totalLimit)));
     return asActor(
-        ADMIN,
-        () -> promotions.update(created.id(), statusCommand("ACTIVE", created.version())));
+        ADMIN, () -> promotions.update(created.id(), statusCommand("ACTIVE", created.version())));
   }
 
   private static PromotionCommands.PromotionUpdate statusCommand(String status, int version) {

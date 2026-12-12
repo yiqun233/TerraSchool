@@ -60,11 +60,16 @@ class LoginEventTest {
   static void seed() throws Exception {
     update(
         "insert into identity.tenant(id,name) values (?,?),(?,?)",
-        TENANT, "登录日志机构", OTHER_TENANT, "另一机构");
+        TENANT,
+        "登录日志机构",
+        OTHER_TENANT,
+        "另一机构");
     for (var pair : List.of(new UUID[] {TENANT, SCHOOL}, new UUID[] {OTHER_TENANT, OTHER_SCHOOL}))
       update(
           "insert into organization.unit(id,tenant_id,school_id,kind,name) values (?,?,?,'SCHOOL','学校')",
-          pair[1], pair[0], pair[1]);
+          pair[1],
+          pair[0],
+          pair[1]);
     var encoder =
         org.springframework.security.crypto.factory.PasswordEncoderFactories
             .createDelegatingPasswordEncoder();
@@ -85,11 +90,18 @@ class LoginEventTest {
     update(
         "insert into identity.account_permission(tenant_id,account_id,school_id,action,effect)"
             + " values (?,?,?,'AUDIT_READ','ALLOW'), (?,?,?,'ORGANIZATION_READ','ALLOW')",
-        TENANT, VIEWER, SCHOOL, TENANT, NO_AUDIT, SCHOOL);
+        TENANT,
+        VIEWER,
+        SCHOOL,
+        TENANT,
+        NO_AUDIT,
+        SCHOOL);
     update(
         "insert into identity.account_permission(tenant_id,account_id,school_id,action,effect)"
             + " values (?,?,?,'AUDIT_READ','ALLOW')",
-        OTHER_TENANT, OTHER_ACCOUNT, OTHER_SCHOOL);
+        OTHER_TENANT,
+        OTHER_ACCOUNT,
+        OTHER_SCHOOL);
   }
 
   /** 登录名全局唯一，测试机构之间必须错开，避免同库重复。 */
@@ -106,7 +118,8 @@ class LoginEventTest {
     var previous = SecurityContextHolder.getContext();
     var context = SecurityContextHolder.createEmptyContext();
     context.setAuthentication(
-        new UsernamePasswordAuthenticationToken(EngineeringTest.principal(account), null, List.of()));
+        new UsernamePasswordAuthenticationToken(
+            EngineeringTest.principal(account), null, List.of()));
     SecurityContextHolder.setContext(context);
     try {
       return work.get();
@@ -200,7 +213,8 @@ class LoginEventTest {
   @Order(2)
   void failedLoginIsRecordedWithoutPassword() throws Exception {
     var client = client();
-    assertThat(login(client, loginName(EMP2), "wrong-" + EMP2_PASSWORD).statusCode()).isEqualTo(401);
+    assertThat(login(client, loginName(EMP2), "wrong-" + EMP2_PASSWORD).statusCode())
+        .isEqualTo(401);
 
     var recorded = rows("select * from identity.login_event where login=?", loginName(EMP2));
     assertThat(recorded).hasSize(1);
@@ -241,7 +255,10 @@ class LoginEventTest {
     update(
         "insert into identity.login_event(tenant_id,subject_type,account_id,login,succeeded)"
             + " values (?,?,?,?,true)",
-        OTHER_TENANT, "EMPLOYEE", OTHER_ACCOUNT, otherLogin);
+        OTHER_TENANT,
+        "EMPLOYEE",
+        OTHER_ACCOUNT,
+        otherLogin);
     assertThat(rows("select * from identity.login_event where login=?", otherLogin)).hasSize(1);
 
     var page =
@@ -249,7 +266,8 @@ class LoginEventTest {
             VIEWER,
             () ->
                 logins.list(
-                    new LoginEventQueries.LoginEventFilter(null, null, otherLogin, null, null, null, 0, 20)));
+                    new LoginEventQueries.LoginEventFilter(
+                        null, null, otherLogin, null, null, null, 0, 20)));
     assertThat(page.total()).isZero();
     assertThat(page.items()).isEmpty();
     var csv =
@@ -257,7 +275,8 @@ class LoginEventTest {
             VIEWER,
             () ->
                 logins.exportCsv(
-                    new LoginEventQueries.LoginEventFilter(null, null, otherLogin, null, null, null, 0, 0)));
+                    new LoginEventQueries.LoginEventFilter(
+                        null, null, otherLogin, null, null, null, 0, 0)));
     assertThat(csv).doesNotContain(otherLogin);
   }
 
@@ -270,9 +289,17 @@ class LoginEventTest {
             + " values (?,?,?,?,true,null,'2026-01-05 10:00:00+08'),"
             + " (?,?,?,?,false,'AUTHENTICATION_FAILED','2026-02-05 10:00:00+08'),"
             + " (?,?,null,?,true,null,'2026-01-06 10:00:00+08')",
-        TENANT, "EMPLOYEE", EMP1, "filter-alpha",
-        TENANT, "EMPLOYEE", EMP2, "filter-beta",
-        TENANT, "STUDENT", "filter-stu");
+        TENANT,
+        "EMPLOYEE",
+        EMP1,
+        "filter-alpha",
+        TENANT,
+        "EMPLOYEE",
+        EMP2,
+        "filter-beta",
+        TENANT,
+        "STUDENT",
+        "filter-stu");
 
     var january =
         asActor(
@@ -309,7 +336,8 @@ class LoginEventTest {
             VIEWER,
             () ->
                 logins.list(
-                    new LoginEventQueries.LoginEventFilter(null, null, "FILTER-A", null, null, null, 0, 20)));
+                    new LoginEventQueries.LoginEventFilter(
+                        null, null, "FILTER-A", null, null, null, 0, 20)));
     assertThat(caseInsensitive.total()).isEqualTo(1);
 
     var failed =
@@ -354,7 +382,8 @@ class LoginEventTest {
             VIEWER,
             () ->
                 logins.list(
-                    new LoginEventQueries.LoginEventFilter(null, null, null, null, null, null, 0, 500)));
+                    new LoginEventQueries.LoginEventFilter(
+                        null, null, null, null, null, null, 0, 500)));
     assertThat(capped.size()).isEqualTo(LoginEventQueries.MAX_PAGE_SIZE);
   }
 
@@ -369,8 +398,7 @@ class LoginEventTest {
                     new LoginEventQueries.LoginEventFilter(
                         null, "EMPLOYEE", "filter-", null, null, null, 0, 0)));
     assertThat(csv).startsWith("\ufeff");
-    assertThat(csv.lines().findFirst().orElseThrow())
-        .contains("登录名", "主体类型", "结果", "失败原因");
+    assertThat(csv.lines().findFirst().orElseThrow()).contains("登录名", "主体类型", "结果", "失败原因");
     assertThat(csv).contains("filter-alpha").contains("filter-beta");
     assertThat(csv).doesNotContain(EMP1_PASSWORD).doesNotContain(EMP2_PASSWORD);
     assertThat(csv).contains("账号或密码错误");

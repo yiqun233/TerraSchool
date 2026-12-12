@@ -5,7 +5,6 @@ import static org.teraschool.server.EngineeringTest.principal;
 import static org.teraschool.server.EngineeringTest.update;
 
 import com.fasterxml.jackson.databind.json.JsonMapper;
-import java.math.BigDecimal;
 import java.net.CookieManager;
 import java.net.CookiePolicy;
 import java.net.URI;
@@ -61,20 +60,30 @@ class CollectionSummaryTest {
     update("insert into identity.tenant(id,name) values (?,?)", TENANT, "汇总机构");
     update(
         "insert into organization.unit(id,tenant_id,school_id,kind,name) values (?,?,?,'SCHOOL','汇总学校')",
-        SCHOOL, TENANT, SCHOOL);
+        SCHOOL,
+        TENANT,
+        SCHOOL);
     update(
         "insert into organization.unit(id,tenant_id,school_id,kind,name) values (?,?,?,'CAMPUS','汇总东校区')",
-        CAMPUS_A, TENANT, SCHOOL);
+        CAMPUS_A,
+        TENANT,
+        SCHOOL);
     update(
         "insert into organization.unit(id,tenant_id,school_id,kind,name) values (?,?,?,'CAMPUS','汇总西校区')",
-        CAMPUS_B, TENANT, SCHOOL);
+        CAMPUS_B,
+        TENANT,
+        SCHOOL);
     for (var pair :
         List.of(
-            new Object[] {STUDENT_A, "C001", CAMPUS_A},
-            new Object[] {STUDENT_B, "C002", CAMPUS_B}))
+            new Object[] {STUDENT_A, "C001", CAMPUS_A}, new Object[] {STUDENT_B, "C002", CAMPUS_B}))
       update(
           "insert into archive.student(id,tenant_id,student_no,name,sex,school_id,campus_id) values (?,?,?,?,'MALE',?,?)",
-          pair[0], TENANT, pair[1], "汇总学员" + pair[1], SCHOOL, pair[2]);
+          pair[0],
+          TENANT,
+          pair[1],
+          "汇总学员" + pair[1],
+          SCHOOL,
+          pair[2]);
     for (var pair :
         List.of(
             new Object[] {ENROLLMENT_A, STUDENT_A, CAMPUS_A, "汇总课程A"},
@@ -83,35 +92,67 @@ class CollectionSummaryTest {
           "insert into enrollment.enrollment(id,tenant_id,school_id,student_id,product_id,price_version_id,"
               + "curriculum_name,product_name,price,hours,settlement_mode,status,campus_id) values"
               + " (?,?,?,?,?,?,?,?,'1000.00','10',0,'ACTIVE',?)",
-          pair[0], TENANT, SCHOOL, pair[1], UUID.randomUUID(), UUID.randomUUID(), pair[3], pair[3],
+          pair[0],
+          TENANT,
+          SCHOOL,
+          pair[1],
+          UUID.randomUUID(),
+          UUID.randomUUID(),
+          pair[3],
+          pair[3],
           pair[2]);
     update(
         "insert into funds.receipt(id,tenant_id,school_id,student_id,intended_enrollment_id,amount,method,"
             + "occurred_on,status,purpose,method_label_snapshot,purpose_label_snapshot) values"
             + " (?,?,?,?,?,'300.00','CASH',?,'CONFIRMED','UNSPECIFIED','现金','预收或历史收款')",
-        UUID.randomUUID(), TENANT, SCHOOL, STUDENT_A, ENROLLMENT_A, DAY_1);
+        UUID.randomUUID(),
+        TENANT,
+        SCHOOL,
+        STUDENT_A,
+        ENROLLMENT_A,
+        DAY_1);
     update(
         "insert into funds.receipt(id,tenant_id,school_id,student_id,intended_enrollment_id,amount,method,"
             + "occurred_on,status,purpose,method_label_snapshot,purpose_label_snapshot) values"
             + " (?,?,?,?,?,'200.00','BANK',?,'CONFIRMED','UNSPECIFIED','银行转账','预收或历史收款')",
-        UUID.randomUUID(), TENANT, SCHOOL, STUDENT_B, ENROLLMENT_B, DAY_2);
+        UUID.randomUUID(),
+        TENANT,
+        SCHOOL,
+        STUDENT_B,
+        ENROLLMENT_B,
+        DAY_2);
     update(
         "insert into funds.reservation(id,tenant_id,student_id,amount,status,refund_id) values (?,?,?,'100.00','SETTLED',?)",
-        UUID.randomUUID(), TENANT, STUDENT_A, REFUND);
+        UUID.randomUUID(),
+        TENANT,
+        STUDENT_A,
+        REFUND);
     update(
         "insert into funds.cash_refund(id,tenant_id,school_id,student_id,enrollment_id,reservation_id,amount,"
             + "status,paid_at) values (?,?,?,?,?,(select id from funds.reservation where tenant_id=? and refund_id=?),"
             + "'100.00','PAID',?)",
-        REFUND, TENANT, SCHOOL, STUDENT_A, ENROLLMENT_A, TENANT, REFUND,
+        REFUND,
+        TENANT,
+        SCHOOL,
+        STUDENT_A,
+        ENROLLMENT_A,
+        TENANT,
+        REFUND,
         DAY_1.atTime(10, 0).atZone(ZoneId.of("Asia/Shanghai")).toOffsetDateTime());
     var encoder = PasswordEncoderFactories.createDelegatingPasswordEncoder();
-    for (var entry : Map.of(OPS, loginName("summary-ops"), VIEWER, loginName("summary-viewer")).entrySet())
+    for (var entry :
+        Map.of(OPS, loginName("summary-ops"), VIEWER, loginName("summary-viewer")).entrySet())
       update(
           "insert into identity.account(id,tenant_id,login,password_hash) values (?,?,?,?)",
-          entry.getKey(), TENANT, entry.getValue(), encoder.encode(PASSWORD));
+          entry.getKey(),
+          TENANT,
+          entry.getValue(),
+          encoder.encode(PASSWORD));
     update(
         "insert into identity.account_permission(tenant_id,account_id,school_id,action,effect) values (?,?,?,'FUNDS_READ','ALLOW')",
-        TENANT, OPS, SCHOOL);
+        TENANT,
+        OPS,
+        SCHOOL);
   }
 
   <T> T asActor(UUID account, Supplier<T> work) {
@@ -214,14 +255,15 @@ class CollectionSummaryTest {
     // 默认按校区分组。
     var byDefault =
         asActor(
-            OPS,
-            () -> reports.collectionSummary(SCHOOL, DAY_1.toString(), DAY_2.toString(), null));
+            OPS, () -> reports.collectionSummary(SCHOOL, DAY_1.toString(), DAY_2.toString(), null));
     assertThat(byDefault.rows()).allSatisfy(row -> assertThat(row.campusId()).isNotNull());
     assertThatThrownBy(
             () ->
                 asActor(
                     OPS,
-                    () -> reports.collectionSummary(SCHOOL, DAY_1.toString(), DAY_2.toString(), "WEEK")))
+                    () ->
+                        reports.collectionSummary(
+                            SCHOOL, DAY_1.toString(), DAY_2.toString(), "WEEK")))
         .isInstanceOf(IllegalArgumentException.class)
         .hasMessageContaining("分组维度须为 DAY、METHOD 或 CAMPUS");
   }
@@ -232,7 +274,9 @@ class CollectionSummaryTest {
     var csv =
         asActor(
             OPS,
-            () -> reports.exportCollectionSummaryCsv(SCHOOL, DAY_1.toString(), DAY_2.toString(), "CAMPUS"));
+            () ->
+                reports.exportCollectionSummaryCsv(
+                    SCHOOL, DAY_1.toString(), DAY_2.toString(), "CAMPUS"));
     assertThat(csv).startsWith("\ufeff");
     assertThat(csv).contains("日期,方式,校区,实收笔数,实收金额,退款笔数,退款金额,净额");
     assertThat(csv).contains("汇总东校区");
@@ -243,10 +287,7 @@ class CollectionSummaryTest {
                 TENANT))
         .isEqualTo(1);
     var line =
-        Arrays.stream(csv.split("\r\n"))
-            .filter(l -> l.startsWith("合计"))
-            .findFirst()
-            .orElseThrow();
+        Arrays.stream(csv.split("\r\n")).filter(l -> l.startsWith("合计")).findFirst().orElseThrow();
     assertThat(line).isEqualTo("合计,,2,500.00,1,100.00,400.00");
   }
 
@@ -257,7 +298,9 @@ class CollectionSummaryTest {
             () ->
                 asActor(
                     VIEWER,
-                    () -> reports.collectionSummary(SCHOOL, DAY_1.toString(), DAY_2.toString(), "CAMPUS")))
+                    () ->
+                        reports.collectionSummary(
+                            SCHOOL, DAY_1.toString(), DAY_2.toString(), "CAMPUS")))
         .isInstanceOf(org.springframework.security.access.AccessDeniedException.class);
 
     var anonymous = client();

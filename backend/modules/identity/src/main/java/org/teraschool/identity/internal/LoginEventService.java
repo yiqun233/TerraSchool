@@ -30,7 +30,8 @@ import org.teraschool.platform.api.TenantTransactions;
 public class LoginEventService implements LoginEventQueries, LoginEventRecorder {
   private static final Logger log = LoggerFactory.getLogger(LoginEventService.class);
   private static final ZoneId ZONE = ZoneId.of("Asia/Shanghai");
-  private static final DateTimeFormatter CSV_TIME = DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm:ss");
+  private static final DateTimeFormatter CSV_TIME =
+      DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm:ss");
   private static final int DEFAULT_PAGE_SIZE = 20;
   private static final int MAX_RANGE_DAYS = 367;
 
@@ -69,7 +70,12 @@ public class LoginEventService implements LoginEventQueries, LoginEventRecorder 
    * <p>未知登录名查不到租户，无法满足 tenant_id 非空与行级安全，只能跳过持久化；这次尝试仍由 RejectedRequestAudit 写入操作失败审计。
    */
   private void record(
-      UUID accountId, String login, boolean succeeded, String failureCode, String ip, String userAgent) {
+      UUID accountId,
+      String login,
+      boolean succeeded,
+      String failureCode,
+      String ip,
+      String userAgent) {
     try {
       var account = accountId == null ? findByLogin(login) : findById(accountId);
       if (account == null) {
@@ -109,7 +115,8 @@ public class LoginEventService implements LoginEventQueries, LoginEventRecorder 
     return identity
         .query(
             "select id,tenant_id,login from identity.account where login=?",
-            (r, n) -> new Account(r.getObject(1, UUID.class), r.getObject(2, UUID.class), r.getString(3)),
+            (r, n) ->
+                new Account(r.getObject(1, UUID.class), r.getObject(2, UUID.class), r.getString(3)),
             login)
         .stream()
         .findFirst()
@@ -120,7 +127,8 @@ public class LoginEventService implements LoginEventQueries, LoginEventRecorder 
     return identity
         .query(
             "select id,tenant_id,login from identity.account where id=?",
-            (r, n) -> new Account(r.getObject(1, UUID.class), r.getObject(2, UUID.class), r.getString(3)),
+            (r, n) ->
+                new Account(r.getObject(1, UUID.class), r.getObject(2, UUID.class), r.getString(3)),
             id)
         .stream()
         .findFirst()
@@ -137,12 +145,17 @@ public class LoginEventService implements LoginEventQueries, LoginEventRecorder 
               sql.fetch(
                       "select id,name from organization.unit where tenant_id=? and kind='SCHOOL' order by name,id",
                       actor.tenantId())
-                  .map(row -> new LoginEventSchool(row.get("id", UUID.class), row.get("name", String.class)));
+                  .map(
+                      row ->
+                          new LoginEventSchool(
+                              row.get("id", UUID.class), row.get("name", String.class)));
           // 有学校范围时只列出范围内学校；全局授权（范围为空）才列出全租户学校。
           var visible =
               actor.schools().isEmpty()
                   ? schools
-                  : schools.stream().filter(school -> actor.schools().contains(school.id())).toList();
+                  : schools.stream()
+                      .filter(school -> actor.schools().contains(school.id()))
+                      .toList();
           return new LoginEventCapabilities(visible);
         });
   }
@@ -199,7 +212,17 @@ public class LoginEventService implements LoginEventQueries, LoginEventRecorder 
     var school = filter == null ? null : filter.schoolId();
     requireSchool(actor.schools(), school);
     // 导出不复用分页参数：一次抓满同步边界，超过就整体拒绝而不是悄悄截断。
-    var query = normalizeFilter(new LoginEventFilter(school, filter == null ? null : filter.subjectType(), filter == null ? null : filter.login(), filter == null ? null : filter.succeeded(), filter == null ? null : filter.from(), filter == null ? null : filter.to(), 0, 0));
+    var query =
+        normalizeFilter(
+            new LoginEventFilter(
+                school,
+                filter == null ? null : filter.subjectType(),
+                filter == null ? null : filter.login(),
+                filter == null ? null : filter.succeeded(),
+                filter == null ? null : filter.from(),
+                filter == null ? null : filter.to(),
+                0,
+                0));
     return tx.execute(
         actor.tenantId(),
         () -> {
@@ -211,11 +234,11 @@ public class LoginEventService implements LoginEventQueries, LoginEventRecorder 
           args.add(CsvExport.MAX_ROWS + 1);
           var rows =
               sql.fetch(
-                      "select subject_type,login,succeeded,failure_code,ip,user_agent,occurred_at"
-                          + " from identity.login_event where "
-                          + String.join(" and ", where)
-                          + " order by occurred_at desc,id desc limit ?",
-                      args.toArray());
+                  "select subject_type,login,succeeded,failure_code,ip,user_agent,occurred_at"
+                      + " from identity.login_event where "
+                      + String.join(" and ", where)
+                      + " order by occurred_at desc,id desc limit ?",
+                  args.toArray());
           CsvExport.requireComplete(rows.size());
           var csv = new StringBuilder("\ufeff");
           csv.append("登录名,主体类型,结果,失败原因,IP,客户端,发生时间\r\n");
@@ -234,7 +257,8 @@ public class LoginEventService implements LoginEventQueries, LoginEventRecorder 
                 .append(',')
                 .append(CsvExport.cell(row.get("user_agent", String.class)))
                 .append(',')
-                .append(occurredAt == null ? "" : CSV_TIME.format(occurredAt.atZoneSameInstant(ZONE)))
+                .append(
+                    occurredAt == null ? "" : CSV_TIME.format(occurredAt.atZoneSameInstant(ZONE)))
                 .append("\r\n");
           }
           return csv.toString();
@@ -248,15 +272,15 @@ public class LoginEventService implements LoginEventQueries, LoginEventRecorder 
   }
 
   private LoginEventFilter normalizeFilter(LoginEventFilter filter) {
-    var value = filter == null ? new LoginEventFilter(null, null, null, null, null, null, 0, 0) : filter;
+    var value =
+        filter == null ? new LoginEventFilter(null, null, null, null, null, null, 0, 0) : filter;
     String subjectType = null;
     if (value.subjectType() != null && !value.subjectType().isBlank()) {
       subjectType = value.subjectType().strip().toUpperCase(java.util.Locale.ROOT);
       if (!SUBJECT_TYPES.contains(subjectType)) throw new IllegalArgumentException("主体类型无效");
     }
     if (value.from() != null && value.to() != null) {
-      if (value.to().isBefore(value.from()))
-        throw new IllegalArgumentException("结束日期不能早于起始日期");
+      if (value.to().isBefore(value.from())) throw new IllegalArgumentException("结束日期不能早于起始日期");
       if (ChronoUnit.DAYS.between(value.from(), value.to()) > MAX_RANGE_DAYS)
         throw new IllegalArgumentException("登录日志日期范围不能超过" + (MAX_RANGE_DAYS + 1) + "天");
     }
@@ -264,7 +288,14 @@ public class LoginEventService implements LoginEventQueries, LoginEventRecorder 
     int size = value.size() <= 0 ? DEFAULT_PAGE_SIZE : Math.min(value.size(), MAX_PAGE_SIZE);
     var login = normalize(value.login(), 150);
     return new LoginEventFilter(
-        value.schoolId(), subjectType, login, value.succeeded(), value.from(), value.to(), page, size);
+        value.schoolId(),
+        subjectType,
+        login,
+        value.succeeded(),
+        value.from(),
+        value.to(),
+        page,
+        size);
   }
 
   private void apply(LoginEventFilter filter, List<String> where, List<Object> args) {
@@ -310,5 +341,4 @@ public class LoginEventService implements LoginEventQueries, LoginEventRecorder 
     if (trimmed.isEmpty()) return null;
     return trimmed.length() > maxLength ? trimmed.substring(0, maxLength) : trimmed;
   }
-
 }

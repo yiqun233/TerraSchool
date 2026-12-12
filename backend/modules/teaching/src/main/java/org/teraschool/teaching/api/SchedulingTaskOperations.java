@@ -6,11 +6,10 @@ import java.util.UUID;
 /**
  * 排课任务与教室优先序的公开应用契约。
  *
- * <p>任务保存一次排课请求及其预览快照；重跑按当前数据重算并生成新任务；确认始终按保存的请求重算，
- * 因此「预览过」不等于「已排好」，两次之间新增的冲突仍会在确认时被拦下。
+ * <p>任务保存一次排课请求及其预览快照；重跑按当前数据重算并生成新任务；确认始终按保存的请求重算， 因此「预览过」不等于「已排好」，两次之间新增的冲突仍会在确认时被拦下。
  *
- * <p>预览快照与失败解释摘要以 JSON 文本保存，避免为了留痕而冻结排课记录的对外结构；
- * 具体字段由 {@link SchedulePreview}、{@link ScheduleBatchPreview} 与失败解释的聚合结构决定。
+ * <p>预览快照与失败解释摘要以 JSON 文本保存，避免为了留痕而冻结排课记录的对外结构； 具体字段由 {@link SchedulePreview}、{@link
+ * ScheduleBatchPreview} 与失败解释的聚合结构决定。
  */
 public interface SchedulingTaskOperations {
   String KIND_SINGLE = "SINGLE";
@@ -79,20 +78,14 @@ public interface SchedulingTaskOperations {
   }
 
   /** 确认结果：任务新状态与本次实际写入/跳过的课次数，跳过明细保留原始 reason。 */
-  record ConfirmOutcome(
-      TaskView task, int created, int skipped, List<String> skippedEntries) {
+  record ConfirmOutcome(TaskView task, int created, int skipped, List<String> skippedEntries) {
     public ConfirmOutcome {
       skippedEntries = skippedEntries == null ? List.of() : List.copyOf(skippedEntries);
     }
   }
 
   record RoomPriorityView(
-      UUID id,
-      String name,
-      String code,
-      String campusName,
-      Integer capacity,
-      int priority) {}
+      UUID id, String name, String code, String campusName, Integer capacity, int priority) {}
 
   record RoomPriorityItem(UUID roomId, int priority) {}
 

@@ -25,8 +25,7 @@ class OfficialPdf implements BusinessPdf {
   }
 
   @Override
-  public byte[] renderNotice(
-      String title, String number, List<List<String>> fields, String body) {
+  public byte[] renderNotice(String title, String number, List<List<String>> fields, String body) {
     return renderHtml(title, number, fields, List.of(), body, false);
   }
 

@@ -30,7 +30,8 @@ public record CustomerAccessRequest(
 
   public record ShareTarget(UUID employeeId, String name) {}
 
-  public record CustomerAccessRequestPage(List<CustomerAccessRequest> items, int page, int size, boolean hasMore) {}
+  public record CustomerAccessRequestPage(
+      List<CustomerAccessRequest> items, int page, int size, boolean hasMore) {}
 
   /** 审批通过后生效的共享关系。 */
   public record ShareGrant(

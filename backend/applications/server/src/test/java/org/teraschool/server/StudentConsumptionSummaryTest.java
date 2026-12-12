@@ -78,16 +78,25 @@ class StudentConsumptionSummaryTest {
     update("insert into identity.tenant(id,name) values (?,?)", TENANT, "消费机构");
     update(
         "insert into organization.unit(id,tenant_id,school_id,kind,name) values (?,?,?,'SCHOOL','消费学校')",
-        SCHOOL, TENANT, SCHOOL);
+        SCHOOL,
+        TENANT,
+        SCHOOL);
     update(
         "insert into organization.unit(id,tenant_id,school_id,kind,name) values (?,?,?,'CAMPUS','消费校区')",
-        CAMPUS, TENANT, SCHOOL);
+        CAMPUS,
+        TENANT,
+        SCHOOL);
     update(
         "insert into product.curriculum(id,tenant_id,school_id,name) values (?,?,?,'消费课程')",
-        CURRICULUM, TENANT, SCHOOL);
+        CURRICULUM,
+        TENANT,
+        SCHOOL);
     update(
         "insert into teaching.class(id,tenant_id,school_id,curriculum_id,name) values (?,?,?,?,'消费班')",
-        CLASS, TENANT, SCHOOL, CURRICULUM);
+        CLASS,
+        TENANT,
+        SCHOOL,
+        CURRICULUM);
     for (var row :
         List.of(
             new Object[] {STUDENT_A, "S0601", "学员甲"},
@@ -97,55 +106,96 @@ class StudentConsumptionSummaryTest {
       update(
           "insert into archive.student(id,tenant_id,student_no,name,sex,school_id,campus_id)"
               + " values (?,?,?,?,'FEMALE',?,?)",
-          row[0], TENANT, row[1], row[2], SCHOOL, CAMPUS);
+          row[0],
+          TENANT,
+          row[1],
+          row[2],
+          SCHOOL,
+          CAMPUS);
     update(
         "insert into enrollment.enrollment(id,tenant_id,school_id,student_id,product_id,"
             + "price_version_id,curriculum_name,product_name,price,hours,settlement_mode,status,"
             + "campus_id) values (?,?,?,?,?,?,'消费课程','消费产品','1000.00','10',1,'ACTIVE',?)",
-        ENROLLMENT_A, TENANT, SCHOOL, STUDENT_A, UUID.randomUUID(), UUID.randomUUID(), CAMPUS);
+        ENROLLMENT_A,
+        TENANT,
+        SCHOOL,
+        STUDENT_A,
+        UUID.randomUUID(),
+        UUID.randomUUID(),
+        CAMPUS);
     update(
         "insert into enrollment.enrollment(id,tenant_id,school_id,student_id,product_id,"
             + "price_version_id,curriculum_name,product_name,price,hours,settlement_mode,status,"
             + "campus_id) values (?,?,?,?,?,?,'消费课程','消费产品','500.00','5',2,'ACTIVE',?)",
-        ENROLLMENT_B, TENANT, SCHOOL, STUDENT_B, UUID.randomUUID(), UUID.randomUUID(), CAMPUS);
+        ENROLLMENT_B,
+        TENANT,
+        SCHOOL,
+        STUDENT_B,
+        UUID.randomUUID(),
+        UUID.randomUUID(),
+        CAMPUS);
     update(
         "insert into enrollment.enrollment(id,tenant_id,school_id,student_id,product_id,"
             + "price_version_id,curriculum_name,product_name,price,hours,settlement_mode,status,"
             + "campus_id) values (?,?,?,?,?,?,'消费课程','消费产品','300.00','3',1,'ACTIVE',?)",
-        ENROLLMENT_INJ, TENANT, SCHOOL, STUDENT_INJ, UUID.randomUUID(), UUID.randomUUID(), CAMPUS);
+        ENROLLMENT_INJ,
+        TENANT,
+        SCHOOL,
+        STUDENT_INJ,
+        UUID.randomUUID(),
+        UUID.randomUUID(),
+        CAMPUS);
     update(
         "insert into teaching.enrollment_class(tenant_id,enrollment_id,class_id,joined_on)"
             + " values (?,?,?,'2026-01-01')",
-        TENANT, ENROLLMENT_A, CLASS);
+        TENANT,
+        ENROLLMENT_A,
+        CLASS);
     // 课次消费：区间内 2.00 课时 200.00，区间外（1 月）1.00 课时 100.00；B 区间内 1.00 课时 100.00。
     writeLesson(LESSON_IN, "2.00", LESSON_OUT, "1.00");
     update(
         "insert into teaching.consumption(id,tenant_id,enrollment_id,lesson_id,hours,amount,"
             + "settlement_mode,price_snapshot,hours_snapshot,source) values"
             + " (?,?,?,(select id from teaching.lesson where tenant_id=? and lesson_date=?),2.00,200.00,1,1000.00,10.00,'LESSON')",
-        UUID.randomUUID(), TENANT, ENROLLMENT_A, TENANT, LESSON_IN);
+        UUID.randomUUID(),
+        TENANT,
+        ENROLLMENT_A,
+        TENANT,
+        LESSON_IN);
     update(
         "insert into teaching.consumption(id,tenant_id,enrollment_id,lesson_id,hours,amount,"
             + "settlement_mode,price_snapshot,hours_snapshot,source) values"
             + " (?,?,?,(select id from teaching.lesson where tenant_id=? and lesson_date=?),1.00,100.00,1,1000.00,10.00,'LESSON')",
-        UUID.randomUUID(), TENANT, ENROLLMENT_A, TENANT, LESSON_OUT);
+        UUID.randomUUID(),
+        TENANT,
+        ENROLLMENT_A,
+        TENANT,
+        LESSON_OUT);
     update(
         "insert into teaching.consumption(id,tenant_id,enrollment_id,lesson_id,hours,amount,"
             + "settlement_mode,price_snapshot,hours_snapshot,source) values"
             + " (?,?,?,(select id from teaching.lesson where tenant_id=? and lesson_date=?),1.00,100.00,2,500.00,5.00,'LESSON')",
-        UUID.randomUUID(), TENANT, ENROLLMENT_B, TENANT, LESSON_IN.plusDays(2));
+        UUID.randomUUID(),
+        TENANT,
+        ENROLLMENT_B,
+        TENANT,
+        LESSON_IN.plusDays(2));
     // 服务费：审核通过才计入，待审核单据不计。
     update(
         "insert into enrollment.service_fee_item(id,tenant_id,enrollment_id,name,amount)"
             + " values (?,?,?,'教材服务费','100.00')",
-        SERVICE_ITEM, TENANT, ENROLLMENT_A);
+        SERVICE_ITEM,
+        TENANT,
+        ENROLLMENT_A);
     serviceFee(UUID.randomUUID(), 80, SERVICE_IN, "APPROVED");
     serviceFee(UUID.randomUUID(), 50, SERVICE_PENDING, "PENDING");
     // 额外消费：审核通过挂应收调整，待审核不计。
     update(
         "insert into enrollment.charge(id,tenant_id,enrollment_id,kind,amount,reason)"
             + " values (?,?,?,'ADJUSTMENT','30.00','额外消费') ",
-        EXTRA_CHARGE, TENANT, ENROLLMENT_A);
+        EXTRA_CHARGE,
+        TENANT,
+        ENROLLMENT_A);
     extra(UUID.randomUUID(), 30, EXTRA_IN, "APPROVED", EXTRA_CHARGE);
     extra(UUID.randomUUID(), 20, EXTRA_PENDING, "PENDING", null);
     // 差额台账：只计 APPROVED，金额带符号。
@@ -154,38 +204,52 @@ class StudentConsumptionSummaryTest {
             + "enrollment_id,period,amount_delta,status,reason,created_by,request_id,fingerprint,"
             + "reviewed_by,reviewed_at) values (?,?,?,'SERVICE_FEE',?,?,'2026-04',15.00,'APPROVED',"
             + "'服务费差额',?,?,'0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef',?,now())",
-        UUID.randomUUID(), TENANT, SCHOOL, UUID.randomUUID(), ENROLLMENT_A, OPERATOR,
-        UUID.randomUUID().toString(), OPERATOR);
+        UUID.randomUUID(),
+        TENANT,
+        SCHOOL,
+        UUID.randomUUID(),
+        ENROLLMENT_A,
+        OPERATOR,
+        UUID.randomUUID().toString(),
+        OPERATOR);
     // 现金退款：只计 PAID，按 Asia/Shanghai 支付日期归属。
     refund(RESERVATION_A, UUID.randomUUID(), STUDENT_A, ENROLLMENT_A, 100, REFUND_A_ON, "PAID");
     refund(RESERVATION_B, UUID.randomUUID(), STUDENT_B, ENROLLMENT_B, 50, REFUND_B_ON, "PAID");
     refund(
-        UUID.randomUUID(), UUID.randomUUID(), STUDENT_A, ENROLLMENT_A, 40, REFUND_A_ON,
-        "PREPARED");
+        UUID.randomUUID(), UUID.randomUUID(), STUDENT_A, ENROLLMENT_A, 40, REFUND_A_ON, "PREPARED");
     // 退课 1 课时：剩余课时 = 10 − 3 − 1 = 6。
     update(
         "insert into enrollment.hours_cancellation(tenant_id,enrollment_id,hours,amount,reason)"
             + " values (?,?,1.00,100.00,'消费报表退课')",
-        TENANT, ENROLLMENT_A);
+        TENANT,
+        ENROLLMENT_A);
     var encoder = PasswordEncoderFactories.createDelegatingPasswordEncoder();
     for (var pair :
-        Map.of(OPERATOR, loginName("consume-ops"), VIEWER, loginName("consume-viewer"))
-            .entrySet())
+        Map.of(OPERATOR, loginName("consume-ops"), VIEWER, loginName("consume-viewer")).entrySet())
       update(
           "insert into identity.account(id,tenant_id,login,password_hash) values (?,?,?,?)",
-          pair.getKey(), TENANT, pair.getValue(), encoder.encode(PASSWORD));
+          pair.getKey(),
+          TENANT,
+          pair.getValue(),
+          encoder.encode(PASSWORD));
     for (var action :
         new String[] {"TEACHING_READ", "FUNDS_READ", "FINANCE_REPORT_READ", "ENROLLMENT_READ"})
       update(
           "insert into identity.account_permission(tenant_id,account_id,school_id,action,effect)"
               + " values (?,?,?,?,'ALLOW')",
-          TENANT, OPERATOR, SCHOOL, action);
+          TENANT,
+          OPERATOR,
+          SCHOOL,
+          action);
     // 报表查看人只有教务与资金读取，缺 FINANCE_REPORT_READ，用于验证三重门禁。
     for (var action : new String[] {"TEACHING_READ", "FUNDS_READ", "ENROLLMENT_READ"})
       update(
           "insert into identity.account_permission(tenant_id,account_id,school_id,action,effect)"
               + " values (?,?,?,?,'ALLOW')",
-          TENANT, VIEWER, SCHOOL, action);
+          TENANT,
+          VIEWER,
+          SCHOOL,
+          action);
   }
 
   /** 建两条课次：区间内 3 月 10 日与区间外 1 月 15 日，用于验证按课次日期归属。 */
@@ -195,7 +259,11 @@ class StudentConsumptionSummaryTest {
       update(
           "insert into teaching.lesson(tenant_id,class_id,curriculum_id,lesson_date,starts_at,"
               + "ends_at,hours,status) values (?,?,?,?,'09:00','10:00',?,'CLOSED')",
-          TENANT, CLASS, CURRICULUM, pair[0], new java.math.BigDecimal((String) pair[1]));
+          TENANT,
+          CLASS,
+          CURRICULUM,
+          pair[0],
+          new java.math.BigDecimal((String) pair[1]));
   }
 
   static void serviceFee(UUID id, int amount, LocalDate consumedOn, String status)
@@ -206,9 +274,17 @@ class StudentConsumptionSummaryTest {
             + "service_fee_item_id,amount,consumed_on,status,created_by,request_id,fingerprint,"
             + "reviewed_by,reviewed_at) values (?,?,?,?,?,?,?,?,?,"
             + "'0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef',?,?)",
-        id, TENANT, ENROLLMENT_A, SERVICE_ITEM, new java.math.BigDecimal(amount), consumedOn,
-        status, OPERATOR, UUID.randomUUID().toString(),
-        approved ? OPERATOR : null, approved ? java.time.OffsetDateTime.now() : null);
+        id,
+        TENANT,
+        ENROLLMENT_A,
+        SERVICE_ITEM,
+        new java.math.BigDecimal(amount),
+        consumedOn,
+        status,
+        OPERATOR,
+        UUID.randomUUID().toString(),
+        approved ? OPERATOR : null,
+        approved ? java.time.OffsetDateTime.now() : null);
   }
 
   static void extra(UUID id, int amount, LocalDate occurredOn, String status, UUID chargeId)
@@ -219,9 +295,17 @@ class StudentConsumptionSummaryTest {
             + "occurred_on,status,charge_id,created_by,request_id,fingerprint,reviewed_by,"
             + "reviewed_at) values (?,?,?,'MATERIAL',?,?,?,?,?,?,"
             + "'0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef',?,?)",
-        id, TENANT, ENROLLMENT_A, new java.math.BigDecimal(amount), occurredOn, status, chargeId,
-        OPERATOR, UUID.randomUUID().toString(),
-        approved ? OPERATOR : null, approved ? java.time.OffsetDateTime.now() : null);
+        id,
+        TENANT,
+        ENROLLMENT_A,
+        new java.math.BigDecimal(amount),
+        occurredOn,
+        status,
+        chargeId,
+        OPERATOR,
+        UUID.randomUUID().toString(),
+        approved ? OPERATOR : null,
+        approved ? java.time.OffsetDateTime.now() : null);
   }
 
   static void refund(
@@ -236,12 +320,22 @@ class StudentConsumptionSummaryTest {
     update(
         "insert into funds.reservation(id,tenant_id,student_id,amount,status,refund_id)"
             + " values (?,?,?,?,'SETTLED',?)",
-        reservationId, TENANT, studentId, new java.math.BigDecimal(amount), refundId);
+        reservationId,
+        TENANT,
+        studentId,
+        new java.math.BigDecimal(amount),
+        refundId);
     update(
         "insert into funds.cash_refund(id,tenant_id,school_id,student_id,enrollment_id,"
             + "reservation_id,amount,status,paid_at) values (?,?,?,?,?,?,?,?,?)",
-        refundId, TENANT, SCHOOL, studentId, enrollmentId, reservationId,
-        new java.math.BigDecimal(amount), status,
+        refundId,
+        TENANT,
+        SCHOOL,
+        studentId,
+        enrollmentId,
+        reservationId,
+        new java.math.BigDecimal(amount),
+        status,
         status.equals("PAID")
             ? paidOn.atTime(10, 0).atZone(ZoneId.of("Asia/Shanghai")).toOffsetDateTime()
             : null);
@@ -250,7 +344,8 @@ class StudentConsumptionSummaryTest {
   <T> T asActor(UUID account, Supplier<T> work) {
     var old = SecurityContextHolder.getContext();
     var context = SecurityContextHolder.createEmptyContext();
-    context.setAuthentication(new UsernamePasswordAuthenticationToken(principal(account), null, List.of()));
+    context.setAuthentication(
+        new UsernamePasswordAuthenticationToken(principal(account), null, List.of()));
     SecurityContextHolder.setContext(context);
     try {
       return work.get();
@@ -285,8 +380,15 @@ class StudentConsumptionSummaryTest {
             OPERATOR,
             () ->
                 consumptionReports.studentConsumption(
-                    SCHOOL, JANUARY_FROM.toString(), JANUARY_TO.toString(),
-                    null, null, null, null, 0, 50));
+                    SCHOOL,
+                    JANUARY_FROM.toString(),
+                    JANUARY_TO.toString(),
+                    null,
+                    null,
+                    null,
+                    null,
+                    0,
+                    50));
     var row = rowOf(page, ENROLLMENT_A);
     assertThat(row.consumedAmount()).isEqualTo("100.00");
     assertThat(row.consumedHours()).isEqualTo("1.00");
@@ -345,7 +447,8 @@ class StudentConsumptionSummaryTest {
             () ->
                 consumptionReports.studentConsumption(
                     SCHOOL, FROM, TO, STUDENT_B, null, null, null, 0, 50));
-    assertThat(byStudent.items()).extracting(TeachingQueries.StudentConsumptionRow::enrollmentId)
+    assertThat(byStudent.items())
+        .extracting(TeachingQueries.StudentConsumptionRow::enrollmentId)
         .containsExactly(ENROLLMENT_B);
     var byEnrollment =
         asActor(
@@ -360,7 +463,8 @@ class StudentConsumptionSummaryTest {
             () ->
                 consumptionReports.studentConsumption(
                     SCHOOL, FROM, TO, null, null, null, 2, 0, 50));
-    assertThat(byMode.items()).extracting(TeachingQueries.StudentConsumptionRow::enrollmentId)
+    assertThat(byMode.items())
+        .extracting(TeachingQueries.StudentConsumptionRow::enrollmentId)
         .containsExactly(ENROLLMENT_B);
     var byClass =
         asActor(
@@ -368,7 +472,8 @@ class StudentConsumptionSummaryTest {
             () ->
                 consumptionReports.studentConsumption(
                     SCHOOL, FROM, TO, null, null, CLASS, null, 0, 50));
-    assertThat(byClass.items()).extracting(TeachingQueries.StudentConsumptionRow::enrollmentId)
+    assertThat(byClass.items())
+        .extracting(TeachingQueries.StudentConsumptionRow::enrollmentId)
         .containsExactly(ENROLLMENT_A);
     assertThatThrownBy(
             () ->
@@ -439,21 +544,22 @@ class StudentConsumptionSummaryTest {
     assertThat(byEnrollment.total().differenceAmount()).isEqualTo("15.00");
     var byMode =
         asActor(
-            OPERATOR,
-            () -> consumptionReports.studentConsumptionSummary(SCHOOL, FROM, TO, "MODE"));
+            OPERATOR, () -> consumptionReports.studentConsumptionSummary(SCHOOL, FROM, TO, "MODE"));
     assertThat(byMode.rows()).hasSize(2);
-    assertThat(byMode.rows()).anySatisfy(
-        item -> {
-          assertThat(item.groupKey()).isEqualTo("2");
-          assertThat(item.groupLabel()).isEqualTo("课程匹配");
-          assertThat(item.enrollmentCount()).isEqualTo(1);
-          assertThat(item.netConsumption()).isEqualTo("100.00");
-        });
+    assertThat(byMode.rows())
+        .anySatisfy(
+            item -> {
+              assertThat(item.groupKey()).isEqualTo("2");
+              assertThat(item.groupLabel()).isEqualTo("课程匹配");
+              assertThat(item.enrollmentCount()).isEqualTo(1);
+              assertThat(item.netConsumption()).isEqualTo("100.00");
+            });
     var byMonth =
         asActor(
             OPERATOR,
             () -> consumptionReports.studentConsumptionSummary(SCHOOL, FROM, TO, "MONTH"));
-    assertThat(byMonth.rows()).extracting(TeachingQueries.StudentConsumptionSummaryRow::groupKey)
+    assertThat(byMonth.rows())
+        .extracting(TeachingQueries.StudentConsumptionSummaryRow::groupKey)
         .containsExactly("2026-03", "2026-04");
     assertThat(byMonth.rows().get(0).netConsumption()).isEqualTo("330.00");
     assertThat(byMonth.rows().get(0).refundedAmount()).isEqualTo("100.00");
@@ -493,8 +599,7 @@ class StudentConsumptionSummaryTest {
             OPERATOR,
             () -> consumptionReports.exportStudentConsumptionSummaryCsv(SCHOOL, FROM, TO, "MODE"));
     assertThat(summary).startsWith("\ufeff");
-    assertThat(summary)
-        .contains("分组,人数,报名数,课次消费课时,课次消费金额,服务费消费金额,额外消费金额,已退金额,差额,净消费合计");
+    assertThat(summary).contains("分组,人数,报名数,课次消费课时,课次消费金额,服务费消费金额,额外消费金额,已退金额,差额,净消费合计");
     assertThat(summary).contains("合计,3,3,3.00,300.00,80.00,30.00,150.00,15.00,425.00");
     assertThat(
             scalar(

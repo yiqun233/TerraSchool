@@ -67,12 +67,9 @@ class FinanceHttp {
       @RequestParam String to,
       @RequestParam(defaultValue = "CAMPUS") String groupBy) {
     return ResponseEntity.ok()
-        .header(
-            "Content-Disposition",
-            "attachment; filename=\"collection-summary.csv\"")
+        .header("Content-Disposition", "attachment; filename=\"collection-summary.csv\"")
         .body(reports.exportCollectionSummaryCsv(schoolId, from, to, groupBy));
   }
-
 
   /** 班级收入：四类收入汇总 + 逐笔明细；权限为 FINANCE_REPORT_READ 与 PERIOD_READ。 */
   @GetMapping("/api/finance/reports/class-revenue")

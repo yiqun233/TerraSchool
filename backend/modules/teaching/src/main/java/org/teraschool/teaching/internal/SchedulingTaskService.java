@@ -3,7 +3,6 @@ package org.teraschool.teaching.internal;
 import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
 import java.security.NoSuchAlgorithmException;
-import java.sql.SQLException;
 import java.time.OffsetDateTime;
 import java.util.ArrayList;
 import java.util.Comparator;
@@ -29,7 +28,6 @@ import org.teraschool.teaching.api.ScheduleBatchRequest;
 import org.teraschool.teaching.api.ScheduleBatchResult;
 import org.teraschool.teaching.api.ScheduleConflict;
 import org.teraschool.teaching.api.SchedulePreview;
-import org.teraschool.teaching.api.ScheduleResult;
 import org.teraschool.teaching.api.ScheduleRule;
 import org.teraschool.teaching.api.ScheduleSlot;
 import org.teraschool.teaching.api.SchedulingOperations;
@@ -41,11 +39,10 @@ import tools.jackson.databind.json.JsonMapper;
  * 自动排课任务与教室优先序实现。
  *
  * <p>任务把「一次排课请求 + 当时的预览快照 + 失败解释摘要」保存成可复查、可重跑、可确认的记录：
- * 预览只是当时的判断，确认永远按保存的请求在当次数据上重算，因此两次之间新增的冲突仍会在确认时被拦下；
- * 确认失败时任务保持 PREVIEW，绝不留下半确认的假象。
+ * 预览只是当时的判断，确认永远按保存的请求在当次数据上重算，因此两次之间新增的冲突仍会在确认时被拦下； 确认失败时任务保持 PREVIEW，绝不留下半确认的假象。
  *
- * <p>读用 TEACHING_READ 的学校范围；写用 TEACHING_MAINTAIN，先取机构锁再复核，
- * 并用「请求号 + 完整指纹」保证原样重试幂等：同号不同事实一律 IDEMPOTENCY_MISMATCH。
+ * <p>读用 TEACHING_READ 的学校范围；写用 TEACHING_MAINTAIN，先取机构锁再复核， 并用「请求号 + 完整指纹」保证原样重试幂等：同号不同事实一律
+ * IDEMPOTENCY_MISMATCH。
  */
 @Service
 class SchedulingTaskService implements SchedulingTaskOperations {
@@ -282,8 +279,7 @@ class SchedulingTaskService implements SchedulingTaskOperations {
               var confirmedRequest = row.get("confirm_request_id", UUID.class);
               if (requestId.equals(confirmedRequest)
                   && fingerprint.equals(row.get("confirm_fingerprint", String.class))) {
-                var summary =
-                    summary(Objects.toString(row.get("summary_json"), null));
+                var summary = summary(Objects.toString(row.get("summary_json"), null));
                 return new ConfirmOutcome(
                     view(row),
                     summary == null || summary.confirmedCreated() == null
@@ -317,10 +313,7 @@ class SchedulingTaskService implements SchedulingTaskOperations {
             }
             var summaryJson =
                 withConfirm(
-                    kind,
-                    Objects.toString(row.get("summary_json"), null),
-                    created,
-                    skipped);
+                    kind, Objects.toString(row.get("summary_json"), null), created, skipped);
             var schoolId = row.get("school_id", UUID.class);
             sql.execute(
                 "update teaching.scheduling_task set status='CONFIRMED',"
@@ -379,8 +372,7 @@ class SchedulingTaskService implements SchedulingTaskOperations {
       if (priorities.putIfAbsent(item.roomId(), item.priority()) != null)
         throw new IllegalArgumentException("同一教室不能重复提交优先序");
     }
-    var fingerprint =
-        fingerprint("room-priority", command.schoolId(), priorityKey(priorities));
+    var fingerprint = fingerprint("room-priority", command.schoolId(), priorityKey(priorities));
     try (var trace = RequestTrace.open(RequestTrace.Source.APPLICATION)) {
       var actor = actors.requireAction("TEACHING_MAINTAIN");
       return tx.execute(
@@ -419,8 +411,7 @@ class SchedulingTaskService implements SchedulingTaskOperations {
                       command.schoolId(),
                       entry.getKey());
             }
-            if (updated != priorities.size())
-              throw new AccessDeniedException("教室不存在或不可维护");
+            if (updated != priorities.size()) throw new AccessDeniedException("教室不存在或不可维护");
             sql.execute(
                 "insert into teaching.creation_request"
                     + "(tenant_id,actor_id,request_id,kind,resource_id,fingerprint)"
@@ -437,8 +428,7 @@ class SchedulingTaskService implements SchedulingTaskOperations {
                 command.schoolId(),
                 command.schoolId(),
                 "rooms:" + updated);
-            return new RoomPriorityResult(
-                updated, roomsOf(command.schoolId(), null, false));
+            return new RoomPriorityResult(updated, roomsOf(command.schoolId(), null, false));
           });
     }
   }
@@ -519,7 +509,8 @@ class SchedulingTaskService implements SchedulingTaskOperations {
   }
 
   private UUID resolveSchool(Actor verified, String kind, Payload payload, UUID requested) {
-    var firstClass = KIND_SINGLE.equals(kind) ? payload.classId() : payload.items().get(0).classId();
+    var firstClass =
+        KIND_SINGLE.equals(kind) ? payload.classId() : payload.items().get(0).classId();
     var schoolId = schoolOf(firstClass);
     if (KIND_BATCH.equals(kind))
       for (var item : payload.items())
@@ -527,8 +518,7 @@ class SchedulingTaskService implements SchedulingTaskOperations {
           throw new TeachingConflict("SCHEDULING_TASK_SCHOOL_MISMATCH");
     if (requested != null && !requested.equals(schoolId))
       throw new TeachingConflict("SCHEDULING_TASK_SCHOOL_MISMATCH");
-    if (!verified.schools().contains(schoolId))
-      throw new AccessDeniedException("无该班级学校的排课权限");
+    if (!verified.schools().contains(schoolId)) throw new AccessDeniedException("无该班级学校的排课权限");
     return schoolId;
   }
 
@@ -543,8 +533,7 @@ class SchedulingTaskService implements SchedulingTaskOperations {
     try {
       if (KIND_SINGLE.equals(kind)) {
         var preview = scheduling.preview(payload.classId(), payload.rule());
-        return new Snapshot(
-            writeJson(preview), writeJson(singleSummary(preview)), STATUS_PREVIEW);
+        return new Snapshot(writeJson(preview), writeJson(singleSummary(preview)), STATUS_PREVIEW);
       }
       var preview = scheduling.previewBatch(new ScheduleBatchRequest(payload.items()));
       return new Snapshot(writeJson(preview), writeJson(batchSummary(preview)), STATUS_PREVIEW);
@@ -561,9 +550,7 @@ class SchedulingTaskService implements SchedulingTaskOperations {
               null,
               null);
       return new Snapshot(
-          writeJson(new FailurePreview(conflict.code())),
-          writeJson(summary),
-          STATUS_FAILED);
+          writeJson(new FailurePreview(conflict.code())), writeJson(summary), STATUS_FAILED);
     }
   }
 
@@ -714,15 +701,12 @@ class SchedulingTaskService implements SchedulingTaskOperations {
   }
 
   private void requireWritableSchool(Actor verified, UUID schoolId) {
-    if (!verified.schools().contains(schoolId))
-      throw new AccessDeniedException("无该学校的教务维护权限");
-    if (!schools.require(schoolId).active())
-      throw new AccessDeniedException("学校已停用，不能维护教室优先序");
+    if (!verified.schools().contains(schoolId)) throw new AccessDeniedException("无该学校的教务维护权限");
+    if (!schools.require(schoolId).active()) throw new AccessDeniedException("学校已停用，不能维护教室优先序");
   }
 
   private Payload decode(String requestJson) {
-    if (requestJson == null || requestJson.isBlank())
-      throw new IllegalStateException("排课任务缺少请求快照");
+    if (requestJson == null || requestJson.isBlank()) throw new IllegalStateException("排课任务缺少请求快照");
     return json.readValue(requestJson, Payload.class);
   }
 
@@ -735,7 +719,8 @@ class SchedulingTaskService implements SchedulingTaskOperations {
     var previous = summary(summaryJson);
     var base =
         previous == null
-            ? new Summary(kind, KIND_BATCH.equals(kind) ? 0 : 1, 0, 0, 0, List.of(), null, null, null)
+            ? new Summary(
+                kind, KIND_BATCH.equals(kind) ? 0 : 1, 0, 0, 0, List.of(), null, null, null)
             : previous;
     return writeJson(
         new Summary(

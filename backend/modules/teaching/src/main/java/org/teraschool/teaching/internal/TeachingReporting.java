@@ -426,8 +426,7 @@ class TeachingReporting {
   /**
    * 学员消费汇总：按报名、学员、结算方式或消费月份分组，逐组给出人数、报名数和各类消费金额。
    *
-   * <p>月份分组按五类组件的发生月份切桶，因此同一条报名会出现在多个月份行里；其余分组按报名整体归属，
-   * 没有区间内消费的报名仍保留一行零值，保证「汇总合计 = 明细合计」。
+   * <p>月份分组按五类组件的发生月份切桶，因此同一条报名会出现在多个月份行里；其余分组按报名整体归属， 没有区间内消费的报名仍保留一行零值，保证「汇总合计 = 明细合计」。
    */
   public StudentConsumptionSummary studentConsumptionSummary(
       UUID schoolId, String fromText, String toText, String groupByText) {
@@ -550,8 +549,7 @@ class TeachingReporting {
             requireConsumptionReportScopeInTransaction(schoolId);
             var summary = consumptionSummary(schoolId, range, groupBy);
             var csv = new StringBuilder("\ufeff");
-            csv.append("分组,人数,报名数,课次消费课时,课次消费金额,服务费消费金额,")
-                .append("额外消费金额,已退金额,差额,净消费合计\r\n");
+            csv.append("分组,人数,报名数,课次消费课时,课次消费金额,服务费消费金额,").append("额外消费金额,已退金额,差额,净消费合计\r\n");
             CsvExport.requireComplete(summary.rows().size() + 1);
             for (var row : summary.rows()) appendSummaryCsvRow(csv, row);
             appendSummaryCsvRow(csv, summary.total());
@@ -565,8 +563,7 @@ class TeachingReporting {
     }
   }
 
-  private static void appendSummaryCsvRow(
-      StringBuilder csv, StudentConsumptionSummaryRow row) {
+  private static void appendSummaryCsvRow(StringBuilder csv, StudentConsumptionSummaryRow row) {
     csv.append(CsvExport.cell(row.groupLabel()))
         .append(',')
         .append(row.studentCount())
@@ -614,8 +611,7 @@ class TeachingReporting {
         bases.items().stream().map(EnrollmentQueries.ConsumptionBase::enrollmentId).toList();
     var totals = consumptionTotals(schoolId, range, enrollmentIds);
     // 剩余课时与剩余应收是时点余额，不能因为查询区间变窄而变小，因此另按全量事件再聚合一次。
-    var balances =
-        consumptionTotals(schoolId, new ConsumptionRange(null, null), enrollmentIds);
+    var balances = consumptionTotals(schoolId, new ConsumptionRange(null, null), enrollmentIds);
     var studentIds =
         bases.items().stream().map(EnrollmentQueries.ConsumptionBase::studentId).toList();
     var studentNames = students.names(studentIds);
@@ -645,7 +641,8 @@ class TeachingReporting {
     var amounts = totals == null ? ConsumptionTotals.EMPTY : totals;
     var balanceAmounts = balance == null ? ConsumptionTotals.EMPTY : balance;
     var net =
-        amounts.lessonAmount()
+        amounts
+            .lessonAmount()
             .add(amounts.serviceFee())
             .add(amounts.extra())
             .add(amounts.difference());
@@ -713,15 +710,11 @@ class TeachingReporting {
   /**
    * 公共 CTE：先把学校（含教学项目范围）内的报名取出，再把五类金额事件按各自发生日展开。
    *
-   * <p>发生日归属：课次消费取课次日期（期初消耗退化为 opening_occurred_on），服务费取 consumed_on，
-   * 额外消费取 occurred_on，差额取台账期间首日，现金退款取 Asia/Shanghai 支付日期。日期参数追加在
-   * enrollmentIds 之后，调用方必须按此顺序补参。
+   * <p>发生日归属：课次消费取课次日期（期初消耗退化为 opening_occurred_on），服务费取 consumed_on， 额外消费取
+   * occurred_on，差额取台账期间首日，现金退款取 Asia/Shanghai 支付日期。日期参数追加在 enrollmentIds 之后，调用方必须按此顺序补参。
    */
   private String consumptionEventCte(
-      UUID schoolId,
-      ConsumptionRange range,
-      List<UUID> enrollmentIds,
-      List<Object> arguments) {
+      UUID schoolId, ConsumptionRange range, List<UUID> enrollmentIds, List<Object> arguments) {
     var curriculumScope = curriculumReadScope(schoolId);
     arguments.add(schoolId);
     var scopePredicate = new StringBuilder();
@@ -817,8 +810,7 @@ class TeachingReporting {
       UUID schoolId, ConsumptionRange range, String groupBy) {
     var rowArguments = new ArrayList<Object>();
     var rowsSql = consumptionSummaryRowsSql(schoolId, range, groupBy, rowArguments);
-    var rows =
-        sql.fetch(rowsSql, rowArguments.toArray()).map(row -> summaryRow(row));
+    var rows = sql.fetch(rowsSql, rowArguments.toArray()).map(row -> summaryRow(row));
     var totalArguments = new ArrayList<Object>();
     var totalSql = consumptionSummaryTotalSql(schoolId, range, groupBy, totalArguments);
     var total = summaryRow(sql.fetchOne(totalSql, totalArguments.toArray()));
@@ -961,10 +953,13 @@ class TeachingReporting {
       BigDecimal refunded) {
     private static final ConsumptionTotals EMPTY =
         new ConsumptionTotals(
-            BigDecimal.ZERO, BigDecimal.ZERO, BigDecimal.ZERO, BigDecimal.ZERO, BigDecimal.ZERO,
+            BigDecimal.ZERO,
+            BigDecimal.ZERO,
+            BigDecimal.ZERO,
+            BigDecimal.ZERO,
+            BigDecimal.ZERO,
             BigDecimal.ZERO);
   }
-
 
   public ClassConsumptionReport classConsumptionReport(
       UUID schoolId, String fromText, String toText) {

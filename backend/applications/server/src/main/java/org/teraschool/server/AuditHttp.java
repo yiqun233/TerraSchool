@@ -10,8 +10,7 @@ import org.teraschool.identity.api.LoginEventQueries;
 /**
  * 登录日志的 HTTP 适配：员工登录与学员登录共用同一张表，学员端认证尚未开发，只保留查询入口。
  *
- * <p>权限动作 AUDIT_READ 在服务层校验，学校范围只用于越权判断：登录事件是账号级事实，不归属某个学校，
- * 因此 schoolId 不参与行过滤，仅用来挡住没有该校审计权限的调用方。
+ * <p>权限动作 AUDIT_READ 在服务层校验，学校范围只用于越权判断：登录事件是账号级事实，不归属某个学校， 因此 schoolId 不参与行过滤，仅用来挡住没有该校审计权限的调用方。
  */
 @RestController
 @RequestMapping(produces = "application/json")
@@ -40,7 +39,14 @@ class AuditHttp {
       @RequestParam(defaultValue = "20") int size) {
     return logins.list(
         new LoginEventQueries.LoginEventFilter(
-            schoolId, subjectType, login, succeeded, date(from, "起始日期"), date(to, "结束日期"), page, size));
+            schoolId,
+            subjectType,
+            login,
+            succeeded,
+            date(from, "起始日期"),
+            date(to, "结束日期"),
+            page,
+            size));
   }
 
   @GetMapping(value = "/api/audit/login-events/export", produces = "text/csv; charset=UTF-8")
@@ -55,7 +61,14 @@ class AuditHttp {
         "login-events.csv",
         logins.exportCsv(
             new LoginEventQueries.LoginEventFilter(
-                schoolId, subjectType, login, succeeded, date(from, "起始日期"), date(to, "结束日期"), 0, 0)));
+                schoolId,
+                subjectType,
+                login,
+                succeeded,
+                date(from, "起始日期"),
+                date(to, "结束日期"),
+                0,
+                0)));
   }
 
   /** 学员登录日志：当前系统没有学员端登录入口（N02-01 未开发），因此查询结果恒为空。 */

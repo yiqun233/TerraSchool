@@ -90,10 +90,7 @@ class TeachingNotices implements BusinessNotificationPublisher {
             Map.of("title", title, "summary", body)));
   }
 
-  /**
-   * 学校教务通知：投递给该学校拥有 TEACHING_READ 的账号（最多 200 个，去重），
-   * 并额外覆盖操作人与课次教师。事件键含课次与操作键，重复执行不会重复投递。
-   */
+  /** 学校教务通知：投递给该学校拥有 TEACHING_READ 的账号（最多 200 个，去重）， 并额外覆盖操作人与课次教师。事件键含课次与操作键，重复执行不会重复投递。 */
   void sendToSchoolStaff(
       Actor actor,
       UUID school,
@@ -105,10 +102,7 @@ class TeachingNotices implements BusinessNotificationPublisher {
     sendToSchoolStaff(actor, school, kind, title, body, lesson, operationKey, null);
   }
 
-  /**
-   * 学校教务通知（可携带原教师）：一次投递完成「操作人 + 课次教师 + 原教师 + 校内教务」，
-   * 收件人先去重再落库，避免同一事件对同一个人重复生成消息。
-   */
+  /** 学校教务通知（可携带原教师）：一次投递完成「操作人 + 课次教师 + 原教师 + 校内教务」， 收件人先去重再落库，避免同一事件对同一个人重复生成消息。 */
   void sendToSchoolStaff(
       Actor actor,
       UUID school,
@@ -175,6 +169,7 @@ class TeachingNotices implements BusinessNotificationPublisher {
             List.of(),
             Map.of("title", title, "summary", body)));
   }
+
   @Override
   public void publish(BusinessNotice notice) {
     publish(notice, false);

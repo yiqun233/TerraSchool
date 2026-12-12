@@ -9,7 +9,6 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.UUID;
 import org.jooq.DSLContext;
-import org.jooq.Record;
 import org.springframework.security.access.AccessDeniedException;
 import org.springframework.stereotype.Service;
 import org.teraschool.enrollment.api.SettlementAdjustmentView;
@@ -28,8 +27,7 @@ import org.teraschool.platform.api.TenantTransactions;
  * 两套口径与退课时金额（EnrollmentService.cancelHoursWithTrace）和资金侧剩余应收
  * （FundsService.refundableMoney）保持同一来源，避免出现第二套结算算法。
  *
- * <p>模式 4/5 每次退课成功后写一条调整记录：调整前后实际费用、折算单价与尾差，
- * 财务月取调整发生月，写前过期间闸门；同一笔退款的记录由唯一约束保证只写一次。
+ * <p>模式 4/5 每次退课成功后写一条调整记录：调整前后实际费用、折算单价与尾差， 财务月取调整发生月，写前过期间闸门；同一笔退款的记录由唯一约束保证只写一次。
  */
 @Service
 class SettlementService implements SettlementQueries {
@@ -105,7 +103,9 @@ class SettlementService implements SettlementQueries {
                           row.get("created_by", UUID.class),
                           row.get("created_at", OffsetDateTime.class) == null
                               ? null
-                              : row.get("created_at", OffsetDateTime.class).toInstant().toString()));
+                              : row.get("created_at", OffsetDateTime.class)
+                                  .toInstant()
+                                  .toString()));
         });
   }
 
@@ -139,7 +139,10 @@ class SettlementService implements SettlementQueries {
     // 尾差按单价同口径比较（模式 5 的课程单价不含报名级优惠），因此不会把优惠算成尾差。
     var sameBasisRemaining = feeBase.subtract(facts.consumedAmount).subtract(facts.refundedAmount);
     var difference =
-        unitAfter.multiply(remaining).setScale(2, RoundingMode.HALF_UP).subtract(sameBasisRemaining);
+        unitAfter
+            .multiply(remaining)
+            .setScale(2, RoundingMode.HALF_UP)
+            .subtract(sameBasisRemaining);
     sql.execute(
         "insert into enrollment.settlement_adjustment(id,tenant_id,school_id,enrollment_id,mode,"
             + "source_cancellation_id,cancelled_hours,refund_amount,unit_price_before,unit_price_after,"
@@ -186,8 +189,7 @@ class SettlementService implements SettlementQueries {
     var sameBasisRemaining = feeBase.subtract(facts.consumedAmount).subtract(facts.refundedAmount);
     var difference =
         unit.multiply(remaining).setScale(2, RoundingMode.HALF_UP).subtract(sameBasisRemaining);
-    var locked =
-        !periods.lockedMonths(facts.schoolId, List.of(YearMonth.now())).isEmpty();
+    var locked = !periods.lockedMonths(facts.schoolId, List.of(YearMonth.now())).isEmpty();
     var courses =
         facts.courses.stream()
             .map(
@@ -201,7 +203,10 @@ class SettlementService implements SettlementQueries {
                         money(line.cancelledAmount),
                         hours(line.hours.subtract(line.cancelledHours)),
                         money(line.amount.subtract(line.cancelledAmount)),
-                        unit(divide(line.amount.subtract(line.cancelledAmount), line.hours.subtract(line.cancelledHours)))))
+                        unit(
+                            divide(
+                                line.amount.subtract(line.cancelledAmount),
+                                line.hours.subtract(line.cancelledHours)))))
             .toList();
     var refunds = refundBasis(facts, mode, feeBase);
     return new SettlementPreview(
@@ -248,7 +253,9 @@ class SettlementService implements SettlementQueries {
       result.add(
           new SettlementPreview.RefundBasis(
               cancellation.id,
-              cancellation.appliedAt == null ? null : cancellation.appliedAt.toLocalDate().toString(),
+              cancellation.appliedAt == null
+                  ? null
+                  : cancellation.appliedAt.toLocalDate().toString(),
               hours(cancellation.hours),
               money(cancellation.amount),
               cancellation.reason,
@@ -258,7 +265,7 @@ class SettlementService implements SettlementQueries {
               unit(beforeUnit),
               money(amountBefore),
               money(afterAmount)));
-      }
+    }
     return List.copyOf(result);
   }
 
@@ -366,7 +373,6 @@ class SettlementService implements SettlementQueries {
     if (hours.signum() <= 0) return BigDecimal.ZERO.setScale(6);
     return amount.divide(hours, 6, RoundingMode.HALF_UP);
   }
-
 
   private static String unit(BigDecimal value) {
     return value.setScale(6, RoundingMode.HALF_UP).toPlainString();

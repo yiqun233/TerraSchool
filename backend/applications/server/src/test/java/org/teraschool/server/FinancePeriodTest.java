@@ -4,7 +4,6 @@ import static org.assertj.core.api.Assertions.*;
 import static org.teraschool.server.EngineeringTest.activateTestClass;
 import static org.teraschool.server.EngineeringTest.update;
 
-import java.time.YearMonth;
 import java.util.*;
 import java.util.concurrent.*;
 import java.util.function.Supplier;

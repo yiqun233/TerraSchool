@@ -1772,7 +1772,8 @@ class CustomerService implements CustomerQueries, CustomerCommands, CustomerDupl
   }
 
   @Override
-  public CustomerClaimRequest.CustomerClaimRequestPage pendingClaims(UUID schoolId, int page, int size) {
+  public CustomerClaimRequest.CustomerClaimRequestPage pendingClaims(
+      UUID schoolId, int page, int size) {
     if (schoolId == null || page < 0 || page > 100000 || size < 1 || size > 100)
       throw new IllegalArgumentException("学校或分页无效");
     var manager = actors.requireAction("CUSTOMER_POOL_MANAGE");

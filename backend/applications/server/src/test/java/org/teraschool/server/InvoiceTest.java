@@ -4,15 +4,14 @@ import static org.assertj.core.api.Assertions.*;
 import static org.teraschool.server.EngineeringTest.principal;
 import static org.teraschool.server.EngineeringTest.update;
 
+import com.fasterxml.jackson.databind.json.JsonMapper;
 import java.math.BigDecimal;
 import java.net.CookieManager;
 import java.net.CookiePolicy;
 import java.net.URI;
-import java.net.URLEncoder;
 import java.net.http.HttpClient;
 import java.net.http.HttpRequest;
 import java.net.http.HttpResponse;
-import java.nio.charset.StandardCharsets;
 import java.util.*;
 import java.util.function.Supplier;
 import org.junit.jupiter.api.*;
@@ -25,7 +24,6 @@ import org.springframework.security.crypto.factory.PasswordEncoderFactories;
 import org.springframework.test.context.DynamicPropertyRegistry;
 import org.springframework.test.context.DynamicPropertySource;
 import org.teraschool.funds.api.*;
-import com.fasterxml.jackson.databind.json.JsonMapper;
 
 /** 发票登记：抬头与税号、号码唯一、多收款关联、作废、红冲、幂等与权限。 */
 @SpringBootTest(webEnvironment = SpringBootTest.WebEnvironment.RANDOM_PORT)
@@ -56,14 +54,24 @@ class InvoiceTest {
     update("insert into identity.tenant(id,name) values (?,?)", TENANT, "发票机构");
     update(
         "insert into organization.unit(id,tenant_id,school_id,kind,name) values (?,?,?,'SCHOOL','发票学校')",
-        SCHOOL, TENANT, SCHOOL);
+        SCHOOL,
+        TENANT,
+        SCHOOL);
     update(
         "insert into organization.unit(id,tenant_id,school_id,kind,name) values (?,?,?,'CAMPUS','发票校区')",
-        CAMPUS, TENANT, SCHOOL);
-    for (var pair : List.of(new Object[] {STUDENT_A, "S001", CAMPUS}, new Object[] {STUDENT_B, "S002", null}))
+        CAMPUS,
+        TENANT,
+        SCHOOL);
+    for (var pair :
+        List.of(new Object[] {STUDENT_A, "S001", CAMPUS}, new Object[] {STUDENT_B, "S002", null}))
       update(
           "insert into archive.student(id,tenant_id,student_no,name,sex,school_id,campus_id) values (?,?,?,?,'FEMALE',?,?)",
-          pair[0], TENANT, pair[1], "发票学员" + pair[1], SCHOOL, pair[2]);
+          pair[0],
+          TENANT,
+          pair[1],
+          "发票学员" + pair[1],
+          SCHOOL,
+          pair[2]);
     var encoder = PasswordEncoderFactories.createDelegatingPasswordEncoder();
     for (var entry :
         Map.of(
@@ -73,18 +81,29 @@ class InvoiceTest {
             .entrySet())
       update(
           "insert into identity.account(id,tenant_id,login,password_hash) values (?,?,?,?)",
-          entry.getKey(), TENANT, entry.getValue(), encoder.encode(PASSWORD));
+          entry.getKey(),
+          TENANT,
+          entry.getValue(),
+          encoder.encode(PASSWORD));
     for (var action : new String[] {"FUNDS_READ", "INVOICE_READ", "INVOICE_MAINTAIN"})
       update(
           "insert into identity.account_permission(tenant_id,account_id,school_id,action,effect) values (?,?,?,?,'ALLOW')",
-          TENANT, OPS, SCHOOL, action);
+          TENANT,
+          OPS,
+          SCHOOL,
+          action);
     for (var action : new String[] {"FUNDS_READ", "INVOICE_READ"})
       update(
           "insert into identity.account_permission(tenant_id,account_id,school_id,action,effect) values (?,?,?,?,'ALLOW')",
-          TENANT, READER, SCHOOL, action);
+          TENANT,
+          READER,
+          SCHOOL,
+          action);
     update(
         "insert into identity.account_permission(tenant_id,account_id,school_id,action,effect) values (?,?,?,'FUNDS_READ','ALLOW')",
-        TENANT, LIMITED, SCHOOL);
+        TENANT,
+        LIMITED,
+        SCHOOL);
   }
 
   static UUID newReceipt(UUID student, String amount) {
@@ -94,7 +113,11 @@ class InvoiceTest {
           "insert into funds.receipt(id,tenant_id,school_id,student_id,amount,method,occurred_on,status,purpose,"
               + "method_label_snapshot,purpose_label_snapshot) values"
               + " (?,?,?,?,?,'CASH',current_date,'CONFIRMED','UNSPECIFIED','现金','预收或历史收款')",
-          id, TENANT, SCHOOL, student, new BigDecimal(amount));
+          id,
+          TENANT,
+          SCHOOL,
+          student,
+          new BigDecimal(amount));
     } catch (Exception error) {
       throw new IllegalStateException(error);
     }
@@ -211,8 +234,7 @@ class InvoiceTest {
     assertThatThrownBy(() -> create("COMPANY", "甲公司", null, null, null, "1000.00", receipt))
         .isInstanceOf(IllegalArgumentException.class)
         .hasMessageContaining("单位抬头必须填写税号");
-    assertThatThrownBy(
-            () -> create("PERSON", "张三", null, null, "2026-03-01", "1000.00", receipt))
+    assertThatThrownBy(() -> create("PERSON", "张三", null, null, "2026-03-01", "1000.00", receipt))
         .isInstanceOf(IllegalArgumentException.class)
         .hasMessageContaining("同时填写或同时留空");
     assertThatThrownBy(() -> create("PERSON", "张三", null, "INV-PAIR", null, "1000.00", receipt))
@@ -236,14 +258,24 @@ class InvoiceTest {
   void invoiceNumberUniqueAcrossCreateAndUpdate() {
     var invoice =
         create(
-            "COMPANY", "乙公司", "91310000X", "INV-001", "2026-03-01", "1000.00",
+            "COMPANY",
+            "乙公司",
+            "91310000X",
+            "INV-001",
+            "2026-03-01",
+            "1000.00",
             newReceipt(STUDENT_A, "1000.00"));
     assertThat(invoice.status()).isEqualTo("ISSUED");
     assertThat(invoice.taxNumber()).isEqualTo("91310000X");
     assertThatThrownBy(
             () ->
                 create(
-                    "COMPANY", "丙公司", "91310000Y", "INV-001", "2026-03-02", "500.00",
+                    "COMPANY",
+                    "丙公司",
+                    "91310000Y",
+                    "INV-001",
+                    "2026-03-02",
+                    "500.00",
                     newReceipt(STUDENT_B, "500.00")))
         .isInstanceOf(FundsConflict.class)
         .hasMessageContaining("INVOICE_NUMBER_TAKEN");
@@ -282,11 +314,12 @@ class InvoiceTest {
     var voided =
         asActor(
             OPS,
-            () -> commands.voidInvoice(new VoidInvoice(UUID.randomUUID(), first.id(), first.version(), "登记错误")));
+            () ->
+                commands.voidInvoice(
+                    new VoidInvoice(UUID.randomUUID(), first.id(), first.version(), "登记错误")));
     assertThat(voided.status()).isEqualTo("VOIDED");
     var merged =
-        create(
-            "PERSON", "合并抬头", null, "INV-MULTI2", "2026-03-04", "1500.00", receiptA, receiptB);
+        create("PERSON", "合并抬头", null, "INV-MULTI2", "2026-03-04", "1500.00", receiptA, receiptB);
     assertThat(merged.receipts()).hasSize(2);
     assertThat(merged.amount()).isEqualTo("1500.00");
     // 部分关联金额不得超过收款金额，且关联合计仍须等于票面金额。
@@ -350,19 +383,30 @@ class InvoiceTest {
   void voidRequiresReasonAndWritesAudit() {
     var invoice =
         create(
-            "PERSON", "赵六", null, "INV-VOID", "2026-03-06", "1500.00",
-            newReceipt(STUDENT_A, "1000.00"), newReceipt(STUDENT_B, "500.00"));
+            "PERSON",
+            "赵六",
+            null,
+            "INV-VOID",
+            "2026-03-06",
+            "1500.00",
+            newReceipt(STUDENT_A, "1000.00"),
+            newReceipt(STUDENT_B, "500.00"));
     assertThatThrownBy(
             () ->
                 asActor(
                     OPS,
-                    () -> commands.voidInvoice(new VoidInvoice(UUID.randomUUID(), invoice.id(), invoice.version(), "  "))))
+                    () ->
+                        commands.voidInvoice(
+                            new VoidInvoice(
+                                UUID.randomUUID(), invoice.id(), invoice.version(), "  "))))
         .isInstanceOf(IllegalArgumentException.class)
         .hasMessageContaining("作废原因");
     var voided =
         asActor(
             OPS,
-            () -> commands.voidInvoice(new VoidInvoice(UUID.randomUUID(), invoice.id(), invoice.version(), "抬头错误")));
+            () ->
+                commands.voidInvoice(
+                    new VoidInvoice(UUID.randomUUID(), invoice.id(), invoice.version(), "抬头错误")));
     assertThat(voided.status()).isEqualTo("VOIDED");
     assertThat(voided.voidReason()).isEqualTo("抬头错误");
     assertThat(
@@ -375,7 +419,10 @@ class InvoiceTest {
             () ->
                 asActor(
                     OPS,
-                    () -> commands.voidInvoice(new VoidInvoice(UUID.randomUUID(), invoice.id(), voided.version(), "重复"))))
+                    () ->
+                        commands.voidInvoice(
+                            new VoidInvoice(
+                                UUID.randomUUID(), invoice.id(), voided.version(), "重复"))))
         .isInstanceOf(FundsConflict.class)
         .hasMessageContaining("INVOICE_NOT_VOIDABLE");
   }
@@ -385,7 +432,12 @@ class InvoiceTest {
   void redFlushCreatesNegativeInvoice() {
     var invoice =
         create(
-            "COMPANY", "丁公司", "91310000Z", "INV-RED", "2026-03-07", "1000.00",
+            "COMPANY",
+            "丁公司",
+            "91310000Z",
+            "INV-RED",
+            "2026-03-07",
+            "1000.00",
             newReceipt(STUDENT_A, "1000.00"));
     assertThatThrownBy(
             () ->
@@ -394,7 +446,12 @@ class InvoiceTest {
                     () ->
                         commands.redFlush(
                             new RedFlushInvoice(
-                                UUID.randomUUID(), invoice.id(), invoice.version(), " ", "INV-RED-1", "2026-03-07"))))
+                                UUID.randomUUID(),
+                                invoice.id(),
+                                invoice.version(),
+                                " ",
+                                "INV-RED-1",
+                                "2026-03-07"))))
         .isInstanceOf(IllegalArgumentException.class)
         .hasMessageContaining("红冲原因");
     assertThatThrownBy(
@@ -404,7 +461,12 @@ class InvoiceTest {
                     () ->
                         commands.redFlush(
                             new RedFlushInvoice(
-                                UUID.randomUUID(), invoice.id(), invoice.version(), "金额开错", "INV-RED", "2026-03-07"))))
+                                UUID.randomUUID(),
+                                invoice.id(),
+                                invoice.version(),
+                                "金额开错",
+                                "INV-RED",
+                                "2026-03-07"))))
         .isInstanceOf(FundsConflict.class)
         .hasMessageContaining("INVOICE_NUMBER_TAKEN");
     var red =
@@ -413,19 +475,27 @@ class InvoiceTest {
             () ->
                 commands.redFlush(
                     new RedFlushInvoice(
-                        UUID.randomUUID(), invoice.id(), invoice.version(), "金额开错", "INV-RED-1", "2026-03-07")));
+                        UUID.randomUUID(),
+                        invoice.id(),
+                        invoice.version(),
+                        "金额开错",
+                        "INV-RED-1",
+                        "2026-03-07")));
     assertThat(red.amount()).isEqualTo("-1000.00");
     assertThat(red.status()).isEqualTo("ISSUED");
     assertThat(red.redFlushOf()).isEqualTo(invoice.id());
     assertThat(red.voidReason()).isEqualTo("金额开错");
     assertThat(red.receipts()).hasSize(1);
-    var original = asActor(READER, () -> queries.invoices(SCHOOL, null, null, "RED_FLUSHED", "INV-RED"));
+    var original =
+        asActor(READER, () -> queries.invoices(SCHOOL, null, null, "RED_FLUSHED", "INV-RED"));
     assertThat(original)
         .anyMatch(i -> i.id().equals(invoice.id()) && i.status().equals("RED_FLUSHED"));
     assertThat(
             scalar(
                 "select count(*) from audit.funds_event where tenant_id=? and action in ('INVOICE_RED_FLUSHED','INVOICE_UPDATED') and resource_id in (?,?)",
-                TENANT, red.id(), invoice.id()))
+                TENANT,
+                red.id(),
+                invoice.id()))
         .isEqualTo(2);
     assertThatThrownBy(
             () ->
@@ -434,7 +504,12 @@ class InvoiceTest {
                     () ->
                         commands.redFlush(
                             new RedFlushInvoice(
-                                UUID.randomUUID(), invoice.id(), 2, "再次红冲", "INV-RED-2", "2026-03-08"))))
+                                UUID.randomUUID(),
+                                invoice.id(),
+                                2,
+                                "再次红冲",
+                                "INV-RED-2",
+                                "2026-03-08"))))
         .isInstanceOf(FundsConflict.class)
         .hasMessageContaining("INVOICE_NOT_RED_FLUSHABLE");
   }
@@ -454,7 +529,14 @@ class InvoiceTest {
     assertThatThrownBy(
             () ->
                 create(
-                    requestId, "PERSON", "钱七", null, "INV-IDEM", "2026-03-09", "1200.00", inputs(receipt)))
+                    requestId,
+                    "PERSON",
+                    "钱七",
+                    null,
+                    "INV-IDEM",
+                    "2026-03-09",
+                    "1200.00",
+                    inputs(receipt)))
         .isInstanceOf(FundsConflict.class)
         .hasMessageContaining("IDEMPOTENCY_MISMATCH");
   }
@@ -462,7 +544,8 @@ class InvoiceTest {
   @Test
   @Order(7)
   void permissionSplitAndHttpWiring() throws Exception {
-    assertThat(asActor(READER, () -> queries.invoices(SCHOOL, null, null, null, null))).isNotEmpty();
+    assertThat(asActor(READER, () -> queries.invoices(SCHOOL, null, null, null, null)))
+        .isNotEmpty();
     assertThatThrownBy(
             () ->
                 asActor(
@@ -470,22 +553,37 @@ class InvoiceTest {
                     () ->
                         commands.create(
                             new CreateInvoice(
-                                UUID.randomUUID(), SCHOOL, "PERSON", "孙八", null, null, null, null, null,
-                                null, "1000.00",
-                                List.of(new InvoiceReceiptInput(newReceipt(STUDENT_A, "1000.00"), null))))))
+                                UUID.randomUUID(),
+                                SCHOOL,
+                                "PERSON",
+                                "孙八",
+                                null,
+                                null,
+                                null,
+                                null,
+                                null,
+                                null,
+                                "1000.00",
+                                List.of(
+                                    new InvoiceReceiptInput(
+                                        newReceipt(STUDENT_A, "1000.00"), null))))))
         .isInstanceOf(org.springframework.security.access.AccessDeniedException.class);
     assertThatThrownBy(
             () -> asActor(LIMITED, () -> queries.invoices(SCHOOL, null, null, null, null)))
         .isInstanceOf(org.springframework.security.access.AccessDeniedException.class);
 
     var anonymous = client();
-    assertThat(get(anonymous, "/api/funds/invoices?schoolId=" + SCHOOL).statusCode()).isEqualTo(401);
+    assertThat(get(anonymous, "/api/funds/invoices?schoolId=" + SCHOOL).statusCode())
+        .isEqualTo(401);
     var reader = loggedIn("invoice-reader");
     var listed = get(reader, "/api/funds/invoices?schoolId=" + SCHOOL);
     assertThat(listed.statusCode()).isEqualTo(200);
     assertThat(JSON.readTree(listed.body()).isArray()).isTrue();
     var validCreate =
-        "{\"requestId\":\"" + UUID.randomUUID() + "\",\"schoolId\":\"" + SCHOOL
+        "{\"requestId\":\""
+            + UUID.randomUUID()
+            + "\",\"schoolId\":\""
+            + SCHOOL
             + "\",\"titleType\":\"PERSON\",\"title\":\"孙八\",\"amount\":\"100.00\",\"receipts\":[]}";
     assertThat(postJson(reader, "/api/funds/invoices", validCreate).statusCode()).isEqualTo(403);
     var ops = loggedIn("invoice-ops");
@@ -532,6 +630,7 @@ class InvoiceTest {
   static String loginName(String base) {
     return base + "-" + TENANT.toString().substring(0, 8);
   }
+
   HttpClient loggedIn(String login) throws Exception {
     var client = client();
     var csrf = JSON.readTree(get(client, "/api/session/csrf").body()).get("token").asText();

@@ -15,7 +15,6 @@ import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
-import java.util.Objects;
 import java.util.Set;
 import java.util.UUID;
 import org.jooq.DSLContext;
@@ -47,8 +46,7 @@ import tools.jackson.databind.json.JsonMapper;
 /**
  * 问卷模板、下发、答卷与结果统计。
  *
- * <p>模板按学校维护，题目随版本保存：草稿可改题，下发时固化当前版本，发布后再改题只能新建版本，
- * 历史答卷在提交时写入题目与选项快照，因此改版、改名都不影响已回收的数据。答卷必须登录后提交，
+ * <p>模板按学校维护，题目随版本保存：草稿可改题，下发时固化当前版本，发布后再改题只能新建版本， 历史答卷在提交时写入题目与选项快照，因此改版、改名都不影响已回收的数据。答卷必须登录后提交，
  * 同一发布下每名答卷人只有一份（匿名发布用与发布绑定的匿名标识去重），所有写操作按请求号幂等。
  */
 @Service
@@ -229,8 +227,10 @@ class SurveyService implements SurveyQueries, SurveyCommands {
           schools.lockTenant(action.tenantId());
           var verified = actors.requireActionInTransaction("SURVEY_READ");
           var template = requireReadable(verified, surveyId);
-          return sql.fetch(
-                  SELECT_PUBLISH + " where p.tenant_id=? and p.survey_id=? order by p.created_at desc,p.id",
+          return sql
+              .fetch(
+                  SELECT_PUBLISH
+                      + " where p.tenant_id=? and p.survey_id=? order by p.created_at desc,p.id",
                   action.tenantId(),
                   template.get("id", UUID.class))
               .stream()
@@ -259,8 +259,7 @@ class SurveyService implements SurveyQueries, SurveyCommands {
                       schoolId)
                   .get("name", String.class);
           if (!visible(actor, permissions, schoolId, schoolName))
-            throw new AccessDeniedException(
-                "该问卷只对" + schoolName + "学校的在校人员开放，请确认账号所属学校后重试");
+            throw new AccessDeniedException("该问卷只对" + schoolName + "学校的在校人员开放，请确认账号所属学校后重试");
           var surveyId = publish.get("survey_id", UUID.class);
           var version = publish.get("version", Integer.class);
           var survey =
@@ -333,7 +332,8 @@ class SurveyService implements SurveyQueries, SurveyCommands {
               answered.merge(snapshot.questionId(), 1, Integer::sum);
               switch (snapshot.type()) {
                 case "SINGLE", "MULTI" -> {
-                  var target = counts.computeIfAbsent(snapshot.questionId(), key -> new LinkedHashMap<>());
+                  var target =
+                      counts.computeIfAbsent(snapshot.questionId(), key -> new LinkedHashMap<>());
                   if (snapshot.value() != null) target.merge(snapshot.value(), 1, Integer::sum);
                   if (snapshot.values() != null)
                     for (var code : snapshot.values()) target.merge(code, 1, Integer::sum);
@@ -374,8 +374,7 @@ class SurveyService implements SurveyQueries, SurveyCommands {
             Double average = null;
             if (question.type().equals("RATING")) {
               var sum = ratingSum.get(question.id());
-              if (sum != null && sum[1] > 0)
-                average = Math.round(sum[0] * 100.0 / sum[1]) / 100.0;
+              if (sum != null && sum[1] > 0) average = Math.round(sum[0] * 100.0 / sum[1]) / 100.0;
             }
             results.add(
                 new SurveyResult.QuestionResult(
@@ -439,18 +438,20 @@ class SurveyService implements SurveyQueries, SurveyCommands {
             boolean anonymous = publish.get("anonymous", Boolean.class);
             var csv = new StringBuilder("\uFEFF");
             csv.append(CsvExport.cell("答卷编号"))
-                .append(',').append(CsvExport.cell("提交时间"))
-                .append(',').append(CsvExport.cell(anonymous ? "答卷人（匿名）" : "答卷人"));
+                .append(',')
+                .append(CsvExport.cell("提交时间"))
+                .append(',')
+                .append(CsvExport.cell(anonymous ? "答卷人（匿名）" : "答卷人"));
             for (var question : questions)
               csv.append(',').append(CsvExport.cell(question.seq() + ". " + question.title()));
             csv.append('\n');
             for (var row : rows) {
-              var answers =
-                  JSON.readValue(row.get("answers", JSONB.class).data(), ANSWER_LIST);
+              var answers = JSON.readValue(row.get("answers", JSONB.class).data(), ANSWER_LIST);
               var byQuestion = new HashMap<UUID, AnswerSnapshot>();
               for (var snapshot : answers) byQuestion.put(snapshot.questionId(), snapshot);
               csv.append(CsvExport.cell(row.get("id", UUID.class).toString()))
-                  .append(',').append(CsvExport.cell(time(row.get("submitted_at", OffsetDateTime.class))));
+                  .append(',')
+                  .append(CsvExport.cell(time(row.get("submitted_at", OffsetDateTime.class))));
               if (anonymous) csv.append(',').append(CsvExport.cell("匿名"));
               else csv.append(',').append(CsvExport.cell(row.get("login", String.class)));
               for (var question : questions) {
@@ -654,8 +655,7 @@ class SurveyService implements SurveyQueries, SurveyCommands {
                     command.surveyId());
             var template = requireMaintainable(verified, row);
             var status = template.get("status", String.class);
-            if ("DRAFT".equals(status))
-              throw new IllegalArgumentException("草稿可直接改题，无需新建版本");
+            if ("DRAFT".equals(status)) throw new IllegalArgumentException("草稿可直接改题，无需新建版本");
             if ("ARCHIVED".equals(status)) throw new OrganizationConflict("SURVEY_ARCHIVED");
             var version = template.get("version", Integer.class);
             var next = version + 1;
@@ -709,8 +709,7 @@ class SurveyService implements SurveyQueries, SurveyCommands {
     var target = target(command.targetType());
     var opensAt = command.opensAt();
     var closesAt = command.closesAt();
-    if (opensAt == null || closesAt == null)
-      throw new IllegalArgumentException("问卷开放起止时间必填");
+    if (opensAt == null || closesAt == null) throw new IllegalArgumentException("问卷开放起止时间必填");
     if (!closesAt.isAfter(opensAt)) throw new IllegalArgumentException("结束时间必须晚于开始时间");
     var classId = "CLASS".equals(target) ? command.classId() : null;
     if ("CLASS".equals(target) && classId == null)
@@ -962,11 +961,9 @@ class SurveyService implements SurveyQueries, SurveyCommands {
                         schoolId)
                     .get("name", String.class);
             if (!visible(actor, permissions, schoolId, schoolName))
-              throw new AccessDeniedException(
-                  "该问卷只对" + schoolName + "学校的在校人员开放，请确认账号所属学校后重试");
+              throw new AccessDeniedException("该问卷只对" + schoolName + "学校的在校人员开放，请确认账号所属学校后重试");
             var status = publish.get("status", String.class);
-            if ("CLOSED".equals(status))
-              throw new OrganizationConflict("SURVEY_PUBLISH_CLOSED");
+            if ("CLOSED".equals(status)) throw new OrganizationConflict("SURVEY_PUBLISH_CLOSED");
             var now = OffsetDateTime.now(LOCAL_ZONE);
             if (now.isBefore(publish.get("opens_at", OffsetDateTime.class)))
               throw new OrganizationConflict("SURVEY_PUBLISH_NOT_OPEN");
@@ -1079,9 +1076,7 @@ class SurveyService implements SurveyQueries, SurveyCommands {
   private Record requireReadable(Actor actor, UUID surveyId) {
     var row =
         sql.fetchOne(
-            SELECT_TEMPLATE + " where t.tenant_id=? and t.id=?",
-            actor.tenantId(),
-            surveyId);
+            SELECT_TEMPLATE + " where t.tenant_id=? and t.id=?", actor.tenantId(), surveyId);
     if (row == null || !actor.schools().contains(row.get("school_id", UUID.class)))
       throw new AccessDeniedException("问卷不存在或不可访问");
     return row;
@@ -1098,9 +1093,7 @@ class SurveyService implements SurveyQueries, SurveyCommands {
   private Record requirePublish(Actor actor, UUID publishId) {
     var row =
         sql.fetchOne(
-            SELECT_PUBLISH + " where p.tenant_id=? and p.id=?",
-            actor.tenantId(),
-            publishId);
+            SELECT_PUBLISH + " where p.tenant_id=? and p.id=?", actor.tenantId(), publishId);
     if (row == null || !actor.schools().contains(row.get("school_id", UUID.class)))
       throw new AccessDeniedException("问卷下发不存在或不可访问");
     return row;
@@ -1115,17 +1108,12 @@ class SurveyService implements SurveyQueries, SurveyCommands {
   }
 
   private Record publishRow(UUID tenantId, UUID publishId) {
-    return sql.fetchOne(
-        SELECT_PUBLISH + " where p.tenant_id=? and p.id=?",
-        tenantId,
-        publishId);
+    return sql.fetchOne(SELECT_PUBLISH + " where p.tenant_id=? and p.id=?", tenantId, publishId);
   }
 
   private Record publishRow(UUID tenantId, UUID publishId, boolean lock) {
     return sql.fetchOne(
-        SELECT_PUBLISH + " where p.tenant_id=? and p.id=? for update of p",
-        tenantId,
-        publishId);
+        SELECT_PUBLISH + " where p.tenant_id=? and p.id=? for update of p", tenantId, publishId);
   }
 
   private SurveyPublishView publishView(UUID tenantId, UUID publishId) {
@@ -1190,7 +1178,8 @@ class SurveyService implements SurveyQueries, SurveyCommands {
   // ===== 题目与答卷 =====
 
   private List<SurveyQuestion> questions(UUID tenantId, UUID surveyId, int version) {
-    return sql.fetch(
+    return sql
+        .fetch(
             "select id,seq,type,title,required,enabled,options from organization.survey_question"
                 + " where tenant_id=? and survey_id=? and version=? order by seq,id",
             tenantId,
@@ -1255,7 +1244,8 @@ class SurveyService implements SurveyQueries, SurveyCommands {
       String display) {}
 
   private List<List<AnswerSnapshot>> responses(UUID tenantId, UUID publishId) {
-    return sql.fetch(
+    return sql
+        .fetch(
             "select answers from organization.survey_response"
                 + " where tenant_id=? and publish_id=? order by submitted_at,id",
             tenantId,
@@ -1282,7 +1272,9 @@ class SurveyService implements SurveyQueries, SurveyCommands {
           || title.length() > 200
           || title.codePoints().anyMatch(Character::isISOControl))
         throw new IllegalArgumentException("第 " + seq + " 题标题必填且不得超过 200 字");
-      result.add(new QuestionInput(type, title, raw.required(), raw.enabled(), options(type, raw.options(), seq)));
+      result.add(
+          new QuestionInput(
+              type, title, raw.required(), raw.enabled(), options(type, raw.options(), seq)));
       seq++;
     }
     return List.copyOf(result);
@@ -1466,7 +1458,8 @@ class SurveyService implements SurveyQueries, SurveyCommands {
   private static String status(String value) {
     if (value == null || value.isBlank()) return null;
     var result = value.strip().toUpperCase(Locale.ROOT);
-    if (!STATUSES.contains(result)) throw new IllegalArgumentException("问卷状态只能是 DRAFT、PUBLISHED 或 ARCHIVED");
+    if (!STATUSES.contains(result))
+      throw new IllegalArgumentException("问卷状态只能是 DRAFT、PUBLISHED 或 ARCHIVED");
     return result;
   }
 
@@ -1484,8 +1477,7 @@ class SurveyService implements SurveyQueries, SurveyCommands {
 
   private void advisory(Actor actor, UUID requestId) {
     sql.execute(
-        "select pg_advisory_xact_lock(hashtextextended(?,0))",
-        actor.accountId() + ":" + requestId);
+        "select pg_advisory_xact_lock(hashtextextended(?,0))", actor.accountId() + ":" + requestId);
   }
 
   private Record prior(Actor actor, UUID requestId) {
@@ -1557,14 +1549,15 @@ class SurveyService implements SurveyQueries, SurveyCommands {
       org.teraschool.identity.api.CurrentPermissions permissions,
       UUID schoolId,
       String schoolName) {
-    if (permissions.tenantAdmin() || permissions.readableSchoolIds().contains(schoolId)) return true;
+    if (permissions.tenantAdmin() || permissions.readableSchoolIds().contains(schoolId))
+      return true;
     return sql.fetchOne(
-            "select count(*)::integer from organization.employee"
-                + " where tenant_id=? and school_id=? and account_id=? and active",
-            actor.tenantId(),
-            schoolId,
-            actor.accountId())
-        .get(0, Integer.class)
+                "select count(*)::integer from organization.employee"
+                    + " where tenant_id=? and school_id=? and account_id=? and active",
+                actor.tenantId(),
+                schoolId,
+                actor.accountId())
+            .get(0, Integer.class)
         > 0;
   }
 
@@ -1573,7 +1566,8 @@ class SurveyService implements SurveyQueries, SurveyCommands {
   }
 
   private String anonymousToken(UUID tenantId, UUID publishId, UUID accountId) {
-    return fingerprint("ANONYMOUS", tenantId.toString(), publishId.toString(), accountId.toString());
+    return fingerprint(
+        "ANONYMOUS", tenantId.toString(), publishId.toString(), accountId.toString());
   }
 
   private static String token() {
@@ -1610,5 +1604,4 @@ class SurveyService implements SurveyQueries, SurveyCommands {
   private static String time(OffsetDateTime value) {
     return value == null ? "" : value.atZoneSameInstant(LOCAL_ZONE).format(MINUTE);
   }
-
 }

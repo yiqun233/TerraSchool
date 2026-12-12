@@ -108,8 +108,7 @@ class SchedulingSettingsService implements SchedulingSettingsOperations {
             var classStatus = cls.get("status", String.class);
             if (!"DRAFT".equals(classStatus)
                 && !"ACTIVE".equals(classStatus)
-                && !"STARTED".equals(classStatus))
-              throw new TeachingConflict("CLASS_NOT_ACTIVE");
+                && !"STARTED".equals(classStatus)) throw new TeachingConflict("CLASS_NOT_ACTIVE");
             if (Boolean.TRUE.equals(cls.get("schedule_locked", Boolean.class)))
               throw new TeachingConflict("CLASS_SCHEDULE_LOCKED");
             if (!schools.require(schoolId).active())
@@ -535,8 +534,7 @@ class SchedulingSettingsService implements SchedulingSettingsOperations {
               // 同一请求号必须对应同一份事实；不同事实直接拒绝，不能把旧结果当成新请求的结果。
               if (!digest.equals(previous.get("fingerprint", String.class)))
                 throw new TeachingConflict("IDEMPOTENCY_MISMATCH");
-              return new MinuteSpaceSettingsView(
-                  items, note, previous.get("version", Long.class));
+              return new MinuteSpaceSettingsView(items, note, previous.get("version", Long.class));
             }
             var version = nextMinuteSpaceVersion(schoolId);
             // 整表替换：先清空该学校全部模板段，再按新列表落库，避免残留旧段。
@@ -625,8 +623,7 @@ class SchedulingSettingsService implements SchedulingSettingsOperations {
       sorted.add(new MinuteSpace(item.beginMinute(), item.endMinute()));
     }
     sorted.sort(
-        Comparator.comparingInt(MinuteSpace::beginMinute)
-            .thenComparingInt(MinuteSpace::endMinute));
+        Comparator.comparingInt(MinuteSpace::beginMinute).thenComparingInt(MinuteSpace::endMinute));
     for (var index = 1; index < sorted.size(); index++)
       if (sorted.get(index).beginMinute() < sorted.get(index - 1).endMinute())
         throw new IllegalArgumentException("上课时段不能重叠");

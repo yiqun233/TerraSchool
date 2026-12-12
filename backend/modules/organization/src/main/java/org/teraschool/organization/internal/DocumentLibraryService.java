@@ -24,9 +24,8 @@ import org.teraschool.platform.api.TenantTransactions;
 /**
  * 共享文档库实现。
  *
- * <p>权限按动作判定：DOCUMENT_READ 决定可读学校，DOCUMENT_MAINTAIN 决定可维护学校；文档可见性只表达业务范围。
- * 任务约定：CAMPUS 范围文档暂按“同校可见”处理，因为现有校区数据范围只对 ROOM 等既有资源开放，
- * 这里不另造一套资源范围；该限制记录在文档与交付说明中。
+ * <p>权限按动作判定：DOCUMENT_READ 决定可读学校，DOCUMENT_MAINTAIN 决定可维护学校；文档可见性只表达业务范围。 任务约定：CAMPUS
+ * 范围文档暂按“同校可见”处理，因为现有校区数据范围只对 ROOM 等既有资源开放， 这里不另造一套资源范围；该限制记录在文档与交付说明中。
  */
 @Service
 class DocumentLibraryService implements DocumentLibrary {
@@ -162,10 +161,7 @@ class DocumentLibraryService implements DocumentLibrary {
 
   @Override
   public CategoryView createCategory(UUID schoolId, CategoryCreate input) {
-    if (schoolId == null
-        || input == null
-        || input.requestId() == null
-        || input.name() == null)
+    if (schoolId == null || input == null || input.requestId() == null || input.name() == null)
       throw new IllegalArgumentException("需要学校、请求身份和分类名称");
     String name = name(input.name());
     int sortOrder = input.sortOrder() == null ? 0 : input.sortOrder();
@@ -191,7 +187,8 @@ class DocumentLibraryService implements DocumentLibrary {
             if (request != null) {
               if (!fingerprint.equals(request.get("fingerprint", String.class)))
                 throw new OrganizationConflict("IDEMPOTENCY_MISMATCH");
-              return categoryView(category(current.tenantId(), request.get("category_id", UUID.class)));
+              return categoryView(
+                  category(current.tenantId(), request.get("category_id", UUID.class)));
             }
             if (privateSql()
                     .fetchOne(
@@ -250,10 +247,13 @@ class DocumentLibraryService implements DocumentLibrary {
               throw new OrganizationConflict("VERSION_CONFLICT");
             String name = input.name() == null ? row.get("name", String.class) : name(input.name());
             int sortOrder =
-                input.sortOrder() == null ? row.get("sort_order", Integer.class) : input.sortOrder();
+                input.sortOrder() == null
+                    ? row.get("sort_order", Integer.class)
+                    : input.sortOrder();
             if (sortOrder < 0 || sortOrder > 10000)
               throw new IllegalArgumentException("排序值需在0到10000之间");
-            boolean active = input.active() == null ? row.get("active", Boolean.class) : input.active();
+            boolean active =
+                input.active() == null ? row.get("active", Boolean.class) : input.active();
             if (name.equals(row.get("name", String.class))
                 && sortOrder == row.get("sort_order", Integer.class)
                 && active == row.get("active", Boolean.class)) return categoryView(row);
@@ -280,7 +280,8 @@ class DocumentLibraryService implements DocumentLibrary {
   public List<DocumentView> listDocuments(UUID schoolId, UUID categoryId, String status) {
     if (schoolId == null) throw new IllegalArgumentException("需要学校身份");
     String normalized = status == null ? null : status.strip().toUpperCase(Locale.ROOT);
-    if (normalized != null && !normalized.isEmpty()
+    if (normalized != null
+        && !normalized.isEmpty()
         && !List.of("DRAFT", "PUBLISHED", "ARCHIVED").contains(normalized))
       throw new IllegalArgumentException("无效文档状态");
     if (normalized != null && normalized.isEmpty()) normalized = null;
@@ -317,8 +318,7 @@ class DocumentLibraryService implements DocumentLibrary {
     if (schoolId == null
         || input == null
         || input.requestId() == null
-        || input.categoryId() == null)
-      throw new IllegalArgumentException("需要学校、请求身份和分类");
+        || input.categoryId() == null) throw new IllegalArgumentException("需要学校、请求身份和分类");
     String title = title(input.title());
     String description = description(input.description());
     var scope = scope(input.visibility(), input.campusId());
@@ -354,7 +354,8 @@ class DocumentLibraryService implements DocumentLibrary {
           if (request != null) {
             if (!fingerprint.equals(request.get("fingerprint", String.class)))
               throw new OrganizationConflict("IDEMPOTENCY_MISMATCH");
-            return documentView(documentRow(current.tenantId(), request.get("document_id", UUID.class)));
+            return documentView(
+                documentRow(current.tenantId(), request.get("document_id", UUID.class)));
           }
           requireActiveCategory(current.tenantId(), schoolId, input.categoryId());
           requireCampus(current.tenantId(), schoolId, scope.campusId());
@@ -409,7 +410,8 @@ class DocumentLibraryService implements DocumentLibrary {
             throw new OrganizationConflict("VERSION_CONFLICT");
           if ("ARCHIVED".equals(row.get("status", String.class)))
             throw new OrganizationConflict("DOCUMENT_ARCHIVED");
-          String title = input.title() == null ? row.get("title", String.class) : title(input.title());
+          String title =
+              input.title() == null ? row.get("title", String.class) : title(input.title());
           String description =
               input.description() == null
                   ? row.get("description", String.class)
@@ -418,8 +420,7 @@ class DocumentLibraryService implements DocumentLibrary {
               input.categoryId() == null ? row.get("category_id", UUID.class) : input.categoryId();
           var scope =
               input.visibility() == null && input.campusId() == null
-                  ? new Scope(
-                      row.get("visibility", String.class), row.get("campus_id", UUID.class))
+                  ? new Scope(row.get("visibility", String.class), row.get("campus_id", UUID.class))
                   : scope(
                       input.visibility() == null
                           ? row.get("visibility", String.class)
@@ -481,7 +482,8 @@ class DocumentLibraryService implements DocumentLibrary {
                           row.get("sha256", String.class),
                           row.get("actor_id", UUID.class),
                           instant(row, "created_at"),
-                          row.get("id", UUID.class).equals(document.get("current_version_id", UUID.class))));
+                          row.get("id", UUID.class)
+                              .equals(document.get("current_version_id", UUID.class))));
         });
   }
 
@@ -612,11 +614,7 @@ class DocumentLibraryService implements DocumentLibrary {
                   current.tenantId(),
                   documentId);
           audit(
-              current,
-              school,
-              documentId,
-              row.get("id", UUID.class),
-              "DOCUMENT_VERSION_UPLOADED");
+              current, school, documentId, row.get("id", UUID.class), "DOCUMENT_VERSION_UPLOADED");
           sql.execute(
               "delete from organization.document_upload_pending where tenant_id=? and actor_id=? and request_id=?",
               current.tenantId(),
@@ -722,7 +720,8 @@ class DocumentLibraryService implements DocumentLibrary {
           var document = documentRowForWrite(current, documentId);
           UUID school = document.get("school_id", UUID.class);
           String status = document.get("status", String.class);
-          if (target.equals(status)) return documentView(documentRow(current.tenantId(), documentId));
+          if (target.equals(status))
+            return documentView(documentRow(current.tenantId(), documentId));
           if ("ARCHIVED".equals(status)) throw new OrganizationConflict("DOCUMENT_ARCHIVED");
           if ("PUBLISHED".equals(target) && document.get("current_version_id", UUID.class) == null)
             throw new OrganizationConflict("DOCUMENT_VERSION_REQUIRED");
@@ -772,8 +771,7 @@ class DocumentLibraryService implements DocumentLibrary {
           requireSchool(current, school);
           var maintainer = maintainerOrNull();
           if (!"PUBLISHED".equals(row.get("status", String.class))
-              && !maintainerIn(maintainer, school))
-            throw new AccessDeniedException("文档不可访问");
+              && !maintainerIn(maintainer, school)) throw new AccessDeniedException("文档不可访问");
           byte[] bytes = storage.get(row.get("object_key", String.class));
           if (bytes.length != row.get("content_size", Long.class)
               || !digest(bytes).equals(row.get("sha256", String.class)))

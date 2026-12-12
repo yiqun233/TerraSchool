@@ -134,7 +134,8 @@ class ExtraConsumptionTest {
         OPS, () -> enrollments.approve(created.id(), new EnrollmentVersion(created.version())));
   }
 
-  ExtraConsumptions.ExtraConsumptionEntry register(UUID enrollmentId, String amount, UUID requestId) {
+  ExtraConsumptions.ExtraConsumptionEntry register(
+      UUID enrollmentId, String amount, UUID requestId) {
     return asActor(
         OPS,
         () ->
@@ -148,7 +149,8 @@ class ExtraConsumptionTest {
     return asActor(
         REVIEWER,
         () ->
-            extras.reviewExtra(id, new ExtraConsumptions.ExtraConsumptionReview(decision, reason, null)));
+            extras.reviewExtra(
+                id, new ExtraConsumptions.ExtraConsumptionReview(decision, reason, null)));
   }
 
   String netAmount(UUID enrollmentId) {

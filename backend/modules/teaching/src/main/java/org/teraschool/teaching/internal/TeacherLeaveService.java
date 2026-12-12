@@ -40,20 +40,17 @@ import org.teraschool.teaching.api.TeachingConflict;
  * 教师休假审批与活动酬劳（F16-01/F16-02）。
  *
  * <p>休假申请先落 PENDING；审批通过时按天写入 {@code teaching.resource_block}，自动排课即按“教师不可用”
- * 阻断或告警，审批撤销时把这些占用逐条软撤销，状态与占用始终同进同退。额度按教师+年度+类型维护，
- * 未维护额度时不校验余额。活动与非教务课时登记时同样形成占用，并按小时或固定额计算酬劳与有效课时。
+ * 阻断或告警，审批撤销时把这些占用逐条软撤销，状态与占用始终同进同退。额度按教师+年度+类型维护， 未维护额度时不校验余额。活动与非教务课时登记时同样形成占用，并按小时或固定额计算酬劳与有效课时。
  *
- * <p>教务读用 TEACHING_READ 的学校范围，写用 TEACHING_MAINTAIN，先取机构锁再复核。教师本人只持
- * TEACHING_SELF_READ 时，可以登记和查看自己的休假与余额：teacherId 省略即取当前账号关联的教师档案，
- * 显式指定别的教师必须另有 TEACHING_MAINTAIN；账号没有关联教师时直接 403。审批与额度维护仍只对教务开放。
+ * <p>教务读用 TEACHING_READ 的学校范围，写用 TEACHING_MAINTAIN，先取机构锁再复核。教师本人只持 TEACHING_SELF_READ
+ * 时，可以登记和查看自己的休假与余额：teacherId 省略即取当前账号关联的教师档案， 显式指定别的教师必须另有 TEACHING_MAINTAIN；账号没有关联教师时直接
+ * 403。审批与额度维护仍只对教务开放。
  *
- * <p>所有写入按“请求号 + 完整指纹”幂等：原样重试返回首次结果，同一请求号换了事实直接报
- * IDEMPOTENCY_MISMATCH。
+ * <p>所有写入按“请求号 + 完整指纹”幂等：原样重试返回首次结果，同一请求号换了事实直接报 IDEMPOTENCY_MISMATCH。
  */
 @Service
 class TeacherLeaveService implements TeacherLeaveOperations {
-  private static final List<String> LEAVE_TYPES =
-      List.of("PERSONAL", "SICK", "ANNUAL", "OTHER");
+  private static final List<String> LEAVE_TYPES = List.of("PERSONAL", "SICK", "ANNUAL", "OTHER");
   private static final Map<String, String> LEAVE_LABELS =
       Map.of("PERSONAL", "事假", "SICK", "病假", "ANNUAL", "年假", "OTHER", "其他");
   private static final List<String> ACTIVITY_TYPES =
@@ -132,7 +129,8 @@ class TeacherLeaveService implements TeacherLeaveOperations {
         statusText == null || statusText.isBlank()
             ? null
             : statusText.strip().toUpperCase(Locale.ROOT);
-    if (status != null && !LEAVE_STATUSES.contains(status)) throw new IllegalArgumentException("休假状态无效");
+    if (status != null && !LEAVE_STATUSES.contains(status))
+      throw new IllegalArgumentException("休假状态无效");
     var sqlText =
         new StringBuilder(
                 "select l.id,l.school_id,l.teacher_id,t.name as teacher_name,l.leave_type,")
@@ -176,8 +174,7 @@ class TeacherLeaveService implements TeacherLeaveOperations {
     if (ChronoUnit.DAYS.between(startsOn, endsOn) > MAX_RANGE_DAYS)
       throw new IllegalArgumentException("单次休假最多 " + MAX_RANGE_DAYS + " 天");
     var halfDay = command.startsAt() != null || command.endsAt() != null;
-    if (halfDay && !startsOn.equals(endsOn))
-      throw new IllegalArgumentException("跨天休假必须整日，不能指定时间");
+    if (halfDay && !startsOn.equals(endsOn)) throw new IllegalArgumentException("跨天休假必须整日，不能指定时间");
     var leaveStartsAt = halfDay ? time(command.startsAt(), "开始时间") : null;
     var leaveEndsAt = halfDay ? time(command.endsAt(), "结束时间") : null;
     if (halfDay && !leaveEndsAt.isAfter(leaveStartsAt))
@@ -415,8 +412,9 @@ class TeacherLeaveService implements TeacherLeaveOperations {
             var year = leaveYear == null ? null : yearOf(leaveYear);
             var sqlText =
                 new StringBuilder(
-                    "select e.id,e.school_id,e.teacher_id,t.name as teacher_name,e.leave_year,e.leave_type,")
-                    .append("e.allotted_days,e.note,e.version from teaching.teacher_leave_entitlement e")
+                        "select e.id,e.school_id,e.teacher_id,t.name as teacher_name,e.leave_year,e.leave_type,")
+                    .append(
+                        "e.allotted_days,e.note,e.version from teaching.teacher_leave_entitlement e")
                     .append(" join organization.teacher t on t.id=e.teacher_id")
                     .append(" where e.tenant_id=? and e.school_id=?");
             var params = new ArrayList<Object>();
@@ -549,25 +547,29 @@ class TeacherLeaveService implements TeacherLeaveOperations {
   }
 
   @Override
-  public List<TeacherActivityView> activities(UUID schoolId, String fromText, String toText, UUID teacherId) {
+  public List<TeacherActivityView> activities(
+      UUID schoolId, String fromText, String toText, UUID teacherId) {
     try (var trace = RequestTrace.open(RequestTrace.Source.APPLICATION)) {
       var scope = actors.requireResourceScope(RESOURCE);
       return tx.execute(
           scope.tenantId(),
           () -> {
             requireReadable(actors.requireResourceScopeInTransaction(RESOURCE), schoolId);
-            var from = fromText == null || fromText.isBlank() ? clock.today() : date(fromText, "开始日期");
-            var to =
-                toText == null || toText.isBlank() ? from.plusDays(60) : date(toText, "结束日期");
+            var from =
+                fromText == null || fromText.isBlank() ? clock.today() : date(fromText, "开始日期");
+            var to = toText == null || toText.isBlank() ? from.plusDays(60) : date(toText, "结束日期");
             requireRange(from, to);
             var sqlText =
                 new StringBuilder(
-                    "select a.id,a.school_id,a.teacher_id,t.name as teacher_name,a.activity_type,a.title,")
-                    .append("a.activity_date,a.starts_at,a.ends_at,a.counts_as_teaching,a.pay_mode,")
-                    .append("a.hourly_rate,a.flat_amount,a.pay_amount,a.note,a.status,a.occupancy_block_id,")
+                        "select a.id,a.school_id,a.teacher_id,t.name as teacher_name,a.activity_type,a.title,")
+                    .append(
+                        "a.activity_date,a.starts_at,a.ends_at,a.counts_as_teaching,a.pay_mode,")
+                    .append(
+                        "a.hourly_rate,a.flat_amount,a.pay_amount,a.note,a.status,a.occupancy_block_id,")
                     .append("a.created_at,a.version from teaching.teacher_activity a")
                     .append(" join organization.teacher t on t.id=a.teacher_id")
-                    .append(" where a.tenant_id=? and a.school_id=? and a.activity_date>=? and a.activity_date<=?");
+                    .append(
+                        " where a.tenant_id=? and a.school_id=? and a.activity_date>=? and a.activity_date<=?");
             var params = new ArrayList<Object>();
             params.add(scope.tenantId());
             params.add(schoolId);
@@ -580,7 +582,8 @@ class TeacherLeaveService implements TeacherLeaveOperations {
             sqlText.append(" order by a.activity_date desc,a.starts_at desc,a.id limit ?");
             params.add(MAX_LIST);
             var out = new ArrayList<TeacherActivityView>();
-            for (var row : sql.fetch(sqlText.toString(), params.toArray())) out.add(activityView(row));
+            for (var row : sql.fetch(sqlText.toString(), params.toArray()))
+              out.add(activityView(row));
             return List.copyOf(out);
           });
     }
@@ -644,7 +647,8 @@ class TeacherLeaveService implements TeacherLeaveOperations {
                 throw new TeachingConflict("IDEMPOTENCY_MISMATCH");
               return activityView(activityRow(replayed.get("id", UUID.class)));
             }
-            requireOccupancyFree(command.teacherId(), activityDate, startsAt, endsAt, "TEACHER_ACTIVITY_OCCUPIED");
+            requireOccupancyFree(
+                command.teacherId(), activityDate, startsAt, endsAt, "TEACHER_ACTIVITY_OCCUPIED");
             var blockId =
                 insertBlock(
                     verified,
@@ -750,8 +754,7 @@ class TeacherLeaveService implements TeacherLeaveOperations {
                 sql.fetch(
                     "select id,name from organization.teacher where tenant_id=? and school_id=?",
                     scope.tenantId(),
-                    schoolId))
-              names.put(row.get("id", UUID.class), row.get("name", String.class));
+                    schoolId)) names.put(row.get("id", UUID.class), row.get("name", String.class));
             var accs = new LinkedHashMap<UUID, Acc>();
             for (var row :
                 sql.fetch(
@@ -804,14 +807,11 @@ class TeacherLeaveService implements TeacherLeaveOperations {
                       teachingHours,
                       acc.leaveDays.setScale(1, RoundingMode.HALF_UP)));
             }
-            rows.sort(Comparator.comparing(PayrollRow::teacherName).thenComparing(row -> row.teacherId().toString()));
+            rows.sort(
+                Comparator.comparing(PayrollRow::teacherName)
+                    .thenComparing(row -> row.teacherId().toString()));
             return new PayrollReport(
-                schoolId,
-                from.toString(),
-                to.toString(),
-                List.copyOf(rows),
-                totalPay,
-                totalHours);
+                schoolId, from.toString(), to.toString(), List.copyOf(rows), totalPay, totalHours);
           });
     }
   }
@@ -845,8 +845,7 @@ class TeacherLeaveService implements TeacherLeaveOperations {
             leave.get("teacher_id", UUID.class),
             leave.get("leave_type", String.class),
             yearEnd,
-            yearStart))
-      used = used.add(clippedLeaveDays(row, yearStart, yearEnd));
+            yearStart)) used = used.add(clippedLeaveDays(row, yearStart, yearEnd));
     var requested = clippedLeaveDays(leave, yearStart, yearEnd);
     if (used.add(requested).compareTo(allotted) > 0)
       throw new TeachingConflict("TEACHER_LEAVE_QUOTA_EXCEEDED");
@@ -1061,7 +1060,8 @@ class TeacherLeaveService implements TeacherLeaveOperations {
     var endsOn = row.get("ends_on", LocalDate.class);
     var startsAt = row.get("starts_at", LocalTime.class);
     if (startsAt != null) {
-      if (startsOn.isBefore(from) || startsOn.isAfter(to) || !startsOn.equals(endsOn)) return BigDecimal.ZERO;
+      if (startsOn.isBefore(from) || startsOn.isAfter(to) || !startsOn.equals(endsOn))
+        return BigDecimal.ZERO;
       return THIRTY_MINUTES;
     }
     var clippedStart = startsOn.isBefore(from) ? from : startsOn;
@@ -1108,8 +1108,7 @@ class TeacherLeaveService implements TeacherLeaveOperations {
           "TEACHER_SELF_NOT_LINKED", "当前账号未关联该学校的教师档案，不能登记或查看本人休假");
     var own = row.get("id", UUID.class);
     if (requestedTeacherId != null && !requestedTeacherId.equals(own))
-      throw new TeacherSelfUnavailableException(
-          "TEACHER_SELF_ONLY", "只能登记或查看本人休假；代其他教师登记需要教务维护权限");
+      throw new TeacherSelfUnavailableException("TEACHER_SELF_ONLY", "只能登记或查看本人休假；代其他教师登记需要教务维护权限");
     return own;
   }
 

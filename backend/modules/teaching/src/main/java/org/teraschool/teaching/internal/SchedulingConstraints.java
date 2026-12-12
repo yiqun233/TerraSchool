@@ -43,10 +43,7 @@ class SchedulingConstraints {
     }
   }
 
-  /**
-   * 一条排课约束判定。neededMinutes/availableMinutes 只对通勤类提示填充：把“需要多久、实际留了多久”
-   * 直接写进文案，排课人不必再自己反推。
-   */
+  /** 一条排课约束判定。neededMinutes/availableMinutes 只对通勤类提示填充：把“需要多久、实际留了多久” 直接写进文案，排课人不必再自己反推。 */
   record Issue(
       String code, boolean warning, Peer peer, Integer neededMinutes, Integer availableMinutes) {
     Issue(String code, boolean warning, Peer peer) {

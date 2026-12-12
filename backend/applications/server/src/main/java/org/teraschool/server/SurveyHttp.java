@@ -60,10 +60,13 @@ class SurveyHttp {
   @PostMapping(value = "/{id}/versions", consumes = "application/json")
   ResponseEntity<Survey> createVersion(
       @PathVariable UUID id, @RequestBody SurveyCommands.SurveyVersionCreate command) {
-    return noStore(commands.createVersion(new SurveyCommands.SurveyVersionCreate(command.requestId(), id)));
+    return noStore(
+        commands.createVersion(new SurveyCommands.SurveyVersionCreate(command.requestId(), id)));
   }
 
-  @PostMapping(value = {"/{id}/publish", "/{id}/publishes"}, consumes = "application/json")
+  @PostMapping(
+      value = {"/{id}/publish", "/{id}/publishes"},
+      consumes = "application/json")
   ResponseEntity<SurveyPublishView> publish(
       @PathVariable UUID id, @RequestBody SurveyCommands.SurveyPublishCreate command) {
     return ResponseEntity.status(HttpStatus.CREATED)
@@ -77,8 +80,7 @@ class SurveyHttp {
     return noStore(commands.archive(new SurveyCommands.SurveyArchive(command.requestId(), id)));
   }
 
-  private static SurveyCommands.SurveyUpdate withId(
-      SurveyCommands.SurveyUpdate command, UUID id) {
+  private static SurveyCommands.SurveyUpdate withId(SurveyCommands.SurveyUpdate command, UUID id) {
     return new SurveyCommands.SurveyUpdate(
         command.requestId(),
         id,

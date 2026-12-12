@@ -13,12 +13,7 @@ import java.util.List;
  * @param failures 每步为什么需要挪动（自然语言），按步骤顺序排列
  */
 public record SwapSchemePlan(
-    String code,
-    int rank,
-    int score,
-    int stepCount,
-    List<Move> moves,
-    List<String> failures) {
+    String code, int rank, int score, int stepCount, List<Move> moves, List<String> failures) {
 
   /**
    * 一步课次移动。

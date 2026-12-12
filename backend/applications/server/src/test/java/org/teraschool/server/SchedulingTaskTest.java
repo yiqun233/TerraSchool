@@ -24,7 +24,6 @@ import java.time.DayOfWeek;
 import java.time.LocalDate;
 import java.time.temporal.TemporalAdjusters;
 import java.util.List;
-import java.util.Map;
 import java.util.UUID;
 import java.util.function.Supplier;
 import org.junit.jupiter.api.BeforeAll;
@@ -92,42 +91,68 @@ class SchedulingTaskTest {
     update("insert into identity.tenant(id,name) values (?,'排课任务机构')", TENANT);
     update(
         "insert into organization.unit(id,tenant_id,school_id,kind,name) values (?,?,?,'SCHOOL','排课任务学校')",
-        SCHOOL, TENANT, SCHOOL);
+        SCHOOL,
+        TENANT,
+        SCHOOL);
     update(
         "insert into organization.unit(id,tenant_id,school_id,kind,name) values (?,?,?,'CAMPUS','排课任务校区')",
-        CAMPUS, TENANT, SCHOOL);
+        CAMPUS,
+        TENANT,
+        SCHOOL);
     update(
         "insert into product.curriculum(id,tenant_id,school_id,name) values (?,?,?,'排课任务课程')",
-        CURRICULUM, TENANT, SCHOOL);
+        CURRICULUM,
+        TENANT,
+        SCHOOL);
     update(
         "insert into organization.teacher(id,tenant_id,school_id,name) values (?,?,?,'任务宽教师')",
-        WIDE, TENANT, SCHOOL);
+        WIDE,
+        TENANT,
+        SCHOOL);
     update(
         "insert into organization.teacher(id,tenant_id,school_id,name) values (?,?,?,'任务窄教师')",
-        TIGHT, TENANT, SCHOOL);
+        TIGHT,
+        TENANT,
+        SCHOOL);
     update(
         "insert into organization.room(id,tenant_id,school_id,campus_id,name,capacity,priority)"
             + " values (?,?,?,?,'任务主教室',30,100)",
-        ROOM, TENANT, SCHOOL, CAMPUS);
+        ROOM,
+        TENANT,
+        SCHOOL,
+        CAMPUS);
     update(
         "insert into organization.room(id,tenant_id,school_id,campus_id,name,capacity,priority)"
             + " values (?,?,?,?,'任务备用教室',20,100)",
-        ALT_ROOM, TENANT, SCHOOL, CAMPUS);
+        ALT_ROOM,
+        TENANT,
+        SCHOOL,
+        CAMPUS);
     update(
         "insert into organization.room(id,tenant_id,school_id,campus_id,name,capacity,priority)"
             + " values (?,?,?,?,'任务未知容量教室',null,1)",
-        LOOSE_ROOM, TENANT, SCHOOL, CAMPUS);
+        LOOSE_ROOM,
+        TENANT,
+        SCHOOL,
+        CAMPUS);
     // COMPACT 用例：窄教师只在第一周可用，默认可选周次最多的宽教师。
     for (var offset : List.of(7, 14))
       update(
           "insert into teaching.resource_block(id,tenant_id,school_id,teacher_id,room_id,block_date,starts_at,ends_at,reason,revoked_at)"
               + " values (?,?,?,?,null,?,'09:00','10:00','临时不可用',null)",
-          UUID.randomUUID(), TENANT, SCHOOL, TIGHT, monday(14).plusDays(offset));
+          UUID.randomUUID(),
+          TENANT,
+          SCHOOL,
+          TIGHT,
+          monday(14).plusDays(offset));
     var encoder = PasswordEncoderFactories.createDelegatingPasswordEncoder();
     for (var account : List.of(OPS, READER, NOBODY))
       update(
           "insert into identity.account(id,tenant_id,login,password_hash) values (?,?,?,?)",
-          account, TENANT, loginOf(account), encoder.encode(password(account)));
+          account,
+          TENANT,
+          loginOf(account),
+          encoder.encode(password(account)));
     for (var action : List.of("TEACHING_READ", "TEACHING_MAINTAIN")) grant(OPS, action);
     grant(READER, "TEACHING_READ");
   }
@@ -135,8 +160,11 @@ class SchedulingTaskTest {
   @Test
   void saveStoresPreviewSnapshotAndFailureExplanation() throws Exception {
     var from = monday(6);
-    as(OPS, () -> scheduling.createSchoolClosure(
-        new CreateSchoolClosure(SCHOOL, from.plusDays(7).toString(), "任务停课")));
+    as(
+        OPS,
+        () ->
+            scheduling.createSchoolClosure(
+                new CreateSchoolClosure(SCHOOL, from.plusDays(7).toString(), "任务停课")));
     var classId = newClass();
     var view = save(UUID.randomUUID(), classId, rule(from, WIDE, ROOM, MAXIMIZE_DAYS));
 
@@ -179,10 +207,12 @@ class SchedulingTaskTest {
         .doesNotContain(view.id());
 
     var ops = login(loginOf(OPS), OPS_PASSWORD);
-    var list = get(ops, "/api/teaching/scheduling-tasks?schoolId=" + SCHOOL + "&status=PREVIEW&size=50");
+    var list =
+        get(ops, "/api/teaching/scheduling-tasks?schoolId=" + SCHOOL + "&status=PREVIEW&size=50");
     assertThat(list.statusCode()).isEqualTo(200);
     var listed = MAPPER.readTree(list.body()).get("items");
-    assertThat(listed.findValues("id")).extracting(node -> node.asText())
+    assertThat(listed.findValues("id"))
+        .extracting(node -> node.asText())
         .contains(view.id().toString());
     var detail = get(ops, "/api/teaching/scheduling-tasks/" + view.id());
     assertThat(detail.statusCode()).isEqualTo(200);
@@ -203,8 +233,11 @@ class SchedulingTaskTest {
     var replay = save(requestId, classId, rule);
     assertThat(replay.id()).isEqualTo(first.id());
     assertThat(replay.previewJson()).isEqualTo(first.previewJson());
-    assertThat(count("select count(*) from teaching.scheduling_task where tenant_id=? and request_id=?",
-            TENANT, requestId))
+    assertThat(
+            count(
+                "select count(*) from teaching.scheduling_task where tenant_id=? and request_id=?",
+                TENANT,
+                requestId))
         .isEqualTo(1);
 
     // 同一请求号换一个事实（多排一周）必须拒绝，而不是悄悄返回旧快照。
@@ -233,15 +266,19 @@ class SchedulingTaskTest {
 
     // 同请求号重跑走幂等：返回同一条新任务，不会无限派生。
     assertThat(as(OPS, () -> tasks.rerun(original.id(), rerunId)).id()).isEqualTo(rerun.id());
-    assertThat(count("select count(*) from teaching.scheduling_task where tenant_id=? and rerun_of=?",
-            TENANT, original.id()))
+    assertThat(
+            count(
+                "select count(*) from teaching.scheduling_task where tenant_id=? and rerun_of=?",
+                TENANT,
+                original.id()))
         .isEqualTo(1);
 
     // 过期任务不能再确认，必须先重跑或重新保存。
     assertThatThrownBy(() -> as(OPS, () -> tasks.confirm(original.id(), UUID.randomUUID())))
         .isInstanceOf(TeachingConflict.class)
         .satisfies(
-            error -> assertThat(((TeachingConflict) error).code()).isEqualTo("SCHEDULING_TASK_STALE"));
+            error ->
+                assertThat(((TeachingConflict) error).code()).isEqualTo("SCHEDULING_TASK_STALE"));
   }
 
   @Test
@@ -259,16 +296,22 @@ class SchedulingTaskTest {
     assertThat(outcome.task().confirmedAt()).isNotNull();
     assertThat(outcome.task().version()).isEqualTo(1);
     assertThat(lessons(classId)).isEqualTo(3);
-    assertThat(count("select count(*) from audit.teaching_event where tenant_id=? and action='SCHEDULING_TASK_CONFIRMED' and resource_id=?",
-            TENANT, task.id()))
+    assertThat(
+            count(
+                "select count(*) from audit.teaching_event where tenant_id=? and action='SCHEDULING_TASK_CONFIRMED' and resource_id=?",
+                TENANT,
+                task.id()))
         .isEqualTo(1);
 
     var replay = as(OPS, () -> tasks.confirm(task.id(), confirmId));
     assertThat(replay.created()).isEqualTo(3);
     assertThat(replay.task().status()).isEqualTo(STATUS_CONFIRMED);
     assertThat(lessons(classId)).isEqualTo(3);
-    assertThat(count("select count(*) from audit.teaching_event where tenant_id=? and action='SCHEDULING_TASK_CONFIRMED' and resource_id=?",
-            TENANT, task.id()))
+    assertThat(
+            count(
+                "select count(*) from audit.teaching_event where tenant_id=? and action='SCHEDULING_TASK_CONFIRMED' and resource_id=?",
+                TENANT,
+                task.id()))
         .isEqualTo(1);
 
     assertThatThrownBy(() -> as(OPS, () -> tasks.confirm(task.id(), UUID.randomUUID())))
@@ -300,8 +343,12 @@ class SchedulingTaskTest {
     var from = monday(13);
     // 待定班不能排课，保存任务要落成 FAILED 并给出失败解释，而不是抛给调用方。
     var classId =
-        as(OPS, () -> teaching.createClass(
-            new CreateClass(UUID.randomUUID(), SCHOOL, CURRICULUM, "任务待定班" + UUID.randomUUID())))
+        as(
+                OPS,
+                () ->
+                    teaching.createClass(
+                        new CreateClass(
+                            UUID.randomUUID(), SCHOOL, CURRICULUM, "任务待定班" + UUID.randomUUID())))
             .id();
 
     var task = save(UUID.randomUUID(), classId, rule(from, WIDE, ROOM, MAXIMIZE_DAYS));
@@ -310,8 +357,7 @@ class SchedulingTaskTest {
         .isEqualTo("CLASS_NOT_ACTIVE");
     var summary = summary(task);
     assertThat(summary.get("error").asText()).isEqualTo("CLASS_NOT_ACTIVE");
-    assertThat(summary.get("reasons").get(0).get("reason").asText())
-        .isEqualTo("CLASS_NOT_ACTIVE");
+    assertThat(summary.get("reasons").get(0).get("reason").asText()).isEqualTo("CLASS_NOT_ACTIVE");
     assertThat(summary.get("reasons").get(0).get("severity").asText()).isEqualTo("ERROR");
 
     assertThatThrownBy(() -> as(OPS, () -> tasks.confirm(task.id(), UUID.randomUUID())))
@@ -380,8 +426,12 @@ class SchedulingTaskTest {
         List.of(
             new ScheduleBatchItem(firstClass, rule(from, WIDE, ROOM, MAXIMIZE_DAYS)),
             new ScheduleBatchItem(secondClass, rule(from, TIGHT, ALT_ROOM, MAXIMIZE_DAYS)));
-    var task = as(OPS, () -> tasks.save(
-        new TaskCommand(UUID.randomUUID(), KIND_BATCH, SCHOOL, null, null, items)));
+    var task =
+        as(
+            OPS,
+            () ->
+                tasks.save(
+                    new TaskCommand(UUID.randomUUID(), KIND_BATCH, SCHOOL, null, null, items)));
 
     assertThat(task.kind()).isEqualTo(KIND_BATCH);
     assertThat(task.status()).isEqualTo(STATUS_PREVIEW);
@@ -402,8 +452,14 @@ class SchedulingTaskTest {
   void taskAccessRequiresMaintainAndSchoolScope() throws Exception {
     var from = monday(17);
     var classId = newClass();
-    var denied = new TaskCommand(UUID.randomUUID(), KIND_SINGLE, SCHOOL, classId,
-        rule(from, WIDE, ROOM, MAXIMIZE_DAYS), null);
+    var denied =
+        new TaskCommand(
+            UUID.randomUUID(),
+            KIND_SINGLE,
+            SCHOOL,
+            classId,
+            rule(from, WIDE, ROOM, MAXIMIZE_DAYS),
+            null);
     assertThatThrownBy(() -> as(READER, () -> tasks.save(denied)))
         .isInstanceOf(AccessDeniedException.class);
     assertThatThrownBy(() -> as(NOBODY, () -> tasks.tasks(SCHOOL, null, 1, 20)))
@@ -420,17 +476,29 @@ class SchedulingTaskTest {
     var reader = login(loginOf(READER), READER_PASSWORD);
     assertThat(get(reader, "/api/teaching/scheduling-tasks?schoolId=" + SCHOOL).statusCode())
         .isEqualTo(200);
-    assertThat(get(reader, "/api/teaching/scheduling-tasks?schoolId=" + SCHOOL + "&status=BAD").statusCode())
+    assertThat(
+            get(reader, "/api/teaching/scheduling-tasks?schoolId=" + SCHOOL + "&status=BAD")
+                .statusCode())
         .isEqualTo(400);
     assertThat(
-            get(login(loginOf(NOBODY), NOBODY_PASSWORD),
+            get(
+                    login(loginOf(NOBODY), NOBODY_PASSWORD),
                     "/api/teaching/scheduling-tasks?schoolId=" + SCHOOL)
                 .statusCode())
         .isEqualTo(403);
-    assertThat(post(reader, "/api/teaching/scheduling-tasks",
-            MAPPER.writeValueAsString(
-                new TaskCommand(UUID.randomUUID(), KIND_SINGLE, SCHOOL, classId,
-                    rule(from, WIDE, ROOM, MAXIMIZE_DAYS), null))).statusCode())
+    assertThat(
+            post(
+                    reader,
+                    "/api/teaching/scheduling-tasks",
+                    MAPPER.writeValueAsString(
+                        new TaskCommand(
+                            UUID.randomUUID(),
+                            KIND_SINGLE,
+                            SCHOOL,
+                            classId,
+                            rule(from, WIDE, ROOM, MAXIMIZE_DAYS),
+                            null)))
+                .statusCode())
         .isEqualTo(403);
   }
 
@@ -454,13 +522,19 @@ class SchedulingTaskTest {
   }
 
   private TaskView save(UUID requestId, UUID classId, ScheduleRule rule) {
-    return as(OPS, () -> tasks.save(new TaskCommand(requestId, KIND_SINGLE, SCHOOL, classId, rule, null)));
+    return as(
+        OPS,
+        () -> tasks.save(new TaskCommand(requestId, KIND_SINGLE, SCHOOL, classId, rule, null)));
   }
 
   private UUID newClass() {
     var id =
-        as(OPS, () -> teaching.createClass(
-            new CreateClass(UUID.randomUUID(), SCHOOL, CURRICULUM, "任务班级" + UUID.randomUUID())))
+        as(
+                OPS,
+                () ->
+                    teaching.createClass(
+                        new CreateClass(
+                            UUID.randomUUID(), SCHOOL, CURRICULUM, "任务班级" + UUID.randomUUID())))
             .id();
     EngineeringTest.activateTestClass(id);
     return id;
@@ -480,11 +554,18 @@ class SchedulingTaskTest {
         "insert into enrollment.enrollment(id,tenant_id,school_id,student_id,product_id,price_version_id,"
             + "curriculum_name,product_name,price,hours,service_fee,settlement_mode,status)"
             + " values (?,?,?,?,?,?,'任务课程','任务产品',1000.00,10.00,0,1,'ACTIVE')",
-        enrollmentId, TENANT, SCHOOL, UUID.randomUUID(), UUID.randomUUID(), UUID.randomUUID());
+        enrollmentId,
+        TENANT,
+        SCHOOL,
+        UUID.randomUUID(),
+        UUID.randomUUID(),
+        UUID.randomUUID());
     update(
         "insert into teaching.enrollment_class(tenant_id,enrollment_id,class_id,joined_on,active)"
             + " values (?,?,?,current_date,true)",
-        TENANT, enrollmentId, classId);
+        TENANT,
+        enrollmentId,
+        classId);
   }
 
   private static int lessons(UUID classId) throws Exception {
@@ -542,11 +623,12 @@ class SchedulingTaskTest {
             HttpRequest.newBuilder(URI.create(base() + "/api/session/login"))
                 .header("Content-Type", "application/x-www-form-urlencoded")
                 .header("X-CSRF-TOKEN", token)
-                .POST(HttpRequest.BodyPublishers.ofString(
-                    "username="
-                        + URLEncoder.encode(username, StandardCharsets.UTF_8)
-                        + "&password="
-                        + URLEncoder.encode(password, StandardCharsets.UTF_8)))
+                .POST(
+                    HttpRequest.BodyPublishers.ofString(
+                        "username="
+                            + URLEncoder.encode(username, StandardCharsets.UTF_8)
+                            + "&password="
+                            + URLEncoder.encode(password, StandardCharsets.UTF_8)))
                 .build(),
             HttpResponse.BodyHandlers.ofString());
     assertThat(response.statusCode()).isEqualTo(204);
@@ -569,7 +651,10 @@ class SchedulingTaskTest {
   private static void grant(UUID account, String action) throws Exception {
     update(
         "insert into identity.account_permission(tenant_id,account_id,school_id,action,effect) values (?,?,?,?,'ALLOW')",
-        TENANT, account, SCHOOL, action);
+        TENANT,
+        account,
+        SCHOOL,
+        action);
   }
 
   /** 账号名带随机后缀，重复跑测试时不会撞 identity.account 的登录名唯一约束。 */

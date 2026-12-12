@@ -13,5 +13,6 @@ public record CustomerClaimRequest(
     String claimantLogin,
     String createdAt,
     long version) {
-  public record CustomerClaimRequestPage(List<CustomerClaimRequest> items, int page, int size, boolean hasMore) {}
+  public record CustomerClaimRequestPage(
+      List<CustomerClaimRequest> items, int page, int size, boolean hasMore) {}
 }

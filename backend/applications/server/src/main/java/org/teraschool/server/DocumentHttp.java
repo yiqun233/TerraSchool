@@ -11,8 +11,8 @@ import org.teraschool.organization.api.DocumentLibrary;
 /**
  * 共享文档库 HTTP 适配器。
  *
- * <p>分类与文档的写操作都要求带 {@code requestId}（放在请求体里）做幂等；上传新版本用 multipart，
- * 文件字段名固定为 {@code file}。下载按发布状态鉴权后流式返回，并写审计。
+ * <p>分类与文档的写操作都要求带 {@code requestId}（放在请求体里）做幂等；上传新版本用 multipart， 文件字段名固定为 {@code
+ * file}。下载按发布状态鉴权后流式返回，并写审计。
  */
 @RestController
 @RequestMapping(produces = "application/json")
@@ -26,8 +26,7 @@ class DocumentHttp {
   /** 列出学校的文档分类；默认只返回启用的分类。 */
   @GetMapping("/api/organization/document-categories")
   List<DocumentLibrary.CategoryView> categories(
-      @RequestParam UUID schoolId,
-      @RequestParam(defaultValue = "false") boolean includeInactive) {
+      @RequestParam UUID schoolId, @RequestParam(defaultValue = "false") boolean includeInactive) {
     return library.listCategories(schoolId, includeInactive);
   }
 
@@ -77,12 +76,12 @@ class DocumentHttp {
   }
 
   /** 上传一个新版本；上传后成为当前版本，历史版本保留。 */
-  @PostMapping(value = "/api/organization/documents/{id}/versions", consumes = "multipart/form-data")
+  @PostMapping(
+      value = "/api/organization/documents/{id}/versions",
+      consumes = "multipart/form-data")
   @ResponseStatus(HttpStatus.CREATED)
   DocumentLibrary.VersionView uploadVersion(
-      @PathVariable UUID id,
-      @RequestParam UUID requestId,
-      @RequestPart("file") MultipartFile file)
+      @PathVariable UUID id, @RequestParam UUID requestId, @RequestPart("file") MultipartFile file)
       throws java.io.IOException {
     if (file.getSize() > 5242880) throw new IllegalArgumentException("文档超过5MB");
     return library.uploadVersion(

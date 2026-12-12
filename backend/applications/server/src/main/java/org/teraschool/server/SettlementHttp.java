@@ -39,21 +39,28 @@ class SettlementHttp {
     return serviceFees.list(schoolId, status, from, to);
   }
 
-  @PostMapping(value = "/api/funds/enrollments/{id}/service-fee-consumptions", consumes = "application/json")
+  @PostMapping(
+      value = "/api/funds/enrollments/{id}/service-fee-consumptions",
+      consumes = "application/json")
   @ResponseStatus(org.springframework.http.HttpStatus.CREATED)
   ServiceFeeConsumptions.ServiceFeeConsumptionEntry registerServiceFeeConsumption(
-      @PathVariable UUID id, @RequestBody ServiceFeeConsumptions.ServiceFeeConsumptionRegister command) {
+      @PathVariable UUID id,
+      @RequestBody ServiceFeeConsumptions.ServiceFeeConsumptionRegister command) {
     return serviceFees.register(id, command);
   }
 
-  @PostMapping(value = "/api/funds/service-fee-consumptions/{id}/review", consumes = "application/json")
+  @PostMapping(
+      value = "/api/funds/service-fee-consumptions/{id}/review",
+      consumes = "application/json")
   ServiceFeeConsumptions.ServiceFeeConsumptionEntry reviewServiceFeeConsumption(
-      @PathVariable UUID id, @RequestBody ServiceFeeConsumptions.ServiceFeeConsumptionReview command) {
+      @PathVariable UUID id,
+      @RequestBody ServiceFeeConsumptions.ServiceFeeConsumptionReview command) {
     return serviceFees.review(id, command);
   }
 
   @GetMapping("/api/enrollment/enrollments/{id}/service-fee-consumptions")
-  List<ServiceFeeConsumptions.ServiceFeeConsumptionEntry> enrollmentServiceFeeConsumptions(@PathVariable UUID id) {
+  List<ServiceFeeConsumptions.ServiceFeeConsumptionEntry> enrollmentServiceFeeConsumptions(
+      @PathVariable UUID id) {
     return serviceFees.byEnrollment(id);
   }
 
@@ -66,7 +73,9 @@ class SettlementHttp {
     return extras.listExtra(schoolId, status, from, to);
   }
 
-  @PostMapping(value = "/api/funds/enrollments/{id}/extra-consumptions", consumes = "application/json")
+  @PostMapping(
+      value = "/api/funds/enrollments/{id}/extra-consumptions",
+      consumes = "application/json")
   @ResponseStatus(org.springframework.http.HttpStatus.CREATED)
   ExtraConsumptions.ExtraConsumptionEntry registerExtraConsumption(
       @PathVariable UUID id, @RequestBody ExtraConsumptions.ExtraConsumptionRegister command) {

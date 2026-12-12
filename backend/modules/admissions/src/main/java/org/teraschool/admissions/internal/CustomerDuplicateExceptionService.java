@@ -22,8 +22,8 @@ import org.teraschool.platform.api.TenantTransactions;
 /**
  * 重复录入例外审计查询：读取 audit.customer_event 的 DUPLICATE_OVERRIDE 事件，区分手工建档与批量导入。
  *
- * <p>权限沿用录入例外动作 CUSTOMER_DUPLICATE_OVERRIDE，只返回当前账号可读学校的数据；
- * 查询与导出都显式按 tenant_id、school_id 过滤，跨租户不可见。
+ * <p>权限沿用录入例外动作 CUSTOMER_DUPLICATE_OVERRIDE，只返回当前账号可读学校的数据； 查询与导出都显式按 tenant_id、school_id
+ * 过滤，跨租户不可见。
  */
 @Service
 class CustomerDuplicateExceptionService implements CustomerDuplicateExceptions {
@@ -75,7 +75,8 @@ class CustomerDuplicateExceptionService implements CustomerDuplicateExceptions {
           var events = events(window, scope.tenantId(), page * size, size + 1);
           var hasMore = events.size() > size;
           var items = hasMore ? events.subList(0, size) : events;
-          return new DuplicateExceptionPage(items, operators(window, scope.tenantId()), page, size, hasMore);
+          return new DuplicateExceptionPage(
+              items, operators(window, scope.tenantId()), page, size, hasMore);
         });
   }
 
@@ -111,8 +112,7 @@ class CustomerDuplicateExceptionService implements CustomerDuplicateExceptions {
         });
   }
 
-  private Window window(
-      UUID schoolId, String from, String to, UUID operatorId, String source) {
+  private Window window(UUID schoolId, String from, String to, UUID operatorId, String source) {
     if (schoolId == null) throw new IllegalArgumentException("学校无效");
     var normalizedSource = source == null || source.isBlank() ? null : source.strip().toUpperCase();
     if (normalizedSource != null
@@ -142,7 +142,8 @@ class CustomerDuplicateExceptionService implements CustomerDuplicateExceptions {
     }
   }
 
-  private List<DuplicateExceptionEvent> events(Window window, UUID tenantId, int offset, int limit) {
+  private List<DuplicateExceptionEvent> events(
+      Window window, UUID tenantId, int offset, int limit) {
     var query = new StringBuilder(EVENT_SELECT);
     var bindings = new ArrayList<Object>();
     where(window, tenantId, query, bindings);
@@ -169,7 +170,8 @@ class CustomerDuplicateExceptionService implements CustomerDuplicateExceptions {
     where(window, tenantId, query, bindings);
     query.append(" order by e.actor_id limit ?");
     bindings.add(OPERATOR_LIMIT);
-    return sql.fetch(query.toString(), bindings.toArray())
+    return sql
+        .fetch(query.toString(), bindings.toArray())
         .map(row -> row.get("actor_id", UUID.class))
         .stream()
         .map(id -> new DuplicateExceptionOperator(id, operatorName(id)))
@@ -179,7 +181,8 @@ class CustomerDuplicateExceptionService implements CustomerDuplicateExceptions {
   private static void where(
       Window window, UUID tenantId, StringBuilder query, List<Object> bindings) {
     query.append(" where e.tenant_id=? and e.school_id=? and e.action='DUPLICATE_OVERRIDE'");
-    query.append(" and e.happened_at>=cast(? as timestamptz) and e.happened_at<cast(? as timestamptz)");
+    query.append(
+        " and e.happened_at>=cast(? as timestamptz) and e.happened_at<cast(? as timestamptz)");
     bindings.add(tenantId);
     bindings.add(window.schoolId());
     bindings.add(window.begin());
@@ -233,9 +236,5 @@ class CustomerDuplicateExceptionService implements CustomerDuplicateExceptions {
 
   /** 查询窗口已解析成绝对时间，供分页与导出共用。 */
   private record Window(
-      UUID schoolId,
-      UUID operatorId,
-      String source,
-      OffsetDateTime begin,
-      OffsetDateTime end) {}
+      UUID schoolId, UUID operatorId, String source, OffsetDateTime begin, OffsetDateTime end) {}
 }

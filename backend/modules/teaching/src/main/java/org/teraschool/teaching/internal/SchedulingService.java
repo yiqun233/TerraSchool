@@ -812,8 +812,7 @@ public class SchedulingService implements org.teraschool.teaching.api.Scheduling
   /**
    * 拒绝手工撤销由教师休假或活动派生的占用。
    *
-   * <p>派生占用与休假/活动记录共享状态，若在这里直接撤销，休假仍显示已批准而排课已不占用，两侧事实会分叉；
-   * 因此只能回到休假或活动入口撤销，由那里同步撤销记录与占用。
+   * <p>派生占用与休假/活动记录共享状态，若在这里直接撤销，休假仍显示已批准而排课已不占用，两侧事实会分叉； 因此只能回到休假或活动入口撤销，由那里同步撤销记录与占用。
    */
   private void requireNotDerived(UUID blockId) {
     var row =
@@ -1178,20 +1177,20 @@ public class SchedulingService implements org.teraschool.teaching.api.Scheduling
                       : outsideMinuteSpace
                           ? new Clash("TIME_OUTSIDE_MINUTE_SPACE", "HARD")
                           : assignment.failureReason() == null
-                          ? conflict(
-                              classId,
-                              date,
-                              startsAt,
-                              endsAt,
-                              assignment.teacher().id(),
-                              assignment.teacher().name(),
-                              assignment.room().id(),
-                              assignment.room().name(),
-                              policy,
-                              reservations,
-                              constraints,
-                              reservedPeers)
-                          : new Clash(assignment.failureReason(), "HARD");
+                              ? conflict(
+                                  classId,
+                                  date,
+                                  startsAt,
+                                  endsAt,
+                                  assignment.teacher().id(),
+                                  assignment.teacher().name(),
+                                  assignment.room().id(),
+                                  assignment.room().name(),
+                                  policy,
+                                  reservations,
+                                  constraints,
+                                  reservedPeers)
+                              : new Clash(assignment.failureReason(), "HARD");
       // 容量未维护不构成硬冲突：可用时段保留，只附加告警原因供人工核对。
       if (clash == null && capacityUnknown) clash = new Clash("ROOM_CAPACITY_UNKNOWN", "WARN");
       var hard = clash != null && "HARD".equals(clash.severity());

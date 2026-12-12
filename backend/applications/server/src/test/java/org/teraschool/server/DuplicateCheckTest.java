@@ -126,15 +126,20 @@ class DuplicateCheckTest {
 
     var manager = login(MANAGER_PASSWORD);
     var response =
-        get(manager, "/api/admissions/customers/duplicate-check?schoolId=" + SCHOOL + "&phone=" + phone);
+        get(
+            manager,
+            "/api/admissions/customers/duplicate-check?schoolId=" + SCHOOL + "&phone=" + phone);
     assertThat(response.statusCode()).isEqualTo(200);
     assertThat(response.body()).isEqualTo("{\"scope\":\"OTHER_SCHOOL\"}");
-    assertThat(response.body())
-        .doesNotContain("他校机密客户", other.toString(), OTHER_SCHOOL.toString());
+    assertThat(response.body()).doesNotContain("他校机密客户", other.toString(), OTHER_SCHOOL.toString());
 
     assertThat(as(MANAGER, () -> duplicates.check(SCHOOL, uniquePhone())).scope())
         .isEqualTo(DuplicateScope.NONE);
-    assertThat(get(manager, "/api/admissions/customers/duplicate-check?schoolId=" + SCHOOL + "&phone=123").statusCode())
+    assertThat(
+            get(
+                    manager,
+                    "/api/admissions/customers/duplicate-check?schoolId=" + SCHOOL + "&phone=123")
+                .statusCode())
         .isEqualTo(400);
   }
 
@@ -196,7 +201,11 @@ class DuplicateCheckTest {
                         "家长确认同一人，先分别建档")));
     assertThat(created.status()).isEqualTo("CREATED");
     assertThat(created.duplicateScope()).isEqualTo(DuplicateScope.SAME_SCHOOL);
-    assertThat(count("select count(*) from admissions.customer where school_id=? and normalized_phone=?", SCHOOL, phone))
+    assertThat(
+            count(
+                "select count(*) from admissions.customer where school_id=? and normalized_phone=?",
+                SCHOOL,
+                phone))
         .isEqualTo(2);
     assertThat(
             scalar(
@@ -223,7 +232,8 @@ class DuplicateCheckTest {
             () ->
                 imports.preview(
                     new CustomerImportCommands.ImportPreviewRequest(
-                        List.of(row("他校导入", otherPhone), row("同校导入", samePhone), row("全新导入", fresh))),
+                        List.of(
+                            row("他校导入", otherPhone), row("同校导入", samePhone), row("全新导入", fresh))),
                     SCHOOL));
     assertThat(preview.rows()).hasSize(3);
     assertThat(preview.rows().get(0).outcome()).isEqualTo("CREATABLE");
@@ -294,8 +304,7 @@ class DuplicateCheckTest {
     var manualPage =
         as(
             MANAGER,
-            () ->
-                exceptions.search(SCHOOL, "2026-11-01", "2026-11-01", MANAGER, "MANUAL", 0, 20));
+            () -> exceptions.search(SCHOOL, "2026-11-01", "2026-11-01", MANAGER, "MANUAL", 0, 20));
     assertThat(manualPage.items()).hasSize(1);
     var event = manualPage.items().get(0);
     assertThat(event.customerId()).isEqualTo(manual.customer().id());
@@ -304,28 +313,23 @@ class DuplicateCheckTest {
     assertThat(event.source()).isEqualTo("MANUAL");
     assertThat(event.operatorId()).isEqualTo(MANAGER);
     assertThat(event.operatorName()).isEqualTo("王小管");
-    assertThat(manualPage.operators()).extracting(CustomerDuplicateExceptions.DuplicateExceptionOperator::id)
+    assertThat(manualPage.operators())
+        .extracting(CustomerDuplicateExceptions.DuplicateExceptionOperator::id)
         .contains(MANAGER);
 
     var importPage =
-        as(
-            MANAGER,
-            () ->
-                exceptions.search(SCHOOL, null, null, null, "IMPORT", 0, 20));
+        as(MANAGER, () -> exceptions.search(SCHOOL, null, null, null, "IMPORT", 0, 20));
     assertThat(importPage.items()).anyMatch(item -> "导入覆盖原因".equals(item.reason()));
     assertThat(importPage.items()).allMatch(item -> "IMPORT".equals(item.source()));
 
     var otherOperator =
         as(
             MANAGER,
-            () ->
-                exceptions.search(SCHOOL, "2026-11-01", "2026-11-01", OUTSIDER, null, 0, 20));
+            () -> exceptions.search(SCHOOL, "2026-11-01", "2026-11-01", OUTSIDER, null, 0, 20));
     assertThat(otherOperator.items()).isEmpty();
 
     var csv =
-        as(
-            MANAGER,
-            () -> exceptions.exportCsv(SCHOOL, "2026-11-01", "2026-11-01", null, "MANUAL"));
+        as(MANAGER, () -> exceptions.exportCsv(SCHOOL, "2026-11-01", "2026-11-01", null, "MANUAL"));
     assertThat(csv.fileName()).isEqualTo("重复客户例外-2026-11-01-2026-11-01.csv");
     assertThat(csv.csv()).startsWith("\uFEFF");
     assertThat(csv.csv()).contains("时间,客户编号,客户姓名,操作人,原因,来源");
@@ -335,7 +339,9 @@ class DuplicateCheckTest {
   void duplicateExceptionHttpRequiresPermissionAndSchoolScope() throws Exception {
     var manager = login(MANAGER_PASSWORD);
     var ok =
-        get(manager, "/api/admissions/customers/duplicate-exceptions?schoolId=" + SCHOOL + "&source=MANUAL");
+        get(
+            manager,
+            "/api/admissions/customers/duplicate-exceptions?schoolId=" + SCHOOL + "&source=MANUAL");
     assertThat(ok.statusCode()).isEqualTo(200);
     var body = CustomerStatisticsTest.JsonMapperHolder.MAPPER.readTree(ok.body());
     assertThat(body.has("items")).isTrue();
@@ -347,7 +353,11 @@ class DuplicateCheckTest {
                 .statusCode())
         .isEqualTo(403);
     assertThat(
-            get(outsider, "/api/admissions/customers/duplicate-check?schoolId=" + SCHOOL + "&phone=13800138000")
+            get(
+                    outsider,
+                    "/api/admissions/customers/duplicate-check?schoolId="
+                        + SCHOOL
+                        + "&phone=13800138000")
                 .statusCode())
         .isEqualTo(403);
 
@@ -357,7 +367,11 @@ class DuplicateCheckTest {
                 .statusCode())
         .isEqualTo(403);
     assertThat(
-            get(manager, "/api/admissions/customers/duplicate-exceptions?schoolId=" + SCHOOL + "&source=OTHER")
+            get(
+                    manager,
+                    "/api/admissions/customers/duplicate-exceptions?schoolId="
+                        + SCHOOL
+                        + "&source=OTHER")
                 .statusCode())
         .isEqualTo(400);
   }
@@ -424,14 +438,19 @@ class DuplicateCheckTest {
   }
 
   private HttpClient login(String password) throws Exception {
-    var username = "dup-" + (password.equals(MANAGER_PASSWORD) ? MANAGER : password.equals(LIMITED_PASSWORD) ? LIMITED : OUTSIDER);
+    var username =
+        "dup-"
+            + (password.equals(MANAGER_PASSWORD)
+                ? MANAGER
+                : password.equals(LIMITED_PASSWORD) ? LIMITED : OUTSIDER);
     var client =
         HttpClient.newBuilder()
             .cookieHandler(new CookieManager(null, CookiePolicy.ACCEPT_ALL))
             .build();
     var csrf = get(client, "/api/session/csrf");
     assertThat(csrf.statusCode()).isEqualTo(200);
-    var token = CustomerStatisticsTest.JsonMapperHolder.MAPPER.readTree(csrf.body()).get("token").asText();
+    var token =
+        CustomerStatisticsTest.JsonMapperHolder.MAPPER.readTree(csrf.body()).get("token").asText();
     var response =
         client.send(
             HttpRequest.newBuilder(URI.create("http://127.0.0.1:" + port + "/api/session/login"))
@@ -439,8 +458,10 @@ class DuplicateCheckTest {
                 .header("X-CSRF-TOKEN", token)
                 .POST(
                     HttpRequest.BodyPublishers.ofString(
-                        "username=" + URLEncoder.encode(username, StandardCharsets.UTF_8)
-                            + "&password=" + URLEncoder.encode(password, StandardCharsets.UTF_8)))
+                        "username="
+                            + URLEncoder.encode(username, StandardCharsets.UTF_8)
+                            + "&password="
+                            + URLEncoder.encode(password, StandardCharsets.UTF_8)))
                 .build(),
             HttpResponse.BodyHandlers.ofString());
     assertThat(response.statusCode()).isEqualTo(204);

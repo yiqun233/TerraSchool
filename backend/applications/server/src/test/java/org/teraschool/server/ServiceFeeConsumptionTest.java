@@ -75,9 +75,7 @@ class ServiceFeeConsumptionTest {
     var encoder =
         org.springframework.security.crypto.factory.PasswordEncoderFactories
             .createDelegatingPasswordEncoder();
-    Object[][] operators = {
-      {OPS, "fee-ops"}, {REVIEWER, "fee-reviewer"}, {LOCKER, "fee-locker"}
-    };
+    Object[][] operators = {{OPS, "fee-ops"}, {REVIEWER, "fee-reviewer"}, {LOCKER, "fee-locker"}};
     for (var entry : operators)
       update(
           "insert into identity.account(id,tenant_id,login,password_hash) values (?,?,?,?)",
@@ -107,12 +105,7 @@ class ServiceFeeConsumptionTest {
           SCHOOL,
           action);
     for (var action :
-        new String[] {
-          "ENROLLMENT_READ",
-          "FUNDS_READ",
-          "SERVICE_FEE_REVIEW",
-          "PERIOD_READ"
-        })
+        new String[] {"ENROLLMENT_READ", "FUNDS_READ", "SERVICE_FEE_REVIEW", "PERIOD_READ"})
       update(
           "insert into identity.account_permission(tenant_id,account_id,school_id,action,effect)"
               + " values (?,?,?,?,'ALLOW')",
@@ -168,7 +161,8 @@ class ServiceFeeConsumptionTest {
         OPS, () -> enrollments.approve(created.id(), new EnrollmentVersion(created.version())));
   }
 
-  ServiceFeeConsumptions.ServiceFeeConsumptionEntry register(UUID enrollmentId, String amount, String date, String memo) {
+  ServiceFeeConsumptions.ServiceFeeConsumptionEntry register(
+      UUID enrollmentId, String amount, String date, String memo) {
     return asActor(
         OPS,
         () ->
@@ -185,27 +179,28 @@ class ServiceFeeConsumptionTest {
         () ->
             serviceFees.register(
                 enrollmentId,
-                new ServiceFeeConsumptions.ServiceFeeConsumptionRegister(null, amount, date, memo, requestId)));
+                new ServiceFeeConsumptions.ServiceFeeConsumptionRegister(
+                    null, amount, date, memo, requestId)));
   }
 
-  ServiceFeeConsumptions.ServiceFeeConsumptionEntry review(UUID id, String decision, String reason) {
+  ServiceFeeConsumptions.ServiceFeeConsumptionEntry review(
+      UUID id, String decision, String reason) {
     return asActor(
         REVIEWER,
         () ->
             serviceFees.review(
-                id, new ServiceFeeConsumptions.ServiceFeeConsumptionReview(decision, reason, null)));
+                id,
+                new ServiceFeeConsumptions.ServiceFeeConsumptionReview(decision, reason, null)));
   }
 
   PeriodView lock(String period) {
     return asActor(
-        LOCKER,
-        () -> periodCommands.lock(SCHOOL, new LockPeriod(SCHOOL, period, "月末结账", null)));
+        LOCKER, () -> periodCommands.lock(SCHOOL, new LockPeriod(SCHOOL, period, "月末结账", null)));
   }
 
   void unlock(String period, long version) {
     asActor(
-        OPS,
-        () -> periodCommands.unlock(SCHOOL, new LockPeriod(SCHOOL, period, "更正", version)));
+        OPS, () -> periodCommands.unlock(SCHOOL, new LockPeriod(SCHOOL, period, "更正", version)));
   }
 
   String refundable(UUID enrollmentId) {
@@ -283,7 +278,8 @@ class ServiceFeeConsumptionTest {
                     () ->
                         serviceFees.review(
                             entry.id(),
-                            new ServiceFeeConsumptions.ServiceFeeConsumptionReview("APPROVE", "自己审", null))))
+                            new ServiceFeeConsumptions.ServiceFeeConsumptionReview(
+                                "APPROVE", "自己审", null))))
         .isInstanceOf(AccessDeniedException.class)
         .hasMessage("登记人不能审核自己提交的消费");
     assertThat(review(entry.id(), "APPROVE", "独立审核").status()).isEqualTo("APPROVED");

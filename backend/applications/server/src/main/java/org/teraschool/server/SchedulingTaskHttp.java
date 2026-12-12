@@ -23,7 +23,8 @@ class SchedulingTaskHttp {
   /** 保存一次排课预览：返回任务号、预览快照与失败解释。 */
   @PostMapping(value = "/api/teaching/scheduling-tasks", consumes = "application/json")
   @ResponseStatus(org.springframework.http.HttpStatus.CREATED)
-  SchedulingTaskOperations.TaskView save(@RequestBody SchedulingTaskOperations.TaskCommand command) {
+  SchedulingTaskOperations.TaskView save(
+      @RequestBody SchedulingTaskOperations.TaskCommand command) {
     return tasks.save(command);
   }
 
@@ -55,7 +56,10 @@ class SchedulingTaskHttp {
   ConfirmResponse confirm(@PathVariable UUID id, @RequestBody RequestIdCommand command) {
     var outcome = tasks.confirm(id, command.requestId());
     return new ConfirmResponse(
-        TaskResponse.of(outcome.task()), outcome.created(), outcome.skipped(), outcome.skippedEntries());
+        TaskResponse.of(outcome.task()),
+        outcome.created(),
+        outcome.skipped(),
+        outcome.skippedEntries());
   }
 
   /** 教室候选清单：带出优先级，供优先序维护使用。 */
@@ -77,7 +81,8 @@ class SchedulingTaskHttp {
 
   record TaskPageResponse(List<TaskResponse> items, int total, int page, int size) {}
 
-  record ConfirmResponse(TaskResponse task, int created, int skipped, List<String> skippedEntries) {}
+  record ConfirmResponse(
+      TaskResponse task, int created, int skipped, List<String> skippedEntries) {}
 
   /** 任务视图：预览与摘要以 JSON 快照原样返回，前端据此渲染失败解释。 */
   record TaskResponse(

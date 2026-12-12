@@ -72,9 +72,13 @@ class SchoolDeletionTest {
     assertThat(preview.blockers()).isEmpty();
     assertThat(preview.name()).isEqualTo(SCHOOL_NAME);
 
-    assertThat(schools.deleteSchool(school, new SchoolManagement.DeleteSchool(0L, "误建学校"))).isNotNull();
+    assertThat(schools.deleteSchool(school, new SchoolManagement.DeleteSchool(0L, "误建学校")))
+        .isNotNull();
 
-    assertThat(count("select count(*) from organization.unit where id=? and deleted_at is not null", school))
+    assertThat(
+            count(
+                "select count(*) from organization.unit where id=? and deleted_at is not null",
+                school))
         .isEqualTo(1);
     assertThat(
             count(
@@ -101,7 +105,9 @@ class SchoolDeletionTest {
     assertThatThrownBy(() -> schools.getSchool(school)).isInstanceOf(AccessDeniedException.class);
     assertThat(queries.overview().schools()).isEmpty();
     assertThat(queries.directory(SCHOOL_NAME, null, "SCHOOL", null, 0, 20).items()).isEmpty();
-    assertThat(schools.deletedSchools()).extracting(SchoolManagement.DeletedSchool::id).containsExactly(school);
+    assertThat(schools.deletedSchools())
+        .extracting(SchoolManagement.DeletedSchool::id)
+        .containsExactly(school);
   }
 
   @Test
@@ -120,15 +126,19 @@ class SchoolDeletionTest {
         .containsExactly("CAMPUS");
     assertThat(preview.blockers().get(0).count()).isEqualTo(1);
 
-    assertThatThrownBy(() -> schools.deleteSchool(school, new SchoolManagement.DeleteSchool(0L, "误建学校")))
+    assertThatThrownBy(
+            () -> schools.deleteSchool(school, new SchoolManagement.DeleteSchool(0L, "误建学校")))
         .isInstanceOfSatisfying(
             OrganizationBlocked.class,
             blocked -> {
               assertThat(blocked.code()).isEqualTo("SCHOOL_HAS_BLOCKERS");
-              assertThat(blocked.blockers()).extracting(OrganizationStateCheck.Blocker::code)
+              assertThat(blocked.blockers())
+                  .extracting(OrganizationStateCheck.Blocker::code)
                   .containsExactly("SCHOOL_HAS_CAMPUS");
             });
-    assertThat(count("select count(*) from organization.unit where id=? and deleted_at is null", school))
+    assertThat(
+            count(
+                "select count(*) from organization.unit where id=? and deleted_at is null", school))
         .isEqualTo(1);
   }
 
@@ -144,7 +154,8 @@ class SchoolDeletionTest {
         .extracting(SchoolManagement.DeletionBlocker::category)
         .containsExactly("EMPLOYEE");
 
-    assertThatThrownBy(() -> schools.deleteSchool(school, new SchoolManagement.DeleteSchool(0L, "误建学校")))
+    assertThatThrownBy(
+            () -> schools.deleteSchool(school, new SchoolManagement.DeleteSchool(0L, "误建学校")))
         .isInstanceOf(OrganizationBlocked.class);
   }
 
@@ -165,7 +176,8 @@ class SchoolDeletionTest {
         .extracting(SchoolManagement.DeletionBlocker::category)
         .containsExactly("ENROLLMENT");
 
-    assertThatThrownBy(() -> schools.deleteSchool(school, new SchoolManagement.DeleteSchool(0L, "误建学校")))
+    assertThatThrownBy(
+            () -> schools.deleteSchool(school, new SchoolManagement.DeleteSchool(0L, "误建学校")))
         .isInstanceOf(OrganizationBlocked.class);
   }
 
@@ -173,10 +185,12 @@ class SchoolDeletionTest {
   void deletedNameCanBeRecreatedBySameTenant() throws Exception {
     schools.deleteSchool(school, new SchoolManagement.DeleteSchool(0L, "误建学校"));
 
-    var recreated = schools.createSchool(new SchoolManagement.CreateSchool(UUID.randomUUID(), SCHOOL_NAME));
+    var recreated =
+        schools.createSchool(new SchoolManagement.CreateSchool(UUID.randomUUID(), SCHOOL_NAME));
 
     assertThat(recreated.id()).isNotEqualTo(school);
-    assertThat(queries.overview().schools()).extracting(OrganizationQueries.SchoolOverview::id)
+    assertThat(queries.overview().schools())
+        .extracting(OrganizationQueries.SchoolOverview::id)
         .containsExactly(recreated.id());
     assertThat(queries.directory(SCHOOL_NAME, null, "SCHOOL", null, 0, 20).items())
         .extracting(OrganizationQueries.DirectoryHit::id)
@@ -191,25 +205,37 @@ class SchoolDeletionTest {
 
     assertThat(restored.id()).isEqualTo(school);
     assertThat(restored.version()).isEqualTo(2L);
-    assertThat(queries.overview().schools()).extracting(OrganizationQueries.SchoolOverview::id)
+    assertThat(queries.overview().schools())
+        .extracting(OrganizationQueries.SchoolOverview::id)
         .containsExactly(school);
     assertThat(schools.deletedSchools()).isEmpty();
-    assertThat(count("select count(*) from audit.business_event where action='SCHOOL_RESTORED' and resource_id=?", school))
+    assertThat(
+            count(
+                "select count(*) from audit.business_event where action='SCHOOL_RESTORED' and resource_id=?",
+                school))
         .isEqualTo(1);
   }
 
   @Test
   void deletionRequiresReasonAndMatchingVersion() throws Exception {
-    assertThatThrownBy(() -> schools.deleteSchool(school, new SchoolManagement.DeleteSchool(0L, "  ")))
+    assertThatThrownBy(
+            () -> schools.deleteSchool(school, new SchoolManagement.DeleteSchool(0L, "  ")))
         .isInstanceOf(IllegalArgumentException.class)
         .hasMessageContaining("删除原因");
     assertThatThrownBy(
-            () -> schools.deleteSchool(school, new SchoolManagement.DeleteSchool(0L, "误建学校".repeat(100))))
+            () ->
+                schools.deleteSchool(
+                    school, new SchoolManagement.DeleteSchool(0L, "误建学校".repeat(100))))
         .isInstanceOf(IllegalArgumentException.class);
-    assertThatThrownBy(() -> schools.deleteSchool(school, new SchoolManagement.DeleteSchool(99L, "误建学校")))
+    assertThatThrownBy(
+            () -> schools.deleteSchool(school, new SchoolManagement.DeleteSchool(99L, "误建学校")))
         .isInstanceOf(OrganizationConflict.class)
-        .satisfies(error -> assertThat(((OrganizationConflict) error).code()).isEqualTo("VERSION_CONFLICT"));
-    assertThat(count("select count(*) from organization.unit where id=? and deleted_at is null", school))
+        .satisfies(
+            error ->
+                assertThat(((OrganizationConflict) error).code()).isEqualTo("VERSION_CONFLICT"));
+    assertThat(
+            count(
+                "select count(*) from organization.unit where id=? and deleted_at is null", school))
         .isEqualTo(1);
   }
 

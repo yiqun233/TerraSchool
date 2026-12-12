@@ -120,7 +120,8 @@ class CustomerAccessRequestService
           for (var row : rows) items.add(view(kind, row));
           var hasMore = items.size() > safeSize;
           if (hasMore) items = new ArrayList<>(items.subList(0, safeSize));
-          return new CustomerAccessRequest.CustomerAccessRequestPage(items, safePage, safeSize, hasMore);
+          return new CustomerAccessRequest.CustomerAccessRequestPage(
+              items, safePage, safeSize, hasMore);
         });
   }
 

@@ -64,8 +64,7 @@ class CustomerAccessRequestTest {
             "CUSTOMER_MAINTAIN",
             "CUSTOMER_PHONE_READ",
             "CUSTOMER_TRANSFER_APPLY",
-            "CUSTOMER_SHARE_APPLY"))
-      grant(A, action);
+            "CUSTOMER_SHARE_APPLY")) grant(A, action);
     for (var action : List.of("CUSTOMER_READ", "CUSTOMER_PHONE_READ")) grant(B, action);
     for (var action : List.of("CUSTOMER_READ", "CUSTOMER_ACCESS_AUDIT")) grant(LEAD, action);
   }
@@ -85,8 +84,9 @@ class CustomerAccessRequestTest {
     context.setAuthentication(
         new UsernamePasswordAuthenticationToken(EngineeringTest.principal(user), null, List.of()));
     SecurityContextHolder.setContext(context);
-    try (var trace = org.teraschool.platform.api.RequestTrace.open(
-        org.teraschool.platform.api.RequestTrace.Source.APPLICATION)) {
+    try (var trace =
+        org.teraschool.platform.api.RequestTrace.open(
+            org.teraschool.platform.api.RequestTrace.Source.APPLICATION)) {
       return work.get();
     } finally {
       SecurityContextHolder.setContext(old);
@@ -144,14 +144,26 @@ class CustomerAccessRequestTest {
                                 UUID.randomUUID(), customer.id(), B, "重复申请", null))))
         .isInstanceOf(CustomerConflict.class)
         .hasMessage("TRANSFER_REQUEST_PENDING");
-    assertThatThrownBy(() -> as(A, () -> access.decideTransfer(first.id(),
-        new CustomerAccessRequestCommands.Decision(first.version(), true, "自己审批"))))
+    assertThatThrownBy(
+            () ->
+                as(
+                    A,
+                    () ->
+                        access.decideTransfer(
+                            first.id(),
+                            new CustomerAccessRequestCommands.Decision(
+                                first.version(), true, "自己审批"))))
         .isInstanceOfAny(
             org.springframework.security.access.AccessDeniedException.class,
             CustomerConflict.class);
     var approved =
-        as(LEAD, () -> access.decideTransfer(first.id(),
-            new CustomerAccessRequestCommands.Decision(first.version(), true, "同意转由 B 跟进")));
+        as(
+            LEAD,
+            () ->
+                access.decideTransfer(
+                    first.id(),
+                    new CustomerAccessRequestCommands.Decision(
+                        first.version(), true, "同意转由 B 跟进")));
     assertThat(approved.status()).isEqualTo("APPROVED");
     assertThat(canSee(B, customer.id())).isTrue();
     assertThat(canSee(A, customer.id())).isFalse();
@@ -162,25 +174,37 @@ class CustomerAccessRequestTest {
     var customer = created(A, "共享客户");
     var request = UUID.randomUUID();
     var created =
-        as(A,
+        as(
+            A,
             () ->
                 access.createShare(
                     new CustomerAccessRequestCommands.ShareCreate(
                         request, customer.id(), List.of(B), "请 B 协助回访", null)));
     assertThat(created.status()).isEqualTo("PENDING");
-    assertThat(as(A, () -> access.createShare(
-        new CustomerAccessRequestCommands.ShareCreate(request, customer.id(), List.of(B), "请 B 协助回访", null))).id())
+    assertThat(
+            as(
+                    A,
+                    () ->
+                        access.createShare(
+                            new CustomerAccessRequestCommands.ShareCreate(
+                                request, customer.id(), List.of(B), "请 B 协助回访", null)))
+                .id())
         .isEqualTo(created.id());
     var approved =
-        as(LEAD, () -> access.decideShare(created.id(),
-            new CustomerAccessRequestCommands.Decision(created.version(), true, "同意共享")));
+        as(
+            LEAD,
+            () ->
+                access.decideShare(
+                    created.id(),
+                    new CustomerAccessRequestCommands.Decision(created.version(), true, "同意共享")));
     assertThat(approved.status()).isEqualTo("APPROVED");
     assertThat(canSee(B, customer.id())).isTrue();
     assertThat(as(A, () -> accessQueries.shares(customer.id()))).hasSize(1);
     assertThat(as(B, () -> followupQueries.list(customer.id(), 0, 20).items())).isEmpty();
     assertThatThrownBy(
             () ->
-                as(B,
+                as(
+                    B,
                     () ->
                         followups.create(
                             customer.id(),
@@ -195,21 +219,26 @@ class CustomerAccessRequestTest {
   void withdrawClosesPendingRequestAndBlocksDecision() {
     var customer = created(A, "撤回客户");
     var pending =
-        as(A,
+        as(
+            A,
             () ->
                 access.createTransfer(
                     new CustomerAccessRequestCommands.TransferCreate(
                         UUID.randomUUID(), customer.id(), B, "先申请后撤回", null)));
-    var withdrawn =
-        as(A, () -> access.withdrawTransfer(pending.id(), pending.version()));
+    var withdrawn = as(A, () -> access.withdrawTransfer(pending.id(), pending.version()));
     assertThat(withdrawn.status()).isEqualTo("WITHDRAWN");
     assertThat(as(LEAD, () -> accessQueries.transferRequests(SCHOOL, "WITHDRAWN", 0, 20).items()))
         .extracting(CustomerAccessRequest::id)
         .contains(withdrawn.id());
     assertThatThrownBy(
             () ->
-                as(LEAD, () -> access.decideTransfer(withdrawn.id(),
-                    new CustomerAccessRequestCommands.Decision(withdrawn.version(), true, "无效审批"))))
+                as(
+                    LEAD,
+                    () ->
+                        access.decideTransfer(
+                            withdrawn.id(),
+                            new CustomerAccessRequestCommands.Decision(
+                                withdrawn.version(), true, "无效审批"))))
         .isInstanceOf(CustomerConflict.class)
         .hasMessage("ACCESS_REQUEST_ALREADY_DECIDED");
   }

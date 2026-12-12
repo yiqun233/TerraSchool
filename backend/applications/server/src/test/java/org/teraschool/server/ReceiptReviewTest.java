@@ -65,20 +65,30 @@ class ReceiptReviewTest {
     update("insert into identity.tenant(id,name) values (?,?)", TENANT, "审核台机构");
     update(
         "insert into organization.unit(id,tenant_id,school_id,kind,name) values (?,?,?,'SCHOOL','审核台学校')",
-        SCHOOL, TENANT, SCHOOL);
+        SCHOOL,
+        TENANT,
+        SCHOOL);
     update(
         "insert into organization.unit(id,tenant_id,school_id,kind,name) values (?,?,?,'CAMPUS','东校区')",
-        CAMPUS_A, TENANT, SCHOOL);
+        CAMPUS_A,
+        TENANT,
+        SCHOOL);
     update(
         "insert into organization.unit(id,tenant_id,school_id,kind,name) values (?,?,?,'CAMPUS','西校区')",
-        CAMPUS_B, TENANT, SCHOOL);
+        CAMPUS_B,
+        TENANT,
+        SCHOOL);
     for (var pair :
         List.of(
-            new Object[] {STUDENT_A, "R001", CAMPUS_A},
-            new Object[] {STUDENT_B, "R002", CAMPUS_B}))
+            new Object[] {STUDENT_A, "R001", CAMPUS_A}, new Object[] {STUDENT_B, "R002", CAMPUS_B}))
       update(
           "insert into archive.student(id,tenant_id,student_no,name,sex,school_id,campus_id) values (?,?,?,?,'FEMALE',?,?)",
-          pair[0], TENANT, pair[1], "审核学员" + pair[1], SCHOOL, pair[2]);
+          pair[0],
+          TENANT,
+          pair[1],
+          "审核学员" + pair[1],
+          SCHOOL,
+          pair[2]);
     for (var pair :
         List.of(
             new Object[] {ENROLLMENT_A, STUDENT_A, CAMPUS_A, "审核课程A"},
@@ -87,8 +97,16 @@ class ReceiptReviewTest {
           "insert into enrollment.enrollment(id,tenant_id,school_id,student_id,enrollment_no,product_id,"
               + "price_version_id,curriculum_name,product_name,price,hours,settlement_mode,status,campus_id) values"
               + " (?,?,?,?,?,?,?,?,?,'1000.00','10',0,'ACTIVE',?)",
-          pair[0], TENANT, SCHOOL, pair[1], "E-" + pair[1], UUID.randomUUID(), UUID.randomUUID(), pair[3],
-          pair[3], pair[2]);
+          pair[0],
+          TENANT,
+          SCHOOL,
+          pair[1],
+          "E-" + pair[1],
+          UUID.randomUUID(),
+          UUID.randomUUID(),
+          pair[3],
+          pair[3],
+          pair[2]);
     for (var row :
         List.of(
             new Object[] {RECEIPT_A, STUDENT_A, ENROLLMENT_A, "300.00", "CASH", DAY_1, "R-A"},
@@ -98,7 +116,14 @@ class ReceiptReviewTest {
           "insert into funds.receipt(id,tenant_id,school_id,student_id,intended_enrollment_id,amount,"
               + "method,occurred_on,status,purpose,method_label_snapshot,purpose_label_snapshot)"
               + " values (?,?,?,?,?,?,?,?,'CONFIRMED','UNSPECIFIED',?,'预收或历史收款')",
-          row[0], TENANT, SCHOOL, row[1], row[2], new BigDecimal((String) row[3]), row[4], row[5],
+          row[0],
+          TENANT,
+          SCHOOL,
+          row[1],
+          row[2],
+          new BigDecimal((String) row[3]),
+          row[4],
+          row[5],
           "CASH".equals(row[4]) ? "现金" : "银行转账");
     var encoder = PasswordEncoderFactories.createDelegatingPasswordEncoder();
     for (var entry :
@@ -109,19 +134,29 @@ class ReceiptReviewTest {
             .entrySet())
       update(
           "insert into identity.account(id,tenant_id,login,password_hash) values (?,?,?,?)",
-          entry.getKey(), TENANT, entry.getValue(), encoder.encode(PASSWORD));
+          entry.getKey(),
+          TENANT,
+          entry.getValue(),
+          encoder.encode(PASSWORD));
     for (var action : new String[] {"FUNDS_READ", "RECEIPT_REVIEW"})
       update(
           "insert into identity.account_permission(tenant_id,account_id,school_id,action,effect) values (?,?,?,?,'ALLOW')",
-          TENANT, REVIEWER, SCHOOL, action);
-    for (var action :
-        new String[] {"FUNDS_READ", "RECEIPT_REVIEW", "RECEIPT_REVIEW_DATE_CORRECT"})
+          TENANT,
+          REVIEWER,
+          SCHOOL,
+          action);
+    for (var action : new String[] {"FUNDS_READ", "RECEIPT_REVIEW", "RECEIPT_REVIEW_DATE_CORRECT"})
       update(
           "insert into identity.account_permission(tenant_id,account_id,school_id,action,effect) values (?,?,?,?,'ALLOW')",
-          TENANT, CORRECTOR, SCHOOL, action);
+          TENANT,
+          CORRECTOR,
+          SCHOOL,
+          action);
     update(
         "insert into identity.account_permission(tenant_id,account_id,school_id,action,effect) values (?,?,?,'FUNDS_READ','ALLOW')",
-        TENANT, VIEWER, SCHOOL);
+        TENANT,
+        VIEWER,
+        SCHOOL);
   }
 
   <T> T asActor(UUID account, Supplier<T> work) {
@@ -150,7 +185,8 @@ class ReceiptReviewTest {
   @Test
   @Order(1)
   void summariesGroupByDayMethodAndCampus() {
-    var rows = asActor(REVIEWER, () -> queries.summaries(SCHOOL, DAY_1.toString(), DAY_2.toString()));
+    var rows =
+        asActor(REVIEWER, () -> queries.summaries(SCHOOL, DAY_1.toString(), DAY_2.toString()));
     assertThat(rows).hasSize(3);
     assertThat(rows)
         .anySatisfy(
@@ -178,10 +214,13 @@ class ReceiptReviewTest {
               assertThat(row.amount()).isEqualTo("500.00");
             });
     // 只查一天不应带上其他日期。
-    assertThat(asActor(REVIEWER, () -> queries.summaries(SCHOOL, DAY_2.toString(), DAY_2.toString())))
+    assertThat(
+            asActor(REVIEWER, () -> queries.summaries(SCHOOL, DAY_2.toString(), DAY_2.toString())))
         .hasSize(1);
     assertThatThrownBy(
-            () -> asActor(REVIEWER, () -> queries.summaries(SCHOOL, DAY_2.toString(), DAY_1.toString())))
+            () ->
+                asActor(
+                    REVIEWER, () -> queries.summaries(SCHOOL, DAY_2.toString(), DAY_1.toString())))
         .isInstanceOf(IllegalArgumentException.class)
         .hasMessageContaining("结束日期不得早于开始日期");
   }
@@ -229,7 +268,9 @@ class ReceiptReviewTest {
     assertThat(
             scalar(
                 "select count(*) from audit.funds_event where tenant_id=? and action='RECEIPT_REVIEWED' and resource_id in (?,?)",
-                TENANT, RECEIPT_A, RECEIPT_B))
+                TENANT,
+                RECEIPT_A,
+                RECEIPT_B))
         .isEqualTo(2);
     var again =
         asActor(
@@ -250,23 +291,27 @@ class ReceiptReviewTest {
     assertThat(
             scalar(
                 "select count(*) from audit.funds_event where tenant_id=? and action='RECEIPT_REVIEWED' and resource_id=?",
-                TENANT, RECEIPT_C))
+                TENANT,
+                RECEIPT_C))
         .isEqualTo(1);
     assertThat(
             scalar(
                 "select count(*) from funds.receipt_review where tenant_id=? and receipt_id=?",
-                TENANT, RECEIPT_C))
+                TENANT,
+                RECEIPT_C))
         .isEqualTo(1);
     var details =
         asActor(REVIEWER, () -> queries.details(SCHOOL, DAY_1.toString(), DAY_2.toString()));
     assertThat(details).allSatisfy(row -> assertThat(row.reviewed()).isTrue());
-    assertThat(details).anySatisfy(row -> assertThat(row.reviewedBy()).isEqualTo(loginName("review-checker")));
+    assertThat(details)
+        .anySatisfy(row -> assertThat(row.reviewedBy()).isEqualTo(loginName("review-checker")));
   }
 
   @Test
   @Order(4)
   void reviewDateCorrectionRequiresPermissionAndAudits() throws Exception {
-    var correction = new CorrectReceiptReviewDate(UUID.randomUUID(), RECEIPT_A, DAY_1.toString(), "录入时看错");
+    var correction =
+        new CorrectReceiptReviewDate(UUID.randomUUID(), RECEIPT_A, DAY_1.toString(), "录入时看错");
     assertThatThrownBy(() -> asActor(REVIEWER, () -> commands.correctReviewDate(correction)))
         .isInstanceOf(org.springframework.security.access.AccessDeniedException.class);
     assertThatThrownBy(
@@ -275,7 +320,8 @@ class ReceiptReviewTest {
                     CORRECTOR,
                     () ->
                         commands.correctReviewDate(
-                            new CorrectReceiptReviewDate(UUID.randomUUID(), RECEIPT_A, DAY_1.toString(), "  "))))
+                            new CorrectReceiptReviewDate(
+                                UUID.randomUUID(), RECEIPT_A, DAY_1.toString(), "  "))))
         .isInstanceOf(IllegalArgumentException.class)
         .hasMessageContaining("更正原因不能为空");
     var detail = asActor(CORRECTOR, () -> commands.correctReviewDate(correction));
@@ -285,7 +331,8 @@ class ReceiptReviewTest {
                 "select count(*) from audit.funds_event where tenant_id=? and action='RECEIPT_REVIEW_DATE_CORRECTED' and resource_id=? and changed_fields like 'reviewed_on:%->"
                     + DAY_1
                     + ";reason=录入时看错'",
-                TENANT, RECEIPT_A))
+                TENANT,
+                RECEIPT_A))
         .isEqualTo(1);
     // 同请求号重放不再重复写审计。
     var replay = asActor(CORRECTOR, () -> commands.correctReviewDate(correction));
@@ -301,7 +348,8 @@ class ReceiptReviewTest {
                     CORRECTOR,
                     () ->
                         commands.correctReviewDate(
-                            new CorrectReceiptReviewDate(UUID.randomUUID(), UUID.randomUUID(), DAY_1.toString(), "不存在"))))
+                            new CorrectReceiptReviewDate(
+                                UUID.randomUUID(), UUID.randomUUID(), DAY_1.toString(), "不存在"))))
         .isInstanceOf(FundsConflict.class)
         .hasMessageContaining("RECEIPT_NOT_REVIEWED");
   }
@@ -309,12 +357,18 @@ class ReceiptReviewTest {
   @Test
   @Order(5)
   void exportCsvHasBomAndAudits() throws Exception {
-    var summary = asActor(REVIEWER, () -> queries.exportCsv(SCHOOL, DAY_1.toString(), DAY_2.toString(), "SUMMARY"));
+    var summary =
+        asActor(
+            REVIEWER,
+            () -> queries.exportCsv(SCHOOL, DAY_1.toString(), DAY_2.toString(), "SUMMARY"));
     assertThat(summary).startsWith("\ufeff");
     assertThat(summary).contains("收款日期,收款方式,学校,校区,笔数,金额");
     assertThat(summary).contains("东校区");
     assertThat(summary).contains("500.00");
-    var detail = asActor(REVIEWER, () -> queries.exportCsv(SCHOOL, DAY_1.toString(), DAY_2.toString(), "DETAIL"));
+    var detail =
+        asActor(
+            REVIEWER,
+            () -> queries.exportCsv(SCHOOL, DAY_1.toString(), DAY_2.toString(), "DETAIL"));
     assertThat(detail).startsWith("\ufeff");
     assertThat(detail).contains("收款编号,学员号,学员姓名,报名号,商品,学校,校区,金额,方式,到账日,状态,审核状态,审核日期,审核人,审核时间");
     assertThat(detail).contains(loginName("review-checker"));
@@ -324,7 +378,10 @@ class ReceiptReviewTest {
                 TENANT))
         .isEqualTo(2);
     assertThatThrownBy(
-            () -> asActor(REVIEWER, () -> queries.exportCsv(SCHOOL, DAY_1.toString(), DAY_2.toString(), "ALL")))
+            () ->
+                asActor(
+                    REVIEWER,
+                    () -> queries.exportCsv(SCHOOL, DAY_1.toString(), DAY_2.toString(), "ALL")))
         .isInstanceOf(IllegalArgumentException.class)
         .hasMessageContaining("导出模式须为 SUMMARY 或 DETAIL");
   }
@@ -333,7 +390,9 @@ class ReceiptReviewTest {
   @Order(6)
   void permissionSplitAndHttpWiring() throws Exception {
     assertThatThrownBy(
-            () -> asActor(VIEWER, () -> queries.summaries(SCHOOL, DAY_1.toString(), DAY_2.toString())))
+            () ->
+                asActor(
+                    VIEWER, () -> queries.summaries(SCHOOL, DAY_1.toString(), DAY_2.toString())))
         .isInstanceOf(org.springframework.security.access.AccessDeniedException.class);
     assertThatThrownBy(
             () ->
@@ -356,7 +415,15 @@ class ReceiptReviewTest {
     assertThat(JSON.readTree(detail.body()).size()).isEqualTo(3);
 
     var exported =
-        get(reviewer, "/api/funds/receipt-reviews/export?schoolId=" + SCHOOL + "&from=" + DAY_1 + "&to=" + DAY_2 + "&mode=SUMMARY");
+        get(
+            reviewer,
+            "/api/funds/receipt-reviews/export?schoolId="
+                + SCHOOL
+                + "&from="
+                + DAY_1
+                + "&to="
+                + DAY_2
+                + "&mode=SUMMARY");
     assertThat(exported.statusCode()).isEqualTo(200);
     assertThat(exported.body()).startsWith("\ufeff");
     var viewer = loggedIn("review-viewer");
@@ -407,6 +474,7 @@ class ReceiptReviewTest {
   static String loginName(String base) {
     return base + "-" + TENANT.toString().substring(0, 8);
   }
+
   HttpClient loggedIn(String login) throws Exception {
     var client = client();
     var token = JSON.readTree(get(client, "/api/session/csrf").body()).get("token").asText();

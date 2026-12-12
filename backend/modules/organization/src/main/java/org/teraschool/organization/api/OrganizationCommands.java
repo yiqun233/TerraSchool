@@ -11,5 +11,4 @@ public interface OrganizationCommands {
 
   /** 保存一对校区之间的通勤分钟数；分钟 0 删除该条。 */
   CampusDistance saveCampusDistance(SaveCampusDistance command);
-
 }

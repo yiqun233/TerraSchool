@@ -22,8 +22,7 @@ import org.teraschool.teaching.api.*;
 /**
  * 课次调整闭环：拖拽可行性候选、冲突中心筛选与跨校通勤提示、改派警告、链式调课方案排序、课次处理轨迹与调课通知。
  *
- * <p>每个用例使用互不重叠的日期，避免同一个临时库里相互干扰；班级与课次都走真实服务命令创建，
- * 只有校区、休息日这类没有专用命令的夹具才直接写库。
+ * <p>每个用例使用互不重叠的日期，避免同一个临时库里相互干扰；班级与课次都走真实服务命令创建， 只有校区、休息日这类没有专用命令的夹具才直接写库。
  */
 @SpringBootTest(webEnvironment = SpringBootTest.WebEnvironment.RANDOM_PORT)
 class LessonAdjustmentTest {
@@ -176,7 +175,8 @@ class LessonAdjustmentTest {
     var previous = SecurityContextHolder.getContext();
     var context = SecurityContextHolder.createEmptyContext();
     context.setAuthentication(
-        new UsernamePasswordAuthenticationToken(EngineeringTest.principal(account), null, List.of()));
+        new UsernamePasswordAuthenticationToken(
+            EngineeringTest.principal(account), null, List.of()));
     SecurityContextHolder.setContext(context);
     try {
       return work.get();
@@ -255,8 +255,8 @@ class LessonAdjustmentTest {
   }
 
   long lessonVersion(UUID lessonId) {
-    return ((Number) rows("select version from teaching.lesson where id=?", lessonId).get(0)
-            .get("version"))
+    return ((Number)
+            rows("select version from teaching.lesson where id=?", lessonId).get(0).get("version"))
         .longValue();
   }
 
@@ -273,7 +273,10 @@ class LessonAdjustmentTest {
             () -> teachingQueries.lessonMoveOptions(lessonId, day.toString(), day.toString(), 30));
     assertThat(options).isNotEmpty();
     var clash =
-        options.stream().filter(option -> "14:00".equals(option.startsAt())).findFirst().orElseThrow();
+        options.stream()
+            .filter(option -> "14:00".equals(option.startsAt()))
+            .findFirst()
+            .orElseThrow();
     assertThat(clash.available()).isFalse();
     assertThat(clash.reason()).isEqualTo("TEACHER_CLASH");
     assertThat(clash.severity()).isEqualTo("ERROR");
@@ -281,7 +284,10 @@ class LessonAdjustmentTest {
     assertThat(clash.endsAt()).isEqualTo("15:00");
     assertThat(clash.date()).isEqualTo(day.toString());
     var free =
-        options.stream().filter(option -> "08:00".equals(option.startsAt())).findFirst().orElseThrow();
+        options.stream()
+            .filter(option -> "08:00".equals(option.startsAt()))
+            .findFirst()
+            .orElseThrow();
     assertThat(free.available()).isTrue();
     assertThat(free.severity()).isEqualTo("OK");
     assertThat(free.reason()).isNull();
@@ -335,8 +341,7 @@ class LessonAdjustmentTest {
     var classB = newClass(SCHOOL, CURRICULUM, CAMPUS_A, BASE, BASE.plusDays(30));
     var lessonB = newLesson(classB, day, "09:30", "10:30", TEACHER2, ROOM2);
     // 建课命令会拦同教室冲突，冲突中心要看的“历史脏数据”只能直接改库造出来。
-    update(
-        "update teaching.lesson set room_id=?,room_name='A101' where id=?", ROOM, lessonB);
+    update("update teaching.lesson set room_id=?,room_name='A101' where id=?", ROOM, lessonB);
     var otherClass = newClass(OTHER_SCHOOL, OTHER_CURRICULUM, CAMPUS_C, BASE, BASE.plusDays(30));
     var travelLesson = newLesson(otherClass, day, "10:10", "11:10", null, ROOM_B);
     // 跨校课次的教师列是维护后才有的快照，夹具直接补齐，避免依赖改派链路。
@@ -349,7 +354,14 @@ class LessonAdjustmentTest {
             OPS,
             () ->
                 teachingQueries.schoolConflicts(
-                    SCHOOL, day.toString(), day.toString(), "TRAVEL_TOO_SHORT", null, null, null, null));
+                    SCHOOL,
+                    day.toString(),
+                    day.toString(),
+                    "TRAVEL_TOO_SHORT",
+                    null,
+                    null,
+                    null,
+                    null));
     assertThat(travel).hasSize(1);
     var warn = travel.get(0);
     assertThat(warn.type()).isEqualTo("TRAVEL_TOO_SHORT");
@@ -376,14 +388,22 @@ class LessonAdjustmentTest {
                 teachingQueries.schoolConflicts(
                     SCHOOL, day.toString(), day.toString(), null, classB, null, null, null));
     assertThat(byClass).isNotEmpty();
-    assertThat(byClass).allSatisfy(conflict -> assertThat(conflict.type()).isNotEqualTo("TRAVEL_TOO_SHORT"));
+    assertThat(byClass)
+        .allSatisfy(conflict -> assertThat(conflict.type()).isNotEqualTo("TRAVEL_TOO_SHORT"));
     assertThat(byClass).allSatisfy(conflict -> assertThat(conflict.className()).isNotBlank());
     var byTeacherAndType =
         asActor(
             OPS,
             () ->
                 teachingQueries.schoolConflicts(
-                    SCHOOL, day.toString(), day.toString(), "TRAVEL_TOO_SHORT", null, TEACHER2, null, null));
+                    SCHOOL,
+                    day.toString(),
+                    day.toString(),
+                    "TRAVEL_TOO_SHORT",
+                    null,
+                    TEACHER2,
+                    null,
+                    null));
     assertThat(byTeacherAndType).isEmpty();
     assertThatThrownBy(
             () ->
@@ -417,7 +437,9 @@ class LessonAdjustmentTest {
             OPS,
             () ->
                 teaching.reassignTeacher(
-                    TEACHER, new ReassignTeacher(UUID.randomUUID(), day.toString(), day.toString(), TEACHER2)));
+                    TEACHER,
+                    new ReassignTeacher(
+                        UUID.randomUUID(), day.toString(), day.toString(), TEACHER2)));
     assertThat(outcome.done()).isEqualTo(1);
     assertThat(outcome.skipped()).isEmpty();
     assertThat(outcome.warningCount()).isEqualTo(1);
@@ -425,7 +447,8 @@ class LessonAdjustmentTest {
     var warning = outcome.warnings().get(0);
     assertThat(warning.lessonId()).isEqualTo(lessonId);
     assertThat(warning.code()).isEqualTo("TRAVEL_TOO_SHORT_NO_TEACHER");
-    var stored = rows("select teacher_id,clash_flags from teaching.lesson where id=?", lessonId).get(0);
+    var stored =
+        rows("select teacher_id,clash_flags from teaching.lesson where id=?", lessonId).get(0);
     assertThat(stored.get("teacher_id")).isNull();
     assertThat((String) stored.get("clash_flags")).contains("TEACHER_DISTANCE_CLASH");
     var notice =
@@ -493,8 +516,7 @@ class LessonAdjustmentTest {
         .isEqualTo(1);
     for (int i = 1; i < timeline.size(); i++)
       assertThat(timeline.get(i - 1).at()).isGreaterThanOrEqualTo(timeline.get(i).at());
-    assertThatThrownBy(
-            () -> asActor(OUTSIDER, () -> teachingQueries.lessonTimeline(lessonId, 50)))
+    assertThatThrownBy(() -> asActor(OUTSIDER, () -> teachingQueries.lessonTimeline(lessonId, 50)))
         .isInstanceOf(AccessDeniedException.class);
   }
 
@@ -511,23 +533,26 @@ class LessonAdjustmentTest {
         () ->
             teaching.rescheduleLesson(
                 lessonId,
-                new RescheduleLesson(
-                    requestId, version, day.toString(), "11:00", "12:00", "调课")));
+                new RescheduleLesson(requestId, version, day.toString(), "11:00", "12:00", "调课")));
     var notices =
         rows(
             "select recipient_account_id,event_key from teaching.notification where ref_id=? and kind='LESSON_RESCHEDULED'",
             lessonId);
     // 一次调课只投递一条事件键：操作人与校内教务各一条，不再重复生成旧键消息。
     assertThat(notices).hasSize(2);
-    assertThat(notices).anySatisfy(
+    assertThat(notices)
+        .anySatisfy(
             row -> {
               assertThat(row.get("recipient_account_id")).isEqualTo(OPS);
-              assertThat((String) row.get("event_key")).contains("teaching:school:LESSON_RESCHEDULED:");
+              assertThat((String) row.get("event_key"))
+                  .contains("teaching:school:LESSON_RESCHEDULED:");
             });
-    assertThat(notices).anySatisfy(
+    assertThat(notices)
+        .anySatisfy(
             row -> {
               assertThat(row.get("recipient_account_id")).isEqualTo(STAFF);
-              assertThat((String) row.get("event_key")).contains("teaching:school:LESSON_RESCHEDULED:");
+              assertThat((String) row.get("event_key"))
+                  .contains("teaching:school:LESSON_RESCHEDULED:");
             });
     // 同请求、同事实重放：直接返回，不再新增通知行。
     asActor(
@@ -535,8 +560,7 @@ class LessonAdjustmentTest {
         () ->
             teaching.rescheduleLesson(
                 lessonId,
-                new RescheduleLesson(
-                    requestId, version, day.toString(), "11:00", "12:00", "调课")));
+                new RescheduleLesson(requestId, version, day.toString(), "11:00", "12:00", "调课")));
     var afterReplay =
         rows(
             "select count(*) as total from teaching.notification where ref_id=? and kind='LESSON_RESCHEDULED'",
@@ -573,7 +597,9 @@ class LessonAdjustmentTest {
             () ->
                 asActor(
                     OPS,
-                    () -> teachingQueries.lessonMoveOptions(lessonId, day.toString(), day.toString(), 1)))
+                    () ->
+                        teachingQueries.lessonMoveOptions(
+                            lessonId, day.toString(), day.toString(), 1)))
         .isInstanceOf(IllegalArgumentException.class)
         .hasMessageContaining("候选间隔需在 5 到 120 分钟之间");
   }
@@ -588,7 +614,8 @@ class LessonAdjustmentTest {
         OPS,
         () ->
             teaching.reassignTeacher(
-                TEACHER, new ReassignTeacher(UUID.randomUUID(), day.toString(), day.toString(), TEACHER2)));
+                TEACHER,
+                new ReassignTeacher(UUID.randomUUID(), day.toString(), day.toString(), TEACHER2)));
     var timeline = asActor(OPS, () -> teachingQueries.lessonTimeline(lessonId, 100));
     var actions = timeline.stream().map(entry -> entry.action()).toList();
     // 创建、发布、改派都只在审计表留痕，轨迹要把它们翻成中文动作返回。

@@ -28,8 +28,7 @@ import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.json.JsonMapper;
 
 /**
- * 问卷模板：草稿题目维护、发布固化版本、改题走新版本、答卷提交与去重、必填与选项校验、关闭后拒收、结果分布与
- * CSV 导出、权限与可见性。
+ * 问卷模板：草稿题目维护、发布固化版本、改题走新版本、答卷提交与去重、必填与选项校验、关闭后拒收、结果分布与 CSV 导出、权限与可见性。
  *
  * <p>全部用例走 HTTP 端点，覆盖 JSON 契约与权限过滤；答卷人按“本校在职员工”构造，与真实登录用户一致。
  */
@@ -295,7 +294,8 @@ class SurveyTemplateTest {
     var surveyId = created.get("id").asText();
     var questionId = created.get("questions").get(0).get("id").asText();
     var publishId =
-        MAPPER.readTree(publish(admin, surveyId, "SCHOOL", null, openFrom(), openTo(), false).body())
+        MAPPER
+            .readTree(publish(admin, surveyId, "SCHOOL", null, openFrom(), openTo(), false).body())
             .get("id")
             .asText();
 
@@ -341,7 +341,8 @@ class SurveyTemplateTest {
     var singleId = created.get("questions").get(0).get("id").asText();
     var ratingId = created.get("questions").get(1).get("id").asText();
     var publishId =
-        MAPPER.readTree(publish(admin, surveyId, "SCHOOL", null, openFrom(), openTo(), false).body())
+        MAPPER
+            .readTree(publish(admin, surveyId, "SCHOOL", null, openFrom(), openTo(), false).body())
             .get("id")
             .asText();
 
@@ -375,7 +376,8 @@ class SurveyTemplateTest {
     var surveyId = created.get("id").asText();
     var questionId = created.get("questions").get(0).get("id").asText();
     var publishId =
-        MAPPER.readTree(publish(admin, surveyId, "SCHOOL", null, openFrom(), openTo(), false).body())
+        MAPPER
+            .readTree(publish(admin, surveyId, "SCHOOL", null, openFrom(), openTo(), false).body())
             .get("id")
             .asText();
 
@@ -407,7 +409,8 @@ class SurveyTemplateTest {
     var surveyId = created.get("id").asText();
     var questionId = created.get("questions").get(0).get("id").asText();
     var publishId =
-        MAPPER.readTree(
+        MAPPER
+            .readTree(
                 publish(
                         admin,
                         surveyId,
@@ -444,7 +447,8 @@ class SurveyTemplateTest {
     var multiId = created.get("questions").get(1).get("id").asText();
     var ratingId = created.get("questions").get(2).get("id").asText();
     var publishId =
-        MAPPER.readTree(publish(admin, surveyId, "CLASS", CLASS, openFrom(), openTo(), false).body())
+        MAPPER
+            .readTree(publish(admin, surveyId, "CLASS", CLASS, openFrom(), openTo(), false).body())
             .get("id")
             .asText();
 
@@ -506,7 +510,8 @@ class SurveyTemplateTest {
     var singleId = created.get("questions").get(0).get("id").asText();
     var ratingId = created.get("questions").get(1).get("id").asText();
     var publishId =
-        MAPPER.readTree(publish(admin, surveyId, "SCHOOL", null, openFrom(), openTo(), false).body())
+        MAPPER
+            .readTree(publish(admin, surveyId, "SCHOOL", null, openFrom(), openTo(), false).body())
             .get("id")
             .asText();
     submit(
@@ -520,7 +525,8 @@ class SurveyTemplateTest {
         .withFailMessage("导出失败: %s %s", export.statusCode(), export.body())
         .isEqualTo(200);
     assertThat(export.headers().firstValue("content-type").orElse("")).contains("text/csv");
-    assertThat(export.headers().firstValue("content-disposition").orElse("")).contains("attachment");
+    assertThat(export.headers().firstValue("content-disposition").orElse(""))
+        .contains("attachment");
     var csv = export.body();
     assertThat(csv).startsWith("\uFEFF");
     var rows = csv.substring(1).split("\n");
@@ -536,10 +542,12 @@ class SurveyTemplateTest {
     reader = login("survey-" + READER, READER_PASSWORD);
     nobody = login("survey-" + NOBODY, NOBODY_PASSWORD);
     outsider = login("survey-" + OUTSIDER, OUTSIDER_PASSWORD);
-    var created = create(admin, UUID.randomUUID(), uniqueName("权限"), null, List.of(single("满意度", true)));
+    var created =
+        create(admin, UUID.randomUUID(), uniqueName("权限"), null, List.of(single("满意度", true)));
     var surveyId = created.get("id").asText();
     var publishId =
-        MAPPER.readTree(publish(admin, surveyId, "SCHOOL", null, openFrom(), openTo(), false).body())
+        MAPPER
+            .readTree(publish(admin, surveyId, "SCHOOL", null, openFrom(), openTo(), false).body())
             .get("id")
             .asText();
 
@@ -570,11 +578,13 @@ class SurveyTemplateTest {
   void anonymousPublishMarksSubmittedAndDeduplicates() throws Exception {
     admin = login("survey-" + ADMIN, ADMIN_PASSWORD);
     staff = login("survey-" + STAFF, STAFF_PASSWORD);
-    var created = create(admin, UUID.randomUUID(), uniqueName("匿名"), null, List.of(single("匿名满意度", true)));
+    var created =
+        create(admin, UUID.randomUUID(), uniqueName("匿名"), null, List.of(single("匿名满意度", true)));
     var surveyId = created.get("id").asText();
     var questionId = created.get("questions").get(0).get("id").asText();
     var publish =
-        MAPPER.readTree(publish(admin, surveyId, "SCHOOL", null, openFrom(), openTo(), true).body());
+        MAPPER.readTree(
+            publish(admin, surveyId, "SCHOOL", null, openFrom(), openTo(), true).body());
     var publishId = publish.get("id").asText();
     assertThat(publish.get("anonymous").asBoolean()).isTrue();
 
@@ -617,7 +627,8 @@ class SurveyTemplateTest {
     payload.put("opensAt", opensAt.toString());
     payload.put("closesAt", closesAt.toString());
     payload.put("anonymous", anonymous);
-    var response = post(client, "/api/organization/surveys/" + surveyId + "/publish", body(payload));
+    var response =
+        post(client, "/api/organization/surveys/" + surveyId + "/publish", body(payload));
     assertThat(response.statusCode())
         .withFailMessage("发布问卷失败: %s %s", response.statusCode(), response.body())
         .isEqualTo(201);
@@ -638,7 +649,9 @@ class SurveyTemplateTest {
     payload.put("description", description);
     payload.put("questions", questions);
     var response = post(client, "/api/organization/surveys", body(payload));
-    assertThat(response.statusCode()).withFailMessage("创建问卷失败: %s %s", response.statusCode(), response.body()).isEqualTo(201);
+    assertThat(response.statusCode())
+        .withFailMessage("创建问卷失败: %s %s", response.statusCode(), response.body())
+        .isEqualTo(201);
     return MAPPER.readTree(response.body());
   }
 

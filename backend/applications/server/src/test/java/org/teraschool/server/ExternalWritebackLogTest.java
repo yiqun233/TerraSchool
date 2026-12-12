@@ -67,8 +67,7 @@ class ExternalWritebackLogTest {
   @BeforeAll
   static void seed() throws Exception {
     update("insert into identity.tenant(id,name) values (?,?)", TENANT, "回写日志机构");
-    for (var entry :
-        Map.of(SCHOOL, "回写日志学校", OTHER_SCHOOL, "回写外校").entrySet())
+    for (var entry : Map.of(SCHOOL, "回写日志学校", OTHER_SCHOOL, "回写外校").entrySet())
       update(
           "insert into organization.unit(id,tenant_id,school_id,kind,name) values (?,?,?,'SCHOOL',?)",
           entry.getKey(),
@@ -152,7 +151,8 @@ class ExternalWritebackLogTest {
     var previous = SecurityContextHolder.getContext();
     var context = SecurityContextHolder.createEmptyContext();
     context.setAuthentication(
-        new UsernamePasswordAuthenticationToken(EngineeringTest.principal(account), null, List.of()));
+        new UsernamePasswordAuthenticationToken(
+            EngineeringTest.principal(account), null, List.of()));
     SecurityContextHolder.setContext(context);
     try {
       return work.get();
@@ -266,12 +266,13 @@ class ExternalWritebackLogTest {
 
   void publish(UUID lessonId) {
     asActor(
-        OPS, () -> teaching.publishLessons(new BatchLessonIds(UUID.randomUUID(), List.of(lessonId))));
+        OPS,
+        () -> teaching.publishLessons(new BatchLessonIds(UUID.randomUUID(), List.of(lessonId))));
   }
 
   long lessonVersion(UUID lessonId) {
-    return ((Number) rows("select version from teaching.lesson where id=?", lessonId).get(0)
-            .get("version"))
+    return ((Number)
+            rows("select version from teaching.lesson where id=?", lessonId).get(0).get("version"))
         .longValue();
   }
 
@@ -320,9 +321,11 @@ class ExternalWritebackLogTest {
                     "10:00",
                     "11:00",
                     "调课")));
-    assertThat(rows("select lesson_date from teaching.lesson where id=?", lessonId).get(0)
-            .get("lesson_date")
-            .toString())
+    assertThat(
+            rows("select lesson_date from teaching.lesson where id=?", lessonId)
+                .get(0)
+                .get("lesson_date")
+                .toString())
         .isEqualTo(newDate.toString());
 
     asActor(
@@ -342,7 +345,8 @@ class ExternalWritebackLogTest {
             .map(row -> row.get("operation") + "/" + row.get("status"))
             .toList();
     assertThat(operations)
-        .containsExactly("PUBLISH/NOT_CONFIGURED", "RESCHEDULE/NOT_CONFIGURED", "ROOM_CHANGE/NOT_CONFIGURED");
+        .containsExactly(
+            "PUBLISH/NOT_CONFIGURED", "RESCHEDULE/NOT_CONFIGURED", "ROOM_CHANGE/NOT_CONFIGURED");
   }
 
   @Test
@@ -372,15 +376,15 @@ class ExternalWritebackLogTest {
     assertThat(export.headers().firstValue("Content-Disposition").orElse(""))
         .contains("external-writebacks.csv");
     assertThat(export.body()).startsWith("\ufeff");
-    assertThat(export.body().lines().findFirst().orElseThrow())
-        .contains("课次编号", "操作", "状态");
+    assertThat(export.body().lines().findFirst().orElseThrow()).contains("课次编号", "操作", "状态");
     assertThat(export.body()).contains("未配置").contains("发布");
 
     // 未登录 401；无 AUDIT_READ 403；学校范围之外 403。
     assertThat(get(client(), "/api/teaching/external-writebacks").statusCode()).isEqualTo(401);
     var noAudit = loggedIn(loginName(NO_AUDIT), NO_AUDIT_PASSWORD);
     assertThat(get(noAudit, "/api/teaching/external-writebacks").statusCode()).isEqualTo(403);
-    assertThat(get(viewer, "/api/teaching/external-writebacks?schoolId=" + OTHER_SCHOOL).statusCode())
+    assertThat(
+            get(viewer, "/api/teaching/external-writebacks?schoolId=" + OTHER_SCHOOL).statusCode())
         .isEqualTo(403);
 
     var byLesson =
@@ -432,12 +436,14 @@ class ExternalWritebackLogTest {
       publish(lessonId);
 
       // 主流程照常完成：发布成功，日志写入失败被保存点回滚并吞掉。
-      assertThat(rows("select status from teaching.lesson where id=?", lessonId).get(0).get("status"))
+      assertThat(
+              rows("select status from teaching.lesson where id=?", lessonId).get(0).get("status"))
           .isEqualTo("PUBLISHED");
       assertThat(rows("select * from teaching.external_writeback_log where lesson_id=?", lessonId))
           .isEmpty();
     } finally {
-      update("drop trigger if exists test_reject_external_writeback on teaching.external_writeback_log");
+      update(
+          "drop trigger if exists test_reject_external_writeback on teaching.external_writeback_log");
       update("drop function if exists test_reject_external_writeback()");
     }
   }

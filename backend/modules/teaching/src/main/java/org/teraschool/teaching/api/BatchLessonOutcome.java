@@ -9,11 +9,7 @@ import java.util.UUID;
  * <p>warnings 与 skipped 的区别：跳过是没做，警告是做了但要提醒（例如改派时通勤不足，教师留空）。
  */
 public record BatchLessonOutcome(
-    int done,
-    List<UUID> doneIds,
-    List<Skipped> skipped,
-    List<Warning> warnings,
-    int warningCount) {
+    int done, List<UUID> doneIds, List<Skipped> skipped, List<Warning> warnings, int warningCount) {
 
   /** 没有警告时的快捷构造。 */
   public BatchLessonOutcome(int done, List<UUID> doneIds, List<Skipped> skipped) {

@@ -27,9 +27,8 @@ import org.teraschool.platform.api.TenantTransactions;
 /**
  * 资金、课时与差异核对（H14-01）。
  *
- * <p>报表只读原始凭证与台账，不信任任何派生余额字段：资金侧从 funds.account_entry / receipt /
- * allocation / cash_refund 重算，课时侧从 enrollment / teaching.consumption / hours_cancellation
- * 重算。查询不检查锁月：锁月只约束写入口，锁定期间照样要能做历史对账。
+ * <p>报表只读原始凭证与台账，不信任任何派生余额字段：资金侧从 funds.account_entry / receipt / allocation / cash_refund 重算，课时侧从
+ * enrollment / teaching.consumption / hours_cancellation 重算。查询不检查锁月：锁月只约束写入口，锁定期间照样要能做历史对账。
  */
 @Service
 class BalanceCheckService implements BalanceCheckQueries {
@@ -97,32 +96,31 @@ class BalanceCheckService implements BalanceCheckQueries {
             var fetched = sql.fetch(query, args.toArray());
             CsvExport.requireComplete(fetched.size());
             var csv = new StringBuilder("\ufeff");
-            csv.append(
-                "报名,学员,校区,结算方式,应收,已收,已分配,已消费,已退,账户余额,资金差异,"
-                    + "已购课时,已消费课时,剩余课时,课时差异\r\n");
+            csv.append("报名,学员,校区,结算方式,应收,已收,已分配,已消费,已退,账户余额,资金差异," + "已购课时,已消费课时,剩余课时,课时差异\r\n");
             BigDecimal fundDifference = BigDecimal.ZERO;
             BigDecimal hoursDifference = BigDecimal.ZERO;
             for (var row : fetched) {
-              var values = new String[] {
-                text(row, "enrollment_id"),
-                text(row, "student_name"),
-                text(row, "campus_name"),
-                modeLabel(row.get("settlement_mode", Integer.class)),
-                money(row.get("price", BigDecimal.class)),
-                money(row.get("received", BigDecimal.class)),
-                money(row.get("allocated", BigDecimal.class)),
-                money(row.get("consumed", BigDecimal.class)),
-                money(row.get("refunded", BigDecimal.class)),
-                money(row.get("account_balance", BigDecimal.class)),
-                money(row.get("fund_diff", BigDecimal.class)),
-                hours(row.get("hours", BigDecimal.class)),
-                hours(row.get("consumed_hours", BigDecimal.class)),
-                hours(
-                    row.get("hours", BigDecimal.class)
-                        .subtract(row.get("consumed_hours", BigDecimal.class))
-                        .subtract(row.get("cancelled", BigDecimal.class))),
-                hours(row.get("hours_diff", BigDecimal.class))
-              };
+              var values =
+                  new String[] {
+                    text(row, "enrollment_id"),
+                    text(row, "student_name"),
+                    text(row, "campus_name"),
+                    modeLabel(row.get("settlement_mode", Integer.class)),
+                    money(row.get("price", BigDecimal.class)),
+                    money(row.get("received", BigDecimal.class)),
+                    money(row.get("allocated", BigDecimal.class)),
+                    money(row.get("consumed", BigDecimal.class)),
+                    money(row.get("refunded", BigDecimal.class)),
+                    money(row.get("account_balance", BigDecimal.class)),
+                    money(row.get("fund_diff", BigDecimal.class)),
+                    hours(row.get("hours", BigDecimal.class)),
+                    hours(row.get("consumed_hours", BigDecimal.class)),
+                    hours(
+                        row.get("hours", BigDecimal.class)
+                            .subtract(row.get("consumed_hours", BigDecimal.class))
+                            .subtract(row.get("cancelled", BigDecimal.class))),
+                    hours(row.get("hours_diff", BigDecimal.class))
+                  };
               for (var i = 0; i < values.length; i++) {
                 if (i > 0) csv.append(',');
                 csv.append(CsvExport.cell(values[i]));
@@ -153,10 +151,9 @@ class BalanceCheckService implements BalanceCheckQueries {
   /**
    * 学校级汇总块，不受明细分页影响。
    *
-   * <p>资金口径：实收 = 区间内 CONFIRMED 收款（occurred_on 归日）；现金退款 = 区间内 PAID 退款
-   * （Asia/Shanghai 支付日）；有效分配与账户余额是时点快照（历史累计）。账面差异 =
-   * 实收 − 退款 − 已消费 − 账户余额，账实一致时应为 0。课时口径：期间内新成立报名的已购课时 −
-   * 期间消费 − 期间取消 = 期间剩余。
+   * <p>资金口径：实收 = 区间内 CONFIRMED 收款（occurred_on 归日）；现金退款 = 区间内 PAID 退款 （Asia/Shanghai
+   * 支付日）；有效分配与账户余额是时点快照（历史累计）。账面差异 = 实收 − 退款 − 已消费 − 账户余额，账实一致时应为 0。课时口径：期间内新成立报名的已购课时 − 期间消费 −
+   * 期间取消 = 期间剩余。
    */
   private BalanceCheckSummary summary(UUID schoolId, Range range) {
     var args = new ArrayList<Object>();
@@ -222,8 +219,7 @@ class BalanceCheckService implements BalanceCheckQueries {
     var serviceFee = row.get("service_fee", BigDecimal.class);
     var extraAmount = row.get("extra_amount", BigDecimal.class);
     var differenceAmount = row.get("difference_amount", BigDecimal.class);
-    var consumed =
-        lessonAmount.add(serviceFee).add(extraAmount).add(differenceAmount);
+    var consumed = lessonAmount.add(serviceFee).add(extraAmount).add(differenceAmount);
     var purchasedHours = row.get("purchased_hours", BigDecimal.class);
     var consumedHours = row.get("consumed_hours", BigDecimal.class);
     var cancelledHours = row.get("cancelled_hours", BigDecimal.class);
@@ -247,8 +243,7 @@ class BalanceCheckService implements BalanceCheckQueries {
   }
 
   /**
-   * 按报名的差异明细。资金差异 = 已收 − 已分配：收款已确认却没有分配、或收款被撤销而分配仍有效时暴露。
-   * 课时差异 = 已购课时 − 已取消课时 − 已排课程课时合计：超排或少排课程时暴露。
+   * 按报名的差异明细。资金差异 = 已收 − 已分配：收款已确认却没有分配、或收款被撤销而分配仍有效时暴露。 课时差异 = 已购课时 − 已取消课时 − 已排课程课时合计：超排或少排课程时暴露。
    */
   private RowPage rows(UUID schoolId, Range range, String scope, int page, int size) {
     var args = new ArrayList<Object>();
@@ -439,8 +434,7 @@ class BalanceCheckService implements BalanceCheckQueries {
     var report = actors.requireAction("FINANCE_REPORT_READ");
     if (!funds.tenantId().equals(report.tenantId())
         || !funds.schools().contains(schoolId)
-        || !report.schools().contains(schoolId))
-      throw new AccessDeniedException("无该学校资金课时对账权限");
+        || !report.schools().contains(schoolId)) throw new AccessDeniedException("无该学校资金课时对账权限");
     return funds;
   }
 
@@ -449,11 +443,9 @@ class BalanceCheckService implements BalanceCheckQueries {
     var report = actors.requireActionInTransaction("FINANCE_REPORT_READ");
     if (!funds.tenantId().equals(report.tenantId())
         || !funds.schools().contains(schoolId)
-        || !report.schools().contains(schoolId))
-      throw new AccessDeniedException("无该学校资金课时对账权限");
+        || !report.schools().contains(schoolId)) throw new AccessDeniedException("无该学校资金课时对账权限");
     var amountTypes = actors.requireAmountTypeScopeInTransaction(schoolId, false);
-    if (!amountTypes.unrestricted())
-      throw new AccessDeniedException("资金课时对账需要全部金额类型的查看范围");
+    if (!amountTypes.unrestricted()) throw new AccessDeniedException("资金课时对账需要全部金额类型的查看范围");
     return funds;
   }
 

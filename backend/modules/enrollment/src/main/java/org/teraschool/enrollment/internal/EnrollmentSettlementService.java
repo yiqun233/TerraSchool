@@ -32,8 +32,7 @@ import org.teraschool.platform.api.TenantTransactions;
  * 结算单据：服务费消费登记与独立审核、额外消费单据。
  *
  * <p>服务费消费只减少服务费项目余额，不直接改报名余额字段；额外消费审核通过写应收调整（enrollment.charge），
- * 保证净应收始终由原始应收与调整汇总得出。两类单据都按业务日期判断锁月，登记与审核都需要对应动作且审核人
- * 不能是登记人。
+ * 保证净应收始终由原始应收与调整汇总得出。两类单据都按业务日期判断锁月，登记与审核都需要对应动作且审核人 不能是登记人。
  */
 @Service
 class EnrollmentSettlementService implements ServiceFeeConsumptions, ExtraConsumptions {
@@ -69,7 +68,8 @@ class EnrollmentSettlementService implements ServiceFeeConsumptions, ExtraConsum
   // ------------------------------------------------------------ 服务费消费
 
   @Override
-  public ServiceFeeConsumptions.ServiceFeeConsumptionEntry register(UUID enrollmentId, ServiceFeeConsumptions.ServiceFeeConsumptionRegister command) {
+  public ServiceFeeConsumptions.ServiceFeeConsumptionEntry register(
+      UUID enrollmentId, ServiceFeeConsumptions.ServiceFeeConsumptionRegister command) {
     if (enrollmentId == null || command == null || command.requestId() == null)
       throw new IllegalArgumentException("需要报名、服务费金额和请求身份");
     var amount = positiveMoney(command.amount(), "服务费消费金额");
@@ -113,10 +113,7 @@ class EnrollmentSettlementService implements ServiceFeeConsumptions, ExtraConsum
             var item = selectItem(enrollmentId, enrollment, command.itemId());
             var available =
                 available(
-                    item,
-                    enrollment.get("service_fee", BigDecimal.class),
-                    enrollmentId,
-                    null);
+                    item, enrollment.get("service_fee", BigDecimal.class), enrollmentId, null);
             if (amount.compareTo(available) > 0)
               throw new EnrollmentConflict("SERVICE_FEE_CONSUMPTION_EXCEEDS_REMAINING");
             var id = UUID.randomUUID();
@@ -152,7 +149,8 @@ class EnrollmentSettlementService implements ServiceFeeConsumptions, ExtraConsum
   }
 
   @Override
-  public ServiceFeeConsumptions.ServiceFeeConsumptionEntry review(UUID id, ServiceFeeConsumptions.ServiceFeeConsumptionReview command) {
+  public ServiceFeeConsumptions.ServiceFeeConsumptionEntry review(
+      UUID id, ServiceFeeConsumptions.ServiceFeeConsumptionReview command) {
     if (id == null || command == null || command.decision() == null)
       throw new IllegalArgumentException("需要消费单与审核决定");
     var target = decision(command.decision());
@@ -195,8 +193,7 @@ class EnrollmentSettlementService implements ServiceFeeConsumptions, ExtraConsum
                           "select service_fee from enrollment.enrollment where id=?",
                           row.get("enrollment_id", UUID.class))
                       .get("service_fee", BigDecimal.class);
-              var available =
-                  available(item, serviceFee, row.get("enrollment_id", UUID.class), id);
+              var available = available(item, serviceFee, row.get("enrollment_id", UUID.class), id);
               if (row.get("amount", BigDecimal.class).compareTo(available) > 0)
                 throw new EnrollmentConflict("SERVICE_FEE_CONSUMPTION_EXCEEDS_REMAINING");
             }
@@ -224,7 +221,8 @@ class EnrollmentSettlementService implements ServiceFeeConsumptions, ExtraConsum
   }
 
   @Override
-  public List<ServiceFeeConsumptions.ServiceFeeConsumptionEntry> list(UUID schoolId, String status, String from, String to) {
+  public List<ServiceFeeConsumptions.ServiceFeeConsumptionEntry> list(
+      UUID schoolId, String status, String from, String to) {
     var actor = actors.requireAction(SERVICE_FEE_REVIEW);
     var normalized = optionalStatus(status);
     var start = optionalDate(from, "开始日期");
@@ -249,9 +247,11 @@ class EnrollmentSettlementService implements ServiceFeeConsumptions, ExtraConsum
           } else if (actor.schools().isEmpty()) {
             throw new AccessDeniedException("无服务费学校范围");
           } else {
-            sqlText.append(
-                " and c.enrollment_id in (select id from enrollment.enrollment where school_id in (")
-                .append(String.join(",", java.util.Collections.nCopies(actor.schools().size(), "?")))
+            sqlText
+                .append(
+                    " and c.enrollment_id in (select id from enrollment.enrollment where school_id in (")
+                .append(
+                    String.join(",", java.util.Collections.nCopies(actor.schools().size(), "?")))
                 .append("))");
             params.addAll(actor.schools());
           }
@@ -268,8 +268,7 @@ class EnrollmentSettlementService implements ServiceFeeConsumptions, ExtraConsum
             params.add(end);
           }
           sqlText.append(" order by c.consumed_on desc,c.created_at desc limit 500");
-          return sql.fetch(sqlText.toString(), params.toArray())
-              .map(this::serviceFeeEntry);
+          return sql.fetch(sqlText.toString(), params.toArray()).map(this::serviceFeeEntry);
         });
   }
 
@@ -398,7 +397,8 @@ class EnrollmentSettlementService implements ServiceFeeConsumptions, ExtraConsum
   // -------------------------------------------------------------- 额外消费
 
   @Override
-  public ExtraConsumptions.ExtraConsumptionEntry registerExtra(UUID enrollmentId, ExtraConsumptions.ExtraConsumptionRegister command) {
+  public ExtraConsumptions.ExtraConsumptionEntry registerExtra(
+      UUID enrollmentId, ExtraConsumptions.ExtraConsumptionRegister command) {
     if (enrollmentId == null || command == null || command.requestId() == null)
       throw new IllegalArgumentException("需要报名、额外消费金额和请求身份");
     var category = category(command.category());
@@ -426,7 +426,8 @@ class EnrollmentSettlementService implements ServiceFeeConsumptions, ExtraConsum
                       "select l.class_id,c.school_id from teaching.lesson l"
                           + " join teaching.class c on c.id=l.class_id where l.id=?",
                       command.lessonId());
-              if (lesson == null) throw new EnrollmentConflict("EXTRA_CONSUMPTION_LESSON_NOT_FOUND");
+              if (lesson == null)
+                throw new EnrollmentConflict("EXTRA_CONSUMPTION_LESSON_NOT_FOUND");
               if (!schoolId.equals(lesson.get("school_id", UUID.class)))
                 throw new EnrollmentConflict("EXTRA_CONSUMPTION_CLASS_MISMATCH");
               var lessonClass = lesson.get("class_id", UUID.class);
@@ -435,8 +436,7 @@ class EnrollmentSettlementService implements ServiceFeeConsumptions, ExtraConsum
               classId = lessonClass;
             }
             if (classId != null) {
-              var klass =
-                  sql.fetchOne("select school_id from teaching.class where id=?", classId);
+              var klass = sql.fetchOne("select school_id from teaching.class where id=?", classId);
               if (klass == null) throw new EnrollmentConflict("EXTRA_CONSUMPTION_CLASS_NOT_FOUND");
               if (!schoolId.equals(klass.get("school_id", UUID.class)))
                 throw new EnrollmentConflict("EXTRA_CONSUMPTION_CLASS_MISMATCH");
@@ -494,7 +494,8 @@ class EnrollmentSettlementService implements ServiceFeeConsumptions, ExtraConsum
   }
 
   @Override
-  public ExtraConsumptions.ExtraConsumptionEntry reviewExtra(UUID id, ExtraConsumptions.ExtraConsumptionReview command) {
+  public ExtraConsumptions.ExtraConsumptionEntry reviewExtra(
+      UUID id, ExtraConsumptions.ExtraConsumptionReview command) {
     if (id == null || command == null || command.decision() == null)
       throw new IllegalArgumentException("需要额外消费单与审核决定");
     var target = decision(command.decision());
@@ -579,7 +580,8 @@ class EnrollmentSettlementService implements ServiceFeeConsumptions, ExtraConsum
   }
 
   @Override
-  public List<ExtraConsumptions.ExtraConsumptionEntry> listExtra(UUID schoolId, String status, String from, String to) {
+  public List<ExtraConsumptions.ExtraConsumptionEntry> listExtra(
+      UUID schoolId, String status, String from, String to) {
     var actor = actors.requireAction(EXTRA_MAINTAIN);
     var normalized = optionalStatus(status);
     var start = optionalDate(from, "开始日期");
@@ -602,9 +604,11 @@ class EnrollmentSettlementService implements ServiceFeeConsumptions, ExtraConsum
           } else if (actor.schools().isEmpty()) {
             throw new AccessDeniedException("无额外消费学校范围");
           } else {
-            sqlText.append(
-                " and x.enrollment_id in (select id from enrollment.enrollment where school_id in (")
-                .append(String.join(",", java.util.Collections.nCopies(actor.schools().size(), "?")))
+            sqlText
+                .append(
+                    " and x.enrollment_id in (select id from enrollment.enrollment where school_id in (")
+                .append(
+                    String.join(",", java.util.Collections.nCopies(actor.schools().size(), "?")))
                 .append("))");
             params.addAll(actor.schools());
           }
@@ -713,8 +717,7 @@ class EnrollmentSettlementService implements ServiceFeeConsumptions, ExtraConsum
 
   private Record requireConsumptionForUpdate(UUID id) {
     var row =
-        sql.fetchOne(
-            "select * from enrollment.service_fee_consumption where id=? for update", id);
+        sql.fetchOne("select * from enrollment.service_fee_consumption where id=? for update", id);
     if (row == null) throw new IllegalArgumentException("服务费消费单不存在");
     return row;
   }
@@ -785,11 +788,9 @@ class EnrollmentSettlementService implements ServiceFeeConsumptions, ExtraConsum
   }
 
   private BigDecimal positiveMoney(String value, String label) {
-    if (value == null || value.isBlank())
-      throw new IllegalArgumentException("需要" + label);
+    if (value == null || value.isBlank()) throw new IllegalArgumentException("需要" + label);
     var text = value.strip();
-    if (!MONEY.matcher(text).matches())
-      throw new IllegalArgumentException(label + "须为最多两位小数的十进制数");
+    if (!MONEY.matcher(text).matches()) throw new IllegalArgumentException(label + "须为最多两位小数的十进制数");
     var amount = new BigDecimal(text).setScale(2, RoundingMode.UNNECESSARY);
     if (amount.signum() <= 0) throw new IllegalArgumentException(label + "必须大于零");
     return amount;

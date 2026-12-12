@@ -19,8 +19,8 @@ import org.teraschool.organization.api.OrganizationConflict;
 /**
  * 共享文档库验收：分类、版本、发布、下载、跨校与归档。
  *
- * <p>覆盖课程：分类维护（含停用与幂等）、上传新版本并保留历史、发布后下载、未发布下载被拒、
- * 跨校不可见、归档后的读写行为、HTTP 适配器整链路。需要独立空库 doclib_test 且迁移到 V210。
+ * <p>覆盖课程：分类维护（含停用与幂等）、上传新版本并保留历史、发布后下载、未发布下载被拒、 跨校不可见、归档后的读写行为、HTTP 适配器整链路。需要独立空库 doclib_test 且迁移到
+ * V210。
  */
 @SpringBootTest(webEnvironment = SpringBootTest.WebEnvironment.RANDOM_PORT)
 class OrganizationDocumentTest {
@@ -94,14 +94,12 @@ class OrganizationDocumentTest {
 
   DocumentView document(UUID category) {
     return library.createDocument(
-        f.a,
-        new DocumentCreate(UUID.randomUUID(), "制度汇编", "本期有效制度", category, "SCHOOL", null));
+        f.a, new DocumentCreate(UUID.randomUUID(), "制度汇编", "本期有效制度", category, "SCHOOL", null));
   }
 
   VersionView upload(UUID document, String name, byte[] content) {
     return library.uploadVersion(
-        document,
-        new UploadVersion(UUID.randomUUID(), name, "application/pdf", content));
+        document, new UploadVersion(UUID.randomUUID(), name, "application/pdf", content));
   }
 
   @Test
@@ -115,11 +113,13 @@ class OrganizationDocumentTest {
     assertThatThrownBy(() -> library.createCategory(f.a, new CategoryCreate(request, "表格", 10)))
         .isInstanceOf(OrganizationConflict.class)
         .hasMessage("IDEMPOTENCY_MISMATCH");
-    assertThatThrownBy(() -> library.createCategory(f.a, new CategoryCreate(UUID.randomUUID(), "制度", 0)))
+    assertThatThrownBy(
+            () -> library.createCategory(f.a, new CategoryCreate(UUID.randomUUID(), "制度", 0)))
         .isInstanceOf(OrganizationConflict.class)
         .hasMessage("CATEGORY_NAME_TAKEN");
     var renamed =
-        library.updateCategory(created.id(), new CategoryUpdate(created.version(), "规章制度", 5, null));
+        library.updateCategory(
+            created.id(), new CategoryUpdate(created.version(), "规章制度", 5, null));
     assertThat(renamed.name()).isEqualTo("规章制度");
     assertThat(renamed.sortOrder()).isEqualTo(5);
     assertThatThrownBy(
@@ -130,7 +130,8 @@ class OrganizationDocumentTest {
         .hasMessage("VERSION_CONFLICT");
     var document = document(renamed.id());
     var disabled =
-        library.updateCategory(renamed.id(), new CategoryUpdate(renamed.version(), null, null, false));
+        library.updateCategory(
+            renamed.id(), new CategoryUpdate(renamed.version(), null, null, false));
     assertThat(disabled.active()).isFalse();
     assertThat(library.listCategories(f.a, false)).isEmpty();
     assertThat(library.listCategories(f.a, true))
@@ -238,7 +239,8 @@ class OrganizationDocumentTest {
             () ->
                 library.createDocument(
                     f.a,
-                    new DocumentCreate(UUID.randomUUID(), "越权文档", "", category.id(), "SCHOOL", null)))
+                    new DocumentCreate(
+                        UUID.randomUUID(), "越权文档", "", category.id(), "SCHOOL", null)))
         .isInstanceOf(AccessDeniedException.class);
     assertThatThrownBy(() -> library.listVersions(document.id()))
         .isInstanceOf(AccessDeniedException.class);
@@ -299,8 +301,7 @@ class OrganizationDocumentTest {
     var document =
         library.createDocument(
             f.a,
-            new DocumentCreate(
-                UUID.randomUUID(), "校区制度", "", category.id(), "CAMPUS", campus));
+            new DocumentCreate(UUID.randomUUID(), "校区制度", "", category.id(), "CAMPUS", campus));
     assertThat(document.visibility()).isEqualTo("CAMPUS");
     assertThat(document.campusId()).isEqualTo(campus);
     assertThat(document.campusName()).isEqualTo("本部校区");
@@ -315,12 +316,7 @@ class OrganizationDocumentTest {
                 library.createDocument(
                     f.a,
                     new DocumentCreate(
-                        UUID.randomUUID(),
-                        "越界校区文档",
-                        "",
-                        category.id(),
-                        "CAMPUS",
-                        foreignCampus)))
+                        UUID.randomUUID(), "越界校区文档", "", category.id(), "CAMPUS", foreignCampus)))
         .isInstanceOf(OrganizationConflict.class)
         .hasMessage("CAMPUS_UNAVAILABLE");
     var version = upload(document.id(), "校区制度.pdf", "内容".getBytes(StandardCharsets.UTF_8));
@@ -341,11 +337,10 @@ class OrganizationDocumentTest {
     var token =
         mapper.readTree(helper.get(client, "/api/session/csrf").body()).get("token").asText();
     String createCategory =
-        "{\"requestId\":\""
-            + UUID.randomUUID()
-            + "\",\"name\":\"制度\",\"sortOrder\":0}";
+        "{\"requestId\":\"" + UUID.randomUUID() + "\",\"name\":\"制度\",\"sortOrder\":0}";
     var categoryResponse =
-        postJson(client, "/api/organization/document-categories?schoolId=" + f.a, token, createCategory);
+        postJson(
+            client, "/api/organization/document-categories?schoolId=" + f.a, token, createCategory);
     assertThat(categoryResponse.statusCode()).isEqualTo(201);
     UUID categoryId = UUID.fromString(mapper.readTree(categoryResponse.body()).get("id").asText());
     String createDocument =
@@ -362,9 +357,9 @@ class OrganizationDocumentTest {
     String boundary = "boundary" + UUID.randomUUID().toString().replace("-", "");
     byte[] multipart =
         (("--"
-                    + boundary
-                    + "\r\nContent-Disposition: form-data; name=\"file\"; filename=\"员工手册.pdf\"\r\nContent-Type: application/pdf\r\n\r\n")
-                .getBytes(StandardCharsets.UTF_8));
+                + boundary
+                + "\r\nContent-Disposition: form-data; name=\"file\"; filename=\"员工手册.pdf\"\r\nContent-Type: application/pdf\r\n\r\n")
+            .getBytes(StandardCharsets.UTF_8));
     // 拼接二进制正文与 multipart 结尾
     byte[] footer = ("\r\n--" + boundary + "--\r\n").getBytes(StandardCharsets.UTF_8);
     byte[] body = new byte[multipart.length + content.length + footer.length];
@@ -423,8 +418,7 @@ class OrganizationDocumentTest {
   java.net.http.HttpResponse<String> postJson(
       java.net.http.HttpClient client, String path, String token, String body) throws Exception {
     var request =
-        java.net.http.HttpRequest.newBuilder(
-                java.net.URI.create("http://127.0.0.1:" + port + path))
+        java.net.http.HttpRequest.newBuilder(java.net.URI.create("http://127.0.0.1:" + port + path))
             .header("Content-Type", "application/json")
             .header("X-CSRF-TOKEN", token)
             .POST(java.net.http.HttpRequest.BodyPublishers.ofString(body))

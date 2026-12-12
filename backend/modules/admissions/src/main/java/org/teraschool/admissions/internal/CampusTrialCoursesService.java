@@ -6,7 +6,6 @@ import java.util.List;
 import java.util.UUID;
 import java.util.stream.Collectors;
 import org.jooq.DSLContext;
-import org.jooq.Record;
 import org.springframework.security.access.AccessDeniedException;
 import org.springframework.stereotype.Service;
 import org.teraschool.admissions.api.CampusTrialCourses;
@@ -20,8 +19,8 @@ import org.teraschool.platform.api.TenantTransactions;
 /**
  * 校区可预约试听课程范围：读取本校全部试听课程并标记校区勾选，保存为集合替换。
  *
- * <p>校区必须属于当前租户、类型为 CAMPUS 且启用；跨校课程、重复课程与不存在的课程都在写库前拒绝。
- * 读取要求 TRIAL_READ，写入要求 TRIAL_MAINTAIN，均需该校区的学校在账号可见范围内。
+ * <p>校区必须属于当前租户、类型为 CAMPUS 且启用；跨校课程、重复课程与不存在的课程都在写库前拒绝。 读取要求 TRIAL_READ，写入要求
+ * TRIAL_MAINTAIN，均需该校区的学校在账号可见范围内。
  */
 @Service
 class CampusTrialCoursesService implements CampusTrialCourses {
@@ -73,8 +72,7 @@ class CampusTrialCoursesService implements CampusTrialCourses {
             requireCoursesInSchool(verified.tenantId(), campus.schoolId(), ids);
             // 集合替换：先清空该校区现有选择，再按提交顺序写入，保证删除的课程不再保留关联。
             sql.execute(
-                "delete from admissions.campus_trial_course"
-                    + " where tenant_id=? and campus_id=?",
+                "delete from admissions.campus_trial_course" + " where tenant_id=? and campus_id=?",
                 verified.tenantId(),
                 campusId);
             for (var trialCourseId : ids) {
@@ -117,7 +115,9 @@ class CampusTrialCoursesService implements CampusTrialCourses {
     var found =
         sql.fetch(
                 "select id from admissions.trial_course"
-                    + " where tenant_id=? and school_id=? and id in (" + marks + ")",
+                    + " where tenant_id=? and school_id=? and id in ("
+                    + marks
+                    + ")",
                 args.toArray())
             .getValues("id", UUID.class);
     if (found.size() != ids.size()) throw new TrialConflict("TRIAL_COURSE_NOT_FOUND");
@@ -193,8 +193,7 @@ class CampusTrialCoursesService implements CampusTrialCourses {
   private void audit(Actor actor, Campus campus, List<UUID> ids) {
     var detail =
         truncate(
-            "trialCourseIds="
-                + ids.stream().map(UUID::toString).collect(Collectors.joining(",")),
+            "trialCourseIds=" + ids.stream().map(UUID::toString).collect(Collectors.joining(",")),
             500);
     sql.execute(
         "insert into audit.trial_event"

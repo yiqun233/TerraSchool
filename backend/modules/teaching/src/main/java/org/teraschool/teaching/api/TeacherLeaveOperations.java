@@ -8,8 +8,8 @@ import java.util.UUID;
  * 教师休假审批与活动酬劳（F16-01/F16-02）。
  *
  * <p>休假申请先落 PENDING，教务审批通过时按天写入 {@code teaching.resource_block} 形成排课占用，
- * 撤销休假时逐条软撤销占用；额度按教师+年度+类型维护，供审批时校验余额。活动与非教务课时登记时
- * 同样形成占用，并按小时或固定额计算酬劳与有效课时。所有写入按“请求号 + 完整指纹”保证原样重试幂等。
+ * 撤销休假时逐条软撤销占用；额度按教师+年度+类型维护，供审批时校验余额。活动与非教务课时登记时 同样形成占用，并按小时或固定额计算酬劳与有效课时。所有写入按“请求号 +
+ * 完整指纹”保证原样重试幂等。
  */
 public interface TeacherLeaveOperations {
   /** 一条休假申请；时间为空表示整日，occupancyBlockIds 是审批时生成的排课占用编号。 */
@@ -139,7 +139,8 @@ public interface TeacherLeaveOperations {
       BigDecimal totalPay,
       BigDecimal totalTeachingHours) {}
 
-  List<TeacherLeaveView> leaves(UUID schoolId, String from, String to, String status, UUID teacherId);
+  List<TeacherLeaveView> leaves(
+      UUID schoolId, String from, String to, String status, UUID teacherId);
 
   TeacherLeaveView submitLeave(CreateTeacherLeave command);
 

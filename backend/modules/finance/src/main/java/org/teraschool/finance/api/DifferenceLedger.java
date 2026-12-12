@@ -6,8 +6,8 @@ import java.util.UUID;
 /**
  * 差额台账写入契约：课次更正与服务费结算在各自事务内登记待审差额。
  *
- * <p>台账只记录“应回记原财务月的金额与课时差额”，批准后由财务独立复核确认；更正本身对课时的写入仍由教务
- * 更正的落地动作完成，避免同一差额被计两次。来源单据被驳回时调用 {@link #cancelPending} 清掉待审行。
+ * <p>台账只记录“应回记原财务月的金额与课时差额”，批准后由财务独立复核确认；更正本身对课时的写入仍由教务 更正的落地动作完成，避免同一差额被计两次。来源单据被驳回时调用 {@link
+ * #cancelPending} 清掉待审行。
  */
 public interface DifferenceLedger {
   String LESSON_CORRECTION = "LESSON_CORRECTION";
@@ -19,9 +19,7 @@ public interface DifferenceLedger {
   /** 来源单据被驳回时删除尚未审核的差额，避免脏台账。 */
   void cancelPending(String sourceType, UUID sourceId);
 
-  /**
-   * 差额入参：金额与课时差为正表示应追加、为负表示应冲减；period 为原财务月（YYYY-MM）。
-   */
+  /** 差额入参：金额与课时差为正表示应追加、为负表示应冲减；period 为原财务月（YYYY-MM）。 */
   record RecordDifference(
       UUID schoolId,
       String sourceType,

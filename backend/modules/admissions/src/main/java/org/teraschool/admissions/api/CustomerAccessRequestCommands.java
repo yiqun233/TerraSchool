@@ -7,10 +7,18 @@ import java.util.UUID;
 /** 公转私与共享申请：提交、审批、撤回、撤销共享。 */
 public interface CustomerAccessRequestCommands {
   record TransferCreate(
-      UUID requestId, UUID customerId, UUID targetOwnerId, String reason, LocalDate requestedUntil) {}
+      UUID requestId,
+      UUID customerId,
+      UUID targetOwnerId,
+      String reason,
+      LocalDate requestedUntil) {}
 
   record ShareCreate(
-      UUID requestId, UUID customerId, List<UUID> employeeIds, String reason, LocalDate requestedUntil) {}
+      UUID requestId,
+      UUID customerId,
+      List<UUID> employeeIds,
+      String reason,
+      LocalDate requestedUntil) {}
 
   record Decision(long expectedVersion, boolean approve, String reason) {}
 

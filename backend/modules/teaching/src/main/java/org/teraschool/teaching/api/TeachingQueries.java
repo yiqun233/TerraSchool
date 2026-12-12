@@ -67,9 +67,8 @@ public interface TeachingQueries {
   /**
    * 学员消费明细的一行。
    *
-   * <p>金额一律是十进制字符串、课时一位小数，缺数据返回 "0.00" 而不是 null，前端无需再补空值判断。
-   * 净消费合计 = 课次 + 服务费 + 额外 + 差额；差额本身带符号（课时更正可能冲减消费）。
-   * 剩余应收 = 应收 − 已退 − 净消费合计：已退回学员的钱不能再算应收。
+   * <p>金额一律是十进制字符串、课时一位小数，缺数据返回 "0.00" 而不是 null，前端无需再补空值判断。 净消费合计 = 课次 + 服务费 + 额外 +
+   * 差额；差额本身带符号（课时更正可能冲减消费）。 剩余应收 = 应收 − 已退 − 净消费合计：已退回学员的钱不能再算应收。
    */
   record StudentConsumptionRow(
       UUID enrollmentId,
@@ -220,8 +219,8 @@ public interface TeachingQueries {
   /**
    * 学员消费明细：学校范围内逐报名的累计消费、退款、差额与剩余课时/应收。
    *
-   * <p>日期区间按各组件的发生日归属（课次消费取课次日期，服务费/额外取各自发生日，差额取台账期间首日，
-   * 退款取 Asia/Shanghai 的支付日期）；不传日期即全部历史。需教务、资金与学生消费报表三类权限。
+   * <p>日期区间按各组件的发生日归属（课次消费取课次日期，服务费/额外取各自发生日，差额取台账期间首日， 退款取 Asia/Shanghai
+   * 的支付日期）；不传日期即全部历史。需教务、资金与学生消费报表三类权限。
    */
   StudentConsumptionPage studentConsumption(
       UUID schoolId,
@@ -253,8 +252,7 @@ public interface TeachingQueries {
       Integer settlementMode);
 
   /** 学员消费汇总 CSV：内容与汇总接口一致，末行合计，导出写审计。 */
-  String exportStudentConsumptionSummaryCsv(
-      UUID schoolId, String from, String to, String groupBy);
+  String exportStudentConsumptionSummaryCsv(UUID schoolId, String from, String to, String groupBy);
 
   /** 按课次日期和班级汇总已固化课次消费；金额是消费额，不代表现金实收或班级收入。 */
   ClassConsumptionReport classConsumptionReport(UUID schoolId, String from, String to);
@@ -281,7 +279,6 @@ public interface TeachingQueries {
   /** 指定时段的可选教室，默认限定在班级所在校区。 */
   List<RoomOption> roomOptions(UUID classId, String day, String startsAt, String endsAt);
 
-
   /** 一节课的冲突明细（班级/教师/教室/学员/停课）。 */
   List<LessonConflict> lessonConflicts(UUID lessonId);
 
@@ -292,8 +289,8 @@ public interface TeachingQueries {
   List<SwapSchemePlan> swapSchemes(UUID lessonId, SwapSchemeQuery query);
 
   /**
-   * 冲突中心：全域扫描课次冲突。type 为空表示全部类型；classId/teacherId/roomId/campusId 可窄化范围。
-   * 跨校教师通勤不足以 severity=WARN 单列，不阻断保存。
+   * 冲突中心：全域扫描课次冲突。type 为空表示全部类型；classId/teacherId/roomId/campusId 可窄化范围。 跨校教师通勤不足以 severity=WARN
+   * 单列，不阻断保存。
    */
   List<SchoolConflict> schoolConflicts(
       UUID schoolId,

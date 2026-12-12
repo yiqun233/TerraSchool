@@ -33,8 +33,7 @@ public class CurriculumAccessView implements CurriculumAccess {
     var scope =
         actors.requireCurriculumScopeInTransaction(
             row.get("school_id", UUID.class), action, maintenance);
-    if (!scope.allows(row.get("id", UUID.class)))
-      throw new AccessDeniedException("教学项目不可访问");
+    if (!scope.allows(row.get("id", UUID.class))) throw new AccessDeniedException("教学项目不可访问");
     return new CurriculumRef(
         row.get("id", UUID.class),
         row.get("school_id", UUID.class),

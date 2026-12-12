@@ -31,8 +31,7 @@ import org.teraschool.finance.api.BalanceCheckRow;
 /**
  * 资金、课时与差异核对（H14-01）：差异命中、分组小计、汇总恒等式、锁月可查、CSV 与权限门禁。
  *
- * <p>资金差异 = 已收 − 已分配：收款已确认却没有分配、或收款撤销而分配仍有效时会暴露。课时差异 =
- * 已购课时 − 已取消课时 − 已排课程课时合计：超排或少排课程时暴露。
+ * <p>资金差异 = 已收 − 已分配：收款已确认却没有分配、或收款撤销而分配仍有效时会暴露。课时差异 = 已购课时 − 已取消课时 − 已排课程课时合计：超排或少排课程时暴露。
  */
 @SpringBootTest(webEnvironment = SpringBootTest.WebEnvironment.RANDOM_PORT)
 @TestMethodOrder(MethodOrderer.OrderAnnotation.class)
@@ -78,19 +77,29 @@ class BalanceCheckTest {
     update("insert into identity.tenant(id,name) values (?,?)", TENANT, "对账机构");
     update(
         "insert into organization.unit(id,tenant_id,school_id,kind,name) values (?,?,?,'SCHOOL','对账学校')",
-        SCHOOL_A, TENANT, SCHOOL_A);
+        SCHOOL_A,
+        TENANT,
+        SCHOOL_A);
     update(
         "insert into organization.unit(id,tenant_id,school_id,kind,name) values (?,?,?,'CAMPUS','对账校区')",
-        CAMPUS_A, TENANT, SCHOOL_A);
+        CAMPUS_A,
+        TENANT,
+        SCHOOL_A);
     update(
         "insert into organization.unit(id,tenant_id,school_id,kind,name) values (?,?,?,'SCHOOL','对账学校二')",
-        SCHOOL_B, TENANT, SCHOOL_B);
+        SCHOOL_B,
+        TENANT,
+        SCHOOL_B);
     update(
         "insert into organization.unit(id,tenant_id,school_id,kind,name) values (?,?,?,'CAMPUS','对账校区二')",
-        CAMPUS_B, TENANT, SCHOOL_B);
+        CAMPUS_B,
+        TENANT,
+        SCHOOL_B);
     update(
         "insert into product.curriculum(id,tenant_id,school_id,name) values (?,?,?,'对账课程')",
-        CURRICULUM, TENANT, SCHOOL_A);
+        CURRICULUM,
+        TENANT,
+        SCHOOL_A);
     for (var row :
         List.of(
             new Object[] {STUDENT_OK, "S0701", "学员丙", SCHOOL_A, CAMPUS_A},
@@ -101,7 +110,12 @@ class BalanceCheckTest {
       update(
           "insert into archive.student(id,tenant_id,student_no,name,sex,school_id,campus_id)"
               + " values (?,?,?,?,'FEMALE',?,?)",
-          row[0], TENANT, row[1], row[2], row[3], row[4]);
+          row[0],
+          TENANT,
+          row[1],
+          row[2],
+          row[3],
+          row[4]);
     // 报名：三所在对账学校 A，一所在无差异学校 B。
     enrollment(ENROLLMENT_OK, STUDENT_OK, SCHOOL_A, CAMPUS_A, "1000.00", "10", 1);
     enrollment(ENROLLMENT_FUND, STUDENT_FUND, SCHOOL_A, CAMPUS_A, "500.00", "5", 1);
@@ -128,31 +142,46 @@ class BalanceCheckTest {
     update(
         "insert into funds.reservation(id,tenant_id,student_id,amount,status,refund_id)"
             + " values (?,?,?,'100.00','SETTLED',?)",
-        RESERVATION_OK, TENANT, STUDENT_OK, REFUND_OK);
+        RESERVATION_OK,
+        TENANT,
+        STUDENT_OK,
+        REFUND_OK);
     update(
         "insert into funds.cash_refund(id,tenant_id,school_id,student_id,enrollment_id,"
             + "reservation_id,amount,status,paid_at) values (?,?,?,?,?,?,'100.00','PAID',?)",
-        REFUND_OK, TENANT, SCHOOL_A, STUDENT_OK, ENROLLMENT_OK, RESERVATION_OK,
+        REFUND_OK,
+        TENANT,
+        SCHOOL_A,
+        STUDENT_OK,
+        ENROLLMENT_OK,
+        RESERVATION_OK,
         DAY.atTime(10, 0).atZone(ZoneId.of("Asia/Shanghai")).toOffsetDateTime());
     var encoder = PasswordEncoderFactories.createDelegatingPasswordEncoder();
     for (var pair :
-        Map.of(OPERATOR, loginName("balance-ops"), VIEWER, loginName("balance-viewer"))
-            .entrySet())
+        Map.of(OPERATOR, loginName("balance-ops"), VIEWER, loginName("balance-viewer")).entrySet())
       update(
           "insert into identity.account(id,tenant_id,login,password_hash) values (?,?,?,?)",
-          pair.getKey(), TENANT, pair.getValue(), encoder.encode(PASSWORD));
+          pair.getKey(),
+          TENANT,
+          pair.getValue(),
+          encoder.encode(PASSWORD));
     // 对账覆盖两所学校，运营账号需在两校都拿到资金与财务报表动作。
     for (var school : new UUID[] {SCHOOL_A, SCHOOL_B})
       for (var action : new String[] {"FUNDS_READ", "FINANCE_REPORT_READ"})
         update(
             "insert into identity.account_permission(tenant_id,account_id,school_id,action,effect)"
                 + " values (?,?,?,?,'ALLOW')",
-            TENANT, OPERATOR, school, action);
+            TENANT,
+            OPERATOR,
+            school,
+            action);
     // 对账查看人只有资金读取，缺 FINANCE_REPORT_READ，用于验证双动作门禁。
     update(
         "insert into identity.account_permission(tenant_id,account_id,school_id,action,effect)"
             + " values (?,?,?,'FUNDS_READ','ALLOW')",
-        TENANT, VIEWER, SCHOOL_A);
+        TENANT,
+        VIEWER,
+        SCHOOL_A);
   }
 
   static void enrollment(
@@ -162,7 +191,15 @@ class BalanceCheckTest {
         "insert into enrollment.enrollment(id,tenant_id,school_id,student_id,product_id,"
             + "price_version_id,curriculum_name,product_name,price,hours,settlement_mode,status,"
             + "campus_id) values (?,?,?,?,?,?,'对账课程','对账产品',?::numeric,?::numeric,?,'ACTIVE',?)",
-        id, TENANT, schoolId, studentId, UUID.randomUUID(), UUID.randomUUID(), price, hours, mode,
+        id,
+        TENANT,
+        schoolId,
+        studentId,
+        UUID.randomUUID(),
+        UUID.randomUUID(),
+        price,
+        hours,
+        mode,
         campusId);
   }
 
@@ -170,7 +207,11 @@ class BalanceCheckTest {
     update(
         "insert into enrollment.enrollment_course(tenant_id,enrollment_id,curriculum_id,hours,amount)"
             + " values (?,?,?,?::numeric,?::numeric)",
-        TENANT, enrollmentId, CURRICULUM, hours, amount);
+        TENANT,
+        enrollmentId,
+        CURRICULUM,
+        hours,
+        amount);
   }
 
   static void receipt(UUID id, UUID studentId, UUID schoolId, String amount) throws Exception {
@@ -178,14 +219,22 @@ class BalanceCheckTest {
         "insert into funds.receipt(id,tenant_id,school_id,student_id,amount,method,occurred_on,"
             + "status,method_label_snapshot,purpose,purpose_label_snapshot)"
             + " values (?,?,?,?,?::numeric,'CASH',?,'CONFIRMED','现金','UNSPECIFIED','未指定')",
-        id, TENANT, schoolId, studentId, amount, DAY);
+        id,
+        TENANT,
+        schoolId,
+        studentId,
+        amount,
+        DAY);
   }
 
   static void allocation(UUID receiptId, UUID enrollmentId, String amount) throws Exception {
     update(
         "insert into funds.allocation(tenant_id,receipt_id,enrollment_id,amount,status)"
             + " values (?,?,?,?::numeric,'ACTIVE')",
-        TENANT, receiptId, enrollmentId, amount);
+        TENANT,
+        receiptId,
+        enrollmentId,
+        amount);
   }
 
   static void releasedAllocation(UUID receiptId, UUID enrollmentId, String amount)
@@ -193,7 +242,10 @@ class BalanceCheckTest {
     update(
         "insert into funds.allocation(tenant_id,receipt_id,enrollment_id,amount,status)"
             + " values (?,?,?,?::numeric,'RELEASED')",
-        TENANT, receiptId, enrollmentId, amount);
+        TENANT,
+        receiptId,
+        enrollmentId,
+        amount);
   }
 
   /** 期初消费：系统升级导入的历史消费，没有关联课次，只带 opening_occurred_on 归日。 */
@@ -202,13 +254,20 @@ class BalanceCheckTest {
         "insert into teaching.consumption(id,tenant_id,enrollment_id,hours,amount,settlement_mode,"
             + "price_snapshot,hours_snapshot,source,opening_occurred_on) values"
             + " (?,?,?,?::numeric,?::numeric,?,0,0,'OPENING',?)",
-        UUID.randomUUID(), TENANT, enrollmentId, hours, amount, mode, DAY);
+        UUID.randomUUID(),
+        TENANT,
+        enrollmentId,
+        hours,
+        amount,
+        mode,
+        DAY);
   }
 
   <T> T asActor(UUID account, Supplier<T> work) {
     var old = SecurityContextHolder.getContext();
     var context = SecurityContextHolder.createEmptyContext();
-    context.setAuthentication(new UsernamePasswordAuthenticationToken(principal(account), null, List.of()));
+    context.setAuthentication(
+        new UsernamePasswordAuthenticationToken(principal(account), null, List.of()));
     SecurityContextHolder.setContext(context);
     try {
       return work.get();
@@ -370,7 +429,8 @@ class BalanceCheckTest {
             () ->
                 asActor(
                     OPERATOR,
-                    () -> balanceChecks.balanceCheck(SCHOOL_A, "2026-13-01", TO, "mismatch", 0, 50)))
+                    () ->
+                        balanceChecks.balanceCheck(SCHOOL_A, "2026-13-01", TO, "mismatch", 0, 50)))
         .isInstanceOf(IllegalArgumentException.class)
         .hasMessageContaining("起始日期格式无效，应为 YYYY-MM-DD");
     assertThatThrownBy(
@@ -390,7 +450,9 @@ class BalanceCheckTest {
     update(
         "insert into finance.period(tenant_id,school_id,period,status,locked_at,reason)"
             + " values (?,?,?,'LOCKED',now(),'对账查看锁月')",
-        TENANT, SCHOOL_A, TODAY.toString().substring(0, 7));
+        TENANT,
+        SCHOOL_A,
+        TODAY.toString().substring(0, 7));
     // 对账报表只读，不看锁月：锁定当期仍能查区间汇总与差异明细。
     var report = report(SCHOOL_A, "mismatch", 0, 50);
     assertThat(report.summary().receiptAmount()).isEqualTo("1500.00");
@@ -403,8 +465,7 @@ class BalanceCheckTest {
     var detail =
         asActor(OPERATOR, () -> balanceChecks.exportBalanceCheckCsv(SCHOOL_A, FROM, TO, "all"));
     assertThat(detail).startsWith("\ufeff");
-    assertThat(detail)
-        .contains("报名,学员,校区,结算方式,应收,已收,已分配,已消费,已退,账户余额,资金差异,已购课时,已消费课时,剩余课时,课时差异");
+    assertThat(detail).contains("报名,学员,校区,结算方式,应收,已收,已分配,已消费,已退,账户余额,资金差异,已购课时,已消费课时,剩余课时,课时差异");
     // 以公式字符开头的姓名被前置单引号，避免在表格软件里当公式执行。
     assertThat(detail).contains("'=1+1");
     assertThat(detail).contains("200.00");
@@ -432,12 +493,17 @@ class BalanceCheckTest {
   @Test
   @Order(9)
   void permissionDeniedAndHttpWiring() throws Exception {
-    assertThatThrownBy(() -> asActor(VIEWER, () -> balanceChecks.balanceCheck(SCHOOL_A, FROM, TO, "mismatch", 0, 50)))
+    assertThatThrownBy(
+            () ->
+                asActor(
+                    VIEWER,
+                    () -> balanceChecks.balanceCheck(SCHOOL_A, FROM, TO, "mismatch", 0, 50)))
         .isInstanceOf(org.springframework.security.access.AccessDeniedException.class);
     assertThatThrownBy(
             () ->
                 asActor(
-                    VIEWER, () -> balanceChecks.exportBalanceCheckCsv(SCHOOL_A, FROM, TO, "mismatch")))
+                    VIEWER,
+                    () -> balanceChecks.exportBalanceCheckCsv(SCHOOL_A, FROM, TO, "mismatch")))
         .isInstanceOf(org.springframework.security.access.AccessDeniedException.class);
 
     var path =

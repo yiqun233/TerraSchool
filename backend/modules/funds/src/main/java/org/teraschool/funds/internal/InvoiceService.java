@@ -31,7 +31,6 @@ import org.teraschool.funds.api.RedFlushInvoice;
 import org.teraschool.funds.api.UpdateInvoice;
 import org.teraschool.funds.api.VoidInvoice;
 import org.teraschool.identity.api.CurrentActor;
-import org.teraschool.identity.api.ResourceScope;
 import org.teraschool.organization.api.SchoolAccess;
 import org.teraschool.platform.api.RequestTrace;
 import org.teraschool.platform.api.TenantTransactions;
@@ -63,7 +62,8 @@ public class InvoiceService implements InvoiceQueries, InvoiceCommands {
   }
 
   @Override
-  public List<Invoice> invoices(UUID schoolId, String from, String to, String status, String number) {
+  public List<Invoice> invoices(
+      UUID schoolId, String from, String to, String status, String number) {
     var scope = actors.requireResourceScope("FUNDS");
     actors.requireAction("INVOICE_READ");
     var wantedStatus = status == null || status.isBlank() ? null : status.strip();
@@ -90,7 +90,8 @@ public class InvoiceService implements InvoiceQueries, InvoiceCommands {
           var params = new ArrayList<Object>();
           var where = new StringBuilder(" where i.tenant_id = ?");
           params.add(scope.tenantId());
-          where.append(" and i.school_id in (")
+          where
+              .append(" and i.school_id in (")
               .append(String.join(",", java.util.Collections.nCopies(readable.size(), "?")))
               .append(")");
           params.addAll(readable);
@@ -138,7 +139,8 @@ public class InvoiceService implements InvoiceQueries, InvoiceCommands {
         () -> {
           var verified = actors.requireResourceScopeInTransaction("FUNDS");
           var actor = actors.requireActionInTransaction("INVOICE_READ");
-          if (!actor.schools().contains(schoolId) || !verified.readableSchoolIds().contains(schoolId))
+          if (!actor.schools().contains(schoolId)
+              || !verified.readableSchoolIds().contains(schoolId))
             throw new AccessDeniedException("无权访问该学校");
           var params = new ArrayList<Object>();
           params.add(scope.tenantId());
@@ -280,11 +282,7 @@ public class InvoiceService implements InvoiceQueries, InvoiceCommands {
           var fp = form.fingerprint(null, command.invoiceId());
           var existing =
               previousRequest(
-                  scope.tenantId(),
-                  actor.accountId(),
-                  command.requestId(),
-                  fp,
-                  "INVOICE_UPDATE");
+                  scope.tenantId(), actor.accountId(), command.requestId(), fp, "INVOICE_UPDATE");
           if (existing != null) return view(scope.tenantId(), existing);
           var row = lockInvoice(scope.tenantId(), command.invoiceId());
           var schoolId = row.get("school_id", UUID.class);
@@ -366,11 +364,7 @@ public class InvoiceService implements InvoiceQueries, InvoiceCommands {
                   reason);
           var existing =
               previousRequest(
-                  scope.tenantId(),
-                  actor.accountId(),
-                  command.requestId(),
-                  fp,
-                  "INVOICE_VOID");
+                  scope.tenantId(), actor.accountId(), command.requestId(), fp, "INVOICE_VOID");
           if (existing != null) return view(scope.tenantId(), existing);
           var row = lockInvoice(scope.tenantId(), command.invoiceId());
           var schoolId = row.get("school_id", UUID.class);
@@ -566,8 +560,7 @@ public class InvoiceService implements InvoiceQueries, InvoiceCommands {
     if (!TITLE_TYPES.contains(type)) throw new IllegalArgumentException("抬头类型无效");
     var titleValue = requiredText(title, 200, "发票抬头");
     var tax = text(taxNumber, 64, "税号");
-    if ("COMPANY".equals(type) && tax == null)
-      throw new IllegalArgumentException("单位抬头必须填写税号");
+    if ("COMPANY".equals(type) && tax == null) throw new IllegalArgumentException("单位抬头必须填写税号");
     var number = text(invoiceNumber, 64, "发票号码");
     var issued = date(issuedOn, "开票日期");
     if ((number == null) != (issued == null))

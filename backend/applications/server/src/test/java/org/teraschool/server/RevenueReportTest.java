@@ -19,10 +19,7 @@ import org.teraschool.funds.api.*;
 import org.teraschool.product.api.*;
 import org.teraschool.teaching.api.*;
 
-/**
- * 收入下钻：学费与服务费按报名价费比例拆分收款分配额，团培付款只按分摊计一次，
- * 更正差额按课次更正净差；班级/学校汇总与明细、CSV 合计行与导出审计必须自洽。
- */
+/** 收入下钻：学费与服务费按报名价费比例拆分收款分配额，团培付款只按分摊计一次， 更正差额按课次更正净差；班级/学校汇总与明细、CSV 合计行与导出审计必须自洽。 */
 @SpringBootTest(webEnvironment = SpringBootTest.WebEnvironment.RANDOM_PORT)
 class RevenueReportTest {
   static final UUID TENANT = UUID.randomUUID(),
@@ -56,20 +53,31 @@ class RevenueReportTest {
     EngineeringTest.seedExplicitApprovalPolicy(TENANT, SCHOOL);
     update(
         "insert into product.curriculum(id,tenant_id,school_id,name) values (?,?,?,'语文')",
-        CHINESE, TENANT, SCHOOL);
+        CHINESE,
+        TENANT,
+        SCHOOL);
     update(
         "insert into product.product(id,tenant_id,school_id,curriculum_id,name,settlement_mode)"
             + " values (?,?,?,?,'收入产品',1)",
-        PRODUCT, TENANT, SCHOOL, CHINESE);
+        PRODUCT,
+        TENANT,
+        SCHOOL,
+        CHINESE);
     var encoder =
         org.springframework.security.crypto.factory.PasswordEncoderFactories
             .createDelegatingPasswordEncoder();
     update(
         "insert into identity.account(id,tenant_id,login,password_hash) values (?,?,?,?)",
-        OPS, TENANT, "revenue-ops", encoder.encode(PASSWORD));
+        OPS,
+        TENANT,
+        "revenue-ops",
+        encoder.encode(PASSWORD));
     update(
         "insert into identity.account(id,tenant_id,login,password_hash) values (?,?,?,?)",
-        LIMITED, TENANT, "revenue-limited", encoder.encode(PASSWORD));
+        LIMITED,
+        TENANT,
+        "revenue-limited",
+        encoder.encode(PASSWORD));
     for (var action :
         new String[] {
           "PRODUCT_READ", "PRODUCT_MAINTAIN", "PRICE_PUBLISH", "ENROLLMENT_READ",
@@ -80,12 +88,18 @@ class RevenueReportTest {
       update(
           "insert into identity.account_permission(tenant_id,account_id,school_id,action,effect)"
               + " values (?,?,?,?,'ALLOW')",
-          TENANT, OPS, SCHOOL, action);
+          TENANT,
+          OPS,
+          SCHOOL,
+          action);
     // 只有报表权限、没有期间权限：收入报表按期间口径，必须被拒绝。
     update(
         "insert into identity.account_permission(tenant_id,account_id,school_id,action,effect)"
             + " values (?,?,?,?,'ALLOW')",
-        TENANT, LIMITED, SCHOOL, "FINANCE_REPORT_READ");
+        TENANT,
+        LIMITED,
+        SCHOOL,
+        "FINANCE_REPORT_READ");
   }
 
   <T> T asActor(UUID account, Supplier<T> work) {
@@ -107,7 +121,8 @@ class RevenueReportTest {
             OPS,
             () ->
                 teaching.createClass(
-                    new CreateClass(UUID.randomUUID(), SCHOOL, CHINESE, name, "NORMAL", groupTraining)))
+                    new CreateClass(
+                        UUID.randomUUID(), SCHOOL, CHINESE, name, "NORMAL", groupTraining)))
         .id();
   }
 
@@ -120,10 +135,20 @@ class RevenueReportTest {
             () ->
                 catalog.draftPriceVersion(
                     new DraftPriceVersion(
-                        UUID.randomUUID(), PRODUCT, price, "100.00", serviceFee, 1, null, "2026-01-01", null)));
+                        UUID.randomUUID(),
+                        PRODUCT,
+                        price,
+                        "100.00",
+                        serviceFee,
+                        1,
+                        null,
+                        "2026-01-01",
+                        null)));
     asActor(
         OPS,
-        () -> catalog.publishPriceVersion(priceVersion.id(), new ExpectedVersion(priceVersion.version())));
+        () ->
+            catalog.publishPriceVersion(
+                priceVersion.id(), new ExpectedVersion(priceVersion.version())));
     var student = UUID.randomUUID();
     update(
         "insert into archive.student(id,tenant_id,student_no,name,sex,school_id) values (?,?,?,?,?,?)",
@@ -147,7 +172,10 @@ class RevenueReportTest {
       update(
           "insert into teaching.enrollment_class(tenant_id,enrollment_id,class_id,joined_on)"
               + " values (?,?,?,cast(? as date))",
-          TENANT, approved.id(), classId, occurredOn);
+          TENANT,
+          approved.id(),
+          classId,
+          occurredOn);
     var receipt =
         asActor(
             OPS,
@@ -156,8 +184,7 @@ class RevenueReportTest {
                     new CreateReceipt(
                         UUID.randomUUID(), SCHOOL, student, receiptAmount, "CASH", occurredOn)));
     asActor(
-        OPS,
-        () -> funds.allocate(new AllocateReceipt(receipt.id(), approved.id(), receiptAmount)));
+        OPS, () -> funds.allocate(new AllocateReceipt(receipt.id(), approved.id(), receiptAmount)));
     return approved.id();
   }
 
@@ -173,7 +200,8 @@ class RevenueReportTest {
   void tuitionAndServiceFeeSplitByPriceRatio() throws Exception {
     var classId = aClass("收入班一", false);
     payer("900.00", "100.00", "1000.00", "2026-03-05", classId);
-    var report = asActor(OPS, () -> reports.classRevenue(SCHOOL, classId, "2026-03-01", "2026-03-31"));
+    var report =
+        asActor(OPS, () -> reports.classRevenue(SCHOOL, classId, "2026-03-01", "2026-03-31"));
     assertThat(report.className()).isEqualTo("收入班一");
     assertThat(report.total()).isEqualTo("1000.00");
     assertThat(report.count()).isEqualTo(2);
@@ -194,7 +222,10 @@ class RevenueReportTest {
     var classId = aClass("团培收入班", true);
     var enrollment = payer("500.00", "0.00", "500.00", "2026-04-05", classId);
     var receiptId =
-        scalar("select id from funds.receipt where tenant_id='" + TENANT + "' and occurred_on='2026-04-05'");
+        scalar(
+            "select id from funds.receipt where tenant_id='"
+                + TENANT
+                + "' and occurred_on='2026-04-05'");
     var payment =
         asActor(
             OPS,
@@ -210,7 +241,8 @@ class RevenueReportTest {
                         UUID.fromString(receiptId),
                         "HEADCOUNT")));
     assertThat(payment.allocatedAmount()).isEqualTo("500.00");
-    var report = asActor(OPS, () -> reports.classRevenue(SCHOOL, classId, "2026-04-01", "2026-04-30"));
+    var report =
+        asActor(OPS, () -> reports.classRevenue(SCHOOL, classId, "2026-04-01", "2026-04-30"));
     assertThat(amount(report, "GROUP_TRAINING")).isEqualTo("500.00");
     // 关联的收款已从个人收款口径剔除，同一笔钱不会同时算学费与团培两份。
     assertThat(amount(report, "TUITION")).isEqualTo("0.00");
@@ -233,11 +265,17 @@ class RevenueReportTest {
     assertThat(report.total()).isEqualTo("1500.00");
     assertThat(report.groups()).hasSize(2);
     var assigned =
-        report.groups().stream().filter(group -> classId.toString().equals(group.key())).findFirst().orElseThrow();
+        report.groups().stream()
+            .filter(group -> classId.toString().equals(group.key()))
+            .findFirst()
+            .orElseThrow();
     assertThat(assigned.label()).isEqualTo("收入班二");
     assertThat(assigned.total()).isEqualTo("1000.00");
     var unassigned =
-        report.groups().stream().filter(group -> "UNASSIGNED".equals(group.key())).findFirst().orElseThrow();
+        report.groups().stream()
+            .filter(group -> "UNASSIGNED".equals(group.key()))
+            .findFirst()
+            .orElseThrow();
     assertThat(unassigned.label()).isEqualTo("未分班");
     assertThat(unassigned.total()).isEqualTo("500.00");
     var groupTotal =
@@ -259,8 +297,7 @@ class RevenueReportTest {
     payer("900.00", "100.00", "1000.00", "2026-06-08", classId);
     var csv =
         asActor(
-            OPS,
-            () -> reports.exportClassRevenueCsv(SCHOOL, classId, "2026-06-01", "2026-06-30"));
+            OPS, () -> reports.exportClassRevenueCsv(SCHOOL, classId, "2026-06-01", "2026-06-30"));
     assertThat(csv).startsWith("﻿");
     assertThat(csv).contains("类别,学员,报名编号,来源类型,来源单据,财务月,发生日期,校区,班级,金额");
     assertThat(csv).contains("合计,,,,,,,,,1000.00");

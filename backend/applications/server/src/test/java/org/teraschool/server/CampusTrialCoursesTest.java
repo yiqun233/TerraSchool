@@ -40,7 +40,12 @@ class CampusTrialCoursesTest {
 
   @BeforeAll
   static void seed() throws Exception {
-    update("insert into identity.tenant(id,name) values (?,?),(?,?)", TENANT, "校区试听机构", OTHER_TENANT, "别家机构");
+    update(
+        "insert into identity.tenant(id,name) values (?,?),(?,?)",
+        TENANT,
+        "校区试听机构",
+        OTHER_TENANT,
+        "别家机构");
     for (var user : List.of(ADMIN, READER, OUTSIDER)) {
       update(
           "insert into identity.account(id,tenant_id,login,password_hash) values (?,?,?,'unused')",
@@ -79,13 +84,16 @@ class CampusTrialCoursesTest {
     var saved =
         as(
             ADMIN,
-            () ->
-                courses.save(campus, new SaveCampusTrialCourses(List.of(active, inactive))));
+            () -> courses.save(campus, new SaveCampusTrialCourses(List.of(active, inactive))));
     assertThat(saved.items())
         .filteredOn(CampusTrialCourseView::selected)
         .extracting(CampusTrialCourseView::trialCourseId)
         .containsExactlyInAnyOrder(active, inactive);
-    assertThat(count("select count(*) from admissions.campus_trial_course where tenant_id=? and campus_id=?", TENANT, campus))
+    assertThat(
+            count(
+                "select count(*) from admissions.campus_trial_course where tenant_id=? and campus_id=?",
+                TENANT,
+                campus))
         .isEqualTo(2);
     assertThat(
             count(
@@ -103,12 +111,17 @@ class CampusTrialCoursesTest {
     var second = newCourse(school, "试听二", "ACTIVE");
     as(ADMIN, () -> courses.save(campus, new SaveCampusTrialCourses(List.of(first, second))));
 
-    var replaced = as(ADMIN, () -> courses.save(campus, new SaveCampusTrialCourses(List.of(second))));
+    var replaced =
+        as(ADMIN, () -> courses.save(campus, new SaveCampusTrialCourses(List.of(second))));
     assertThat(replaced.items())
         .filteredOn(CampusTrialCourseView::selected)
         .extracting(CampusTrialCourseView::trialCourseId)
         .containsExactly(second);
-    assertThat(count("select count(*) from admissions.campus_trial_course where tenant_id=? and campus_id=?", TENANT, campus))
+    assertThat(
+            count(
+                "select count(*) from admissions.campus_trial_course where tenant_id=? and campus_id=?",
+                TENANT,
+                campus))
         .isEqualTo(1);
     assertThat(
             count(
@@ -120,7 +133,11 @@ class CampusTrialCoursesTest {
 
     var cleared = as(ADMIN, () -> courses.save(campus, new SaveCampusTrialCourses(List.of())));
     assertThat(cleared.items()).noneMatch(CampusTrialCourseView::selected);
-    assertThat(count("select count(*) from admissions.campus_trial_course where tenant_id=? and campus_id=?", TENANT, campus))
+    assertThat(
+            count(
+                "select count(*) from admissions.campus_trial_course where tenant_id=? and campus_id=?",
+                TENANT,
+                campus))
         .isZero();
   }
 
@@ -134,10 +151,7 @@ class CampusTrialCoursesTest {
 
     assertThatThrownBy(
             () ->
-                as(
-                    ADMIN,
-                    () ->
-                        courses.save(campus, new SaveCampusTrialCourses(List.of(foreign)))))
+                as(ADMIN, () -> courses.save(campus, new SaveCampusTrialCourses(List.of(foreign)))))
         .isInstanceOf(TrialConflict.class)
         .hasMessage("TRIAL_COURSE_NOT_FOUND");
     assertThatThrownBy(
@@ -146,19 +160,21 @@ class CampusTrialCoursesTest {
                     ADMIN,
                     () ->
                         courses.save(
-                            campus,
-                            new SaveCampusTrialCourses(List.of(UUID.randomUUID())))))
+                            campus, new SaveCampusTrialCourses(List.of(UUID.randomUUID())))))
         .isInstanceOf(TrialConflict.class)
         .hasMessage("TRIAL_COURSE_NOT_FOUND");
     assertThatThrownBy(
             () ->
                 as(
                     ADMIN,
-                    () ->
-                        courses.save(campus, new SaveCampusTrialCourses(List.of(own, own)))))
+                    () -> courses.save(campus, new SaveCampusTrialCourses(List.of(own, own)))))
         .isInstanceOf(TrialConflict.class)
         .hasMessage("DUPLICATE_TRIAL_COURSE");
-    assertThat(count("select count(*) from admissions.campus_trial_course where tenant_id=? and campus_id=?", TENANT, campus))
+    assertThat(
+            count(
+                "select count(*) from admissions.campus_trial_course where tenant_id=? and campus_id=?",
+                TENANT,
+                campus))
         .isZero();
   }
 
@@ -173,16 +189,10 @@ class CampusTrialCoursesTest {
             () ->
                 as(
                     ADMIN,
-                    () ->
-                        courses.save(department, new SaveCampusTrialCourses(List.of(course)))))
+                    () -> courses.save(department, new SaveCampusTrialCourses(List.of(course)))))
         .isInstanceOf(IllegalArgumentException.class)
         .hasMessage("所选组织不是校区");
-    assertThatThrownBy(
-            () ->
-                as(
-                    ADMIN,
-                    () ->
-                        courses.list(school)))
+    assertThatThrownBy(() -> as(ADMIN, () -> courses.list(school)))
         .isInstanceOf(IllegalArgumentException.class)
         .hasMessage("所选组织不是校区");
 
@@ -192,9 +202,7 @@ class CampusTrialCoursesTest {
                 as(
                     ADMIN,
                     () ->
-                        courses.save(
-                            inactiveCampus,
-                            new SaveCampusTrialCourses(List.of(course)))))
+                        courses.save(inactiveCampus, new SaveCampusTrialCourses(List.of(course)))))
         .isInstanceOf(TrialConflict.class)
         .hasMessage("CAMPUS_INACTIVE");
     assertThatThrownBy(() -> as(ADMIN, () -> courses.list(inactiveCampus)))
@@ -214,10 +222,7 @@ class CampusTrialCoursesTest {
         .contains(course);
     assertThatThrownBy(
             () ->
-                as(
-                    READER,
-                    () ->
-                        courses.save(campus, new SaveCampusTrialCourses(List.of(course)))))
+                as(READER, () -> courses.save(campus, new SaveCampusTrialCourses(List.of(course)))))
         .isInstanceOf(AccessDeniedException.class);
     assertThatThrownBy(() -> as(OUTSIDER, () -> courses.list(campus)))
         .isInstanceOf(AccessDeniedException.class);
@@ -231,8 +236,7 @@ class CampusTrialCoursesTest {
                     ADMIN,
                     () ->
                         courses.save(
-                            OTHER_TENANT_CAMPUS,
-                            new SaveCampusTrialCourses(List.of(course)))))
+                            OTHER_TENANT_CAMPUS, new SaveCampusTrialCourses(List.of(course)))))
         .isInstanceOf(AccessDeniedException.class);
   }
 
@@ -250,10 +254,7 @@ class CampusTrialCoursesTest {
         .extracting(CampusTrialCourseView::trialCourseId)
         .contains(course);
 
-    var saved =
-        as(
-            ADMIN,
-            () -> http.save(campus, new SaveCampusTrialCourses(List.of(course))));
+    var saved = as(ADMIN, () -> http.save(campus, new SaveCampusTrialCourses(List.of(course))));
     assertThat(saved.items())
         .filteredOn(CampusTrialCourseView::selected)
         .extracting(CampusTrialCourseView::trialCourseId)
