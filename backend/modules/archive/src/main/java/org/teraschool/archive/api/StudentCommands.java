@@ -18,6 +18,9 @@ public interface StudentCommands {
   /** 只改状态，避免把脱敏值当成权威字段写回。 */
   StudentProfile changeStatus(UUID id, ChangeStudentStatus command);
 
+  /** 审核档案：通过、标记无效或退回待审；REQUEST_ID 保证重放只落一次。 */
+  StudentProfile reviewStudent(UUID id, StudentReview command);
+
   StudentProfile assignOwner(UUID id, AssignStudent command);
 
   StudentMergeResult merge(UUID sourceStudentId, MergeStudent command);

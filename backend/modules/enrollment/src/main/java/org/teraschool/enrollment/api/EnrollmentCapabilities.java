@@ -8,9 +8,13 @@ public record EnrollmentCapabilities(
     boolean canMaintain,
     boolean canDiscount,
     boolean canApprove,
-    List<EnrollmentSchoolOption> schools) {
+    List<EnrollmentSchoolOption> schools,
+    boolean canArchive,
+    boolean canPrecontract,
+    List<EnrollmentSchoolOption> archiveSchools) {
   public EnrollmentCapabilities {
     schools = List.copyOf(schools);
+    archiveSchools = List.copyOf(archiveSchools);
   }
 
   public record EnrollmentSchoolOption(UUID id, String name, boolean maintainable) {}

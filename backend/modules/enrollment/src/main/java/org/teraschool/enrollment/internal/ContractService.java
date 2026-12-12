@@ -41,6 +41,10 @@ class ContractService implements EnrollmentContracts {
   private static final String TEMPLATE_PREVIEW = "CONTRACT_TEMPLATE_PREVIEW";
   private static final String TEMPLATE_PUBLISH = "CONTRACT_TEMPLATE_PUBLISH";
   private static final String CONTRACT_USE = "CONTRACT_USE";
+  private static final String PRECONTRACT_USE = "CONTRACT_PRECONTRACT_USE";
+  private static final String ARCHIVE_READ = "CONTRACT_ARCHIVE_READ";
+  private static final Set<String> CONTRACT_KINDS = Set.of("PRE", "FORMAL");
+  private static final Set<String> ARCHIVE_STATUS = Set.of("DRAFT", "SIGNED", "CONVERTED");
   private static final Pattern TEMPLATE_VARIABLE = Pattern.compile("\\{\\{([^{}]+)}}");
   private static final Set<String> LAYOUTS = Set.of("STANDARD", "FORMAL", "OVERLAY");
   private static final Set<String> TEMPLATE_VARIABLES =
@@ -66,7 +70,10 @@ class ContractService implements EnrollmentContracts {
           "signingParty",
           "student.name",
           "student.no",
-          "enrollment.items");
+          "student.number",
+          "enrollment.items",
+          "enrollment.itemTable",
+          "contract.totalAmountUpper");
   private final DSLContext sql;
   private final TenantTransactions tx;
   private final CurrentActor actors;
@@ -477,6 +484,7 @@ class ContractService implements EnrollmentContracts {
           var school = enrollment.schoolId();
           requireScope(actors.requireActionInTransaction(READ), school);
           var canUse = canUseContracts(school);
+          var canPrecontract = hasActionInTransaction(PRECONTRACT_USE, school);
           var options =
               sql.fetch(
                       "select id from enrollment.enrollment"
@@ -493,6 +501,7 @@ class ContractService implements EnrollmentContracts {
                   .map(this::view);
           return new ContractContext(
               canUse,
+              canPrecontract,
               options,
               result,
               canUse ? applicableTemplates(school, enrollmentId) : List.of(),
@@ -514,6 +523,8 @@ class ContractService implements EnrollmentContracts {
         input.templateRevision(),
         null,
         null,
+        null,
+        "FORMAL",
         null);
   }
 
@@ -533,7 +544,9 @@ class ContractService implements EnrollmentContracts {
         null,
         signedDate(signedOn),
         text(externalNumber, 120),
-        pdf);
+        pdf,
+        "FORMAL",
+        null);
   }
 
   private ContractSummary create(
@@ -544,7 +557,15 @@ class ContractService implements EnrollmentContracts {
       Long revision,
       LocalDate signedOn,
       String externalNumber,
-      byte[] signedPdf) {
+      byte[] signedPdf,
+      String kind,
+      UUID convertedFrom) {
+    var normalizedKind = kind == null ? "FORMAL" : kind.strip().toUpperCase(Locale.ROOT);
+    if (!CONTRACT_KINDS.contains(normalizedKind)) throw new IllegalArgumentException("合同类型无效");
+    if ("PRE".equals(normalizedKind) && convertedFrom != null)
+      throw new IllegalArgumentException("预合同不能由其他合同转换");
+    if (convertedFrom != null && !"FORMAL".equals(normalizedKind))
+      throw new IllegalArgumentException("只有正式合同可以标注来源预合同");
     if (requestId == null
         || selected == null
         || selected.isEmpty()
@@ -574,7 +595,11 @@ class ContractService implements EnrollmentContracts {
                           + "|"
                           + externalNumber
                           + "|"
-                          + signatureHash)
+                          + signatureHash
+                          + "|"
+                          + normalizedKind
+                          + "|"
+                          + convertedFrom)
                       .getBytes(StandardCharsets.UTF_8));
           var previous =
               sql.fetchOne("select * from enrollment.contract where request_id=?", requestId);
@@ -592,13 +617,20 @@ class ContractService implements EnrollmentContracts {
             covered.add(option(id));
           }
           var id = UUID.randomUUID();
+          var businessDate = signedOn == null ? LocalDate.now() : signedOn;
+          // 预合同只用于占位与套打，不取正式合同号段；转正式时才由编号规则发正式号。
           var number =
-              businessNumbering.next(
-                  id,
-                  "CONTRACT",
-                  school,
-                  enrollment.campusId(),
-                  signedOn == null ? LocalDate.now() : signedOn);
+              "PRE".equals(normalizedKind)
+                  ? "PRE-"
+                      + businessDate.toString().replace("-", "")
+                      + "-"
+                      + UUID.randomUUID()
+                          .toString()
+                          .replace("-", "")
+                          .substring(0, 10)
+                          .toUpperCase(Locale.ROOT)
+                  : businessNumbering.next(
+                      id, "CONTRACT", school, enrollment.campusId(), businessDate);
           String generatedKey = null;
           String signedKey = null;
           String layout = "STANDARD";
@@ -634,8 +666,8 @@ class ContractService implements EnrollmentContracts {
               "insert into enrollment.contract"
                   + " (id,tenant_id,school_id,student_id,number,template_id,template_revision,campus_id,"
                   + " campus_name_snapshot,signing_party_snapshot,student_name_snapshot,generated_key,signed_key,signed_hash,"
-                  + " signed_on,external_number,request_id,request_hash,created_by,signed_by,layout)"
-                  + " values (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
+                  + " signed_on,external_number,request_id,request_hash,created_by,signed_by,layout,kind,converted_from)"
+                  + " values (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
               id,
               verified.tenantId(),
               school,
@@ -656,7 +688,9 @@ class ContractService implements EnrollmentContracts {
               requestHash,
               verified.accountId(),
               signedOn == null ? null : verified.accountId(),
-              layout);
+              layout,
+              normalizedKind,
+              convertedFrom);
           for (var item : covered) {
             sql.execute(
                 "insert into enrollment.contract_item"
@@ -676,10 +710,210 @@ class ContractService implements EnrollmentContracts {
               verified,
               school,
               id,
-              signedOn == null ? "CONTRACT_GENERATED" : "SIGNED_CONTRACT_IMPORTED",
+              "PRE".equals(normalizedKind)
+                  ? "CONTRACT_PRECONTRACT_CREATED"
+                  : convertedFrom != null
+                      ? "CONTRACT_CONVERTED"
+                      : signedOn == null ? "CONTRACT_GENERATED" : "SIGNED_CONTRACT_IMPORTED",
               number);
           return view(requireContract(id));
         });
+  }
+
+  @Override
+  public ContractSummary precontract(UUID enrollmentId, CreatePrecontract input) {
+    if (input == null
+        || input.templateId() == null
+        || input.templateRevision() == null
+        || input.templateRevision() <= 0) throw new IllegalArgumentException("预合同需要已发布的合同模板");
+    actors.requireAction(PRECONTRACT_USE);
+    return create(
+        enrollmentId,
+        input.requestId(),
+        input.enrollmentIds(),
+        input.templateId(),
+        input.templateRevision(),
+        null,
+        null,
+        null,
+        "PRE",
+        null);
+  }
+
+  @Override
+  public ContractSummary convert(UUID contractId, ConvertPrecontract input) {
+    if (contractId == null || input == null || input.requestId() == null)
+      throw new IllegalArgumentException("转正式需要合同与请求编号");
+    var actor = actors.requireAction(READ);
+    actors.requireAction(PRECONTRACT_USE);
+    return tx.execute(
+        actor.tenantId(),
+        () -> {
+          var precontract = requireContract(contractId);
+          if (!"PRE".equals(precontract.get("kind", String.class)))
+            throw new EnrollmentConflict("NOT_PRECONTRACT");
+          var school = precontract.get("school_id", UUID.class);
+          var verified = lockAndAuthorize(actor, READ, school);
+          requireScope(actors.requireActionInTransaction(PRECONTRACT_USE), school);
+          var existing =
+              sql.fetchOne(
+                  "select * from enrollment.contract where request_id=?", input.requestId());
+          if (existing != null) {
+            requireScope(verified, existing.get("school_id", UUID.class));
+            if (!contractId.equals(existing.get("converted_from", UUID.class)))
+              throw new EnrollmentConflict("IDEMPOTENCY_MISMATCH");
+            return view(existing);
+          }
+          if (sql.fetchExists(
+              sql.selectOne()
+                  .from("enrollment.contract")
+                  .where("tenant_id=?", verified.tenantId())
+                  .and("converted_from=?", contractId)))
+            throw new EnrollmentConflict("PRECONTRACT_ALREADY_CONVERTED");
+          var enrollmentIds =
+              sql.fetch(
+                      "select enrollment_id from enrollment.contract_item where contract_id=?"
+                          + " order by enrollment_id",
+                      contractId)
+                  .map(row -> row.get("enrollment_id", UUID.class));
+          if (enrollmentIds.isEmpty()) throw new EnrollmentConflict("PRECONTRACT_EMPTY");
+          var templateId = precontract.get("template_id", UUID.class);
+          var revision = precontract.get("template_revision", Long.class);
+          if (templateId == null || revision == null)
+            throw new EnrollmentConflict("NOT_PRECONTRACT");
+          // 正式合同在预合同同一事务内生成，保证转换关系与正式编号同时落库。
+          return create(
+              enrollmentIds.getFirst(),
+              input.requestId(),
+              enrollmentIds,
+              templateId,
+              revision,
+              null,
+              null,
+              null,
+              "FORMAL",
+              contractId);
+        });
+  }
+
+  @Override
+  public ContractArchivePage archive(
+      UUID schoolId, String kind, String status, String search, int page, int size) {
+    if (page < 0 || page > 100000) throw new IllegalArgumentException("页码无效");
+    if (size < 1 || size > 100) throw new IllegalArgumentException("分页大小须在 1 至 100 之间");
+    var normalizedKind =
+        kind == null || kind.isBlank() ? null : kind.strip().toUpperCase(Locale.ROOT);
+    if (normalizedKind != null && !CONTRACT_KINDS.contains(normalizedKind))
+      throw new IllegalArgumentException("合同类型无效");
+    var normalizedStatus =
+        status == null || status.isBlank() ? null : status.strip().toUpperCase(Locale.ROOT);
+    if (normalizedStatus != null && !ARCHIVE_STATUS.contains(normalizedStatus))
+      throw new IllegalArgumentException("合同状态无效");
+    var keyword = search == null || search.isBlank() ? null : text(search, 50);
+    var actor = actors.requireAction(ARCHIVE_READ);
+    return tx.execute(
+        actor.tenantId(),
+        () -> {
+          var verified = actors.requireActionInTransaction(ARCHIVE_READ);
+          var where = new StringBuilder(" where 1=1");
+          var params = new ArrayList<Object>();
+          if (schoolId != null) {
+            requireScope(verified, schoolId);
+            where.append(" and c.school_id=?");
+            params.add(schoolId);
+          } else if (verified.schools().isEmpty()) {
+            throw new AccessDeniedException("无合同档案学校范围");
+          } else {
+            where
+                .append(" and c.school_id in (")
+                .append(
+                    String.join(",", java.util.Collections.nCopies(verified.schools().size(), "?")))
+                .append(")");
+            params.addAll(verified.schools());
+          }
+          if (normalizedKind != null) {
+            where.append(" and c.kind=?");
+            params.add(normalizedKind);
+          }
+          if (normalizedStatus != null) {
+            where.append(
+                switch (normalizedStatus) {
+                  case "CONVERTED" ->
+                      " and c.kind='PRE' and exists (select 1 from enrollment.contract o"
+                          + " where o.tenant_id=c.tenant_id and o.converted_from=c.id)";
+                  case "SIGNED" -> " and c.signed_on is not null";
+                  default ->
+                      " and c.signed_on is null and not exists (select 1 from enrollment.contract o"
+                          + " where o.tenant_id=c.tenant_id and o.converted_from=c.id)";
+                });
+          }
+          if (keyword != null) {
+            where.append(
+                " and (c.number ilike ? or c.external_number ilike ? or c.student_name_snapshot ilike ?)");
+            var like = "%" + keyword + "%";
+            params.add(like);
+            params.add(like);
+            params.add(like);
+          }
+          var totalRow =
+              sql.fetchOne(
+                  "select count(*) as total from enrollment.contract c" + where, params.toArray());
+          var total = totalRow == null ? 0L : totalRow.get("total", Long.class);
+          var pageParams = new ArrayList<>(params);
+          pageParams.add(size);
+          pageParams.add((long) page * size);
+          var items =
+              sql.fetch(
+                      "select c.id,c.number,c.kind,c.school_id,c.student_id,c.student_name_snapshot,"
+                          + "c.signed_on,c.layout,c.print_count,c.last_printed_at,c.created_at,"
+                          + "c.converted_from,c.template_revision,su.name as school_name,"
+                          + "cu.name as campus_name,a.login as created_by,"
+                          + "(select o.id from enrollment.contract o where o.tenant_id=c.tenant_id"
+                          + " and o.converted_from=c.id) as converted_contract_id,"
+                          + "coalesce((select sum(i.amount) from enrollment.contract_item i"
+                          + " where i.contract_id=c.id),0) as total_amount"
+                          + " from enrollment.contract c"
+                          + " left join organization.unit su on su.tenant_id=c.tenant_id and su.id=c.school_id"
+                          + " left join organization.unit cu on cu.tenant_id=c.tenant_id and cu.id=c.campus_id"
+                          + " left join identity.account a on a.tenant_id=c.tenant_id and a.id=c.created_by"
+                          + where
+                          + " order by c.created_at desc,c.id limit ? offset ?",
+                      pageParams.toArray())
+                  .map(this::archiveItem);
+          return new ContractArchivePage(items, page, size, total);
+        });
+  }
+
+  private ContractArchiveItem archiveItem(Record row) {
+    var signedOn = row.get("signed_on", LocalDate.class);
+    var convertedContractId = row.get("converted_contract_id", UUID.class);
+    var createdAt = row.get("created_at", java.time.OffsetDateTime.class);
+    var lastPrintedAt = row.get("last_printed_at", java.time.OffsetDateTime.class);
+    var printCount = row.get("print_count", Integer.class);
+    var status =
+        "PRE".equals(row.get("kind", String.class)) && convertedContractId != null
+            ? "CONVERTED"
+            : signedOn == null ? "DRAFT" : "SIGNED";
+    return new ContractArchiveItem(
+        row.get("id", UUID.class),
+        row.get("number", String.class),
+        row.get("kind", String.class),
+        status,
+        row.get("school_id", UUID.class),
+        row.get("school_name", String.class),
+        row.get("student_id", UUID.class),
+        row.get("student_name_snapshot", String.class),
+        row.get("campus_name", String.class),
+        plain(row.get("total_amount", BigDecimal.class)),
+        signedOn == null ? null : signedOn.toString(),
+        row.get("layout", String.class),
+        printCount == null ? 0 : printCount,
+        lastPrintedAt == null ? null : lastPrintedAt.toString(),
+        row.get("converted_from", UUID.class),
+        convertedContractId,
+        createdAt == null ? null : createdAt.toString(),
+        row.get("created_by", String.class),
+        row.get("template_revision", Long.class));
   }
 
   @Override
@@ -1053,6 +1287,7 @@ class ContractService implements EnrollmentContracts {
     values.put("contract.serviceFee", plain(enrollment.serviceFee()));
     values.put("contract.discount", plain(enrollment.discount()));
     values.put("contract.totalAmount", total.toPlainString());
+    values.put("contract.totalAmountUpper", chineseAmount(total));
     values.put(
         "contract.validUntil",
         enrollment.validUntil() == null ? "" : enrollment.validUntil().toString());
@@ -1069,11 +1304,25 @@ class ContractService implements EnrollmentContracts {
     values.put("signingParty", signingParty(school, enrollment.campusId()));
     values.put("student.name", student.name());
     values.put("student.no", value(student.studentNo()));
+    values.put("student.number", value(student.studentNo()));
     values.put(
         "enrollment.items",
         covered.stream()
             .map(item -> item.productName() + "（" + item.amount() + "元）")
             .collect(java.util.stream.Collectors.joining("；")));
+    values.put(
+        "enrollment.itemTable",
+        covered.stream()
+            .map(
+                item ->
+                    item.productName()
+                        + " | "
+                        + item.enrollmentDate()
+                        + " | "
+                        + value(item.campusName())
+                        + " | "
+                        + item.amount())
+            .collect(java.util.stream.Collectors.joining("\n")));
     return values;
   }
 
@@ -1096,6 +1345,73 @@ class ContractService implements EnrollmentContracts {
     return value == null ? "" : value.setScale(2, java.math.RoundingMode.HALF_UP).toPlainString();
   }
 
+  private static final char[] CHINESE_DIGITS = "零壹贰叁肆伍陆柒捌玖".toCharArray();
+  private static final String[] CHINESE_UNITS = {"", "拾", "佰", "仟"};
+  private static final String[] CHINESE_SECTIONS = {"", "万", "亿", "万亿"};
+
+  /** 合同金额大写：按人民币规范输出元角分，用于套打模板的「合计大写」。 */
+  static String chineseAmount(BigDecimal value) {
+    if (value == null) return "";
+    var scaled = value.setScale(2, java.math.RoundingMode.HALF_UP);
+    var negative = scaled.signum() < 0;
+    var cents = scaled.abs().movePointRight(2).toBigIntegerExact().longValueExact();
+    long yuan = cents / 100;
+    int jiao = (int) (cents / 10 % 10);
+    int fen = (int) (cents % 10);
+    var text = new StringBuilder();
+    if (negative) text.append('负');
+    if (yuan == 0) text.append("零元");
+    else text.append(chineseYuan(yuan)).append('元');
+    if (jiao == 0 && fen == 0) {
+      text.append('整');
+    } else {
+      if (jiao > 0) text.append(CHINESE_DIGITS[jiao]).append('角');
+      else if (yuan > 0) text.append('零');
+      if (fen > 0) text.append(CHINESE_DIGITS[fen]).append('分');
+    }
+    return text.toString();
+  }
+
+  private static String chineseYuan(long yuan) {
+    var sections = new ArrayList<Integer>();
+    var remaining = yuan;
+    while (remaining > 0) {
+      sections.add((int) (remaining % 10000));
+      remaining /= 10000;
+    }
+    var text = new StringBuilder();
+    var zeroPending = false;
+    for (var index = sections.size() - 1; index >= 0; index--) {
+      var section = sections.get(index);
+      if (section == 0) {
+        zeroPending = text.length() > 0;
+        continue;
+      }
+      if (text.length() > 0 && (zeroPending || section < 1000)) text.append('零');
+      text.append(chineseSection(section)).append(CHINESE_SECTIONS[index]);
+      zeroPending = false;
+    }
+    return text.toString();
+  }
+
+  private static String chineseSection(int section) {
+    var text = new StringBuilder();
+    var zeroPending = false;
+    for (var unit = 3; unit >= 0; unit--) {
+      var digit = section / (int) Math.pow(10, unit) % 10;
+      if (digit == 0) {
+        if (text.length() > 0) zeroPending = true;
+        continue;
+      }
+      if (zeroPending) {
+        text.append('零');
+        zeroPending = false;
+      }
+      text.append(CHINESE_DIGITS[digit]).append(CHINESE_UNITS[unit]);
+    }
+    return text.toString();
+  }
+
   private static String value(String text) {
     return text == null ? "" : text;
   }
@@ -1112,6 +1428,7 @@ class ContractService implements EnrollmentContracts {
     if (!"FORMAL".equals(layout)) return base;
     var fields = new ArrayList<>(base);
     fields.add(List.of("合同金额合计（元）", values.get("contract.totalAmount")));
+    fields.add(List.of("合计大写", values.get("contract.totalAmountUpper")));
     fields.add(List.of("有效期至", values.get("contract.validUntil")));
     fields.add(List.of("学员编号", values.get("student.no")));
     return fields;
@@ -1270,10 +1587,25 @@ class ContractService implements EnrollmentContracts {
                         item.get("campus_name_snapshot", String.class)));
     var printCount = row.get("print_count", Integer.class);
     var lastPrintedAt = row.get("last_printed_at", java.time.OffsetDateTime.class);
+    var kind = row.get("kind", String.class);
+    var convertedFrom = row.get("converted_from", UUID.class);
+    UUID convertedContractId = null;
+    if ("PRE".equals(kind)) {
+      var converted =
+          sql.fetchOne(
+              "select id from enrollment.contract where tenant_id=? and converted_from=?",
+              row.get("tenant_id", UUID.class),
+              id);
+      if (converted != null) convertedContractId = converted.get("id", UUID.class);
+    }
+    var status =
+        "PRE".equals(kind) && convertedContractId != null
+            ? "CONVERTED"
+            : signedOn == null ? "DRAFT" : "SIGNED";
     return new ContractSummary(
         id,
         row.get("number", String.class),
-        signedOn == null ? "DRAFT" : "SIGNED",
+        status,
         row.get("template_revision", Long.class),
         signedOn == null ? null : signedOn.toString(),
         row.get("external_number", String.class),
@@ -1281,7 +1613,10 @@ class ContractService implements EnrollmentContracts {
         covered,
         row.get("layout", String.class),
         printCount == null ? 0 : printCount,
-        lastPrintedAt == null ? null : lastPrintedAt.toString());
+        lastPrintedAt == null ? null : lastPrintedAt.toString(),
+        kind,
+        convertedFrom,
+        convertedContractId);
   }
 
   @Override

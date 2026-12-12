@@ -25,7 +25,12 @@ public record StudentProfile(
     boolean sensitiveFieldsMasked,
     List<String> maskedFields,
     UUID mergedIntoStudentId,
-    String mergedAt) {
+    String mergedAt,
+    String reviewStatus,
+    long reviewVersion,
+    String invalidReason,
+    String reviewedAt,
+    UUID reviewedBy) {
   public StudentProfile {
     contacts = List.copyOf(contacts);
     maskedFields = maskedFields == null ? List.of() : List.copyOf(maskedFields);

@@ -176,6 +176,31 @@ class AdmissionHttp {
     return contracts.context(id);
   }
 
+  @PostMapping(
+      value = "/api/enrollment/enrollments/{id}/precontracts",
+      consumes = "application/json")
+  EnrollmentContracts.ContractSummary precontract(
+      @PathVariable UUID id, @RequestBody EnrollmentContracts.CreatePrecontract input) {
+    return contracts.precontract(id, input);
+  }
+
+  @PostMapping(value = "/api/enrollment/contracts/{id}/convert", consumes = "application/json")
+  EnrollmentContracts.ContractSummary convert(
+      @PathVariable UUID id, @RequestBody EnrollmentContracts.ConvertPrecontract input) {
+    return contracts.convert(id, input);
+  }
+
+  @GetMapping("/api/enrollment/contracts")
+  EnrollmentContracts.ContractArchivePage archive(
+      @RequestParam(required = false) UUID school,
+      @RequestParam(required = false) String kind,
+      @RequestParam(required = false) String status,
+      @RequestParam(required = false) String search,
+      @RequestParam(defaultValue = "0") int page,
+      @RequestParam(defaultValue = "20") int size) {
+    return contracts.archive(school, kind, status, search, page, size);
+  }
+
   @PostMapping(value = "/api/enrollment/enrollments/{id}/contracts", consumes = "application/json")
   EnrollmentContracts.ContractSummary generate(
       @PathVariable UUID id, @RequestBody EnrollmentContracts.CreateContract input) {

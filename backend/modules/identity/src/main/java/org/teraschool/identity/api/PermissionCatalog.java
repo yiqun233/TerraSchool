@@ -185,6 +185,14 @@ public final class PermissionCatalog {
               Scope.SCHOOL,
               Risk.NORMAL),
           new Action(
+              "STUDENT_REVIEW",
+              "学员档案",
+              "学员档案审核",
+              "审核学员档案并标记有效或无效，审核通过后才能报名",
+              List.of("学员档案"),
+              Scope.SCHOOL,
+              Risk.NORMAL),
+          new Action(
               "STUDENT_EXPORT",
               "学员档案",
               "学员导出",
@@ -480,6 +488,22 @@ public final class PermissionCatalog {
               "报名与收款",
               "生成与签署合同",
               "按已发布模板生成、归档和查看合同原件",
+              List.of("报名与收款"),
+              Scope.SCHOOL,
+              Risk.SENSITIVE),
+          new Action(
+              "CONTRACT_ARCHIVE_READ",
+              "报名与收款",
+              "合同档案查看",
+              "按学校查看合同档案、预合同与打印记录",
+              List.of("报名与收款"),
+              Scope.SCHOOL,
+              Risk.NORMAL),
+          new Action(
+              "CONTRACT_PRECONTRACT_USE",
+              "报名与收款",
+              "预合同与转正式",
+              "生成预合同并把预合同转为正式合同",
               List.of("报名与收款"),
               Scope.SCHOOL,
               Risk.SENSITIVE),
@@ -1112,7 +1136,10 @@ public final class PermissionCatalog {
           "ROOM_BOOKING_READ",
           "ROOM_BOOKING_MAINTAIN",
           "TEACHER_REPORT_READ",
-          "TEACHER_REPORT_EXPORT");
+          "TEACHER_REPORT_EXPORT",
+          "CONTRACT_ARCHIVE_READ",
+          "CONTRACT_PRECONTRACT_USE",
+          "STUDENT_REVIEW");
 
   /** 明确不随建校铺开的按学校动作；租户级动作不随学校生效，不在此列。 */
   public static final Set<String> SCHOOL_PROVISION_EXCLUDED =

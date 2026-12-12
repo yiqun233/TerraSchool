@@ -59,7 +59,7 @@ export function EnrollmentAdmission({
   onUnauthorized: () => void;
 }) {
   const [contractMode, setContractMode] = useState<
-    "generate" | "external" | Contract
+    "generate" | "precontract" | "external" | Contract
   >();
   const [exceptionOpen, setExceptionOpen] = useState(false);
   const [printTarget, setPrintTarget] = useState<Contract>();
@@ -129,6 +129,14 @@ export function EnrollmentAdmission({
               >
                 生成合同
               </Button>
+              {contracts.data.canPrecontract ? (
+                <Button
+                  onClick={() => setContractMode("precontract")}
+                  disabled={!contracts.data.templates?.length}
+                >
+                  生成预合同
+                </Button>
+              ) : null}
               <Button onClick={() => setContractMode("external")}>
                 关联外部已签合同
               </Button>
@@ -149,6 +157,17 @@ export function EnrollmentAdmission({
           locale={{ emptyText: "该报名尚无合同" }}
           columns={[
             { title: "合同编号", dataIndex: "number" },
+            {
+              title: "类型",
+              render: (_: unknown, row: Contract) =>
+                row.kind === "PRE" ? (
+                  <Tag color={row.convertedContractId ? "green" : "gold"}>
+                    {row.convertedContractId ? "预合同 · 已转正式" : "预合同"}
+                  </Tag>
+                ) : (
+                  <Tag>正式合同</Tag>
+                ),
+            },
             {
               title: "覆盖报名",
               render: (_: unknown, row: Contract) =>
@@ -316,7 +335,7 @@ function ContractForm({
   onUnauthorized,
 }: {
   id: string;
-  mode: "generate" | "external" | Contract;
+  mode: "generate" | "precontract" | "external" | Contract;
   context: Context;
   onClose: () => void;
   onDone: () => void;
@@ -330,7 +349,8 @@ function ContractForm({
   const [previewUrl, setPreviewUrl] = useState<string>();
   const request = useRef(newRequestId());
   const existing = typeof mode === "object" ? mode : undefined;
-  const generating = mode === "generate";
+  const generating = mode === "generate" || mode === "precontract";
+  const precontract = mode === "precontract";
 
   useEffect(() => {
     if (!previewUrl) return;
@@ -360,17 +380,22 @@ function ContractForm({
         if (!template)
           throw new Error("请选择适用于当前报名的已发布合同模板。");
         checked(
-          await api.POST("/api/enrollment/enrollments/{id}/contracts", {
-            params: { path: { id } },
-            headers,
-            body: {
-              requestId: request.current,
-              enrollmentIds,
-              templateId: template.id,
-              templateRevision: template.revision,
+          await api.POST(
+            precontract
+              ? "/api/enrollment/enrollments/{id}/precontracts"
+              : "/api/enrollment/enrollments/{id}/contracts",
+            {
+              params: { path: { id } },
+              headers,
+              body: {
+                requestId: request.current,
+                enrollmentIds,
+                templateId: template.id,
+                templateRevision: template.revision,
+              },
             },
-          }),
-          "生成合同失败",
+          ),
+          precontract ? "生成预合同失败" : "生成合同失败",
         );
       } else {
         const body = new FormData();
@@ -446,7 +471,7 @@ function ContractForm({
         throw new Error(
           businessError(
             await response.json().catch(() => null),
-            "生成真实报名合同预览失败",
+            precontract ? "生成预合同预览失败" : "生成真实报名合同预览失败",
           ),
         );
       setPreviewUrl(URL.createObjectURL(await response.blob()));
@@ -461,11 +486,17 @@ function ContractForm({
     <Modal
       open
       title={
-        existing ? "上传已签原件" : generating ? "生成合同" : "关联外部已签合同"
+        existing
+          ? "上传已签原件"
+          : precontract
+            ? "生成预合同"
+            : generating
+              ? "生成合同"
+              : "关联外部已签合同"
       }
       onCancel={onClose}
       onOk={() => form.submit()}
-      okText={generating ? "生成合同" : "归档原件"}
+      okText={precontract ? "生成预合同" : generating ? "生成合同" : "归档原件"}
       confirmLoading={busy}
     >
       {error ? <Alert type="error" title={error} /> : null}
