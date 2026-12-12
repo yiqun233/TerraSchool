@@ -26,6 +26,11 @@ import {
   Toolbar,
 } from "../../shared/ui/Page";
 import { newRequestId } from "../../shared/ids";
+import {
+  CampusPricePanel,
+  ClassModelPanel,
+  GoodsPanel,
+} from "./ProductSettingsPanels";
 
 type Capabilities = components["schemas"]["ProductCapabilities"];
 type Curriculum = components["schemas"]["Curriculum"];
@@ -386,6 +391,29 @@ export function ProductCatalogWorkspace({
           locale={{ emptyText: "该学校还没有产品" }}
         />
       </Panel>
+      {current ? (
+        <>
+          <ClassModelPanel
+            schoolId={current}
+            canMaintain={!!school?.maintainable}
+            onUnauthorized={onUnauthorized}
+          />
+          <CampusPricePanel
+            schoolId={current}
+            products={(catalog.data?.products ?? []).map((item) => ({
+              id: item.id,
+              name: item.name,
+            }))}
+            canMaintain={!!school?.maintainable}
+            onUnauthorized={onUnauthorized}
+          />
+          <GoodsPanel
+            schoolId={current}
+            canMaintain={!!school?.maintainable}
+            onUnauthorized={onUnauthorized}
+          />
+        </>
+      ) : null}
       {creatingCurriculum ? (
         <CurriculumCreator
           schools={schools.filter((item) => item.maintainable)}

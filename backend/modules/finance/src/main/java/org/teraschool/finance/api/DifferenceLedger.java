@@ -12,6 +12,7 @@ import java.util.UUID;
 public interface DifferenceLedger {
   String LESSON_CORRECTION = "LESSON_CORRECTION";
   String SERVICE_FEE = "SERVICE_FEE";
+  String PRICE_CORRECTION = "PRICE_CORRECTION";
 
   /** 登记待审差额；同一来源只保留一条，重复登记返回已有记录。 */
   UUID record(RecordDifference command);

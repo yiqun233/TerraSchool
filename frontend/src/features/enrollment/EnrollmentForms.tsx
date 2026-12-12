@@ -1429,6 +1429,23 @@ export function EnrollmentDetail({
               courses={detail.data.courses ?? []}
               receipts={receipts.data ?? []}
               netAmount={detail.data.netAmount}
+              version={detail.data.version}
+              canMaintainGoods={
+                permissions?.grantedActions?.includes("ENROLLMENT_MAINTAIN") ??
+                false
+              }
+              canRefundGoods={
+                permissions?.grantedActions?.includes("REFUND_APPLY") ?? false
+              }
+              canReviewGoods={
+                permissions?.grantedActions?.includes("SERVICE_FEE_REVIEW") ??
+                false
+              }
+              canCorrectPrice={
+                permissions?.grantedActions?.includes(
+                  "ENROLLMENT_PRICE_CORRECT",
+                ) ?? false
+              }
               onUnauthorized={onUnauthorized}
               onChanged={() => {
                 void detail.refetch();

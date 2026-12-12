@@ -28,6 +28,7 @@ import org.teraschool.organization.api.RoomTeachingAccess;
 import org.teraschool.organization.api.SchoolAccess;
 import org.teraschool.platform.api.RequestTrace;
 import org.teraschool.platform.api.TenantTransactions;
+import org.teraschool.product.api.ClassModelAccess;
 import org.teraschool.product.api.CurriculumAccess;
 import org.teraschool.teaching.api.*;
 
@@ -51,6 +52,7 @@ public class TeachingService implements TeachingQueries, TeachingCommands, Consu
   private final EnrollmentAccess enrollments;
   private final EnrollmentQueries enrollmentQueries;
   private final CurriculumAccess curricula;
+  private final ClassModelAccess classModels;
   private final StudentAccess students;
   private final ApprovalGate approvals;
   private final PeriodGate periods;
@@ -75,6 +77,7 @@ public class TeachingService implements TeachingQueries, TeachingCommands, Consu
       EnrollmentAccess enrollments,
       EnrollmentQueries enrollmentQueries,
       CurriculumAccess curricula,
+      ClassModelAccess classModels,
       StudentAccess students,
       ApprovalGate approvals,
       PeriodGate periods,
@@ -97,6 +100,7 @@ public class TeachingService implements TeachingQueries, TeachingCommands, Consu
     this.enrollments = enrollments;
     this.enrollmentQueries = enrollmentQueries;
     this.curricula = curricula;
+    this.classModels = classModels;
     this.students = students;
     this.approvals = approvals;
     this.periods = periods;
@@ -1868,10 +1872,10 @@ public class TeachingService implements TeachingQueries, TeachingCommands, Consu
       throw new IllegalArgumentException("需要请求身份和学校");
     var name = text(command.name(), 100, "班级名称");
     if (name == null) throw new IllegalArgumentException("班级名称必填");
-    var classType = classType(command.classType());
+    var classType = classType(command.schoolId(), command.classType());
     var period = ClassSchedulingPeriod.parse(command.beginsOn(), command.endsOn(), classType);
     var requested = command.capacity();
-    var capacity = requested == null ? defaultCapacity(classType) : requested;
+    var capacity = requested == null ? defaultCapacity(command.schoolId(), classType) : requested;
     if (capacity != null && (capacity < 0 || capacity > 100000))
       throw new IllegalArgumentException("班级名额上限须为 0–100000");
     var scope = actors.requireResourceScope("TEACHING");
@@ -6739,14 +6743,27 @@ public class TeachingService implements TeachingQueries, TeachingCommands, Consu
   private void resolveAutoMode(
       org.teraschool.enrollment.api.EnrollmentAccess.EnrollmentRef enrollment, UUID classId) {
     if (enrollment.settlementMode() != 0) return;
-    var row = sql.fetchOne("select class_type from teaching.class where id=?", classId);
+    var row = sql.fetchOne("select class_type,school_id from teaching.class where id=?", classId);
     var type = row == null ? "NORMAL" : row.get("class_type", String.class);
-    enrollments.resolveSettlementMode(
-        enrollment.id(), "VIP".equals(type) || "ONE_ON_ONE".equals(type) ? 1 : 2);
+    var schoolId = row == null ? null : row.get("school_id", UUID.class);
+    // 班型目录给出显式的结算模式映射时以目录为准；目录仍是自动(0)或未配置时沿用内置 VIP/一对一规则。
+    var mapped =
+        schoolId == null
+            ? java.util.Optional.<org.teraschool.product.api.ClassModelAccess.ClassModelSpec>empty()
+            : classModels.find(schoolId, type).filter(spec -> spec.settlementMode() != 0);
+    var mode =
+        mapped
+            .map(org.teraschool.product.api.ClassModelAccess.ClassModelSpec::settlementMode)
+            .orElse("VIP".equals(type) || "ONE_ON_ONE".equals(type) ? 1 : 2);
+    enrollments.resolveSettlementMode(enrollment.id(), mode);
   }
 
-  /** 旧系统的班型自带名额：一对一 1 人、一对四 4 人、一对八 8 人。 */
-  private Integer defaultCapacity(String classType) {
+  /** 班型目录配置了默认容量时以目录为准，否则沿用旧系统内置名额：一对一 1、一对四 4、一对八 8。 */
+  private Integer defaultCapacity(UUID schoolId, String classType) {
+    if (schoolId != null) {
+      var spec = classModels.find(schoolId, classType);
+      if (spec.isPresent() && spec.get().defaultCapacity() > 0) return spec.get().defaultCapacity();
+    }
     return switch (classType) {
       case "ONE_ON_ONE" -> 1;
       case "ONE_TO_FOUR" -> 4;
@@ -6755,11 +6772,22 @@ public class TeachingService implements TeachingQueries, TeachingCommands, Consu
     };
   }
 
-  private String classType(String value) {
+  /** 班型校验：学校配置了班型目录时只接受目录中启用的班型；目录缺失的旧学校仍接受内置六码，避免存量学校无法建班。 */
+  private String classType(UUID schoolId, String value) {
     var text =
         value == null || value.isBlank()
             ? "NORMAL"
             : value.strip().toUpperCase(java.util.Locale.ROOT);
+    if (schoolId != null) {
+      var spec = classModels.find(schoolId, text);
+      if (spec.isPresent()) {
+        if (!spec.get().active()) throw new IllegalArgumentException("班型已停用：" + text);
+        return text;
+      }
+      var configured = classModels.listCodes(schoolId);
+      if (!configured.isEmpty())
+        throw new IllegalArgumentException("班型须取自本校班型目录：" + String.join(" / ", configured));
+    }
     if (!java.util.Set.of("VIP", "LARGE", "NORMAL", "ONE_ON_ONE", "ONE_TO_FOUR", "ONE_TO_EIGHT")
         .contains(text))
       throw new IllegalArgumentException(

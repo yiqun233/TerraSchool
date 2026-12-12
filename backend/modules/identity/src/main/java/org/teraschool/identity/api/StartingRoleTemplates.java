@@ -46,6 +46,7 @@ public final class StartingRoleTemplates {
                   "STUDENT_EXPORT",
                   "PRODUCT_READ",
                   "PRODUCT_MAINTAIN",
+                  "GOODS_MAINTAIN",
                   "PRICE_PUBLISH",
                   "CHANNEL_READ",
                   "CHANNEL_MAINTAIN",
@@ -71,6 +72,7 @@ public final class StartingRoleTemplates {
                   "ENROLLMENT_APPROVE",
                   "ENROLLMENT_UNAPPROVE",
                   "ENROLLMENT_DISCOUNT",
+                  "ENROLLMENT_PRICE_CORRECT",
                   "FUNDS_READ",
                   "FUNDS_RECEIPT",
                   "FUNDS_ALLOCATE",
@@ -167,6 +169,7 @@ public final class StartingRoleTemplates {
                   "SERVICE_FEE_REVIEW",
                   "EXTRA_CONSUMPTION_MAINTAIN",
                   "DIFFERENCE_REVIEW",
+                  "ENROLLMENT_PRICE_CORRECT",
                   "FINANCE_REPORT_READ")),
           new Template(
               "START_MARKETING",

@@ -44,6 +44,11 @@ export function RefundPanel({
   courses,
   receipts = [],
   netAmount,
+  version,
+  canMaintainGoods = false,
+  canRefundGoods = false,
+  canReviewGoods = false,
+  canCorrectPrice = false,
   onUnauthorized,
   onChanged,
 }: {
@@ -54,6 +59,12 @@ export function RefundPanel({
   receipts?: components["schemas"]["Receipt"][];
   /** 当前净应收（含未退服务费）；用于展示课时费的可退上限。 */
   netAmount?: string;
+  /** 报名当前版本号；原售价纠错按它做并发校验。 */
+  version?: number;
+  canMaintainGoods?: boolean;
+  canRefundGoods?: boolean;
+  canReviewGoods?: boolean;
+  canCorrectPrice?: boolean;
   onUnauthorized: () => void;
   onChanged: () => void;
 }) {
@@ -372,7 +383,15 @@ export function RefundPanel({
       ) : null}
       <SettlementDetailPanels
         enrollmentId={enrollmentId}
+        schoolId={schoolId}
+        courses={courses}
+        version={version}
+        canMaintainGoods={canMaintainGoods}
+        canRefundGoods={canRefundGoods}
+        canReviewGoods={canReviewGoods}
+        canCorrectPrice={canCorrectPrice}
         onUnauthorized={onUnauthorized}
+        onChanged={onChanged}
       />
       {cancelling ? (
         <CancelHoursModal

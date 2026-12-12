@@ -20,6 +20,9 @@ class EnrollmentHttp {
   private final SettlementQueries settlement;
   private final GroupTrainingQueries groupQueries;
   private final GroupTrainingCommands groupCommands;
+  private final GoodsOrders goodsOrders;
+  private final GoodsOrderQueries goodsQueries;
+  private final PriceCorrections priceCorrections;
 
   EnrollmentHttp(
       EnrollmentQueries queries,
@@ -27,13 +30,19 @@ class EnrollmentHttp {
       TeachingCommands teaching,
       SettlementQueries settlement,
       GroupTrainingQueries groupQueries,
-      GroupTrainingCommands groupCommands) {
+      GroupTrainingCommands groupCommands,
+      GoodsOrders goodsOrders,
+      GoodsOrderQueries goodsQueries,
+      PriceCorrections priceCorrections) {
     this.queries = queries;
     this.commands = commands;
     this.teaching = teaching;
     this.settlement = settlement;
     this.groupQueries = groupQueries;
     this.groupCommands = groupCommands;
+    this.goodsOrders = goodsOrders;
+    this.goodsQueries = goodsQueries;
+    this.priceCorrections = priceCorrections;
   }
 
   @GetMapping("/api/enrollment/capabilities")
@@ -185,5 +194,86 @@ class EnrollmentHttp {
   @PostMapping(value = "/api/enrollment/enrollments/{id}/unapprove", consumes = "application/json")
   EnrollmentView unapprove(@PathVariable UUID id, @RequestBody UnapproveEnrollment command) {
     return commands.unapprove(id, command);
+  }
+
+  // ------------------------------------------------------------ 报名商品明细
+
+  /** 报名商品明细：加购时冻结名称与单价，金额不并入报名净应收与服务费。 */
+  @GetMapping("/api/enrollment/enrollments/{id}/goods-items")
+  java.util.List<GoodsOrders.GoodsItemView> goodsItems(@PathVariable UUID id) {
+    return goodsQueries.items(id);
+  }
+
+  /** 商品消费登记与审核流水。 */
+  @GetMapping("/api/enrollment/enrollments/{id}/goods-consumptions")
+  java.util.List<GoodsOrders.GoodsConsumptionView> goodsConsumptions(@PathVariable UUID id) {
+    return goodsQueries.consumptions(id);
+  }
+
+  /** 加购商品：只写商品明细，不动报名应收；后续按项目收款与退款。 */
+  @PostMapping(
+      value = "/api/enrollment/enrollments/{id}/goods-items",
+      consumes = "application/json")
+  @ResponseStatus(org.springframework.http.HttpStatus.CREATED)
+  GoodsOrders.GoodsItemView addGoodsItem(
+      @PathVariable UUID id, @RequestBody GoodsOrders.AddGoodsItem command) {
+    return goodsOrders.addItem(id, command);
+  }
+
+  /** 按项目收款：只累加该项目已收金额。 */
+  @PostMapping(
+      value = "/api/enrollment/enrollments/{id}/goods-payments",
+      consumes = "application/json")
+  @ResponseStatus(org.springframework.http.HttpStatus.CREATED)
+  GoodsOrders.GoodsItemView recordGoodsPayment(
+      @PathVariable UUID id, @RequestBody GoodsOrders.RecordGoodsPayment command) {
+    return goodsOrders.recordPayment(id, command);
+  }
+
+  /** 按项目退款：仅可退项目且不超已收未退，受财务锁月约束。 */
+  @PostMapping(
+      value = "/api/enrollment/enrollments/{id}/goods-refunds",
+      consumes = "application/json")
+  @ResponseStatus(org.springframework.http.HttpStatus.CREATED)
+  GoodsOrders.GoodsItemView refundGoodsItem(
+      @PathVariable UUID id, @RequestBody GoodsOrders.RefundGoodsItem command) {
+    return goodsOrders.refundItem(id, command);
+  }
+
+  /** 商品消费登记：待审状态，审核通过才计入已消费。 */
+  @PostMapping(
+      value = "/api/enrollment/enrollments/{id}/goods-consumptions",
+      consumes = "application/json")
+  @ResponseStatus(org.springframework.http.HttpStatus.CREATED)
+  GoodsOrders.GoodsConsumptionView registerGoodsConsumption(
+      @PathVariable UUID id, @RequestBody GoodsOrders.GoodsConsumptionRegister command) {
+    return goodsOrders.registerConsumption(id, command);
+  }
+
+  /** 商品消费审核：登记人不能审核自己提交的消费。 */
+  @PostMapping(
+      value = "/api/enrollment/goods-consumptions/{id}/review",
+      consumes = "application/json")
+  GoodsOrders.GoodsConsumptionView reviewGoodsConsumption(
+      @PathVariable UUID id, @RequestBody GoodsOrders.GoodsConsumptionReview command) {
+    return goodsOrders.reviewConsumption(id, command);
+  }
+
+  // ------------------------------------------------------------ 原售价纠错
+
+  /** 原售价纠错历史：留操作人、原因与前后值。 */
+  @GetMapping("/api/enrollment/enrollments/{id}/price-corrections")
+  java.util.List<PriceCorrections.PriceCorrectionView> priceCorrections(@PathVariable UUID id) {
+    return priceCorrections.corrections(id);
+  }
+
+  /** 更正课程行原价与整单优惠：差额回记原报名月，跨期锁月直接拒绝。 */
+  @PostMapping(
+      value = "/api/enrollment/enrollments/{id}/price-corrections",
+      consumes = "application/json")
+  @ResponseStatus(org.springframework.http.HttpStatus.CREATED)
+  PriceCorrections.PriceCorrectionView correctPrice(
+      @PathVariable UUID id, @RequestBody PriceCorrections.CorrectEnrollmentPrice command) {
+    return priceCorrections.correct(id, command);
   }
 }
