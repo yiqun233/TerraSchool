@@ -58,7 +58,8 @@ public class AccountAuthorizations implements AuthorizationEligibility {
                     row.get("effect", String.class)));
     if (tenantAdmin) {
       return sql.fetchOne(
-              "select 1 from organization.unit where tenant_id=? and id=? and kind='SCHOOL'",
+              "select 1 from organization.unit where tenant_id=? and id=? and kind='SCHOOL' "
+                  + "and deleted_at is null",
               tenantId,
               schoolId)
           != null;

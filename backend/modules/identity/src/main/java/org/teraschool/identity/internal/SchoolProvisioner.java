@@ -26,7 +26,8 @@ public class SchoolProvisioner implements SchoolProvisioning {
     if (ids.isEmpty()) return false;
     String markers = String.join(",", Collections.nCopies(ids.size(), "?"));
     return sql.fetchOne(
-                "select count(*) from organization.unit where kind='SCHOOL' and id not in ("
+                "select count(*) from organization.unit where kind='SCHOOL' and deleted_at is null "
+                    + "and id not in ("
                     + markers
                     + ")",
                 ids.toArray())

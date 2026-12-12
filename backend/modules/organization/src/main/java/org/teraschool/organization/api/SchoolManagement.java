@@ -70,6 +70,43 @@ public interface SchoolManagement {
     }
   }
 
+  /**
+   * 删除阻断明细：分类、稳定原因码、面向操作人的摘要和计数。
+   *
+   * <p>只列非零项；列表为空即“可以删除”。删除阻断不复用启停阻断，因为停用允许存在在读学员， 而删除要求没有任何业务数据。
+   */
+  record DeletionBlocker(String category, String code, String summary, long count) {}
+
+  /** 删除前预览：可删性、当前版本、学校名称与阻断明细；列表为空时 deletable 为 true。 */
+  record DeletionPreview(
+      boolean deletable, long version, String name, List<DeletionBlocker> blockers) {
+    public DeletionPreview {
+      blockers = List.copyOf(blockers);
+    }
+  }
+
+  /** 删除请求：原因必填，expectedVersion 防止覆盖并发修改。 */
+  record DeleteSchool(Long expectedVersion, String reason) {}
+
+  /** 恢复请求：expectedVersion 取回收站条目上的版本。 */
+  record RestoreSchool(Long expectedVersion) {}
+
+  /** 回收站条目；只含已删除学校，恢复需要该版本号。 */
+  record DeletedSchool(
+      UUID id,
+      String name,
+      String code,
+      String deleteReason,
+      java.time.OffsetDateTime deletedAt,
+      long version) {}
+
+  /** 回收站响应：显式 items 字段，避免前端把空数组当异常。 */
+  record DeletedSchools(List<DeletedSchool> items) {
+    public DeletedSchools {
+      items = List.copyOf(items);
+    }
+  }
+
   boolean canCreate();
 
   OrganizationUnit createSchool(CreateSchool input);
@@ -83,4 +120,16 @@ public interface SchoolManagement {
 
   /** 停用/恢复学校；停用前在同一机构锁内复检阻断，恢复不改变校区和账号状态。 */
   SchoolView updateStatus(UUID id, UpdateSchoolStatus input);
+
+  /** 删除前预览：学校仍存在时返回各业务对象计数，有任一条即不可删。 */
+  DeletionPreview deletionPreview(UUID id);
+
+  /** 删除误建且无业务数据的学校：软删除，已删除再删直接返回当前视图。 */
+  SchoolView deleteSchool(UUID id, DeleteSchool input);
+
+  /** 恢复已删除学校：清空删除标记，未删除再恢复直接返回当前视图。 */
+  SchoolView restoreSchool(UUID id, RestoreSchool input);
+
+  /** 回收站：当前账号可维护的已删除学校，按删除时间倒序。 */
+  List<DeletedSchool> deletedSchools();
 }

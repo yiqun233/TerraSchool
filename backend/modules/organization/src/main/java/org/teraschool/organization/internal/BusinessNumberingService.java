@@ -679,11 +679,13 @@ public class BusinessNumberingService implements BusinessNumbering {
         targetSchoolId == null
             ? sql.fetch(
                 "select id,name,code from organization.unit"
-                    + " where tenant_id=? and kind='SCHOOL' and active order by name,id",
+                    + " where tenant_id=? and kind='SCHOOL' and active and deleted_at is null"
+                    + " order by name,id",
                 tenantId)
             : sql.fetch(
                 "select id,name,code from organization.unit"
-                    + " where tenant_id=? and id=? and kind='SCHOOL' and active",
+                    + " where tenant_id=? and id=? and kind='SCHOOL' and active "
+                    + "and deleted_at is null",
                 tenantId,
                 targetSchoolId);
     return rows.map(
@@ -706,7 +708,8 @@ public class BusinessNumberingService implements BusinessNumbering {
                     + " from organization.unit campus join organization.unit school"
                     + " on school.tenant_id=campus.tenant_id and school.id=campus.school_id"
                     + " where campus.tenant_id=? and campus.kind='CAMPUS' and campus.active"
-                    + " and school.kind='SCHOOL' and school.active order by school.name,campus.name,campus.id",
+                    + " and school.kind='SCHOOL' and school.active and school.deleted_at is null"
+                    + " order by school.name,campus.name,campus.id",
                 tenantId)
             : sql.fetch(
                 "select campus.id as campus_id,campus.name as campus_name,campus.code as campus_code,"
@@ -715,6 +718,7 @@ public class BusinessNumberingService implements BusinessNumbering {
                     + " on school.tenant_id=campus.tenant_id and school.id=campus.school_id"
                     + " where campus.tenant_id=? and campus.school_id=? and campus.kind='CAMPUS'"
                     + " and campus.active and school.kind='SCHOOL' and school.active"
+                    + " and school.deleted_at is null"
                     + " order by campus.name,campus.id",
                 tenantId,
                 targetSchoolId);
@@ -737,7 +741,7 @@ public class BusinessNumberingService implements BusinessNumbering {
     var school =
         sql.fetchOne(
             "select id,name,code from organization.unit"
-                + " where tenant_id=? and id=? and kind='SCHOOL' and active",
+                + " where tenant_id=? and id=? and kind='SCHOOL' and active and deleted_at is null",
             tenantId,
             schoolId);
     if (school == null) throw new AccessDeniedException("学校不存在、已停用或不属于当前租户");
@@ -786,7 +790,7 @@ public class BusinessNumberingService implements BusinessNumbering {
     var school =
         sql.fetchOne(
             "select id from organization.unit"
-                + " where tenant_id=? and id=? and kind='SCHOOL' and active",
+                + " where tenant_id=? and id=? and kind='SCHOOL' and active and deleted_at is null",
             tenantId,
             schoolId);
     if (school == null) throw new AccessDeniedException("学校不存在、已停用或不属于当前租户");

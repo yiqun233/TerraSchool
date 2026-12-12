@@ -275,7 +275,8 @@ public class Resources implements ResourceManagement {
         () ->
             new HashSet<>(
                 sql.fetch(
-                        "select id from organization.unit where kind='SCHOOL' and active and id in ("
+                        "select id from organization.unit where kind='SCHOOL' and active "
+                            + "and deleted_at is null and id in ("
                             + markers(schools)
                             + ")",
                         schools.toArray())

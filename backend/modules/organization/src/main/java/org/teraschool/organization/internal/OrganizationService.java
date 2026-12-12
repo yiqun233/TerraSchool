@@ -41,7 +41,8 @@ public class OrganizationService implements OrganizationQueries {
         () -> {
           var table = UNIT;
           var school = UNIT.SCHOOL_ID;
-          var condition = school.in(actor.schools());
+          // 已删除学校不再出现在任何组织列表；其校区/部门行本身 deleted_at 恒为空。
+          var condition = school.in(actor.schools()).and(UNIT.DELETED_AT.isNull());
           long total = sql.fetchCount(table, condition);
           var rows =
               sql.selectFrom(table)
@@ -68,7 +69,7 @@ public class OrganizationService implements OrganizationQueries {
         () -> {
           var units =
               sql.selectFrom(UNIT)
-                  .where(UNIT.SCHOOL_ID.in(directoryScope))
+                  .where(UNIT.SCHOOL_ID.in(directoryScope).and(UNIT.DELETED_AT.isNull()))
                   .orderBy(UNIT.KIND, UNIT.NAME, UNIT.ID)
                   .fetch(OrganizationMaintenance::view);
           var groupsBySchool = campusGroupsBySchool(directoryScope);
@@ -177,6 +178,7 @@ public class OrganizationService implements OrganizationQueries {
                   .ID
                   .eq(child.SCHOOL_ID)
                   .and(school.KIND.eq("SCHOOL"))
+                  .and(school.DELETED_AT.isNull())
                   .and(child.SCHOOL_ID.in(visibleSchools));
           if (schoolId != null) condition = condition.and(child.SCHOOL_ID.eq(schoolId));
           // 同名学校/校区靠编码区分；编码与名称都可检索，避免只能凭名称猜身份。
@@ -415,6 +417,7 @@ public class OrganizationService implements OrganizationQueries {
                     UNIT.ID
                         .in(actor.schools())
                         .and(UNIT.KIND.eq("SCHOOL"))
+                        .and(UNIT.DELETED_AT.isNull())
                         .and(UNIT.ACTIVE.eq(true))
                         .and(UNIT.NAME.containsIgnoreCase(search.strip())))
                 .orderBy(UNIT.NAME, UNIT.ID)
@@ -521,6 +524,7 @@ public class OrganizationService implements OrganizationQueries {
                       "select c.id,c.school_id,s.name as school_name,c.name,c.short_name"
                           + " from organization.unit c join organization.unit s"
                           + " on s.tenant_id=c.tenant_id and s.id=c.school_id and s.kind='SCHOOL'"
+                          + " and s.deleted_at is null"
                           + " where c.school_id in ("
                           + marks(visibleSchools.size())
                           + ") and c.kind='CAMPUS' and c.active order by s.name,c.name",

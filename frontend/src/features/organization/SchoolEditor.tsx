@@ -8,6 +8,20 @@ import { GeographyManager } from "./GeographyManager";
 type SchoolView = components["schemas"]["SchoolView"];
 type Blocker = components["schemas"]["Blocker"];
 
+/** 删除前检查返回的阻断明细；契约尚未生成，按服务端字段本地收窄。 */
+type DeletionBlocker = {
+  category?: string;
+  code?: string;
+  summary?: string;
+  count?: number;
+};
+type DeletionPreview = {
+  deletable?: boolean;
+  version?: number;
+  name?: string;
+  blockers?: DeletionBlocker[];
+};
+
 type Draft = {
   name: string;
   code: string;
@@ -28,10 +42,12 @@ export function SchoolEditor({
   school,
   onSaved,
   canManageCities = false,
+  canDelete = false,
 }: {
   school: components["schemas"]["OrganizationUnit"];
   onSaved: () => void;
   canManageCities?: boolean;
+  canDelete?: boolean;
 }) {
   const [open, setOpen] = useState(false),
     [busy, setBusy] = useState(false),
@@ -40,9 +56,17 @@ export function SchoolEditor({
     [statusTarget, setStatusTarget] = useState<boolean | null>(null),
     [statusBusy, setStatusBusy] = useState(false),
     [statusError, setStatusError] = useState(""),
-    [statusBlockers, setStatusBlockers] = useState<Blocker[]>([]);
+    [statusBlockers, setStatusBlockers] = useState<Blocker[]>([]),
+    [deleteOpen, setDeleteOpen] = useState(false),
+    [deletePreview, setDeletePreview] = useState<DeletionPreview | null>(null),
+    [deletePreviewError, setDeletePreviewError] = useState(""),
+    [deleteReason, setDeleteReason] = useState(""),
+    [deleteConfirmName, setDeleteConfirmName] = useState(""),
+    [deleteError, setDeleteError] = useState(""),
+    [deleteBusy, setDeleteBusy] = useState(false);
   const sending = useRef(false),
     statusSending = useRef(false),
+    deleting = useRef(false),
     client = useQueryClient(),
     id = school.id!;
   const info = useQuery({
@@ -81,6 +105,10 @@ export function SchoolEditor({
       setError("");
       setStatusBlockers([]);
       setStatusError("");
+      setDeleteOpen(false);
+      setDeletePreview(null);
+      setDeletePreviewError("");
+      setDeleteError("");
       client.removeQueries({ queryKey: ["school-details", id], exact: true });
     }
   }
@@ -223,6 +251,92 @@ export function SchoolEditor({
     } finally {
       statusSending.current = false;
       setStatusBusy(false);
+    }
+  }
+  /** 打开删除确认前先取服务端阻断计数，避免只靠前端判断“空学校”。 */
+  async function beginDelete() {
+    setDeleteOpen(true);
+    setDeletePreview(null);
+    setDeletePreviewError("");
+    setDeleteError("");
+    setDeleteReason("");
+    setDeleteConfirmName("");
+    try {
+      const response = await fetch(
+        `/api/organization/schools/${id}/delete-blockers`,
+        { credentials: "same-origin" },
+      );
+      if (!response.ok) {
+        setDeletePreviewError(
+          response.status === 403
+            ? "需要覆盖所有学校的权限管理员。"
+            : "无法读取删除前检查，请稍后重试。",
+        );
+        return;
+      }
+      setDeletePreview((await response.json()) as DeletionPreview);
+    } catch {
+      setDeletePreviewError("无法读取删除前检查，请稍后重试。");
+    }
+  }
+  async function submitDelete() {
+    if (deleting.current || !info.data || !deletePreview?.deletable) return;
+    if (deleteConfirmName.trim() !== info.data.name) {
+      setDeleteError("请完整输入学校名称以确认删除。");
+      return;
+    }
+    if (!deleteReason.trim()) {
+      setDeleteError("请填写删除原因。");
+      return;
+    }
+    deleting.current = true;
+    setDeleteBusy(true);
+    setDeleteError("");
+    try {
+      const token = await csrf();
+      const response = await fetch(`/api/organization/schools/${id}/delete`, {
+        method: "POST",
+        credentials: "same-origin",
+        headers: {
+          "Content-Type": "application/json",
+          [token.headerName!]: token.token!,
+        },
+        body: JSON.stringify({
+          expectedVersion: info.data.version,
+          reason: deleteReason.trim(),
+        }),
+      });
+      if (!response.ok) {
+        const problem = (await response.json().catch(() => null)) as {
+          code?: string;
+          blockers?: Blocker[];
+        } | null;
+        if (response.status === 409 && problem?.blockers?.length) {
+          setDeletePreview((current) => ({
+            deletable: false,
+            version: current?.version,
+            name: current?.name,
+            blockers: problem.blockers,
+          }));
+          setDeleteError("存在业务数据，已禁止删除。");
+        } else if (response.status === 409) {
+          setDeleteError("学校已被修改，请关闭后重新读取。");
+        } else if (response.status === 403) {
+          setDeleteError("当前权限不足。");
+        } else {
+          setDeleteError("删除结果尚未确认，请关闭后重新核对。");
+        }
+        return;
+      }
+      setDeleteOpen(false);
+      setOpen(false);
+      client.removeQueries({ queryKey: ["school-details", id], exact: true });
+      onSaved();
+    } catch {
+      setDeleteError("删除结果尚未确认，请关闭后重新核对。");
+    } finally {
+      deleting.current = false;
+      setDeleteBusy(false);
     }
   }
   return (
@@ -376,6 +490,16 @@ export function SchoolEditor({
                   停用不改校区和账号的独立状态；恢复也不会复活原已停用的校区。
                 </span>
               </Space>
+              {canDelete ? (
+                <Space wrap style={{ marginTop: 12 }}>
+                  <Button danger onClick={() => void beginDelete()}>
+                    删除学校
+                  </Button>
+                  <span>
+                    只允许删除误建且没有任何校区、员工、学员、报名、班级、课次和收退款记录的学校。
+                  </span>
+                </Space>
+              ) : null}
             </div>
           </>
         ) : null}
@@ -425,6 +549,93 @@ export function SchoolEditor({
         ) : (
           <p>恢复只改变学校状态，原已停用的校区和账号不会被重新启用。</p>
         )}
+      </Modal>
+      <Modal
+        title="删除学校"
+        open={deleteOpen}
+        // 与状态确认同级 Portal：同样抬到父编辑弹窗之上，避免确认输入框被遮挡。
+        zIndex={1100}
+        onCancel={() => {
+          if (!deleteBusy) setDeleteOpen(false);
+        }}
+        closable={!deleteBusy}
+        mask={{ closable: !deleteBusy }}
+        footer={
+          deletePreview?.deletable ? (
+            <Space>
+              <Button
+                onClick={() => setDeleteOpen(false)}
+                disabled={deleteBusy}
+              >
+                取消
+              </Button>
+              <Button
+                danger
+                loading={deleteBusy}
+                disabled={
+                  deleteConfirmName.trim() !==
+                    (info.data?.name ?? school.name) || !deleteReason.trim()
+                }
+                onClick={() => void submitDelete()}
+              >
+                确认删除
+              </Button>
+            </Space>
+          ) : (
+            <Button onClick={() => setDeleteOpen(false)}>关闭</Button>
+          )
+        }
+      >
+        {deletePreviewError ? (
+          <Alert type="error" title={deletePreviewError} />
+        ) : null}
+        {deleteError ? <Alert type="error" title={deleteError} /> : null}
+        {!deletePreview && !deletePreviewError ? (
+          <p>正在检查这所学校是否还有业务数据…</p>
+        ) : null}
+        {deletePreview && !deletePreview.deletable ? (
+          <Alert
+            type="error"
+            showIcon
+            title={`该学校仍有 ${(deletePreview.blockers ?? []).length} 类业务数据，不能删除：`}
+            description={
+              <ul style={{ margin: 0, paddingLeft: 18 }}>
+                {(deletePreview.blockers ?? []).map((item, index) => (
+                  <li key={`${item.code}-${index}`}>
+                    {item.summary || item.code || "存在业务数据"}
+                  </li>
+                ))}
+              </ul>
+            }
+          />
+        ) : null}
+        {deletePreview?.deletable ? (
+          <>
+            <Alert
+              type="warning"
+              showIcon
+              style={{ marginBottom: 12 }}
+              title="删除后学校会从所有列表和下拉中消失；需要恢复时到本页“已删除”筛选项里找回。"
+            />
+            <p>删除原因（必填，200 字以内）</p>
+            <Input.TextArea
+              rows={2}
+              maxLength={200}
+              value={deleteReason}
+              onChange={(event) => setDeleteReason(event.target.value)}
+              placeholder="例如：误建学校"
+            />
+            <p style={{ marginTop: 12 }}>
+              请输入学校名称 <strong>{info.data?.name ?? school.name}</strong>{" "}
+              以确认
+            </p>
+            <Input
+              value={deleteConfirmName}
+              onChange={(event) => setDeleteConfirmName(event.target.value)}
+              placeholder="输入完整学校名称"
+            />
+          </>
+        ) : null}
       </Modal>
     </>
   );

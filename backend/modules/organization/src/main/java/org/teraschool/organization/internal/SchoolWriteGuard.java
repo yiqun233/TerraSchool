@@ -15,7 +15,10 @@ public class SchoolWriteGuard {
   }
 
   public void requireActive(UUID id) {
-    if (sql.fetchOne("select id from organization.unit where id=? and kind='SCHOOL' and active", id)
+    if (sql.fetchOne(
+            "select id from organization.unit where id=? and kind='SCHOOL' and active "
+                + "and deleted_at is null",
+            id)
         == null) throw new AccessDeniedException("学校已停用或不可访问");
   }
 

@@ -31,7 +31,9 @@ public class SchoolAccessView implements SchoolAccess {
     if (schoolId == null) throw new IllegalArgumentException("需要学校");
     var row =
         sql.fetchOne(
-            "select id,name,active from organization.unit where id=? and kind='SCHOOL'", schoolId);
+            "select id,name,active from organization.unit where id=? and kind='SCHOOL' "
+                + "and deleted_at is null",
+            schoolId);
     if (row == null) throw new AccessDeniedException("学校不可访问");
     return new School(
         row.get("id", UUID.class), row.get("name", String.class), row.get("active", Boolean.class));
@@ -65,7 +67,7 @@ public class SchoolAccessView implements SchoolAccess {
   @Override
   public Set<UUID> allSchoolIds() {
     return Set.copyOf(
-        sql.fetch("select id from organization.unit where kind='SCHOOL'")
+        sql.fetch("select id from organization.unit where kind='SCHOOL' and deleted_at is null")
             .getValues("id", UUID.class));
   }
 }
