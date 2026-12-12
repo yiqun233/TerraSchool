@@ -1,0 +1,190 @@
+/* 问卷模板设置页与答卷填写页共用的样式。颜色只用主题变量，不写死十六进制。 */
+
+.actions {
+  display: flex;
+  gap: var(--ts-space-2);
+  align-items: center;
+  flex-wrap: wrap;
+}
+
+.filters {
+  display: flex;
+  gap: var(--ts-space-2);
+  align-items: center;
+  flex-wrap: wrap;
+}
+
+.section {
+  padding: var(--ts-space-4);
+  display: flex;
+  flex-direction: column;
+  gap: var(--ts-space-3);
+}
+
+.sectionTitle {
+  font-size: var(--ts-font-section);
+  line-height: var(--ts-line-section);
+  font-weight: 600;
+  margin: 0;
+}
+
+.sectionHint {
+  font-size: 12.5px;
+  color: var(--ts-ink-3);
+  margin: 0;
+  line-height: 1.7;
+}
+
+.fieldGrid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: var(--ts-space-3);
+}
+
+.questionList {
+  display: flex;
+  flex-direction: column;
+  gap: var(--ts-space-3);
+}
+
+.questionCard {
+  display: flex;
+  flex-direction: column;
+  gap: var(--ts-space-2);
+  padding: var(--ts-space-3);
+  border: 1px solid var(--ts-line);
+  border-radius: var(--ts-radius-card);
+  background: var(--ts-bg);
+}
+
+.questionHead {
+  display: flex;
+  align-items: center;
+  gap: var(--ts-space-2);
+  flex-wrap: wrap;
+}
+
+.questionIndex {
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--ts-ink-2);
+}
+
+.questionTools {
+  display: flex;
+  gap: var(--ts-space-1);
+  align-items: center;
+  margin-left: auto;
+}
+
+.optionList {
+  display: flex;
+  flex-direction: column;
+  gap: var(--ts-space-2);
+}
+
+.optionRow {
+  display: flex;
+  gap: var(--ts-space-2);
+  align-items: center;
+}
+
+.hint {
+  font-size: 12.5px;
+  color: var(--ts-ink-3);
+  margin: 0;
+  line-height: 1.7;
+}
+
+.meta {
+  font-size: 12.5px;
+  color: var(--ts-ink-3);
+  line-height: 1.7;
+  margin: 0;
+}
+
+.linkRow {
+  display: flex;
+  align-items: center;
+  gap: var(--ts-space-1);
+}
+
+.fillList {
+  display: flex;
+  flex-direction: column;
+  gap: 0;
+}
+
+.fillQuestion {
+  display: flex;
+  flex-direction: column;
+  gap: var(--ts-space-2);
+  padding: var(--ts-space-4) 0;
+  border-bottom: 1px solid var(--ts-line);
+}
+
+.fillQuestionLast {
+  border-bottom: 0;
+}
+
+.fillTitle {
+  display: flex;
+  align-items: baseline;
+  gap: 6px;
+  font-size: 14px;
+  font-weight: 600;
+  color: var(--ts-ink);
+  margin: 0;
+}
+
+.requiredMark {
+  color: var(--ts-danger);
+  font-weight: 600;
+}
+
+.fieldError {
+  font-size: 12.5px;
+  color: var(--ts-danger);
+  margin: 0;
+}
+
+.distRow {
+  display: grid;
+  grid-template-columns: minmax(96px, 160px) 1fr minmax(64px, auto);
+  gap: var(--ts-space-2);
+  align-items: center;
+  font-size: 13px;
+  color: var(--ts-ink-2);
+}
+
+.bar {
+  height: 8px;
+  border-radius: 4px;
+  background: var(--ts-line-2);
+  overflow: hidden;
+}
+
+.barFill {
+  height: 100%;
+  border-radius: 4px;
+  background: var(--ts-brand);
+}
+
+.resultBlock {
+  display: flex;
+  flex-direction: column;
+  gap: var(--ts-space-2);
+  padding: var(--ts-space-3) 0;
+  border-bottom: 1px solid var(--ts-line);
+}
+
+.resultBlockLast {
+  border-bottom: 0;
+}
+
+.resultTitle {
+  margin: 0;
+  font-size: 13.5px;
+  font-weight: 600;
+  color: var(--ts-ink);
+}
