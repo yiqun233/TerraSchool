@@ -280,6 +280,7 @@ public class AccountAuthorizations implements AuthorizationEligibility {
           args.addAll(schoolIds);
           return sql.fetch(
                   "select id,school_id,parent_id,name from organization.unit where tenant_id=? and kind='DEPARTMENT'"
+                      + " and deleted_at is null"
                       + " and school_id in ("
                       + slots(actor.manageableSchoolIds())
                       + ") and school_id in ("

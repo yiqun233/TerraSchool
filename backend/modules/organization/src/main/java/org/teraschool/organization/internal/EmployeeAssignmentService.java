@@ -283,7 +283,7 @@ public class EmployeeAssignmentService implements EmployeeAssignments {
     if (departmentSelected && departmentId != null) {
       if (sql.fetchOne(
               "select id from organization.unit"
-                  + " where id=? and school_id=? and kind='DEPARTMENT'",
+                  + " where id=? and school_id=? and kind='DEPARTMENT' and deleted_at is null",
               departmentId,
               schoolId)
           == null) throw new AccessDeniedException("部门不可访问");
@@ -334,7 +334,7 @@ public class EmployeeAssignmentService implements EmployeeAssignments {
       var department =
           sql.fetchOne(
               "select active from organization.unit"
-                  + " where id=? and school_id=? and kind='DEPARTMENT'",
+                  + " where id=? and school_id=? and kind='DEPARTMENT' and deleted_at is null",
               nextDepartment,
               state.schoolId());
       if (department == null) throw new AccessDeniedException("部门不可访问");

@@ -429,6 +429,19 @@ public class AuditedOrganizationCommands
   }
 
   @Override
+  public DepartmentBlockers deletionBlockers(UUID id) {
+    return departments.deletionBlockers(id);
+  }
+
+  @Override
+  public DepartmentView delete(UUID id, DepartmentManagement.DeleteDepartment input) {
+    return invoke(
+        FailureAudit.Action.ORGANIZATION_DEPARTMENT_DELETE,
+        id,
+        () -> departments.delete(id, input));
+  }
+
+  @Override
   public DepartmentManagement.DepartmentBatchResult batchParent(
       DepartmentManagement.BatchDepartmentParent input) {
     return invoke(

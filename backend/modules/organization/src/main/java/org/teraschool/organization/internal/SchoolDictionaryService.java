@@ -521,12 +521,18 @@ public class SchoolDictionaryService implements DataDictionaries {
             throw new OrganizationConflict("VERSION_CONFLICT");
           var updated =
               sql.fetchOne(
-                  "update organization.dictionary_item set label=?,sort_order=?,active=?,version=version+1 "
-                      + "where tenant_id=? and id=? and version=? "
+                  "update organization.dictionary_item set label=?,sort_order=?,active=?,"
+                      + "disabled_at=case when ? then null else coalesce(disabled_at,CURRENT_TIMESTAMP) end,"
+                      + "disabled_by=case when ? then null else coalesce(disabled_by,?) end,"
+                      + "version=version+1"
+                      + " where tenant_id=? and id=? and version=? "
                       + "returning id,school_id,scope_kind,dictionary_code,item_code,label,sort_order,active,version",
                   label,
                   sortOrder,
                   command.active(),
+                  command.active(),
+                  command.active(),
+                  actor.accountId(),
                   actor.tenantId(),
                   id,
                   command.expectedVersion());
@@ -540,7 +546,14 @@ public class SchoolDictionaryService implements DataDictionaries {
               current.get("label", String.class),
               label,
               "{\"active\":" + current.get("active", Boolean.class) + "}",
-              "{\"active\":" + command.active() + ",\"sortOrder\":" + sortOrder + "}");
+              // 停用时间由数据库写，审计只记启停意图与排序，历史条目仍可读。
+              "{\"active\":"
+                  + command.active()
+                  + ",\"sortOrder\":"
+                  + sortOrder
+                  + ",\"disabled\":"
+                  + !command.active()
+                  + "}");
           return view(updated);
         });
   }

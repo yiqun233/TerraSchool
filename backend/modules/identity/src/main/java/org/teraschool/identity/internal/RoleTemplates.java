@@ -662,7 +662,7 @@ public class RoleTemplates implements RoleCurriculumScopeManagement {
     args.addAll(values);
     int count =
         sql.fetchOne(
-                "select count(*)::integer as total from organization.unit where tenant_id=? and school_id=? and kind='DEPARTMENT' and id in ("
+                "select count(*)::integer as total from organization.unit where tenant_id=? and school_id=? and kind='DEPARTMENT' and deleted_at is null and id in ("
                     + String.join(",", Collections.nCopies(values.size(), "?"))
                     + ")",
                 args.toArray())
@@ -673,7 +673,7 @@ public class RoleTemplates implements RoleCurriculumScopeManagement {
 
   private List<UUID> currentDepartmentIds(UUID tenant, UUID school) {
     return sql.fetch(
-            "select id from organization.unit where tenant_id=? and school_id=? and kind='DEPARTMENT' order by id",
+            "select id from organization.unit where tenant_id=? and school_id=? and kind='DEPARTMENT' and deleted_at is null order by id",
             tenant,
             school)
         .map(row -> row.get("id", UUID.class));

@@ -511,7 +511,12 @@ export function AccountEditForm({
     },
   });
   async function perform(
-    operation: "status" | "reset-password" | "revoke-sessions" | "rename-login",
+    operation:
+      | "status"
+      | "reset-password"
+      | "revoke-sessions"
+      | "rename-login"
+      | "revoke",
     value?: string,
     expectedAuthorizationVersion?: number,
   ) {
@@ -568,17 +573,26 @@ export function AccountEditForm({
                     body: { expectedVersion: snapshot.current.version },
                   },
                 )
-              : await api.POST(
-                  "/api/authorization/account-lifecycle/{id}/rename-login",
-                  {
-                    params,
-                    headers,
-                    body: {
-                      expectedVersion: snapshot.current.version,
-                      login: value,
+              : operation === "revoke"
+                ? await api.POST(
+                    "/api/authorization/account-lifecycle/{id}/revoke",
+                    {
+                      params,
+                      headers,
+                      body: { expectedVersion: snapshot.current.version },
                     },
-                  },
-                );
+                  )
+                : await api.POST(
+                    "/api/authorization/account-lifecycle/{id}/rename-login",
+                    {
+                      params,
+                      headers,
+                      body: {
+                        expectedVersion: snapshot.current.version,
+                        login: value,
+                      },
+                    },
+                  );
       form.resetFields(["password"]);
       if (!result.response.ok) {
         const status = result.response.status,
@@ -667,7 +681,7 @@ export function AccountEditForm({
             { required: true, whitespace: true, message: "请输入新登录名" },
             { max: 150, message: "登录名最多150字符" },
           ]}
-          extra="旧登录名将立即停止登录并保留在原账号历史中，暂不允许其他账号复用。"
+          extra="旧登录名将立即停止登录；账号被撤销后，原登录名可由新账号重新使用。"
         >
           <Input autoComplete="off" maxLength={150} />
         </Form.Item>
@@ -690,7 +704,18 @@ export function AccountEditForm({
         >
           撤销所有登录
         </Button>
+        <Button
+          danger
+          disabled={busy || blocked || !account.active}
+          onClick={() => void perform("revoke")}
+        >
+          撤销账号
+        </Button>
       </Space>
+      <p style={{ color: "var(--ts-muted, #666)", margin: "4px 0 0" }}>
+        撤销账号会停用该账号并把登录名归档为 原名#revoked-时间戳，历史记录保留；
+        被撤销的登录名随后可以由新账号重新使用。
+      </p>
       <Form
         form={form}
         layout="vertical"

@@ -363,7 +363,8 @@ public class Resources implements ResourceManagement {
           if (department != null) {
             var row =
                 sql.fetchOne(
-                    "select school_id from organization.unit where id=? and kind='DEPARTMENT'",
+                    "select school_id from organization.unit"
+                        + " where id=? and kind='DEPARTMENT' and deleted_at is null",
                     department);
             if (row == null || !scoped.contains(row.get("school_id", UUID.class)))
               throw new AccessDeniedException("部门不可访问");
@@ -548,14 +549,16 @@ public class Resources implements ResourceManagement {
             args.addAll(dataScope.args());
             return sql.fetch(
                     "select u.id,u.name from organization.unit u"
-                        + " where u.school_id=? and u.kind='DEPARTMENT' and u.name ilike ? escape '!'"
+                        + " where u.school_id=? and u.kind='DEPARTMENT' and u.deleted_at is null"
+                        + " and u.name ilike ? escape '!'"
                         + dataScope.sql()
                         + " order by u.name,u.id limit 20",
                     args.toArray())
                 .map(r -> new ResourceOption(r.get("id", UUID.class), r.get("name", String.class)));
           }
           return sql.fetch(
-                  "select id,name from organization.unit where school_id=? and kind=? and name ilike ? escape '!' order by name,id limit 20",
+                  "select id,name from organization.unit where school_id=? and kind=?"
+                      + " and deleted_at is null and name ilike ? escape '!' order by name,id limit 20",
                   school,
                   type,
                   name)
@@ -646,7 +649,7 @@ public class Resources implements ResourceManagement {
       var row =
           sql.fetchOne(
               "select id,active from organization.unit"
-                  + " where id=? and school_id=? and kind='DEPARTMENT'",
+                  + " where id=? and school_id=? and kind='DEPARTMENT' and deleted_at is null",
               department,
               school);
       if (row == null) throw new AccessDeniedException("部门不可使用");

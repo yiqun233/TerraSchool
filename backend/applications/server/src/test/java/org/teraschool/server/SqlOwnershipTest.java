@@ -289,6 +289,10 @@ class SqlOwnershipTest {
                   "identity.role_action",
                   "identity.role_campus_member",
                   "identity.role_campus_scope")),
+          Map.entry(
+              "organization/DepartmentStateChecks.java",
+              // 部门删除阻断要同时核对角色部门范围引用和角色本身
+              Set.of("identity.permission_role", "identity.role_department_member")),
           Map.entry("organization/EmployeeAccountLinkService.java", Set.of("identity.account")),
           Map.entry(
               "organization/EmployeeDepartmentAccess.java",

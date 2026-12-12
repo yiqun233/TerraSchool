@@ -289,6 +289,12 @@ export function DepartmentManager({
     data: DepartmentBlockers;
     loading: boolean;
   } | null>(null);
+  const [deleteState, setDeleteState] = useState<{
+    department: DepartmentView;
+    data: DepartmentBlockers;
+    loading: boolean;
+  } | null>(null);
+  const [deleteReason, setDeleteReason] = useState("");
 
   const options = useMemo(
     () => departments.filter((item) => !!item.id),
@@ -307,6 +313,8 @@ export function DepartmentManager({
     setProfile({ open: false, department: null });
     setParentEdit({ open: false, members: [] });
     setBlockerState(null);
+    setDeleteState(null);
+    setDeleteReason("");
   }, [schoolId]);
 
   useEffect(() => {
@@ -415,6 +423,74 @@ export function DepartmentManager({
     } catch {
       setBlockerState(null);
       message.error("读取停用检查失败，请稍后重试。");
+    }
+  }
+
+  /** 删除是软删：先读删除检查，存在任何下级、成员或角色部门范围时不提交。 */
+  async function loadDeleteBlockers(department: DepartmentView) {
+    setDeleteReason("");
+    setDeleteState({
+      department,
+      data: { items: [], pendingSources: [] },
+      loading: true,
+    });
+    try {
+      const { data, response } = await api.GET(
+        "/api/organization/departments/{id}/delete-blockers",
+        { params: { path: { id: department.id } } },
+      );
+      if (!response.ok || !data) {
+        setDeleteState(null);
+        message.error(responseError(response, "读取删除检查"));
+        return;
+      }
+      setDeleteState({
+        department,
+        data: data as unknown as DepartmentBlockers,
+        loading: false,
+      });
+    } catch {
+      setDeleteState(null);
+      message.error("读取删除检查失败，请稍后重试。");
+    }
+  }
+
+  async function deleteDepartment(
+    department: DepartmentView,
+    reason: string,
+  ) {
+    try {
+      const token = await csrf();
+      const { data, error, response } = await api.POST(
+        "/api/organization/departments/{id}/delete",
+        {
+          params: { path: { id: department.id } },
+          headers: { [token.headerName!]: token.token! },
+          body: { expectedVersion: department.version, reason },
+        },
+      );
+      if (!response.ok || !data) {
+        if (response.status === 409) {
+          const problem = error as unknown as {
+            code?: string;
+            blockers?: Blocker[];
+          } | null;
+          message.error(codeText(problem?.code));
+          if (problem?.blockers?.length)
+            setDeleteState({
+              department,
+              data: { items: problem.blockers, pendingSources: [] },
+              loading: false,
+            });
+        } else message.error(responseError(response, "删除部门"));
+        return;
+      }
+      message.success("部门已删除，历史记录保留");
+      setDeleteState(null);
+      setDeleteReason("");
+      refresh();
+    } catch {
+      message.error("提交结果尚未确认，请刷新后核对部门状态。");
     }
   }
 
@@ -909,6 +985,15 @@ export function DepartmentManager({
                       恢复
                     </Button>
                   ) : null}
+                  {canManage ? (
+                    <Button
+                      size="small"
+                      danger
+                      onClick={() => void loadDeleteBlockers(record)}
+                    >
+                      删除
+                    </Button>
+                  ) : null}
                 </Space>
               );
             },
@@ -1039,6 +1124,96 @@ export function DepartmentManager({
                   ),
                 )}
               </ul>
+            </div>
+          </div>
+        ) : null}
+      </Modal>
+      <Modal
+        open={!!deleteState}
+        title={
+          deleteState
+            ? `删除部门 · ${deleteState.department.name}`
+            : "删除部门"
+        }
+        onCancel={() => {
+          setDeleteState(null);
+          setDeleteReason("");
+        }}
+        footer={
+          <Space>
+            <Button
+              onClick={() => {
+                setDeleteState(null);
+                setDeleteReason("");
+              }}
+            >
+              取消
+            </Button>
+            <Button
+              danger
+              disabled={
+                (deleteState?.data.items?.length ?? 0) > 0 ||
+                !deleteReason.trim()
+              }
+              onClick={() => {
+                if (deleteState)
+                  void deleteDepartment(
+                    deleteState.department,
+                    deleteReason.trim(),
+                  );
+              }}
+            >
+              确认删除
+            </Button>
+          </Space>
+        }
+      >
+        {deleteState ? (
+          <div>
+            {deleteState.loading ? (
+              <p className={styles.hint}>正在检查…</p>
+            ) : null}
+            {!deleteState.loading &&
+            (deleteState.data.items?.length ?? 0) === 0 ? (
+              <Alert
+                type="warning"
+                showIcon
+                title="删除为软删，可从历史记录追溯"
+              />
+            ) : null}
+            {!deleteState.loading &&
+            (deleteState.data.items?.length ?? 0) > 0 ? (
+              <Alert
+                type="error"
+                showIcon
+                title="存在下级部门、员工归属或角色部门范围引用，不能删除"
+                description={
+                  <ul style={{ margin: 0, paddingLeft: 18 }}>
+                    {(deleteState.data.items ?? []).map(
+                      (blocker, index) => (
+                        <li
+                          key={`${blocker.category}-${blocker.resourceId}-${index}`}
+                        >
+                          <strong>{blocker.summary ?? blocker.code}</strong>
+                          <div className={styles.shortName}>
+                            {blocker.reference ?? blocker.resourceId ?? ""}
+                          </div>
+                        </li>
+                      ),
+                    )}
+                  </ul>
+                }
+              />
+            ) : null}
+            <div style={{ marginTop: 12 }}>
+              <div className={styles.hint}>删除原因（必填，最多200字符）</div>
+              <Input.TextArea
+                value={deleteReason}
+                maxLength={200}
+                rows={3}
+                placeholder="例如：该部门已撤并至综合办公室"
+                onChange={(event) => setDeleteReason(event.target.value)}
+              />
             </div>
           </div>
         ) : null}

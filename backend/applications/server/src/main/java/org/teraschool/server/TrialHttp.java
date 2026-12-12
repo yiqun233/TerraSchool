@@ -82,6 +82,18 @@ class TrialHttp {
     return bookingCommands.changeStatus(id, command);
   }
 
+  @PostMapping(value = "/trial-bookings/{id}/check-in", consumes = "application/json")
+  TrialBooking checkIn(
+      @PathVariable UUID id, @RequestBody TrialBookingCommands.TrialCheckIn command) {
+    return bookingCommands.checkIn(id, command);
+  }
+
+  @PostMapping(value = "/trial-bookings/{id}/no-show", consumes = "application/json")
+  TrialBooking noShow(
+      @PathVariable UUID id, @RequestBody TrialBookingCommands.TrialCheckIn command) {
+    return bookingCommands.noShow(id, command);
+  }
+
   @PostMapping(value = "/trial-bookings/{id}/convert", consumes = "application/json")
   TrialConversionResult convert(@PathVariable UUID id, @RequestBody ConvertTrialBooking command) {
     return conversions.convert(id, command);

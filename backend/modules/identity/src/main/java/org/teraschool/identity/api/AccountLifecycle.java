@@ -62,6 +62,13 @@ public interface AccountLifecycle {
 
   record RevokeAccountSessions(Long expectedVersion) {}
 
+  /**
+   * 撤销账号：停用并把登录名归档为 {@code 原名#revoked-时间戳}，不物理删除；reason 可选，写入审计。
+   *
+   * <p>撤销后原登录名进入可复用状态，新账号可以重新使用；重复撤销返回当前状态。
+   */
+  record RevokeAccount(Long expectedVersion, String reason) {}
+
   AccountView getAccount(UUID id);
 
   AccountView createAccount(CreateAccount input);
@@ -80,4 +87,7 @@ public interface AccountLifecycle {
   AccountView resetPassword(UUID id, ResetAccountPassword input);
 
   AccountView revokeSessions(UUID id, RevokeAccountSessions input);
+
+  /** 撤销账号：停用 + 登录名归档 + 审计，原登录名可被新账号复用。 */
+  AccountView revoke(UUID id, RevokeAccount input);
 }

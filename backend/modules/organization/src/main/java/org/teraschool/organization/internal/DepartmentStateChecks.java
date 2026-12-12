@@ -160,4 +160,185 @@ public class DepartmentStateChecks {
                 Comparator.nullsLast(Comparator.naturalOrder())));
     return new DepartmentManagement.DepartmentBlockers(items, PENDING_SOURCES);
   }
+
+  /**
+   * 删除前的引用检查：下级、员工归属和角色部门范围都算引用。
+   *
+   * <p>删除是软删，行还在，但业务上视为消失：只要还有未删除的下级、任何员工归属（含已停用员工的历史归属）或角色部门范围
+   * 仍指向本部门，就不允许删。已删除下级不再算引用，先删下级再删父级即可按树逐层清理。
+   */
+  public DepartmentManagement.DepartmentBlockers deletionBlockers(
+      UUID schoolId, UUID departmentId) {
+    if (schoolId == null || departmentId == null) throw new IllegalArgumentException("需要学校和部门");
+    List<OrganizationStateCheck.Blocker> items = new ArrayList<>();
+
+    String descendants =
+        "with recursive descendants as ("
+            + " select id from organization.unit"
+            + " where school_id=? and parent_id=? and kind='DEPARTMENT'"
+            + " union"
+            + " select u.id from organization.unit u"
+            + " join descendants d on u.parent_id=d.id"
+            + " where u.kind='DEPARTMENT' and u.school_id=?) ";
+    long childTotal =
+        sql.fetchOne(
+                descendants
+                    + " select count(*) from organization.unit u"
+                    + " join descendants d on d.id=u.id where u.deleted_at is null",
+                schoolId,
+                departmentId,
+                schoolId)
+            .get(0, Long.class);
+    if (childTotal > 0) {
+      var children =
+          sql.fetch(
+              descendants
+                  + " select u.id,u.name,u.code,u.active from organization.unit u"
+                  + " join descendants d on d.id=u.id where u.deleted_at is null"
+                  + " order by u.name,u.id limit ?",
+              schoolId,
+              departmentId,
+              schoolId,
+              LIMIT + 1);
+      for (var row : children.subList(0, Math.min(LIMIT, children.size()))) {
+        UUID id = row.get("id", UUID.class);
+        String name = row.get("name", String.class);
+        String code = row.get("code", String.class);
+        items.add(
+            new OrganizationStateCheck.Blocker(
+                "DEPARTMENT_DESCENDANTS",
+                "DEPARTMENT_HAS_DESCENDANTS",
+                "删除前需先删除或移走下级部门",
+                id,
+                "部门 " + name + (code == null ? "" : "（" + code + "）"),
+                Boolean.TRUE.equals(row.get("active", Boolean.class)) ? "ACTIVE" : "INACTIVE",
+                schoolId,
+                null));
+      }
+      if (childTotal > Math.min(LIMIT, children.size())) {
+        items.add(
+            new OrganizationStateCheck.Blocker(
+                "DEPARTMENT_DESCENDANTS",
+                "DEPARTMENT_DESCENDANTS_TRUNCATED",
+                "还有 " + (childTotal - Math.min(LIMIT, children.size())) + " 个下级部门未在列表中显示",
+                null,
+                "请先逐层清理下级部门",
+                "ACTIVE",
+                schoolId,
+                null));
+      }
+    }
+
+    // 员工归属：在职员工当然不能随部门消失，已停用员工的历史归属也是引用，不能被静默抹掉。
+    long employeeTotal =
+        sql.fetchOne(
+                "select count(*) from organization.employee where school_id=? and department_id=?",
+                schoolId,
+                departmentId)
+            .get(0, Long.class);
+    if (employeeTotal > 0) {
+      var employees =
+          sql.fetch(
+              "select id,name,code,active from organization.employee"
+                  + " where school_id=? and department_id=? order by name,id limit ?",
+              schoolId,
+              departmentId,
+              LIMIT + 1);
+      for (var row : employees.subList(0, Math.min(LIMIT, employees.size()))) {
+        UUID id = row.get("id", UUID.class);
+        String name = row.get("name", String.class);
+        String code = row.get("code", String.class);
+        items.add(
+            new OrganizationStateCheck.Blocker(
+                "DEPARTMENT_MEMBERS",
+                "DEPARTMENT_HAS_MEMBERS",
+                "删除前需先把员工调整到其他部门",
+                id,
+                "员工 " + name + (code == null ? "" : "（" + code + "）"),
+                Boolean.TRUE.equals(row.get("active", Boolean.class)) ? "ACTIVE" : "INACTIVE",
+                schoolId,
+                null));
+      }
+      if (employeeTotal > Math.min(LIMIT, employees.size())) {
+        items.add(
+            new OrganizationStateCheck.Blocker(
+                "DEPARTMENT_MEMBERS",
+                "DEPARTMENT_MEMBERS_TRUNCATED",
+                "还有 " + (employeeTotal - Math.min(LIMIT, employees.size())) + " 名员工未在列表中显示",
+                null,
+                "请先在人员页逐项调整部门",
+                "ACTIVE",
+                schoolId,
+                null));
+      }
+    }
+
+    // 角色部门范围：身份侧的授权仍指向本部门时，删除会让授权失去目标，必须先调整角色范围。
+    long roleTotal =
+        sql.fetchOne(
+                "select count(*) from identity.role_department_member"
+                    + " where school_id=? and department_id=?",
+                schoolId,
+                departmentId)
+            .get(0, Long.class);
+    if (roleTotal > 0) {
+      var roles =
+          sql.fetch(
+              "select m.role_id,r.name role_name,r.code role_code,m.access_level,"
+                  + "m.include_subdepartments from identity.role_department_member m"
+                  + " left join identity.permission_role r"
+                  + " on r.tenant_id=m.tenant_id and r.id=m.role_id"
+                  + " where m.school_id=? and m.department_id=?"
+                  + " order by r.name,m.role_id limit ?",
+              schoolId,
+              departmentId,
+              LIMIT + 1);
+      for (var row : roles.subList(0, Math.min(LIMIT, roles.size()))) {
+        UUID roleId = row.get("role_id", UUID.class);
+        String roleName = row.get("role_name", String.class);
+        String roleCode = row.get("role_code", String.class);
+        String accessLevel = row.get("access_level", String.class);
+        boolean withChildren =
+            Boolean.TRUE.equals(row.get("include_subdepartments", Boolean.class));
+        items.add(
+            new OrganizationStateCheck.Blocker(
+                "DEPARTMENT_ROLE_SCOPE",
+                "DEPARTMENT_HAS_ROLE_REFERENCES",
+                "删除前需先调整仍在引用本部门的角色范围",
+                roleId,
+                "角色 "
+                    + (roleName == null ? "" : roleName + "（" + roleCode + "）")
+                    + "，"
+                    + ("MAINTAIN".equals(accessLevel) ? "维护" : "查看")
+                    + (withChildren ? "，含子部门" : ""),
+                accessLevel,
+                schoolId,
+                null));
+      }
+      if (roleTotal > Math.min(LIMIT, roles.size())) {
+        items.add(
+            new OrganizationStateCheck.Blocker(
+                "DEPARTMENT_ROLE_SCOPE",
+                "DEPARTMENT_ROLE_REFERENCES_TRUNCATED",
+                "还有 " + (roleTotal - Math.min(LIMIT, roles.size())) + " 条角色范围未在列表中显示",
+                null,
+                "请先在角色授权页逐项调整部门范围",
+                "ACTIVE",
+                schoolId,
+                null));
+      }
+    }
+
+    items.sort(
+        Comparator.comparing(
+                OrganizationStateCheck.Blocker::category,
+                Comparator.nullsLast(Comparator.naturalOrder()))
+            .thenComparing(
+                OrganizationStateCheck.Blocker::reference,
+                Comparator.nullsLast(Comparator.naturalOrder()))
+            .thenComparing(
+                OrganizationStateCheck.Blocker::resourceId,
+                Comparator.nullsLast(Comparator.naturalOrder())));
+    return new DepartmentManagement.DepartmentBlockers(items, PENDING_SOURCES);
+  }
 }

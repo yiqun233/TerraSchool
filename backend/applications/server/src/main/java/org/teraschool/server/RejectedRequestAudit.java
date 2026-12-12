@@ -533,6 +533,16 @@ class RejectedRequestAudit {
       } catch (IllegalArgumentException invalid) {
         /* 不保存无效路径文本。 */
       }
+    } else if (path.matches("/api/organization/departments/[^/]+/delete")) {
+      action = FailureAudit.Action.ORGANIZATION_DEPARTMENT_DELETE;
+      try {
+        resource =
+            UUID.fromString(
+                path.substring(
+                    "/api/organization/departments/".length(), path.length() - "/delete".length()));
+      } catch (IllegalArgumentException invalid) {
+        /* 不保存无效路径文本。 */
+      }
     } else if (path.equals("/api/organization/departments/batch-parent"))
       action = FailureAudit.Action.ORGANIZATION_DEPARTMENT_BATCH_PARENT;
     else if (path.equals("/api/organization/departments/batch-status"))
@@ -575,7 +585,7 @@ class RejectedRequestAudit {
     } else if (path.equals("/api/authorization/account-lifecycle")) {
       action = FailureAudit.Action.ACCOUNT_CREATE;
     } else if (path.matches(
-        "/api/authorization/account-lifecycle/[^/]+/(status|reset-password|revoke-sessions)")) {
+        "/api/authorization/account-lifecycle/[^/]+/(status|reset-password|revoke-sessions|revoke)")) {
       String prefix = "/api/authorization/account-lifecycle/";
       int end = path.indexOf('/', prefix.length());
       try {
@@ -588,6 +598,7 @@ class RejectedRequestAudit {
           switch (operation) {
             case "status" -> FailureAudit.Action.ACCOUNT_STATUS;
             case "reset-password" -> FailureAudit.Action.ACCOUNT_PASSWORD_RESET;
+            case "revoke" -> FailureAudit.Action.ACCOUNT_REVOKE;
             default -> FailureAudit.Action.ACCOUNT_SESSIONS_REVOKE;
           };
     } else if (path.matches("/api/organization/employees/[^/]+/attachments(/[^/]+(/remove)?)?")) {
