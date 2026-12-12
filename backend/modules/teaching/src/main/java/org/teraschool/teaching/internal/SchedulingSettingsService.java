@@ -31,6 +31,7 @@ import org.teraschool.identity.api.ResourceScope;
 import org.teraschool.organization.api.SchoolAccess;
 import org.teraschool.platform.api.RequestTrace;
 import org.teraschool.platform.api.TenantTransactions;
+import org.teraschool.teaching.api.MinuteSpace;
 import org.teraschool.teaching.api.SchedulingSettingsOperations;
 import org.teraschool.teaching.api.TeachingConflict;
 
@@ -48,6 +49,7 @@ class SchedulingSettingsService implements SchedulingSettingsOperations {
   private static final int MAX_BATCH_TEACHERS = 50;
   private static final int MAX_BATCH_RANGES = 20;
   private static final int MAX_COPY_TARGETS = 50;
+  private static final int MAX_MINUTE_SPACES = 50;
 
   private final CurrentActor actors;
   private final TenantTransactions tx;
@@ -487,6 +489,156 @@ class SchedulingSettingsService implements SchedulingSettingsOperations {
             return created == null ? List.<TeacherAvailabilityView>of() : created;
           });
     }
+  }
+
+  @Override
+  public MinuteSpaceSettingsView minuteSpaces(UUID schoolId) {
+    if (schoolId == null) throw new IllegalArgumentException("需要学校");
+    try (var trace = RequestTrace.open(RequestTrace.Source.APPLICATION)) {
+      var scope = actors.requireResourceScope("TEACHING");
+      return tx.execute(
+          scope.tenantId(),
+          () -> {
+            var verified = actors.requireResourceScopeInTransaction("TEACHING");
+            if (!verified.readableSchoolIds().contains(schoolId))
+              throw new AccessDeniedException("学校不存在或不可访问");
+            return minuteSpaceView(schoolId);
+          });
+    }
+  }
+
+  @Override
+  public MinuteSpaceSettingsView updateMinuteSpaces(UUID schoolId, UpdateMinuteSpaces command) {
+    if (schoolId == null) throw new IllegalArgumentException("需要学校");
+    if (command == null) throw new IllegalArgumentException("缺少上课时段模板");
+    if (command.requestId() == null) throw new IllegalArgumentException("需要请求号");
+    var items = minuteSpaceItems(command.items());
+    var note = trim(command.note(), 200);
+    var payload = minuteSpacePayload(schoolId, items, note);
+    var digest = fingerprint("minute-spaces", payload);
+    try (var trace = RequestTrace.open(RequestTrace.Source.APPLICATION)) {
+      var actor = actors.requireAction("TEACHING_MAINTAIN");
+      return tx.execute(
+          actor.tenantId(),
+          () -> {
+            schools.lockTenant(actor.tenantId());
+            var verified = actors.requireActionInTransaction("TEACHING_MAINTAIN");
+            requireWritableSchool(verified, schoolId);
+            var previous =
+                sql.fetchOne(
+                    "select version,fingerprint from teaching.minute_space_request"
+                        + " where tenant_id=? and actor_id=? and request_id=?",
+                    verified.tenantId(),
+                    verified.accountId(),
+                    command.requestId());
+            if (previous != null) {
+              // 同一请求号必须对应同一份事实；不同事实直接拒绝，不能把旧结果当成新请求的结果。
+              if (!digest.equals(previous.get("fingerprint", String.class)))
+                throw new TeachingConflict("IDEMPOTENCY_MISMATCH");
+              return new MinuteSpaceSettingsView(
+                  items, note, previous.get("version", Long.class));
+            }
+            var version = nextMinuteSpaceVersion(schoolId);
+            // 整表替换：先清空该学校全部模板段，再按新列表落库，避免残留旧段。
+            sql.execute("delete from teaching.school_minute_space where school_id=?", schoolId);
+            for (var item : items)
+              sql.execute(
+                  "insert into teaching.school_minute_space"
+                      + "(id,tenant_id,school_id,begin_minute,end_minute,note,updated_at,updated_by)"
+                      + " values (?,?,?,?,?,?,CURRENT_TIMESTAMP,?)",
+                  UUID.randomUUID(),
+                  verified.tenantId(),
+                  schoolId,
+                  (short) item.beginMinute(),
+                  (short) item.endMinute(),
+                  note,
+                  verified.accountId());
+            sql.execute(
+                "insert into teaching.minute_space_request"
+                    + "(tenant_id,actor_id,request_id,fingerprint,school_id,payload_hash,note,version)"
+                    + " values (?,?,?,?,?,?,?,?)",
+                verified.tenantId(),
+                verified.accountId(),
+                command.requestId(),
+                digest,
+                schoolId,
+                digest,
+                note,
+                version);
+            audit(
+                verified.tenantId(),
+                verified.accountId(),
+                "MINUTE_SPACES_UPDATED",
+                schoolId,
+                schoolId,
+                "segments:" + items.size() + (note == null ? "" : ";note:" + note));
+            return new MinuteSpaceSettingsView(items, note, version);
+          });
+    }
+  }
+
+  /** 模板视图：注释与版本来自最近一次整表替换，行本身按开始分钟升序。 */
+  private MinuteSpaceSettingsView minuteSpaceView(UUID schoolId) {
+    var rows =
+        sql.fetch(
+            "select begin_minute,end_minute from teaching.school_minute_space"
+                + " where school_id=? order by begin_minute,end_minute",
+            schoolId);
+    var items = new ArrayList<MinuteSpace>(rows.size());
+    for (var row : rows)
+      items.add(
+          new MinuteSpace(
+              row.get("begin_minute", Short.class).intValue(),
+              row.get("end_minute", Short.class).intValue()));
+    var latest =
+        sql.fetchOne(
+            "select note,version from teaching.minute_space_request"
+                + " where school_id=? order by version desc limit 1",
+            schoolId);
+    return new MinuteSpaceSettingsView(
+        items,
+        latest == null ? null : latest.get("note", String.class),
+        latest == null ? 0L : latest.get("version", Long.class));
+  }
+
+  private long nextMinuteSpaceVersion(UUID schoolId) {
+    var row =
+        sql.fetchOne(
+            "select coalesce(max(version),0) as version from teaching.minute_space_request"
+                + " where school_id=?",
+            schoolId);
+    return row == null ? 1L : row.get("version", Long.class) + 1L;
+  }
+
+  /** 校验并规范化模板段：0-50 段、0≤开始<结束≤1440、按开始分钟排序且互不重叠。 */
+  private static List<MinuteSpace> minuteSpaceItems(List<MinuteSpace> input) {
+    if (input == null) throw new IllegalArgumentException("需要上课时段列表");
+    if (input.size() > MAX_MINUTE_SPACES)
+      throw new IllegalArgumentException("上课时段最多 " + MAX_MINUTE_SPACES + " 段");
+    var sorted = new ArrayList<MinuteSpace>(input.size());
+    for (var item : input) {
+      if (item == null) throw new IllegalArgumentException("上课时段不能为空");
+      if (item.beginMinute() < 0 || item.beginMinute() >= 1440)
+        throw new IllegalArgumentException("开始分钟需在 0-1439 之间");
+      if (item.endMinute() <= item.beginMinute() || item.endMinute() > 1440)
+        throw new IllegalArgumentException("结束分钟需大于开始分钟且不超过 1440");
+      sorted.add(new MinuteSpace(item.beginMinute(), item.endMinute()));
+    }
+    sorted.sort(
+        Comparator.comparingInt(MinuteSpace::beginMinute)
+            .thenComparingInt(MinuteSpace::endMinute));
+    for (var index = 1; index < sorted.size(); index++)
+      if (sorted.get(index).beginMinute() < sorted.get(index - 1).endMinute())
+        throw new IllegalArgumentException("上课时段不能重叠");
+    return List.copyOf(sorted);
+  }
+
+  /** 幂等指纹载荷：学校 + 全部时段 + 说明，任何一项变化都视为不同事实。 */
+  private static String minuteSpacePayload(UUID schoolId, List<MinuteSpace> items, String note) {
+    var builder = new StringBuilder(schoolId.toString()).append('|');
+    for (var item : items)
+      builder.append(item.beginMinute()).append('-').append(item.endMinute()).append(';');
+    return builder.append('|').append(note == null ? "" : note).toString();
   }
 
   @Override

@@ -1136,6 +1136,8 @@ public class SchedulingService implements org.teraschool.teaching.api.Scheduling
             reservations,
             constraints,
             reservedPeers);
+    // 学校维护了上课时段模板后，整段规则时间必须落在某一段模板内，否则这一天不可自动排课。
+    var outsideMinuteSpace = outsideMinuteSpace(schoolId, startsAt, endsAt);
     var slots = new ArrayList<ScheduleSlot>();
     for (var date : dates) {
       var clash =
@@ -1145,7 +1147,9 @@ public class SchedulingService implements org.teraschool.teaching.api.Scheduling
                   ? new Clash("CLASS_REST_DAY_CONFLICT", "HARD")
                   : !constraints.period().contains(date)
                       ? new Clash("LESSON_OUTSIDE_CLASS_PLAN", "HARD")
-                      : assignment.failureReason() == null
+                      : outsideMinuteSpace
+                          ? new Clash("TIME_OUTSIDE_MINUTE_SPACE", "HARD")
+                          : assignment.failureReason() == null
                           ? conflict(
                               classId,
                               date,
@@ -1182,6 +1186,23 @@ public class SchedulingService implements org.teraschool.teaching.api.Scheduling
         topic,
         hours,
         slots);
+  }
+
+  /** 学校上课时段模板非空且规则课时段不被单段完整包含时为 true；模板为空返回 false 保持原行为。 */
+  private boolean outsideMinuteSpace(UUID schoolId, LocalTime startsAt, LocalTime endsAt) {
+    var spaces =
+        sql.fetch(
+            "select begin_minute,end_minute from teaching.school_minute_space where school_id=?",
+            schoolId);
+    if (spaces.isEmpty()) return false;
+    var start = startsAt.toSecondOfDay();
+    var end = endsAt.toSecondOfDay();
+    for (var row : spaces) {
+      var begin = row.get("begin_minute", Short.class).intValue() * 60;
+      var finish = row.get("end_minute", Short.class).intValue() * 60;
+      if (start >= begin && end <= finish) return false;
+    }
+    return true;
   }
 
   private record ResourceAssignment(ResourceRef teacher, ResourceRef room, String failureReason) {}

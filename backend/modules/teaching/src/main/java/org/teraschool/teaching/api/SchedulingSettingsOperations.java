@@ -76,6 +76,12 @@ public interface SchedulingSettingsOperations {
       String campusName,
       boolean templateCovered) {}
 
+  /** 学校上课时段模板：items 按 beginMinute 升序；version 每次整表替换加一，0 表示从未维护。 */
+  record MinuteSpaceSettingsView(List<MinuteSpace> items, String note, long version) {}
+
+  /** 整表替换学校上课时段模板；items 为空表示清空，即不对课次时间作限制。 */
+  record UpdateMinuteSpaces(UUID requestId, List<MinuteSpace> items, String note) {}
+
   /** 按日期分组的可用区间。 */
   record FreeSlotDay(String date, List<FreeSlot> slots) {}
 
@@ -96,4 +102,10 @@ public interface SchedulingSettingsOperations {
   List<TeacherAvailabilityView> copyTeacherAvailabilities(CopyTeacherAvailability command);
 
   List<FreeSlotDay> freeSlots(String kind, FreeSlotQuery query);
+
+  /** 学校上课时段模板与说明；学校范围按 TEACHING_READ 判定。 */
+  MinuteSpaceSettingsView minuteSpaces(UUID schoolId);
+
+  /** 整表替换学校上课时段模板；同一请求号原样重试返回首次保存的版本。 */
+  MinuteSpaceSettingsView updateMinuteSpaces(UUID schoolId, UpdateMinuteSpaces command);
 }
