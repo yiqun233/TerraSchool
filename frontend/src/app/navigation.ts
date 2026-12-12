@@ -55,6 +55,16 @@ export const TENANT_NAV: NavItem[] = [
       granted(permissions, "CUSTOMER_READ"),
   },
   {
+    path: "/portal",
+    label: "学员门户",
+    group: "日常",
+    enabled: false,
+    title: "学员门户",
+    visible: (permissions) =>
+      granted(permissions, "TEACHING_READ") ||
+      granted(permissions, "TEACHING_SELF_READ"),
+  },
+  {
     path: "/channels",
     label: "招生渠道",
     group: "招生",

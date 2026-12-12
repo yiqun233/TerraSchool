@@ -65,6 +65,9 @@ import {
   TeachingOverviewPanel,
 } from "./TeachingReportPanels";
 import { LessonSwapPanel } from "./LessonSwapPanel";
+import { LessonContentDrawer } from "./LessonContentDrawer";
+import { HomeworkDrawer } from "./HomeworkDrawer";
+import { LessonFeedbackDrawer } from "./LessonFeedbackDrawer";
 import type { components } from "../../shared/generated/api";
 import type {
   LessonView,
@@ -189,6 +192,9 @@ export function TeachingWorkspace({
   const [swapFor, setSwapFor] = useState<LessonView | null>(null);
   const [makeupFor, setMakeupFor] = useState<LessonView | null>(null);
   const [guestMakeupFor, setGuestMakeupFor] = useState<LessonView | null>(null);
+  const [contentFor, setContentFor] = useState<LessonView | null>(null);
+  const [homeworkFor, setHomeworkFor] = useState<LessonView | null>(null);
+  const [feedbackFor, setFeedbackFor] = useState<LessonView | null>(null);
   const [correctionQueue, setCorrectionQueue] = useState(false);
   const [correctionFor, setCorrectionFor] = useState<{
     id: string;
@@ -1600,6 +1606,28 @@ export function TeachingWorkspace({
                                   取消详情
                                 </Button>
                               ) : null}
+                              {row.status !== "CANCELLED" ? (
+                                <>
+                                  <Button
+                                    size="small"
+                                    onClick={() => setContentFor(row)}
+                                  >
+                                    课堂内容
+                                  </Button>
+                                  <Button
+                                    size="small"
+                                    onClick={() => setHomeworkFor(row)}
+                                  >
+                                    作业
+                                  </Button>
+                                  <Button
+                                    size="small"
+                                    onClick={() => setFeedbackFor(row)}
+                                  >
+                                    反馈
+                                  </Button>
+                                </>
+                              ) : null}
                               {(row.status === "CONFIRMED" ||
                                 row.cancellationSettlementPending) &&
                               school?.canCloseLesson ? (
@@ -1968,6 +1996,33 @@ export function TeachingWorkspace({
           schoolId={current}
           canMaintain={!!school?.maintainable}
           onClose={() => setSettingsOpen(false)}
+          onUnauthorized={() => void onUnauthorized()}
+        />
+      ) : null}
+      {contentFor ? (
+        <LessonContentDrawer
+          lesson={contentFor}
+          canMaintain={!!school?.maintainable}
+          onClose={() => setContentFor(null)}
+          onError={setError}
+          onUnauthorized={() => void onUnauthorized()}
+        />
+      ) : null}
+      {homeworkFor ? (
+        <HomeworkDrawer
+          lesson={homeworkFor}
+          canMaintain={!!school?.maintainable}
+          onClose={() => setHomeworkFor(null)}
+          onError={setError}
+          onUnauthorized={() => void onUnauthorized()}
+        />
+      ) : null}
+      {feedbackFor ? (
+        <LessonFeedbackDrawer
+          lesson={feedbackFor}
+          canMaintain={!!school?.maintainable}
+          onClose={() => setFeedbackFor(null)}
+          onError={setError}
           onUnauthorized={() => void onUnauthorized()}
         />
       ) : null}

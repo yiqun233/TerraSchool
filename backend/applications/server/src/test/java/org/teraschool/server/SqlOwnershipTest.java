@@ -347,10 +347,23 @@ class SqlOwnershipTest {
               "teaching/GuestMakeupService.java",
               Set.of("archive.student", "enrollment.enrollment", "organization.room")),
           Map.entry(
+              "teaching/HomeworkService.java",
+              Set.of(
+                  "archive.student",
+                  "enrollment.enrollment",
+                  "organization.employee",
+                  "organization.teacher")),
+          Map.entry(
+              "teaching/LessonContentService.java",
+              Set.of("organization.employee", "organization.teacher")),
+          Map.entry(
               "teaching/LessonCorrectionService.java",
               Set.of("archive.student", "enrollment.enrollment")),
           Map.entry(
               "teaching/LessonExceptions.java", Set.of("archive.student", "enrollment.enrollment")),
+          Map.entry(
+              "teaching/LessonFeedbackService.java",
+              Set.of("organization.employee", "organization.teacher")),
           Map.entry("teaching/LessonPricing.java", Set.of("enrollment.hours_cancellation")),
           Map.entry(
               "teaching/LessonSwapService.java",
