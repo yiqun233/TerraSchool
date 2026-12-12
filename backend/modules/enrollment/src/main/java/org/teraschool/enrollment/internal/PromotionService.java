@@ -81,6 +81,7 @@ class PromotionService implements PromotionQueries, PromotionCommands {
   private final SchoolAccess schools;
   private final org.teraschool.finance.api.PeriodGate periods;
   private final List<DiscountGuard> discountGuards;
+  private final PromotionApproval approvals;
 
   PromotionService(
       CurrentActor actors,
@@ -88,13 +89,15 @@ class PromotionService implements PromotionQueries, PromotionCommands {
       DSLContext sql,
       SchoolAccess schools,
       org.teraschool.finance.api.PeriodGate periods,
-      List<DiscountGuard> discountGuards) {
+      List<DiscountGuard> discountGuards,
+      PromotionApproval approvals) {
     this.actors = actors;
     this.tx = tx;
     this.sql = sql;
     this.schools = schools;
     this.periods = periods;
     this.discountGuards = List.copyOf(discountGuards);
+    this.approvals = approvals;
   }
 
   // ---------------------------------------------------------------- 查询
@@ -653,109 +656,40 @@ class PromotionService implements PromotionQueries, PromotionCommands {
               throw new PromotionConflict("VERSION_CONFLICT");
             if (cancelledHours(enrollmentId).signum() > 0)
               throw new PromotionConflict("DISCOUNT_AFTER_REFUND");
-            Record coupon = null;
-            Record campaign;
-            if (code != null) {
-              coupon =
-                  sql.fetchOne(
-                      "select id,campaign_id,school_id,code,customer_id,status from enrollment.promotion_coupon"
-                          + " where code=? for update",
-                      code);
-              if (coupon == null) throw new PromotionConflict("COUPON_NOT_FOUND");
-              if (!schoolId.equals(coupon.get("school_id", UUID.class)))
-                throw new PromotionConflict("PROMOTION_SCHOOL_MISMATCH");
-              if (command.promotionId() != null
-                  && !command.promotionId().equals(coupon.get("campaign_id", UUID.class)))
-                throw new PromotionConflict("COUPON_CAMPAIGN_MISMATCH");
-              campaign = requireCampaignForUpdate(coupon.get("campaign_id", UUID.class));
-            } else {
-              campaign = requireCampaignForUpdate(command.promotionId());
+            var plan = plan(tenantId, enrollmentId, enrollment, command.promotionId(), code, true);
+            if (approvals.required(schoolId, plan.campaignId(), code, plan.amount())) {
+              if (command.approvalId() == null)
+                throw new PromotionConflict("PROMOTION_APPROVAL_REQUIRED");
+              approvals.consume(
+                  schoolId,
+                  enrollmentId,
+                  plan.amount(),
+                  plan.campaignId(),
+                  code,
+                  command.approvalId());
             }
-            var campaignId = campaign.get("id", UUID.class);
-            if (!schoolId.equals(campaign.get("school_id", UUID.class)))
-              throw new PromotionConflict("PROMOTION_SCHOOL_MISMATCH");
-            var today = LocalDate.now();
-            if (coupon != null) {
-              var stored = coupon.get("status", String.class);
-              if ("REDEEMED".equals(stored)) throw new PromotionConflict("COUPON_ALREADY_REDEEMED");
-              if ("VOID".equals(stored)) throw new PromotionConflict("COUPON_VOID");
-              if (today.isAfter(campaign.get("valid_to", LocalDate.class)))
-                throw new PromotionConflict("COUPON_EXPIRED");
-              var owner = coupon.get("customer_id", UUID.class);
-              if (owner != null)
-                requireCouponCustomer(owner, enrollment.get("student_id", UUID.class), schoolId);
-            }
-            if (!"ACTIVE".equals(campaign.get("status", String.class)))
-              throw new PromotionConflict("PROMOTION_NOT_ACTIVE");
-            if (today.isBefore(campaign.get("valid_from", LocalDate.class)))
-              throw new PromotionConflict("PROMOTION_NOT_STARTED");
-            if (today.isAfter(campaign.get("valid_to", LocalDate.class)))
-              throw new PromotionConflict("PROMOTION_EXPIRED");
-            if (campaign.get("used_count", Integer.class)
-                >= campaign.get("total_limit", Integer.class))
-              throw new PromotionConflict("PROMOTION_EXHAUSTED");
-            if (sql.fetchExists(
-                sql.selectOne()
-                    .from("enrollment.promotion_redemption")
-                    .where(
-                        "tenant_id=? and enrollment_id=? and campaign_id=?",
-                        tenantId,
-                        enrollmentId,
-                        campaignId))) throw new PromotionConflict("PROMOTION_ALREADY_APPLIED");
-            var outstanding = netAmount(enrollmentId);
-            var threshold = campaign.get("min_receivable", BigDecimal.class);
-            if (outstanding.compareTo(threshold) < 0)
-              throw new PromotionConflict("PROMOTION_BELOW_MIN_RECEIVABLE");
-            var appliesTo = campaign.get("applies_to", String.class);
-            var base =
-                baseAmount(appliesTo, outstanding, serviceFeeRemaining(enrollment, enrollmentId));
-            if (base.signum() <= 0) throw new PromotionConflict("PROMOTION_NO_RECEIVABLE");
-            var kind = campaign.get("kind", String.class);
-            var percent = campaign.get("percent_off", BigDecimal.class);
-            var amountOff = campaign.get("amount_off", BigDecimal.class);
-            var amount =
-                "PERCENTAGE".equals(kind)
-                    ? base.multiply(percent).divide(HUNDRED).setScale(2, RoundingMode.HALF_UP)
-                    : amountOff;
-            if (amount.signum() <= 0) throw new PromotionConflict("PROMOTION_AMOUNT_EMPTY");
-            if (amount.compareTo(base) > 0) throw new PromotionConflict("PROMOTION_EXCEED_BASE");
-            if (amount.compareTo(outstanding) > 0)
-              throw new PromotionConflict("PROMOTION_EXCEED_RECEIVABLE");
-            var newNetAmount = outstanding.subtract(amount);
             for (var guard : discountGuards)
               guard.requireAllowed(
-                  enrollmentId, schoolId, enrollment.get("student_id", UUID.class), newNetAmount);
+                  enrollmentId,
+                  schoolId,
+                  enrollment.get("student_id", UUID.class),
+                  plan.newNetAmount());
             if (sql.execute(
                     "update enrollment.promotion_campaign set used_count=used_count+1,"
                         + "updated_at=CURRENT_TIMESTAMP where id=? and used_count<total_limit",
-                    campaignId)
+                    plan.campaignId())
                 != 1) throw new PromotionConflict("PROMOTION_EXHAUSTED");
-            if (coupon != null
+            if (plan.coupon() != null
                 && sql.execute(
                         "update enrollment.promotion_coupon set status='REDEEMED',"
                             + "redeemed_at=CURRENT_TIMESTAMP,redeemed_enrollment_id=?,redeemed_by=?"
                             + " where id=? and status='ISSUED'",
                         enrollmentId,
                         accountId,
-                        coupon.get("id", UUID.class))
+                        plan.coupon().get("id", UUID.class))
                     != 1) throw new PromotionConflict("COUPON_ALREADY_REDEEMED");
-            var campaignName = campaign.get("name", String.class);
-            var snapshot =
-                clip(
-                    "活动:"
-                        + campaignName
-                        + "|类型:"
-                        + kind
-                        + "|"
-                        + ruleText(kind, percent, amountOff)
-                        + "|范围:"
-                        + appliesTo
-                        + "|基数:"
-                        + base.toPlainString()
-                        + "|优惠:"
-                        + amount.toPlainString()
-                        + (code == null ? "" : "|券:" + code),
-                    300);
+            var campaignName = plan.campaignName();
+            var snapshot = plan.snapshot();
             var discountId = UUID.randomUUID();
             var discountVersion =
                 sql.fetchOne(
@@ -770,18 +704,18 @@ class PromotionService implements PromotionQueries, PromotionCommands {
                 discountId,
                 tenantId,
                 enrollmentId,
-                amount,
+                plan.amount(),
                 clip("优惠活动:" + (code == null ? campaignName : code), 200),
                 accountId,
                 discountVersion,
-                outstanding,
-                newNetAmount);
+                plan.outstanding(),
+                plan.newNetAmount());
             sql.execute(
                 "insert into enrollment.charge(tenant_id,enrollment_id,kind,amount,reason)"
                     + " values (?,?,'ADJUSTMENT',?,?)",
                 tenantId,
                 enrollmentId,
-                amount.negate(),
+                plan.amount().negate(),
                 clip("优惠活动:" + (code == null ? campaignName : code), 200));
             sql.execute(
                 "update enrollment.enrollment set version=version+1 where id=?", enrollmentId);
@@ -792,12 +726,12 @@ class PromotionService implements PromotionQueries, PromotionCommands {
                     + "request_id,created_by) values (?,?,?,?,?,?,?,?,?,?,?,?)",
                 redemptionId,
                 tenantId,
-                campaignId,
-                coupon == null ? null : coupon.get("id", UUID.class),
+                plan.campaignId(),
+                plan.coupon() == null ? null : plan.coupon().get("id", UUID.class),
                 enrollmentId,
                 discountId,
-                base,
-                amount,
+                plan.base(),
+                plan.amount(),
                 snapshot,
                 reason,
                 command.requestId(),
@@ -811,9 +745,9 @@ class PromotionService implements PromotionQueries, PromotionCommands {
                 schoolId,
                 clip(
                     "{\"before\":\""
-                        + outstanding.toPlainString()
+                        + plan.outstanding().toPlainString()
                         + "\",\"after\":\""
-                        + newNetAmount.toPlainString()
+                        + plan.newNetAmount().toPlainString()
                         + "\",\"coupon\":\""
                         + (code == null ? "" : escape(code))
                         + "\",\"campaign\":\""
@@ -824,12 +758,179 @@ class PromotionService implements PromotionQueries, PromotionCommands {
                     400));
             return new RedeemResult(
                 code,
-                money(amount),
-                money(newNetAmount),
+                money(plan.amount()),
+                money(plan.newNetAmount()),
                 snapshot,
                 enrollment.get("version", Long.class) + 1);
           });
     }
+  }
+
+  @Override
+  public PromotionQuote quote(UUID enrollmentId, QuotePromotion command) {
+    if (enrollmentId == null || command == null) throw new IllegalArgumentException("需要报名");
+    var code =
+        command.couponCode() == null || command.couponCode().isBlank()
+            ? null
+            : command.couponCode().strip().toUpperCase(Locale.ROOT);
+    if (code == null && command.promotionId() == null)
+      throw new IllegalArgumentException("需要活动或券码");
+    var actor = actors.requireAction("PROMOTION_MAINTAIN");
+    return tx.execute(
+        actor.tenantId(),
+        () -> {
+          schools.lockTenant(actor.tenantId());
+          var verified = actors.requireActionInTransaction("PROMOTION_MAINTAIN");
+          var enrollment = requireEnrollmentForUpdate(enrollmentId);
+          var schoolId = enrollment.get("school_id", UUID.class);
+          if (!verified.schools().contains(schoolId))
+            throw new AccessDeniedException("无该学校的优惠核销权限");
+          if (!schools.require(schoolId).active()) throw new AccessDeniedException("学校已停用，不能核销优惠");
+          if (!"ACTIVE".equals(enrollment.get("status", String.class)))
+            throw new PromotionConflict("ENROLLMENT_NOT_ACTIVE");
+          periods.requireOpen(schoolId, LocalDate.now());
+          if (cancelledHours(enrollmentId).signum() > 0)
+            throw new PromotionConflict("DISCOUNT_AFTER_REFUND");
+          var plan =
+              plan(actor.tenantId(), enrollmentId, enrollment, command.promotionId(), code, false);
+          return new PromotionQuote(
+              command.promotionId(),
+              code,
+              plan.campaignId(),
+              plan.campaignName(),
+              money(plan.base()),
+              money(plan.amount()),
+              money(plan.newNetAmount()),
+              plan.snapshot(),
+              approvals.required(schoolId, plan.campaignId(), code, plan.amount()),
+              approvals.approvedApprovalId(
+                  schoolId, enrollmentId, plan.amount(), plan.campaignId(), code));
+        });
+  }
+
+  /** 优惠核销计划：校验券、活动、应收与金额边界并算出优惠额；核销与试算共用同一段规则， 差别只在是否锁券与活动行。 */
+  private Plan plan(
+      UUID tenantId,
+      UUID enrollmentId,
+      Record enrollment,
+      UUID promotionId,
+      String code,
+      boolean lock) {
+    Record coupon = null;
+    Record campaign;
+    if (code != null) {
+      coupon =
+          sql.fetchOne(
+              "select id,campaign_id,school_id,code,customer_id,status from enrollment.promotion_coupon"
+                  + (lock ? " where code=? for update" : " where code=?"),
+              code);
+      if (coupon == null) throw new PromotionConflict("COUPON_NOT_FOUND");
+      if (!enrollment.get("school_id", UUID.class).equals(coupon.get("school_id", UUID.class)))
+        throw new PromotionConflict("PROMOTION_SCHOOL_MISMATCH");
+      if (promotionId != null && !promotionId.equals(coupon.get("campaign_id", UUID.class)))
+        throw new PromotionConflict("COUPON_CAMPAIGN_MISMATCH");
+      campaign = requireCampaign(coupon.get("campaign_id", UUID.class), lock);
+    } else {
+      campaign = requireCampaign(promotionId, lock);
+    }
+    var campaignId = campaign.get("id", UUID.class);
+    var schoolId = enrollment.get("school_id", UUID.class);
+    if (!schoolId.equals(campaign.get("school_id", UUID.class)))
+      throw new PromotionConflict("PROMOTION_SCHOOL_MISMATCH");
+    var today = LocalDate.now();
+    if (coupon != null) {
+      var stored = coupon.get("status", String.class);
+      if ("REDEEMED".equals(stored)) throw new PromotionConflict("COUPON_ALREADY_REDEEMED");
+      if ("VOID".equals(stored)) throw new PromotionConflict("COUPON_VOID");
+      if (today.isAfter(campaign.get("valid_to", LocalDate.class)))
+        throw new PromotionConflict("COUPON_EXPIRED");
+      var owner = coupon.get("customer_id", UUID.class);
+      if (owner != null)
+        requireCouponCustomer(owner, enrollment.get("student_id", UUID.class), schoolId);
+    }
+    if (!"ACTIVE".equals(campaign.get("status", String.class)))
+      throw new PromotionConflict("PROMOTION_NOT_ACTIVE");
+    if (today.isBefore(campaign.get("valid_from", LocalDate.class)))
+      throw new PromotionConflict("PROMOTION_NOT_STARTED");
+    if (today.isAfter(campaign.get("valid_to", LocalDate.class)))
+      throw new PromotionConflict("PROMOTION_EXPIRED");
+    if (campaign.get("used_count", Integer.class) >= campaign.get("total_limit", Integer.class))
+      throw new PromotionConflict("PROMOTION_EXHAUSTED");
+    if (sql.fetchExists(
+        sql.selectOne()
+            .from("enrollment.promotion_redemption")
+            .where(
+                "tenant_id=? and enrollment_id=? and campaign_id=?",
+                tenantId,
+                enrollmentId,
+                campaignId))) throw new PromotionConflict("PROMOTION_ALREADY_APPLIED");
+    var outstanding = netAmount(enrollmentId);
+    var threshold = campaign.get("min_receivable", BigDecimal.class);
+    if (outstanding.compareTo(threshold) < 0)
+      throw new PromotionConflict("PROMOTION_BELOW_MIN_RECEIVABLE");
+    var appliesTo = campaign.get("applies_to", String.class);
+    var base = baseAmount(appliesTo, outstanding, serviceFeeRemaining(enrollment, enrollmentId));
+    if (base.signum() <= 0) throw new PromotionConflict("PROMOTION_NO_RECEIVABLE");
+    var kind = campaign.get("kind", String.class);
+    var percent = campaign.get("percent_off", BigDecimal.class);
+    var amountOff = campaign.get("amount_off", BigDecimal.class);
+    var amount =
+        "PERCENTAGE".equals(kind)
+            ? base.multiply(percent).divide(HUNDRED).setScale(2, RoundingMode.HALF_UP)
+            : amountOff;
+    if (amount.signum() <= 0) throw new PromotionConflict("PROMOTION_AMOUNT_EMPTY");
+    if (amount.compareTo(base) > 0) throw new PromotionConflict("PROMOTION_EXCEED_BASE");
+    if (amount.compareTo(outstanding) > 0)
+      throw new PromotionConflict("PROMOTION_EXCEED_RECEIVABLE");
+    var campaignName = campaign.get("name", String.class);
+    var snapshot =
+        clip(
+            "活动:"
+                + campaignName
+                + "|类型:"
+                + kind
+                + "|"
+                + ruleText(kind, percent, amountOff)
+                + "|范围:"
+                + appliesTo
+                + "|基数:"
+                + base.toPlainString()
+                + "|优惠:"
+                + amount.toPlainString()
+                + (code == null ? "" : "|券:" + code),
+            300);
+    return new Plan(
+        coupon,
+        campaignName,
+        campaignId,
+        outstanding,
+        base,
+        amount,
+        outstanding.subtract(amount),
+        snapshot);
+  }
+
+  private record Plan(
+      Record coupon,
+      String campaignName,
+      UUID campaignId,
+      BigDecimal outstanding,
+      BigDecimal base,
+      BigDecimal amount,
+      BigDecimal newNetAmount,
+      String snapshot) {}
+
+  /** 试算不锁行，核销锁行；核销仍会在写入前重跑一遍同一计划。 */
+  private Record requireCampaign(UUID id, boolean lock) {
+    var row =
+        sql.fetchOne(
+            "select id,school_id,name,kind,percent_off,amount_off,applies_to,min_receivable,"
+                + "valid_from,valid_to,total_limit,used_count,status,version"
+                + " from enrollment.promotion_campaign where id=?"
+                + (lock ? " for update" : ""),
+            id);
+    if (row == null) throw new PromotionConflict("PROMOTION_NOT_FOUND");
+    return row;
   }
 
   // ---------------------------------------------------------------- 视图与辅助

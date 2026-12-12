@@ -110,4 +110,7 @@ public interface PromotionQueries {
 
   /** 某个报名已核销的优惠，按时间正序。 */
   List<RedemptionView> redemptions(UUID enrollmentId);
+
+  /** 核销前试算：返回优惠额、应收与是否需要审批；不写入任何数据。 */
+  PromotionQuote quote(UUID enrollmentId, QuotePromotion command);
 }

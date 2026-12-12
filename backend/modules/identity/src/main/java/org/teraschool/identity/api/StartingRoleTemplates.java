@@ -98,6 +98,7 @@ public final class StartingRoleTemplates {
                   "CLASS_COPY",
                   "APPROVAL_READ",
                   "APPROVAL_MANAGE",
+                  "APPROVAL_MANAGE",
                   "APPROVAL_DECIDE",
                   "PERIOD_READ",
                   "PERIOD_LOCK",

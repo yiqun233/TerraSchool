@@ -21,4 +21,6 @@ public record ApprovalRequestView(
     LocalDate requestedUntil,
     int currentStage,
     int stageCount,
-    Long policyVersion) {}
+    Long policyVersion,
+    java.util.UUID promotionId,
+    String couponCode) {}

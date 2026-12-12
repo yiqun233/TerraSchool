@@ -50,7 +50,18 @@ public interface PromotionCommands {
    * <p>传 {@code couponCode} 时按券核销（{@code promotionId} 可省略，给了就必须与券所属活动一致）；否则按活动核销。
    */
   record ApplyPromotion(
-      UUID requestId, UUID promotionId, String couponCode, String reason, Long expectedVersion) {}
+      UUID requestId,
+      UUID promotionId,
+      String couponCode,
+      String reason,
+      Long expectedVersion,
+      UUID approvalId) {
+    /** 兼容不经过审批的核销：不传审批单。 */
+    public ApplyPromotion(
+        UUID requestId, UUID promotionId, String couponCode, String reason, Long expectedVersion) {
+      this(requestId, promotionId, couponCode, reason, expectedVersion, null);
+    }
+  }
 
   /** 核销结果：优惠额、核销后的应收与规则快照，均为可直接展示的文本。 */
   record RedeemResult(
