@@ -16,7 +16,29 @@ public record CreateApprovalRequest(
     String reason,
     LocalDate requestedUntil,
     UUID promotionId,
-    String couponCode) {
+    String couponCode,
+    UUID trialRequestId) {
+
+  public CreateApprovalRequest(
+      UUID requestId,
+      UUID enrollmentId,
+      String action,
+      String amount,
+      String reason,
+      LocalDate requestedUntil,
+      UUID promotionId,
+      String couponCode) {
+    this(
+        requestId,
+        enrollmentId,
+        action,
+        amount,
+        reason,
+        requestedUntil,
+        promotionId,
+        couponCode,
+        null);
+  }
 
   public CreateApprovalRequest(
       UUID requestId,

@@ -156,6 +156,14 @@ export const TENANT_NAV: NavItem[] = [
     visible: (permissions) => granted(permissions, "TRIAL_READ"),
   },
   {
+    path: "/admissions/trial-requests",
+    label: "试听申请",
+    group: "招生",
+    enabled: true,
+    title: "试听申请审批",
+    visible: (permissions) => granted(permissions, "TRIAL_READ"),
+  },
+  {
     path: "/customers/team-summary",
     label: "团队工作看板",
     group: "招生",
