@@ -221,6 +221,19 @@ export const TENANT_NAV: NavItem[] = [
     visible: (permissions) => granted(permissions, "ENROLLMENT_MAINTAIN"),
   },
   {
+    path: "/enrollment/changes",
+    label: "报名变更",
+    group: "教务",
+    enabled: true,
+    title: "报名变更",
+    // 更正、退班、延期、自选课报价是四个独立动作，具备任一即可进入；缺权限的操作由服务端 403 兜底。
+    visible: (permissions) =>
+      granted(permissions, "ENROLLMENT_CORRECT") ||
+      granted(permissions, "ENROLLMENT_WITHDRAW") ||
+      granted(permissions, "ENROLLMENT_DEFER") ||
+      granted(permissions, "ENROLLMENT_CUSTOM_QUOTE"),
+  },
+  {
     path: "/enrollment/insights",
     label: "报名明细与轨迹",
     group: "教务",

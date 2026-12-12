@@ -954,6 +954,40 @@ public class ApprovalService
     return false;
   }
 
+  @Override
+  public boolean consumeWithdrawal(UUID schoolId, UUID enrollmentId, UUID approvalId) {
+    if (schoolId == null || enrollmentId == null || approvalId == null)
+      throw new IllegalArgumentException("退班审批校验缺少参数");
+    var row = requireRequestForUpdate(approvalId);
+    if (!"APPROVED".equals(row.get("status", String.class)))
+      throw new ApprovalConflict("APPROVAL_NOT_APPROVED");
+    if (!"ENROLLMENT_WITHDRAWAL".equals(row.get("action", String.class))
+        || !enrollmentId.equals(row.get("enrollment_id", UUID.class))
+        || !schoolId.equals(row.get("school_id", UUID.class))
+        || row.get("amount", BigDecimal.class).signum() != 0)
+      throw new ApprovalConflict("APPROVAL_MISMATCH");
+    if (row.get("used_at", java.time.OffsetDateTime.class) != null) return true;
+    var policy =
+        sql.fetchOne(
+            "select active from approval.policy where school_id=? and action='ENROLLMENT_WITHDRAWAL'",
+            schoolId);
+    if (policy == null || !policy.get("active", Boolean.class))
+      throw new ApprovalConflict("APPROVAL_POLICY_NOT_CONFIGURED");
+    int updated =
+        sql.execute(
+            "update approval.request set used_at=CURRENT_TIMESTAMP where id=? and used_at is null",
+            approvalId);
+    if (updated != 1) throw new ApprovalConflict("APPROVAL_ALREADY_USED");
+    audit(
+        actors.requireIdentityInTransaction(),
+        "CONSUMED",
+        approvalId,
+        schoolId,
+        BigDecimal.ZERO,
+        "ENROLLMENT_WITHDRAWAL");
+    return false;
+  }
+
   // ---------------------------------------------------------------- 工作台与审计
 
   @Override

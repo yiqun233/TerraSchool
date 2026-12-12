@@ -43,6 +43,11 @@ class PermissionCatalogTest {
           Map.entry("TENANT_BRANDING_WRITE", "由 CanWriteBranding 计算，供品牌写入使用"),
           Map.entry("ROOM_READ", "资源枚举 Kind.ROOM 通过 kind.name() 传入，没有字面量调用点"),
           Map.entry("ROOM_MAINTAIN", "资源枚举 Kind.ROOM 通过 kind.name() 传入，没有字面量调用点"),
+          Map.entry(
+              "ROOM_BOOKING_READ", "由 RoomBookingService 的私有常量 READ 传入，正则扫不到字面量"),
+          Map.entry(
+              "ROOM_BOOKING_MAINTAIN",
+              "由 RoomBookingService 的私有常量 MAINTAIN 传入，正则扫不到字面量"),
           Map.entry("CONTRACT_TEMPLATE_EDIT", "由 ContractService 的私有常量 TEMPLATE_EDIT 传入，正则扫不到字面量"),
           Map.entry(
               "CONTRACT_TEMPLATE_PREVIEW", "由 ContractService 的私有常量 TEMPLATE_PREVIEW 传入，正则扫不到字面量"),
@@ -56,7 +61,19 @@ class PermissionCatalogTest {
           Map.entry("GOODS_MAINTAIN", "由 GoodsCatalogService 的私有常量 GOODS_MAINTAIN 传入，正则扫不到字面量"),
           Map.entry(
               "ENROLLMENT_PRICE_CORRECT",
-              "由 PriceCorrectionService 的私有常量 PRICE_CORRECT 传入，正则扫不到字面量"));
+              "由 PriceCorrectionService 的私有常量 PRICE_CORRECT 传入，正则扫不到字面量"),
+          Map.entry(
+              "ENROLLMENT_CORRECT",
+              "由 EnrollmentChangeService 的私有常量 CORRECT 传入，正则扫不到字面量"),
+          Map.entry(
+              "ENROLLMENT_WITHDRAW",
+              "由 EnrollmentChangeService 的私有常量 WITHDRAW 传入，正则扫不到字面量"),
+          Map.entry(
+              "ENROLLMENT_DEFER",
+              "由 EnrollmentChangeService 的私有常量 DEFER 传入，正则扫不到字面量"),
+          Map.entry(
+              "ENROLLMENT_CUSTOM_QUOTE",
+              "由 EnrollmentChangeService 的私有常量 CUSTOM_QUOTE 传入，正则扫不到字面量"));
 
   /**
    * 目录里存在、但当前没有任何校验入口的动作。

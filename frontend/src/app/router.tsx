@@ -84,6 +84,12 @@ const EnrollmentInsightsRoute = lazy(async () => {
   return { default: withUnauthorized(EnrollmentInsightsPage) };
 });
 
+const EnrollmentChangesRoute = lazy(async () => {
+  const { EnrollmentChangeWorkspace } =
+    await import("../features/enrollment/EnrollmentChangeWorkspace");
+  return { default: withUnauthorized(EnrollmentChangeWorkspace) };
+});
+
 const MergeRecordsRoute = lazy(async () => {
   const { MergeRecordsPage } =
     await import("../features/archive/MergeRecordsPage");
@@ -609,6 +615,7 @@ export const router = createBrowserRouter([
       { path: "enrollment", element: <EnrollmentPage /> },
       { path: "enrollment/class-batches", element: <ClassBatchPage /> },
       { path: "enrollment/insights", element: <EnrollmentInsightsRoute /> },
+      { path: "enrollment/changes", element: <EnrollmentChangesRoute /> },
       { path: "promotions", element: <PromotionsPage /> },
       { path: "teaching", element: <TeachingPage /> },
       { path: "portal", element: <PortalPage /> },

@@ -119,6 +119,34 @@ const problems: Record<string, string> = {
   ENROLLMENT_HAS_NO_COURSE: "该报名没有课程明细，请先补全报名课程。",
   ENROLLMENT_COURSE_MISMATCH: "报名课程与目标班级的课程不一致。",
   CAMPUS_MISMATCH: "报名与班级不在同一校区。",
+  ACCESS_DENIED: "当前账号缺少该动作权限或学校范围，请联系机构管理员。",
+  ENROLLMENT_HAS_FACTS:
+    "该报名已有资金或课次事实，只能更正备注、顾问与校区；日期与课时请走更正申请链。",
+  ENROLLMENT_NO_CHANGE: "没有检测到任何变更，请修改后再提交。",
+  ENROLLMENT_COURSE_NOT_FOUND: "该课程不在报名明细中，请刷新后重选。",
+  CLASS_NOT_FOUND: "找不到该班级，请刷新班级列表后重选。",
+  CLASS_MEMBERSHIP_NOT_ACTIVE: "该学员不在这个班，或成员关系已结束。",
+  WITHDRAWAL_ALREADY_OPEN: "该报名已有待处理的退班申请，请先处理。",
+  WITHDRAWAL_NOT_PENDING: "该退班申请已执行或已取消，请刷新后再操作。",
+  ENROLLMENT_WITHDRAWAL_APPROVAL_REQUIRED:
+    "该报名已有已收资金，请先取得已通过的退班审批单再执行。",
+  ENROLLMENT_TERM_NOT_CONFIGURED: "该报名还没有有效期，请先补齐报名期限。",
+  DEFERRAL_DATE_MUST_EXTEND_TERM: "延期后的到期日必须晚于当前有效期。",
+  DEFERRAL_LIMIT_EXCEEDED:
+    "该报名已达到延期次数上限（3 次），请走更正或重新报名。",
+  DEFERRAL_ALREADY_OPEN: "该报名已有在途延期申请，请先处理。",
+  DEFERRAL_APPROVAL_REQUIRED: "应用延期需要先填写已通过的延期审批单。",
+  DEFERRAL_NOT_PENDING: "该延期申请已应用或已取消，请刷新后再操作。",
+  DEFERRAL_ENROLLMENT_CHANGED:
+    "报名有效期在申请后已变化，请刷新并重新提交延期。",
+  APPROVAL_ALREADY_USED: "该审批单已被使用，不能重复消耗。",
+  CUSTOM_QUOTE_NOT_DRAFT: "只有草稿状态的报价可以确认。",
+  CUSTOM_QUOTE_NOT_CONFIRMED: "只有已确认的报价可以报名。",
+  CUSTOM_QUOTE_ALREADY_ENROLLED: "该报价已经生成过报名，不能重复使用。",
+  CUSTOM_QUOTE_PRODUCT_MISSING:
+    "同校同课程没有可用的产品快照，请先启用该课程的产品。",
+  STUDENT_SCHOOL_MISMATCH: "学员不属于这所学校，请核对学员档案。",
+  CURRICULUM_INACTIVE: "该课程已停用，不能报价或报名。",
 };
 
 export function businessError(problem: unknown, fallback: string) {

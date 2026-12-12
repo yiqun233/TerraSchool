@@ -384,12 +384,16 @@ public class EnrollmentService implements EnrollmentQueries, EnrollmentCommands,
   }
 
   private EnrollmentView createWithTrace(CreateEnrollment command) {
-    if (command == null
-        || command.requestId() == null
-        || command.studentId() == null
-        || command.priceVersionId() == null) throw new IllegalArgumentException("需要请求身份、学员与价格版本");
+    if (command == null || command.requestId() == null || command.studentId() == null)
+      throw new IllegalArgumentException("需要请求身份、学员与价格版本或自选课报价");
+    // 自选课报价与已发布价格版本二选一：两者同传无法判断金额来源，直接拒绝。
+    if (command.priceVersionId() != null && command.customQuoteId() != null)
+      throw new EnrollmentConflict("CUSTOM_QUOTE_PRICE_VERSION_CONFLICT");
+    if (command.priceVersionId() == null && command.customQuoteId() == null)
+      throw new IllegalArgumentException("需要请求身份、学员与价格版本或自选课报价");
     var on = businessDate(command.enrolledOn());
     var scope = actors.requireResourceScope("ENROLLMENT");
+    if (command.customQuoteId() != null) return createFromCustomQuote(command, on, scope);
     return tx.execute(
         scope.tenantId(),
         () -> {
@@ -439,8 +443,9 @@ public class EnrollmentService implements EnrollmentQueries, EnrollmentCommands,
           sql.execute(
               "insert into enrollment.enrollment(id,tenant_id,school_id,student_id,enrollment_no,product_id,"
                   + "price_version_id,curriculum_name,product_name,price,hours,service_fee,"
-                  + "settlement_mode,valid_until,campus_id,consultant_id,one_on_one,campus_price_applied)"
-                  + " values (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
+                  + "settlement_mode,valid_until,campus_id,consultant_id,one_on_one,campus_price_applied,"
+                  + "enrolled_on)"
+                  + " values (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
               id,
               scope.tenantId(),
               schoolId,
@@ -458,7 +463,8 @@ public class EnrollmentService implements EnrollmentQueries, EnrollmentCommands,
               campusId,
               consultantId,
               snapshot.oneOnOne(),
-              snapshot.campusPriceApplied());
+              snapshot.campusPriceApplied(),
+              on);
           // 应收 = 商品价格 + 服务费；服务费在价格快照里单列，不摊进课时单价。
           var receivable =
               new BigDecimal(snapshot.price()).add(new BigDecimal(snapshot.serviceFee()));
@@ -487,6 +493,140 @@ public class EnrollmentService implements EnrollmentQueries, EnrollmentCommands,
           }
           rememberRequest(scope, command.requestId(), id, fingerprint);
           audit(scope, "ENROLLMENT_CREATED", id, schoolId, "");
+          return view(requireEnrollment(verified, id), student.name());
+        });
+  }
+
+  /**
+   * 自选课一次性报价报名：报价已由教务确认，登记时按报价金额与课时冻结，不再读取价格版本。
+   *
+   * <p>金额来源与普通报名一致——写入应收（ORIGINAL）与课程明细，只是单价来自报价单；报价单确认后只能被用掉一次。
+   */
+  private EnrollmentView createFromCustomQuote(
+      CreateEnrollment command, LocalDate on, ResourceScope scope) {
+    return tx.execute(
+        scope.tenantId(),
+        () -> {
+          schools.lockTenant(scope.tenantId());
+          var verified = actors.requireResourceScopeInTransaction("ENROLLMENT");
+          var student = students.require(command.studentId());
+          var digest =
+              fingerprint(
+                  "CUSTOM_QUOTE",
+                  command.studentId().toString(),
+                  command.customQuoteId().toString(),
+                  on.toString());
+          // 幂等重放必须先于报价状态检查：首次成功后报价已转为 ENROLLED，重放仍应返回原报名。
+          var previous = previousRequest(scope, command.requestId(), digest);
+          if (previous != null) return view(requireEnrollment(verified, previous), student.name());
+          var quote =
+              sql.fetchOne(
+                  "select q.id,q.school_id,q.student_id,q.curriculum_id,q.hours,q.unit_price,q.amount,"
+                      + "q.status,q.enrollment_id,c.name as curriculum_name,c.active as curriculum_active"
+                      + " from enrollment.custom_quote q"
+                      + " left join product.curriculum c"
+                      + " on c.tenant_id=q.tenant_id and c.id=q.curriculum_id"
+                      + " where q.tenant_id=? and q.id=? for update of q",
+                  scope.tenantId(),
+                  command.customQuoteId());
+          if (quote == null) throw new AccessDeniedException("自选课报价不存在或不可访问");
+          var schoolId = quote.get("school_id", UUID.class);
+          if (!verified.maintainableSchoolIds().contains(schoolId))
+            throw new AccessDeniedException("无该学校的报名登记权限");
+          if (!schoolId.equals(student.schoolId()))
+            throw new AccessDeniedException("学员档案不属于该校");
+          if (!command.studentId().equals(quote.get("student_id", UUID.class)))
+            throw new AccessDeniedException("报价单学员与报名学员不一致");
+          if (!schools.require(schoolId).active()) throw new AccessDeniedException("学校已停用，不能登记报名");
+          if (quote.get("enrollment_id", UUID.class) != null)
+            throw new EnrollmentConflict("CUSTOM_QUOTE_ALREADY_ENROLLED");
+          if (!"CONFIRMED".equals(quote.get("status", String.class)))
+            throw new EnrollmentConflict("CUSTOM_QUOTE_NOT_CONFIRMED");
+          var curriculumId = quote.get("curriculum_id", UUID.class);
+          if (!Boolean.TRUE.equals(quote.get("curriculum_active", Boolean.class)))
+            throw new EnrollmentConflict("CURRICULUM_INACTIVE");
+          var campusId = command.campusId();
+          if (campusId == null) {
+            var studentCampus =
+                sql.fetchOne(
+                    "select campus_id from archive.student where tenant_id=? and id=?",
+                    scope.tenantId(),
+                    command.studentId());
+            campusId = studentCampus == null ? null : studentCampus.get("campus_id", UUID.class);
+          }
+          if (campusId != null) schools.requireCampus(schoolId, campusId);
+          var consultantId = command.consultantId();
+          if (consultantId != null
+              && sql.fetchOne(
+                      "select id from organization.employee"
+                          + " where tenant_id=? and id=? and school_id=? and active",
+                      scope.tenantId(),
+                      consultantId,
+                      schoolId)
+                  == null) throw new IllegalArgumentException("课程顾问不属于该校或已停用");
+          // 报价单没有价格版本，商品取同校同课程的在售产品作为快照来源。
+          var product =
+              sql.fetchOne(
+                  "select id,name,settlement_mode from product.product"
+                      + " where tenant_id=? and school_id=? and curriculum_id=? and active"
+                      + " order by created_at limit 1",
+                  scope.tenantId(),
+                  schoolId,
+                  curriculumId);
+          if (product == null) throw new EnrollmentConflict("CUSTOM_QUOTE_PRODUCT_MISSING");
+          var hours = quote.get("hours", BigDecimal.class);
+          var amount = quote.get("amount", BigDecimal.class).setScale(2, RoundingMode.UNNECESSARY);
+          var id = UUID.randomUUID();
+          var enrollmentNo = businessNumbering.next(id, "ENROLLMENT", schoolId, campusId, on);
+          sql.execute(
+              "insert into enrollment.enrollment(id,tenant_id,school_id,student_id,enrollment_no,product_id,"
+                  + "price_version_id,curriculum_name,product_name,price,hours,service_fee,"
+                  + "settlement_mode,valid_until,campus_id,consultant_id,one_on_one,"
+                  + "campus_price_applied,enrolled_on,custom_quote_id)"
+                  + " values (?,?,?,?,?,?,null,?,?,?,?,0,?,null,?,?,false,false,?,?)",
+              id,
+              scope.tenantId(),
+              schoolId,
+              command.studentId(),
+              enrollmentNo,
+              product.get("id", UUID.class),
+              quote.get("curriculum_name", String.class),
+              product.get("name", String.class),
+              amount,
+              hours,
+              product.get("settlement_mode", Integer.class),
+              campusId,
+              consultantId,
+              on,
+              command.customQuoteId());
+          sql.execute(
+              "insert into enrollment.charge(tenant_id,enrollment_id,kind,amount,reason)"
+                  + " values (?,?,'ORIGINAL',?,'自选课一次性报价')",
+              scope.tenantId(),
+              id,
+              amount);
+          sql.execute(
+              "insert into enrollment.enrollment_course"
+                  + "(tenant_id,enrollment_id,curriculum_id,hours,amount) values (?,?,?,?,?)",
+              scope.tenantId(),
+              id,
+              curriculumId,
+              hours,
+              amount);
+          var consumed =
+              sql.execute(
+                  "update enrollment.custom_quote set status='ENROLLED',enrollment_id=?,"
+                      + "version=version+1 where id=? and status='CONFIRMED' and enrollment_id is null",
+                  id,
+                  command.customQuoteId());
+          if (consumed != 1) throw new EnrollmentConflict("CUSTOM_QUOTE_NOT_CONFIRMED");
+          rememberRequest(scope, command.requestId(), id, digest);
+          audit(
+              scope,
+              "CUSTOM_QUOTE_ENROLLED",
+              id,
+              schoolId,
+              "quote=" + command.customQuoteId() + " hours=" + hours);
           return view(requireEnrollment(verified, id), student.name());
         });
   }

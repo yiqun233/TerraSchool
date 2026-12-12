@@ -11,4 +11,7 @@ public interface DiscountApproval {
   void consume(String action, UUID schoolId, UUID enrollmentId, BigDecimal amount, UUID approvalId);
 
   boolean consumeDefer(UUID schoolId, UUID enrollmentId, LocalDate validUntil, UUID approvalId);
+
+  /** 退班审批（ENROLLMENT_WITHDRAWAL）：不退费的退班一律需要审批，返回 true 表示该审批此前已被消费。 */
+  boolean consumeWithdrawal(UUID schoolId, UUID enrollmentId, UUID approvalId);
 }
