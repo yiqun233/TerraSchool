@@ -754,10 +754,13 @@ export function ClassSettingsPanel({
   }, [view]);
 
   const ownerOptions = useMemo(() => {
-    const options = (owners.data ?? []).map((item) => ({
-      value: item.accountId,
-      label: item.login,
-    }));
+    const options: { value: string; label: string }[] = [
+      { value: "", label: "未指定（清空责任人）" },
+      ...(owners.data ?? []).map((item) => ({
+        value: item.accountId,
+        label: item.login,
+      })),
+    ];
     if (
       view?.ownerAccountId &&
       !options.some((item) => item.value === view.ownerAccountId)
@@ -969,8 +972,7 @@ export function ClassSettingsPanel({
             <Select
               style={{ width: "100%" }}
               placeholder="未指定"
-              value={owner}
-              allowClear
+              value={owner ?? null}
               disabled={!canMaintain}
               loading={owners.isLoading}
               onChange={(value?: string) => setOwner(value)}

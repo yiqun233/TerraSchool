@@ -131,7 +131,10 @@ class ClassSettingsService implements ClassSettingsOperations {
     // 备注允许显式清空：null 表示不改，空串表示清空。
     var noteGiven = command.note() != null;
     var newNote = noteGiven ? trim(command.note(), 500, "备注") : null;
+    // 责任人同样支持清空：null 表示不改，空串表示取消责任人。
     var ownerGiven = command.ownerAccountId() != null;
+    var ownerCleared = ownerGiven && command.ownerAccountId().isBlank();
+    var requestedOwner = ownerGiven && !ownerCleared ? accountId(command.ownerAccountId()) : null;
     try (var trace = RequestTrace.open(RequestTrace.Source.APPLICATION)) {
       var actor = actors.requireAction("TEACHING_MAINTAIN");
       return tx.execute(
@@ -162,10 +165,9 @@ class ClassSettingsService implements ClassSettingsOperations {
             if (version == null || version != command.expectedVersion())
               throw new TeachingConflict("VERSION_CONFLICT");
             var name = newName == null ? cls.get("name", String.class) : newName;
-            var ownerId =
-                ownerGiven ? command.ownerAccountId() : cls.get("owner_account_id", UUID.class);
+            var ownerId = ownerGiven ? requestedOwner : cls.get("owner_account_id", UUID.class);
             var note = noteGiven ? newNote : cls.get("note", String.class);
-            if (ownerGiven) requireOwner(verified.tenantId(), schoolId, ownerId);
+            if (requestedOwner != null) requireOwner(verified.tenantId(), schoolId, requestedOwner);
             try {
               sql.execute(
                   "update teaching.class set name=?,owner_account_id=?,note=?,version=version+1"
@@ -793,6 +795,15 @@ class ClassSettingsService implements ClassSettingsOperations {
         next == null ? null : next.plannedLessons(),
         requestId,
         verified.accountId());
+  }
+
+  /** 责任人账号解析：空串（清空）在上游单独处理，这里只校验格式。 */
+  private static UUID accountId(String value) {
+    try {
+      return UUID.fromString(value.trim());
+    } catch (IllegalArgumentException error) {
+      throw new IllegalArgumentException("责任人账号格式不正确");
+    }
   }
 
   private void requireOwner(UUID tenantId, UUID schoolId, UUID accountId) {
