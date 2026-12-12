@@ -16,13 +16,14 @@ public record CreateEnrollment(
     String enrolledOn,
     List<CourseLine> courses,
     UUID campusId,
-    UUID consultantId) {
+    UUID consultantId,
+    UUID customQuoteId) {
   public CreateEnrollment {
     courses = courses == null ? null : List.copyOf(courses);
   }
 
   public CreateEnrollment(UUID requestId, UUID studentId, UUID priceVersionId, String enrolledOn) {
-    this(requestId, studentId, priceVersionId, enrolledOn, null, null, null);
+    this(requestId, studentId, priceVersionId, enrolledOn, null, null, null, null);
   }
 
   public CreateEnrollment(
@@ -31,6 +32,18 @@ public record CreateEnrollment(
       UUID priceVersionId,
       String enrolledOn,
       List<CourseLine> courses) {
-    this(requestId, studentId, priceVersionId, enrolledOn, courses, null, null);
+    this(requestId, studentId, priceVersionId, enrolledOn, courses, null, null, null);
+  }
+
+  /** 普通价格版本报名（不带自选课报价）。 */
+  public CreateEnrollment(
+      UUID requestId,
+      UUID studentId,
+      UUID priceVersionId,
+      String enrolledOn,
+      List<CourseLine> courses,
+      UUID campusId,
+      UUID consultantId) {
+    this(requestId, studentId, priceVersionId, enrolledOn, courses, campusId, consultantId, null);
   }
 }

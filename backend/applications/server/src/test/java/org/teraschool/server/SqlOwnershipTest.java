@@ -63,7 +63,10 @@ class SqlOwnershipTest {
               Set.of("audit.query_event")), // 销售额报表查询与导出的留痕同样写入平台查询审计流
           Map.entry(
               "teaching/TeachingReporting.java",
-              Set.of("audit.query_event"))); // 教师报表查询/导出留痕必须与统计报表共用同一查询审计流
+              Set.of("audit.query_event")), // 教师报表查询/导出留痕必须与统计报表共用同一查询审计流
+          Map.entry(
+              "enrollment/EnrollmentChangeService.java",
+              Set.of("teaching.enrollment_class"))); // 退班执行要结束在班关系：审批与留痕在报名域，反向依赖教务会成环
 
   /**
    * 逐文件的跨域只读快照。
@@ -176,9 +179,21 @@ class SqlOwnershipTest {
                   "organization.employee",
                   "organization.unit",
                   "product.curriculum",
+                  // 自选课报价报名取同校同课程的在售产品作为快照来源（D12 自选课报名）。
+                  "product.product",
                   "product.product_campus",
                   "product.product_composition",
                   // 学员消费报表按班级过滤报名，班级成员表归属教务域（H12-01）。
+                  "teaching.enrollment_class")),
+          Map.entry(
+              "enrollment/EnrollmentChangeService.java",
+              Set.of(
+                  "archive.student",
+                  "organization.employee",
+                  "product.curriculum",
+                  // 退班要校验班级归属、在班关系与既有消费事实，并结束在班关系。
+                  "teaching.class",
+                  "teaching.consumption",
                   "teaching.enrollment_class")),
           Map.entry(
               "enrollment/GroupTrainingService.java",
