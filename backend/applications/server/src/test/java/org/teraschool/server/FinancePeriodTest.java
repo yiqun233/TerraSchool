@@ -557,6 +557,7 @@ class FinancePeriodTest {
                 "10:00:00",
                 "DRAFT",
                 1,
+                0,
                 1,
                 1,
                 0,

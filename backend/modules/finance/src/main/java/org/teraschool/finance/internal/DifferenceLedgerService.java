@@ -37,7 +37,7 @@ import org.teraschool.platform.api.TenantTransactions;
 class DifferenceLedgerService implements DifferenceLedger, DifferenceQueries, DifferenceCommands {
   private static final String REVIEW = "DIFFERENCE_REVIEW";
   private static final Set<String> STATUSES = Set.of("PENDING", "APPROVED", "WRITTEN_OFF");
-  private static final Set<String> SOURCES = Set.of(LESSON_CORRECTION, SERVICE_FEE);
+  private static final Set<String> SOURCES = Set.of(LESSON_CORRECTION, SERVICE_FEE, LESSON_SWAP);
 
   private final DSLContext sql;
   private final TenantTransactions tx;
@@ -363,7 +363,9 @@ class DifferenceLedgerService implements DifferenceLedger, DifferenceQueries, Di
   }
 
   private String sourceLabel(String source) {
-    return LESSON_CORRECTION.equals(source) ? "课次更正" : "服务费";
+    if (LESSON_CORRECTION.equals(source)) return "课次更正";
+    if (LESSON_SWAP.equals(source)) return "换课差价";
+    return "服务费";
   }
 
   private String statusLabel(String status) {

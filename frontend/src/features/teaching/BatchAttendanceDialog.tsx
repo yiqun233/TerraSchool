@@ -18,16 +18,18 @@ type LessonView = components["schemas"]["LessonView"];
 type ClassMemberView = components["schemas"]["ClassMemberView"];
 
 type ClassOption = { id: string; name: string };
-type Status = "PRESENT" | "ABSENT" | "LEAVE";
+type Status = "PRESENT" | "LATE" | "ABSENT" | "LEAVE";
 
-const CYCLE: Status[] = ["PRESENT", "ABSENT", "LEAVE"];
+const CYCLE: Status[] = ["PRESENT", "LATE", "ABSENT", "LEAVE"];
 const STATUS_LABEL: Record<Status, string> = {
   PRESENT: "出勤",
+  LATE: "迟到",
   ABSENT: "缺勤",
   LEAVE: "请假",
 };
 const STATUS_COLOR: Record<Status, string> = {
   PRESENT: "green",
+  LATE: "gold",
   ABSENT: "red",
   LEAVE: "orange",
 };
@@ -42,7 +44,7 @@ const cellKey = (lessonId: string, enrollmentId: string) =>
   `${lessonId}|${enrollmentId}`;
 
 /**
- * 批量录考勤：学员 × 本周课次 的网格，点格子循环“出勤 → 缺勤 → 请假 → 未录”。
+ * 批量录考勤：学员 × 本周课次 的网格，点格子循环“出勤 → 迟到 → 缺勤 → 请假 → 未录”。
  * 只保存已发布课次；保存只落考勤，不确认，确认仍在课次弹窗或批量操作里做。
  */
 export function BatchAttendanceDialog({
@@ -185,6 +187,7 @@ export function BatchAttendanceDialog({
             return {
               enrollmentId: item.enrollmentId,
               status,
+              source: "ADMIN",
               ...((status === "ABSENT" || status === "LEAVE") &&
               reasonCodes[key]
                 ? { reasonCode: reasonCodes[key] }

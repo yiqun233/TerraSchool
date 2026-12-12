@@ -31,6 +31,13 @@ import { LessonExceptionEffects } from "./LessonExceptionDialogs";
  * 与工作台的列表/筛选状态无关；放在一起会让 2600 行的页面文件继续膨胀。
  */
 
+/** 考勤来源：DEVICE 仅预留，设备签到接口尚未接入。 */
+const ATTENDANCE_SOURCE: Record<string, string> = {
+  ADMIN: "管理员登记",
+  MANUAL: "手工录入",
+  DEVICE: "设备签到",
+};
+
 function lessonDurationMinutes(lesson: LessonView) {
   const minutes = (value: string | null | undefined) => {
     const [hours, remainder] = (value ?? "").slice(0, 5).split(":").map(Number);
@@ -523,6 +530,10 @@ export function AttendanceModal({
     useState<components["schemas"]["LessonAttendancePreview"]>();
   const [previewError, setPreviewError] = useState("");
   const draftRequest = useRef<string | null>(null);
+  // 已有登记保持原来源（例如手工录入的补录），首次登记默认管理员登记。
+  const [source, setSource] = useState(
+    () => records.find((row) => row.source === "MANUAL")?.source ?? "ADMIN",
+  );
   const [statuses, setStatuses] = useState<Record<string, string>>(() =>
     Object.fromEntries(
       members
@@ -594,6 +605,7 @@ export function AttendanceModal({
           {
             enrollmentId: item.enrollmentId,
             status: status ?? "PRESENT",
+            source,
             ...((status === "ABSENT" || status === "LEAVE") &&
             reasonCodes[item.enrollmentId!]
               ? { reasonCode: reasonCodes[item.enrollmentId!] }
@@ -680,6 +692,24 @@ export function AttendanceModal({
           名单包含本节借班补课学员，实到后按原课已扣的课时抵扣。
         </Typography.Paragraph>
       ) : null}
+      <Space wrap style={{ marginBottom: 8 }}>
+        <Typography.Text type="secondary">考勤来源</Typography.Text>
+        <Select
+          aria-label="考勤来源"
+          value={source}
+          disabled={busy}
+          style={{ width: 200 }}
+          onChange={(value: string) => {
+            setExceptionPreview(undefined);
+            setSource(value);
+          }}
+          options={[
+            { value: "ADMIN", label: "管理员登记" },
+            { value: "MANUAL", label: "手工录入" },
+            { value: "DEVICE", label: "设备签到（未接入）", disabled: true },
+          ]}
+        />
+      </Space>
       <Table
         rowKey="enrollmentId"
         size="small"
@@ -717,6 +747,7 @@ export function AttendanceModal({
                     }}
                     options={[
                       { value: "PRESENT", label: "出勤" },
+                      { value: "LATE", label: "迟到" },
                       { value: "PARTIAL", label: "部分缺勤" },
                       { value: "ABSENT", label: "缺勤" },
                       { value: "LEAVE", label: "请假" },
@@ -764,6 +795,20 @@ export function AttendanceModal({
                   ) : null}
                 </Space>
               );
+            },
+          },
+          {
+            title: "来源/操作人",
+            key: "attendanceSource",
+            render: (_: unknown, member: ClassMemberView) => {
+              const row = records.find(
+                (item) => item.enrollmentId === member.enrollmentId,
+              );
+              if (!row?.source) return "—";
+              const label = ATTENDANCE_SOURCE[row.source] ?? row.source;
+              return row.recordedByLogin
+                ? `${label} · ${row.recordedByLogin}`
+                : label;
             },
           },
         ]}

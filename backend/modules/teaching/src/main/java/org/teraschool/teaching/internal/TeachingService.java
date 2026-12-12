@@ -41,7 +41,12 @@ import org.teraschool.teaching.api.*;
 public class TeachingService implements TeachingQueries, TeachingCommands, ConsumptionAccess {
   private static final java.util.regex.Pattern HOURS =
       java.util.regex.Pattern.compile("\\d{1,6}(\\.\\d{1,2})?");
-  private static final Set<String> ATTENDANCE = Set.of("PRESENT", "ABSENT", "LEAVE", "PARTIAL");
+  private static final Set<String> ATTENDANCE =
+      Set.of("PRESENT", "LATE", "ABSENT", "LEAVE", "PARTIAL");
+
+  /** 考勤来源：DEVICE 只预留枚举，硬件对接前一律拒绝写入。 */
+  private static final Set<String> ATTENDANCE_SOURCES = Set.of("ADMIN", "MANUAL", "DEVICE");
+
   private final CurrentActor actors;
   private final TenantTransactions tx;
   private final DSLContext sql;
@@ -709,9 +714,13 @@ public class TeachingService implements TeachingQueries, TeachingCommands, Consu
               && !isAssignedTeacher(verified.accountId(), schoolId, lesson))
             throw new AccessDeniedException("只能查看本人任课的考勤");
           return sql.fetch(
-                  "select enrollment_id,status,attended_minutes,reason_code,reason_label_snapshot "
-                      + "from teaching.effective_attendance where lesson_id=?"
-                      + " order by enrollment_id",
+                  "select a.enrollment_id,a.status,a.attended_minutes,a.reason_code,"
+                      + "a.reason_label_snapshot,a.source,a.recorded_by,actor.login as recorded_by_login "
+                      + "from teaching.effective_attendance a"
+                      + " left join identity.account actor"
+                      + " on actor.tenant_id=cast(? as uuid) and actor.id=a.recorded_by"
+                      + " where a.lesson_id=? order by a.enrollment_id",
+                  verified.tenantId(),
                   lessonId)
               .map(
                   row ->
@@ -720,7 +729,10 @@ public class TeachingService implements TeachingQueries, TeachingCommands, Consu
                           row.get("status", String.class),
                           row.get("attended_minutes", Integer.class),
                           row.get("reason_code", String.class),
-                          row.get("reason_label_snapshot", String.class)));
+                          row.get("reason_label_snapshot", String.class),
+                          row.get("source", String.class),
+                          row.get("recorded_by", UUID.class),
+                          row.get("recorded_by_login", String.class)));
         });
   }
 
@@ -3600,7 +3612,7 @@ public class TeachingService implements TeachingQueries, TeachingCommands, Consu
             + " ec.curriculum_id,cur.name curriculum_name,ec.hours total_hours,"
             + " coalesce(sum(cs.hours),0) consumed_hours,"
             + " (select count(*) from teaching.effective_attendance a"
-            + "   where a.enrollment_id=e.id and a.status='PRESENT'"
+            + "   where a.enrollment_id=e.id and a.status in ('PRESENT','LATE')"
             + "     and a.lesson_id in (select l.id from teaching.lesson l"
             + "       join teaching.enrollment_class x on x.class_id=l.class_id"
             + "       where x.enrollment_id=e.id and x.active"
@@ -4455,6 +4467,7 @@ public class TeachingService implements TeachingQueries, TeachingCommands, Consu
   private static String attendanceStatusLabel(String status) {
     return switch (status == null ? "" : status) {
       case "PRESENT" -> "出勤";
+      case "LATE" -> "迟到";
       case "ABSENT" -> "缺勤";
       case "LEAVE" -> "请假";
       case "PARTIAL" -> "部分出勤";
@@ -5971,6 +5984,7 @@ public class TeachingService implements TeachingQueries, TeachingCommands, Consu
             } else if (input.attendedMinutes() != null) {
               throw new IllegalArgumentException("仅部分缺勤可以填写实际出勤分钟");
             }
+            attendanceSource(input);
             if (provided.put(input.enrollmentId(), input) != null)
               throw new IllegalArgumentException("同一次考勤出现重复报名");
           }
@@ -6008,10 +6022,11 @@ public class TeachingService implements TeachingQueries, TeachingCommands, Consu
                   row.get("hours", BigDecimal.class),
                   entry.getValue());
             sql.execute(
-                "insert into teaching.attendance(tenant_id,lesson_id,enrollment_id,status,attended_minutes,reason_code,reason_label_snapshot)"
-                    + " values (?,?,?,?,?,?,?) on conflict (lesson_id,enrollment_id)"
+                "insert into teaching.attendance(tenant_id,lesson_id,enrollment_id,status,attended_minutes,reason_code,reason_label_snapshot,source,recorded_by)"
+                    + " values (?,?,?,?,?,?,?,?,?) on conflict (lesson_id,enrollment_id)"
                     + " do update set status=excluded.status,attended_minutes=excluded.attended_minutes,"
                     + "reason_code=excluded.reason_code,reason_label_snapshot=excluded.reason_label_snapshot,"
+                    + "source=excluded.source,recorded_by=excluded.recorded_by,"
                     + " recorded_at=CURRENT_TIMESTAMP",
                 record.tenantId(),
                 id,
@@ -6021,7 +6036,9 @@ public class TeachingService implements TeachingQueries, TeachingCommands, Consu
                 entry.getValue().reasonCode(),
                 entry.getValue().reasonCode() == null
                     ? null
-                    : reasonLabels.get(entry.getValue().reasonCode()));
+                    : reasonLabels.get(entry.getValue().reasonCode()),
+                attendanceSource(entry.getValue()),
+                record.accountId());
           }
           int updated =
               sql.execute(
@@ -6038,7 +6055,15 @@ public class TeachingService implements TeachingQueries, TeachingCommands, Consu
                   id,
                   command.expectedVersion());
           if (updated != 1) throw new TeachingConflict("VERSION_CONFLICT");
-          audit(record, "ATTENDANCE_CONFIRMED", id, schoolId, "attendance");
+          audit(
+              record,
+              "ATTENDANCE_CONFIRMED",
+              id,
+              schoolId,
+              "attendance records="
+                  + provided.size()
+                  + " source="
+                  + attendanceSourceSummary(provided.values()));
           writebacks.recordNotConfigured(record.tenantId(), record.accountId(), id, "ATTENDANCE");
           return lessonView(requireLessonForUpdate(id, "ATTENDANCE_RECORD"));
         });
@@ -6099,6 +6124,7 @@ public class TeachingService implements TeachingQueries, TeachingCommands, Consu
             } else if (input.attendedMinutes() != null) {
               throw new IllegalArgumentException("仅部分缺勤可以填写实际出勤分钟");
             }
+            attendanceSource(input);
             if (provided.put(input.enrollmentId(), input) != null)
               throw new IllegalArgumentException("同一次考勤出现重复报名");
           }
@@ -6112,10 +6138,11 @@ public class TeachingService implements TeachingQueries, TeachingCommands, Consu
                   row.get("lesson_date", LocalDate.class),
                   null);
             sql.execute(
-                "insert into teaching.attendance(tenant_id,lesson_id,enrollment_id,status,attended_minutes,reason_code,reason_label_snapshot)"
-                    + " values (?,?,?,?,?,?,?) on conflict (lesson_id,enrollment_id)"
+                "insert into teaching.attendance(tenant_id,lesson_id,enrollment_id,status,attended_minutes,reason_code,reason_label_snapshot,source,recorded_by)"
+                    + " values (?,?,?,?,?,?,?,?,?) on conflict (lesson_id,enrollment_id)"
                     + " do update set status=excluded.status,attended_minutes=excluded.attended_minutes,"
                     + "reason_code=excluded.reason_code,reason_label_snapshot=excluded.reason_label_snapshot,"
+                    + "source=excluded.source,recorded_by=excluded.recorded_by,"
                     + " recorded_at=CURRENT_TIMESTAMP",
                 record.tenantId(),
                 id,
@@ -6125,9 +6152,19 @@ public class TeachingService implements TeachingQueries, TeachingCommands, Consu
                 entry.getValue().reasonCode(),
                 entry.getValue().reasonCode() == null
                     ? null
-                    : reasonLabels.get(entry.getValue().reasonCode()));
+                    : reasonLabels.get(entry.getValue().reasonCode()),
+                attendanceSource(entry.getValue()),
+                record.accountId());
           }
-          audit(record, "ATTENDANCE_SAVED", id, schoolId, "records=" + provided.size());
+          audit(
+              record,
+              "ATTENDANCE_SAVED",
+              id,
+              schoolId,
+              "records="
+                  + provided.size()
+                  + " source="
+                  + attendanceSourceSummary(provided.values()));
           return lessonView(requireLessonForUpdate(id, "ATTENDANCE_RECORD"));
         });
   }
@@ -6230,6 +6267,8 @@ public class TeachingService implements TeachingQueries, TeachingCommands, Consu
             var consumedLessonHours =
                 switch (item.get("status", String.class)) {
                   case "PRESENT" -> lessonHours;
+                  // 迟到照常消耗整节课时，只是出勤质量标注，不改变结算。
+                  case "LATE" -> lessonHours;
                   case "PARTIAL" ->
                       lessonHours
                           .multiply(BigDecimal.valueOf(item.get("attended_minutes", Integer.class)))
@@ -6560,8 +6599,29 @@ public class TeachingService implements TeachingQueries, TeachingCommands, Consu
     }
   }
 
+  /** 迟到同样计课时：迟到只是出勤质量的标注，不改变课次是否消耗。 */
   private static boolean billableAttendance(AttendanceInput input) {
-    return "PRESENT".equals(input.status()) || "PARTIAL".equals(input.status());
+    return "PRESENT".equals(input.status())
+        || "LATE".equals(input.status())
+        || "PARTIAL".equals(input.status());
+  }
+
+  /** 考勤来源：留空按 ADMIN；DEVICE 只预留枚举，硬件对接前拒绝写入。 */
+  private static String attendanceSource(AttendanceInput input) {
+    if (input == null || input.source() == null || input.source().isBlank()) return "ADMIN";
+    var source = input.source().strip().toUpperCase(Locale.ROOT);
+    if (!ATTENDANCE_SOURCES.contains(source))
+      throw new IllegalArgumentException("考勤来源无效，只能是 ADMIN 或 MANUAL");
+    if ("DEVICE".equals(source)) throw new IllegalArgumentException("设备签到接口尚未接入，暂不能登记设备来源考勤");
+    return source;
+  }
+
+  private static String attendanceSourceSummary(Collection<AttendanceInput> inputs) {
+    return inputs.stream()
+        .map(TeachingService::attendanceSource)
+        .distinct()
+        .sorted()
+        .collect(java.util.stream.Collectors.joining(","));
   }
 
   private boolean hasSchoolTeachingRead(UUID schoolId) {

@@ -328,7 +328,16 @@ class TeachingAndConsumptionTest {
                     UUID.randomUUID(),
                     List.of(new AttendanceInput(enrollment, "LEAVE", null, "FAMILY_REQUEST")))));
     assertThat(asActor(TEACHER, () -> queries.attendance(lesson.id())))
-        .containsExactly(new AttendanceView(enrollment, "LEAVE", null, "FAMILY_REQUEST", "家长请假"));
+        .containsExactly(
+            new AttendanceView(
+                enrollment,
+                "LEAVE",
+                null,
+                "FAMILY_REQUEST",
+                "家长请假",
+                "ADMIN",
+                TEACHER,
+                "teaching-teacher"));
     assertThat(
             asActor(
                     TEACHER,
@@ -345,7 +354,16 @@ class TeachingAndConsumptionTest {
         TENANT,
         SCHOOL);
     assertThat(asActor(TEACHER, () -> queries.attendance(lesson.id())))
-        .containsExactly(new AttendanceView(enrollment, "LEAVE", null, "FAMILY_REQUEST", "家长请假"));
+        .containsExactly(
+            new AttendanceView(
+                enrollment,
+                "LEAVE",
+                null,
+                "FAMILY_REQUEST",
+                "家长请假",
+                "ADMIN",
+                TEACHER,
+                "teaching-teacher"));
 
     update(
         "update organization.dictionary_item set active=false where tenant_id=? and school_id=? "
@@ -487,7 +505,9 @@ class TeachingAndConsumptionTest {
                 .id())
         .isEqualTo(result.id());
     assertThat(asActor(TEACHER, () -> queries.attendance(settled.id())))
-        .containsExactly(new AttendanceView(enrollment, "LEAVE", null, null, null));
+        .containsExactly(
+            new AttendanceView(
+                enrollment, "LEAVE", null, null, null, "ADMIN", TEACHER, "teaching-teacher"));
     var reconciliation = asActor(TEACHER, () -> queries.reconciliation(enrollment));
     assertThat(reconciliation.consumedHours()).isEqualTo("0.00");
     assertThat(reconciliation.consumedAmount()).isEqualTo("0.00");
@@ -501,7 +521,9 @@ class TeachingAndConsumptionTest {
             () -> periodCommands.lock(SCHOOL, new LockPeriod(SCHOOL, period, "复核完成后重新结账", null)));
     assertThat(relocked.status()).isEqualTo("LOCKED");
     assertThat(asActor(TEACHER, () -> queries.attendance(settled.id())))
-        .containsExactly(new AttendanceView(enrollment, "LEAVE", null, null, null));
+        .containsExactly(
+            new AttendanceView(
+                enrollment, "LEAVE", null, null, null, "ADMIN", TEACHER, "teaching-teacher"));
     assertThat(asActor(TEACHER, () -> queries.reconciliation(enrollment).consumedHours()))
         .isEqualTo("0.00");
     asActor(
@@ -1064,7 +1086,15 @@ class TeachingAndConsumptionTest {
         .isEqualTo("PUBLISHED");
     assertThat(asActor(PERSONAL_TEACHER, () -> queries.attendance(lesson.id())))
         .containsExactly(
-            new AttendanceView(records.getFirst().enrollmentId(), "ABSENT", null, null, null));
+            new AttendanceView(
+                records.getFirst().enrollmentId(),
+                "ABSENT",
+                null,
+                null,
+                null,
+                "ADMIN",
+                PERSONAL_TEACHER,
+                "personal-teacher"));
     assertThatThrownBy(() -> asActor(PERSONAL_TEACHER, () -> queries.attendance(otherLesson.id())))
         .isInstanceOf(org.springframework.security.access.AccessDeniedException.class);
     assertThatThrownBy(

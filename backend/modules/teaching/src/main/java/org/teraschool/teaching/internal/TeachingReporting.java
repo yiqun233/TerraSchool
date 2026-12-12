@@ -1044,6 +1044,7 @@ class TeachingReporting {
               sql.fetch(
                   "select l.id,c.name as class_name,l.lesson_date,l.starts_at,l.ends_at,l.status,"
                       + "count(a.enrollment_id) filter (where a.status='PRESENT') as present,"
+                      + "count(a.enrollment_id) filter (where a.status='LATE') as late,"
                       + "count(a.enrollment_id) filter (where a.status='PARTIAL') as partial,"
                       + "count(a.enrollment_id) filter (where a.status='ABSENT') as absent,"
                       + "count(a.enrollment_id) filter (where a.status='LEAVE') as leave,"
@@ -1076,6 +1077,7 @@ class TeachingReporting {
                           row.get("ends_at").toString(),
                           row.get("status", String.class),
                           row.get("present", Long.class),
+                          row.get("late", Long.class),
                           row.get("partial", Long.class),
                           row.get("absent", Long.class),
                           row.get("leave", Long.class),
@@ -1131,6 +1133,7 @@ class TeachingReporting {
           var attendance =
               sql.fetchOne(
                   "select count(a.enrollment_id) filter (where a.status='PRESENT') as present,"
+                      + "count(a.enrollment_id) filter (where a.status='LATE') as late,"
                       + "count(a.enrollment_id) filter (where a.status='PARTIAL') as partial,"
                       + "count(a.enrollment_id) filter (where a.status='ABSENT') as absent,"
                       + "count(a.enrollment_id) filter (where a.status='LEAVE') as leave,"
@@ -1152,6 +1155,7 @@ class TeachingReporting {
               lessons.get("confirmed", Long.class),
               lessons.get("closed", Long.class),
               attendance.get("present", Long.class),
+              attendance.get("late", Long.class),
               attendance.get("partial", Long.class),
               attendance.get("absent", Long.class),
               attendance.get("leave", Long.class),
