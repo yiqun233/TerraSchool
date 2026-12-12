@@ -9,16 +9,16 @@ import java.util.UUID;
  * <p>类别取最小集合 MATERIAL（教材）、ACTIVITY（活动）、OTHER（其他）；旧系统字典证据不足，暂不扩类别。
  */
 public interface ExtraConsumptions {
-  Entry registerExtra(UUID enrollmentId, Register command);
+  ExtraConsumptionEntry registerExtra(UUID enrollmentId, ExtraConsumptionRegister command);
 
-  Entry reviewExtra(UUID id, Review command);
+  ExtraConsumptionEntry reviewExtra(UUID id, ExtraConsumptionReview command);
 
-  List<Entry> listExtra(UUID schoolId, String status, String from, String to);
+  List<ExtraConsumptionEntry> listExtra(UUID schoolId, String status, String from, String to);
 
-  List<Entry> byEnrollmentExtra(UUID enrollmentId);
+  List<ExtraConsumptionEntry> byEnrollmentExtra(UUID enrollmentId);
 
   /** classId/lessonId 可空；两者都填时必须属于同一班级且与报名同校。 */
-  record Register(
+  record ExtraConsumptionRegister(
       String category,
       UUID classId,
       UUID lessonId,
@@ -27,9 +27,9 @@ public interface ExtraConsumptions {
       String memo,
       UUID requestId) {}
 
-  record Review(String decision, String reason, Long version) {}
+  record ExtraConsumptionReview(String decision, String reason, Long version) {}
 
-  record Entry(
+  record ExtraConsumptionEntry(
       UUID id,
       UUID enrollmentId,
       UUID classId,

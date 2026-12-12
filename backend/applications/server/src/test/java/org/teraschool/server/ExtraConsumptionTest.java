@@ -134,21 +134,21 @@ class ExtraConsumptionTest {
         OPS, () -> enrollments.approve(created.id(), new EnrollmentVersion(created.version())));
   }
 
-  ExtraConsumptions.Entry register(UUID enrollmentId, String amount, UUID requestId) {
+  ExtraConsumptions.ExtraConsumptionEntry register(UUID enrollmentId, String amount, UUID requestId) {
     return asActor(
         OPS,
         () ->
             extras.registerExtra(
                 enrollmentId,
-                new ExtraConsumptions.Register(
+                new ExtraConsumptions.ExtraConsumptionRegister(
                     "MATERIAL", null, null, amount, "2026-03-10", "教材费", requestId)));
   }
 
-  ExtraConsumptions.Entry review(UUID id, String decision, String reason) {
+  ExtraConsumptions.ExtraConsumptionEntry review(UUID id, String decision, String reason) {
     return asActor(
         REVIEWER,
         () ->
-            extras.reviewExtra(id, new ExtraConsumptions.Review(decision, reason, null)));
+            extras.reviewExtra(id, new ExtraConsumptions.ExtraConsumptionReview(decision, reason, null)));
   }
 
   String netAmount(UUID enrollmentId) {
@@ -211,7 +211,7 @@ class ExtraConsumptionTest {
                     () ->
                         extras.reviewExtra(
                             entry.id(),
-                            new ExtraConsumptions.Review("APPROVE", "自审", null))))
+                            new ExtraConsumptions.ExtraConsumptionReview("APPROVE", "自审", null))))
         .isInstanceOf(AccessDeniedException.class)
         .hasMessage("登记人不能审核自己提交的消费");
     assertThatThrownBy(
@@ -221,7 +221,7 @@ class ExtraConsumptionTest {
                     () ->
                         extras.registerExtra(
                             enrollment.id(),
-                            new ExtraConsumptions.Register(
+                            new ExtraConsumptions.ExtraConsumptionRegister(
                                 "BOGUS", null, null, "10", "2026-03-10", null, UUID.randomUUID()))))
         .isInstanceOf(IllegalArgumentException.class)
         .hasMessage("额外消费类别无效");

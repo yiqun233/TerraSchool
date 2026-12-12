@@ -18,7 +18,7 @@ public interface LoginEventQueries {
   int MAX_PAGE_SIZE = 200;
 
   /** 查询条件；时间按机构所在时区的自然日闭区间过滤。 */
-  record Filter(
+  record LoginEventFilter(
       UUID schoolId,
       String subjectType,
       String login,
@@ -29,7 +29,7 @@ public interface LoginEventQueries {
       int size) {}
 
   /** 一条登录尝试；失败原因只在失败记录上出现。 */
-  record Row(
+  record LoginEventRow(
       UUID id,
       String subjectType,
       UUID accountId,
@@ -40,24 +40,24 @@ public interface LoginEventQueries {
       String userAgent,
       OffsetDateTime occurredAt) {}
 
-  record Page(List<Row> items, long total, int page, int size) {
-    public Page {
+  record LoginEventPage(List<LoginEventRow> items, long total, int page, int size) {
+    public LoginEventPage {
       items = List.copyOf(items);
     }
   }
 
   /** 审计页面可用的学校范围；学校名用于筛选下拉，不改变登录事件的行过滤口径。 */
-  record School(UUID id, String name) {}
+  record LoginEventSchool(UUID id, String name) {}
 
-  record Capabilities(List<School> schools) {
-    public Capabilities {
+  record LoginEventCapabilities(List<LoginEventSchool> schools) {
+    public LoginEventCapabilities {
       schools = List.copyOf(schools);
     }
   }
 
-  Capabilities capabilities();
+  LoginEventCapabilities capabilities();
 
-  Page list(Filter filter);
+  LoginEventPage list(LoginEventFilter filter);
 
-  String exportCsv(Filter filter);
+  String exportCsv(LoginEventFilter filter);
 }

@@ -31,7 +31,7 @@ class SettlementHttp {
   }
 
   @GetMapping("/api/funds/service-fee-consumptions")
-  List<ServiceFeeConsumptions.Entry> serviceFeeConsumptions(
+  List<ServiceFeeConsumptions.ServiceFeeConsumptionEntry> serviceFeeConsumptions(
       @RequestParam(required = false) UUID schoolId,
       @RequestParam(defaultValue = "") String status,
       @RequestParam(defaultValue = "") String from,
@@ -41,24 +41,24 @@ class SettlementHttp {
 
   @PostMapping(value = "/api/funds/enrollments/{id}/service-fee-consumptions", consumes = "application/json")
   @ResponseStatus(org.springframework.http.HttpStatus.CREATED)
-  ServiceFeeConsumptions.Entry registerServiceFeeConsumption(
-      @PathVariable UUID id, @RequestBody ServiceFeeConsumptions.Register command) {
+  ServiceFeeConsumptions.ServiceFeeConsumptionEntry registerServiceFeeConsumption(
+      @PathVariable UUID id, @RequestBody ServiceFeeConsumptions.ServiceFeeConsumptionRegister command) {
     return serviceFees.register(id, command);
   }
 
   @PostMapping(value = "/api/funds/service-fee-consumptions/{id}/review", consumes = "application/json")
-  ServiceFeeConsumptions.Entry reviewServiceFeeConsumption(
-      @PathVariable UUID id, @RequestBody ServiceFeeConsumptions.Review command) {
+  ServiceFeeConsumptions.ServiceFeeConsumptionEntry reviewServiceFeeConsumption(
+      @PathVariable UUID id, @RequestBody ServiceFeeConsumptions.ServiceFeeConsumptionReview command) {
     return serviceFees.review(id, command);
   }
 
   @GetMapping("/api/enrollment/enrollments/{id}/service-fee-consumptions")
-  List<ServiceFeeConsumptions.Entry> enrollmentServiceFeeConsumptions(@PathVariable UUID id) {
+  List<ServiceFeeConsumptions.ServiceFeeConsumptionEntry> enrollmentServiceFeeConsumptions(@PathVariable UUID id) {
     return serviceFees.byEnrollment(id);
   }
 
   @GetMapping("/api/funds/extra-consumptions")
-  List<ExtraConsumptions.Entry> extraConsumptions(
+  List<ExtraConsumptions.ExtraConsumptionEntry> extraConsumptions(
       @RequestParam(required = false) UUID schoolId,
       @RequestParam(defaultValue = "") String status,
       @RequestParam(defaultValue = "") String from,
@@ -68,19 +68,19 @@ class SettlementHttp {
 
   @PostMapping(value = "/api/funds/enrollments/{id}/extra-consumptions", consumes = "application/json")
   @ResponseStatus(org.springframework.http.HttpStatus.CREATED)
-  ExtraConsumptions.Entry registerExtraConsumption(
-      @PathVariable UUID id, @RequestBody ExtraConsumptions.Register command) {
+  ExtraConsumptions.ExtraConsumptionEntry registerExtraConsumption(
+      @PathVariable UUID id, @RequestBody ExtraConsumptions.ExtraConsumptionRegister command) {
     return extras.registerExtra(id, command);
   }
 
   @PostMapping(value = "/api/funds/extra-consumptions/{id}/review", consumes = "application/json")
-  ExtraConsumptions.Entry reviewExtraConsumption(
-      @PathVariable UUID id, @RequestBody ExtraConsumptions.Review command) {
+  ExtraConsumptions.ExtraConsumptionEntry reviewExtraConsumption(
+      @PathVariable UUID id, @RequestBody ExtraConsumptions.ExtraConsumptionReview command) {
     return extras.reviewExtra(id, command);
   }
 
   @GetMapping("/api/enrollment/enrollments/{id}/extra-consumptions")
-  List<ExtraConsumptions.Entry> enrollmentExtraConsumptions(@PathVariable UUID id) {
+  List<ExtraConsumptions.ExtraConsumptionEntry> enrollmentExtraConsumptions(@PathVariable UUID id) {
     return extras.byEnrollmentExtra(id);
   }
 

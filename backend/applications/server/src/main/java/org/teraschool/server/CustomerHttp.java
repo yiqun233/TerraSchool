@@ -121,7 +121,7 @@ class CustomerHttp {
   }
 
   @GetMapping("/claim-requests")
-  ResponseEntity<CustomerClaimRequest.Page> pendingClaims(
+  ResponseEntity<CustomerClaimRequest.CustomerClaimRequestPage> pendingClaims(
       @RequestParam UUID schoolId,
       @RequestParam(defaultValue = "0") int page,
       @RequestParam(defaultValue = "20") int size) {

@@ -101,7 +101,7 @@ public class ExternalWritebacks implements ExternalWritebackQueries {
   }
 
   @Override
-  public Page list(Filter filter) {
+  public ExternalWritebackPage list(ExternalWritebackFilter filter) {
     var actor = actors.requireAction("AUDIT_READ");
     var query = normalizeFilter(filter);
     requireSchool(actor.schools(), query.schoolId());
@@ -140,7 +140,7 @@ public class ExternalWritebacks implements ExternalWritebackQueries {
                       itemArgs.toArray())
                   .map(
                       row ->
-                          new Row(
+                          new ExternalWritebackRow(
                               row.get("id", UUID.class),
                               row.get("lesson_id", UUID.class),
                               row.get("class_id", UUID.class),
@@ -155,16 +155,16 @@ public class ExternalWritebacks implements ExternalWritebackQueries {
                               row.get("actor_id", UUID.class),
                               row.get("actor_login", String.class),
                               row.get("occurred_at", OffsetDateTime.class)));
-          return new Page(items, total, query.page(), query.size());
+          return new ExternalWritebackPage(items, total, query.page(), query.size());
         });
   }
 
   @Override
-  public String exportCsv(Filter filter) {
+  public String exportCsv(ExternalWritebackFilter filter) {
     var actor = actors.requireAction("AUDIT_READ");
     var query =
         normalizeFilter(
-            new Filter(
+            new ExternalWritebackFilter(
                 filter == null ? null : filter.lessonId(),
                 filter == null ? null : filter.classId(),
                 filter == null ? null : filter.schoolId(),
@@ -244,9 +244,9 @@ public class ExternalWritebacks implements ExternalWritebackQueries {
       throw new AccessDeniedException("无该学校的外部回写日志查看权限");
   }
 
-  private Filter normalizeFilter(Filter filter) {
+  private ExternalWritebackFilter normalizeFilter(ExternalWritebackFilter filter) {
     var value =
-        filter == null ? new Filter(null, null, null, null, null, null, 0, 0) : filter;
+        filter == null ? new ExternalWritebackFilter(null, null, null, null, null, null, 0, 0) : filter;
     String status = null;
     if (value.status() != null && !value.status().isBlank()) {
       status = value.status().strip().toUpperCase(java.util.Locale.ROOT);
@@ -260,11 +260,11 @@ public class ExternalWritebacks implements ExternalWritebackQueries {
     }
     int page = Math.max(value.page(), 0);
     int size = value.size() <= 0 ? DEFAULT_PAGE_SIZE : Math.min(value.size(), MAX_PAGE_SIZE);
-    return new Filter(
+    return new ExternalWritebackFilter(
         value.lessonId(), value.classId(), value.schoolId(), status, value.from(), value.to(), page, size);
   }
 
-  private void apply(Filter filter, List<String> where, List<Object> args) {
+  private void apply(ExternalWritebackFilter filter, List<String> where, List<Object> args) {
     if (filter.lessonId() != null) {
       where.add("w.lesson_id=?");
       args.add(filter.lessonId());

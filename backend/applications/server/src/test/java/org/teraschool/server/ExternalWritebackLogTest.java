@@ -388,7 +388,7 @@ class ExternalWritebackLogTest {
             VIEWER,
             () ->
                 writebacks.list(
-                    new ExternalWritebackQueries.Filter(
+                    new ExternalWritebackQueries.ExternalWritebackFilter(
                         publishedLesson, null, null, "NOT_CONFIGURED", null, null, 0, 20)));
     assertThat(byLesson.total()).isEqualTo(1);
     assertThat(byLesson.items().getFirst().operation()).isEqualTo("PUBLISH");
@@ -402,7 +402,7 @@ class ExternalWritebackLogTest {
                     VIEWER,
                     () ->
                         writebacks.list(
-                            new ExternalWritebackQueries.Filter(
+                            new ExternalWritebackQueries.ExternalWritebackFilter(
                                 null, null, null, "UNKNOWN", null, null, 0, 20))))
         .isInstanceOf(IllegalArgumentException.class)
         .hasMessageContaining("状态");
@@ -412,7 +412,7 @@ class ExternalWritebackLogTest {
                     VIEWER,
                     () ->
                         writebacks.list(
-                            new ExternalWritebackQueries.Filter(
+                            new ExternalWritebackQueries.ExternalWritebackFilter(
                                 null, null, OTHER_SCHOOL, null, null, null, 0, 20))))
         .isInstanceOf(AccessDeniedException.class);
   }

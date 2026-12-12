@@ -169,7 +169,7 @@ class StudentLoginScopeTest {
             VIEWER,
             () ->
                 logins.list(
-                    new LoginEventQueries.Filter(
+                    new LoginEventQueries.LoginEventFilter(
                         null, "STUDENT", null, null, null, null, 0, 20)));
     assertThat(page.total()).isZero();
     assertThat(page.items()).isEmpty();
@@ -206,7 +206,7 @@ class StudentLoginScopeTest {
             VIEWER,
             () ->
                 logins.list(
-                    new LoginEventQueries.Filter(null, "STUDENT", login, null, null, null, 0, 20)));
+                    new LoginEventQueries.LoginEventFilter(null, "STUDENT", login, null, null, null, 0, 20)));
     assertThat(studentPage.total()).isZero();
     assertThat(studentPage.items()).isEmpty();
 
@@ -215,7 +215,7 @@ class StudentLoginScopeTest {
             VIEWER,
             () ->
                 logins.list(
-                    new LoginEventQueries.Filter(null, "EMPLOYEE", login, null, null, null, 0, 20)));
+                    new LoginEventQueries.LoginEventFilter(null, "EMPLOYEE", login, null, null, null, 0, 20)));
     assertThat(employeePage.total()).isEqualTo(1);
     assertThat(employeePage.items().getFirst().subjectType()).isEqualTo("EMPLOYEE");
 
@@ -224,7 +224,7 @@ class StudentLoginScopeTest {
             VIEWER,
             () ->
                 logins.exportCsv(
-                    new LoginEventQueries.Filter(null, "STUDENT", login, null, null, null, 0, 0)));
+                    new LoginEventQueries.LoginEventFilter(null, "STUDENT", login, null, null, null, 0, 0)));
     assertThat(studentCsv).doesNotContain(login);
   }
 
@@ -244,7 +244,7 @@ class StudentLoginScopeTest {
             VIEWER,
             () ->
                 logins.list(
-                    new LoginEventQueries.Filter(null, "STUDENT", login, null, null, null, 0, 20)));
+                    new LoginEventQueries.LoginEventFilter(null, "STUDENT", login, null, null, null, 0, 20)));
     assertThat(studentPage.total()).isEqualTo(1);
     var row = studentPage.items().getFirst();
     assertThat(row.subjectType()).isEqualTo("STUDENT");
@@ -256,7 +256,7 @@ class StudentLoginScopeTest {
             VIEWER,
             () ->
                 logins.list(
-                    new LoginEventQueries.Filter(null, "EMPLOYEE", login, null, null, null, 0, 20)));
+                    new LoginEventQueries.LoginEventFilter(null, "EMPLOYEE", login, null, null, null, 0, 20)));
     assertThat(employeePage.total()).isZero();
 
     var viewer = loggedIn(loginName(VIEWER), VIEWER_PASSWORD);
@@ -273,10 +273,10 @@ class StudentLoginScopeTest {
   void capabilitiesRequireAuditReadAndListSchoolScope() throws Exception {
     var capabilities = asActor(VIEWER, () -> logins.capabilities());
     assertThat(capabilities.schools())
-        .extracting(LoginEventQueries.School::id)
+        .extracting(LoginEventQueries.LoginEventSchool::id)
         .contains(SCHOOL);
     assertThat(capabilities.schools())
-        .extracting(LoginEventQueries.School::name)
+        .extracting(LoginEventQueries.LoginEventSchool::name)
         .contains("学员登录学校");
 
     assertThatThrownBy(() -> asActor(NO_AUDIT, () -> logins.capabilities()))

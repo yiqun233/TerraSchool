@@ -249,7 +249,7 @@ class LoginEventTest {
             VIEWER,
             () ->
                 logins.list(
-                    new LoginEventQueries.Filter(null, null, otherLogin, null, null, null, 0, 20)));
+                    new LoginEventQueries.LoginEventFilter(null, null, otherLogin, null, null, null, 0, 20)));
     assertThat(page.total()).isZero();
     assertThat(page.items()).isEmpty();
     var csv =
@@ -257,7 +257,7 @@ class LoginEventTest {
             VIEWER,
             () ->
                 logins.exportCsv(
-                    new LoginEventQueries.Filter(null, null, otherLogin, null, null, null, 0, 0)));
+                    new LoginEventQueries.LoginEventFilter(null, null, otherLogin, null, null, null, 0, 0)));
     assertThat(csv).doesNotContain(otherLogin);
   }
 
@@ -279,7 +279,7 @@ class LoginEventTest {
             VIEWER,
             () ->
                 logins.list(
-                    new LoginEventQueries.Filter(
+                    new LoginEventQueries.LoginEventFilter(
                         null,
                         "EMPLOYEE",
                         "filter-",
@@ -289,7 +289,7 @@ class LoginEventTest {
                         0,
                         20)));
     assertThat(january.items())
-        .extracting(LoginEventQueries.Row::login)
+        .extracting(LoginEventQueries.LoginEventRow::login)
         .containsExactly("filter-alpha");
 
     var students =
@@ -297,10 +297,10 @@ class LoginEventTest {
             VIEWER,
             () ->
                 logins.list(
-                    new LoginEventQueries.Filter(
+                    new LoginEventQueries.LoginEventFilter(
                         null, "STUDENT", "filter-", null, null, null, 0, 20)));
     assertThat(students.items())
-        .extracting(LoginEventQueries.Row::login)
+        .extracting(LoginEventQueries.LoginEventRow::login)
         .containsExactly("filter-stu");
     assertThat(students.items().getFirst().subjectType()).isEqualTo("STUDENT");
 
@@ -309,7 +309,7 @@ class LoginEventTest {
             VIEWER,
             () ->
                 logins.list(
-                    new LoginEventQueries.Filter(null, null, "FILTER-A", null, null, null, 0, 20)));
+                    new LoginEventQueries.LoginEventFilter(null, null, "FILTER-A", null, null, null, 0, 20)));
     assertThat(caseInsensitive.total()).isEqualTo(1);
 
     var failed =
@@ -317,10 +317,10 @@ class LoginEventTest {
             VIEWER,
             () ->
                 logins.list(
-                    new LoginEventQueries.Filter(
+                    new LoginEventQueries.LoginEventFilter(
                         null, "EMPLOYEE", "filter-", false, null, null, 0, 20)));
     assertThat(failed.items())
-        .extracting(LoginEventQueries.Row::login)
+        .extracting(LoginEventQueries.LoginEventRow::login)
         .containsExactly("filter-beta");
 
     assertThatThrownBy(
@@ -329,7 +329,7 @@ class LoginEventTest {
                     VIEWER,
                     () ->
                         logins.list(
-                            new LoginEventQueries.Filter(
+                            new LoginEventQueries.LoginEventFilter(
                                 null, "PARENT", null, null, null, null, 0, 20))))
         .isInstanceOf(IllegalArgumentException.class);
     assertThatThrownBy(
@@ -338,7 +338,7 @@ class LoginEventTest {
                     VIEWER,
                     () ->
                         logins.list(
-                            new LoginEventQueries.Filter(
+                            new LoginEventQueries.LoginEventFilter(
                                 null,
                                 null,
                                 null,
@@ -354,7 +354,7 @@ class LoginEventTest {
             VIEWER,
             () ->
                 logins.list(
-                    new LoginEventQueries.Filter(null, null, null, null, null, null, 0, 500)));
+                    new LoginEventQueries.LoginEventFilter(null, null, null, null, null, null, 0, 500)));
     assertThat(capped.size()).isEqualTo(LoginEventQueries.MAX_PAGE_SIZE);
   }
 
@@ -366,7 +366,7 @@ class LoginEventTest {
             VIEWER,
             () ->
                 logins.exportCsv(
-                    new LoginEventQueries.Filter(
+                    new LoginEventQueries.LoginEventFilter(
                         null, "EMPLOYEE", "filter-", null, null, null, 0, 0)));
     assertThat(csv).startsWith("\ufeff");
     assertThat(csv.lines().findFirst().orElseThrow())

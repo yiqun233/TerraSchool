@@ -168,32 +168,32 @@ class ServiceFeeConsumptionTest {
         OPS, () -> enrollments.approve(created.id(), new EnrollmentVersion(created.version())));
   }
 
-  ServiceFeeConsumptions.Entry register(UUID enrollmentId, String amount, String date, String memo) {
+  ServiceFeeConsumptions.ServiceFeeConsumptionEntry register(UUID enrollmentId, String amount, String date, String memo) {
     return asActor(
         OPS,
         () ->
             serviceFees.register(
                 enrollmentId,
-                new ServiceFeeConsumptions.Register(
+                new ServiceFeeConsumptions.ServiceFeeConsumptionRegister(
                     null, amount, date, memo, UUID.randomUUID())));
   }
 
-  ServiceFeeConsumptions.Entry registerPending(
+  ServiceFeeConsumptions.ServiceFeeConsumptionEntry registerPending(
       UUID enrollmentId, String amount, String date, String memo, UUID requestId) {
     return asActor(
         OPS,
         () ->
             serviceFees.register(
                 enrollmentId,
-                new ServiceFeeConsumptions.Register(null, amount, date, memo, requestId)));
+                new ServiceFeeConsumptions.ServiceFeeConsumptionRegister(null, amount, date, memo, requestId)));
   }
 
-  ServiceFeeConsumptions.Entry review(UUID id, String decision, String reason) {
+  ServiceFeeConsumptions.ServiceFeeConsumptionEntry review(UUID id, String decision, String reason) {
     return asActor(
         REVIEWER,
         () ->
             serviceFees.review(
-                id, new ServiceFeeConsumptions.Review(decision, reason, null)));
+                id, new ServiceFeeConsumptions.ServiceFeeConsumptionReview(decision, reason, null)));
   }
 
   PeriodView lock(String period) {
@@ -283,7 +283,7 @@ class ServiceFeeConsumptionTest {
                     () ->
                         serviceFees.review(
                             entry.id(),
-                            new ServiceFeeConsumptions.Review("APPROVE", "自己审", null))))
+                            new ServiceFeeConsumptions.ServiceFeeConsumptionReview("APPROVE", "自己审", null))))
         .isInstanceOf(AccessDeniedException.class)
         .hasMessage("登记人不能审核自己提交的消费");
     assertThat(review(entry.id(), "APPROVE", "独立审核").status()).isEqualTo("APPROVED");

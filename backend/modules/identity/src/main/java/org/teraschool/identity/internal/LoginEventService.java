@@ -128,7 +128,7 @@ public class LoginEventService implements LoginEventQueries, LoginEventRecorder 
   }
 
   @Override
-  public Capabilities capabilities() {
+  public LoginEventCapabilities capabilities() {
     var actor = actors.requireAction("AUDIT_READ");
     return tx.execute(
         actor.tenantId(),
@@ -137,18 +137,18 @@ public class LoginEventService implements LoginEventQueries, LoginEventRecorder 
               sql.fetch(
                       "select id,name from organization.unit where tenant_id=? and kind='SCHOOL' order by name,id",
                       actor.tenantId())
-                  .map(row -> new School(row.get("id", UUID.class), row.get("name", String.class)));
+                  .map(row -> new LoginEventSchool(row.get("id", UUID.class), row.get("name", String.class)));
           // 有学校范围时只列出范围内学校；全局授权（范围为空）才列出全租户学校。
           var visible =
               actor.schools().isEmpty()
                   ? schools
                   : schools.stream().filter(school -> actor.schools().contains(school.id())).toList();
-          return new Capabilities(visible);
+          return new LoginEventCapabilities(visible);
         });
   }
 
   @Override
-  public Page list(Filter filter) {
+  public LoginEventPage list(LoginEventFilter filter) {
     var actor = actors.requireAction("AUDIT_READ");
     var school = filter == null ? null : filter.schoolId();
     requireSchool(actor.schools(), school);
@@ -179,7 +179,7 @@ public class LoginEventService implements LoginEventQueries, LoginEventRecorder 
                       itemArgs.toArray())
                   .map(
                       row ->
-                          new Row(
+                          new LoginEventRow(
                               row.get("id", UUID.class),
                               row.get("subject_type", String.class),
                               row.get("account_id", UUID.class),
@@ -189,17 +189,17 @@ public class LoginEventService implements LoginEventQueries, LoginEventRecorder 
                               row.get("ip", String.class),
                               row.get("user_agent", String.class),
                               row.get("occurred_at", OffsetDateTime.class)));
-          return new Page(items, total, query.page(), query.size());
+          return new LoginEventPage(items, total, query.page(), query.size());
         });
   }
 
   @Override
-  public String exportCsv(Filter filter) {
+  public String exportCsv(LoginEventFilter filter) {
     var actor = actors.requireAction("AUDIT_READ");
     var school = filter == null ? null : filter.schoolId();
     requireSchool(actor.schools(), school);
     // 导出不复用分页参数：一次抓满同步边界，超过就整体拒绝而不是悄悄截断。
-    var query = normalizeFilter(new Filter(school, filter == null ? null : filter.subjectType(), filter == null ? null : filter.login(), filter == null ? null : filter.succeeded(), filter == null ? null : filter.from(), filter == null ? null : filter.to(), 0, 0));
+    var query = normalizeFilter(new LoginEventFilter(school, filter == null ? null : filter.subjectType(), filter == null ? null : filter.login(), filter == null ? null : filter.succeeded(), filter == null ? null : filter.from(), filter == null ? null : filter.to(), 0, 0));
     return tx.execute(
         actor.tenantId(),
         () -> {
@@ -247,8 +247,8 @@ public class LoginEventService implements LoginEventQueries, LoginEventRecorder 
       throw new AccessDeniedException("无该学校的审计日志查看权限");
   }
 
-  private Filter normalizeFilter(Filter filter) {
-    var value = filter == null ? new Filter(null, null, null, null, null, null, 0, 0) : filter;
+  private LoginEventFilter normalizeFilter(LoginEventFilter filter) {
+    var value = filter == null ? new LoginEventFilter(null, null, null, null, null, null, 0, 0) : filter;
     String subjectType = null;
     if (value.subjectType() != null && !value.subjectType().isBlank()) {
       subjectType = value.subjectType().strip().toUpperCase(java.util.Locale.ROOT);
@@ -263,11 +263,11 @@ public class LoginEventService implements LoginEventQueries, LoginEventRecorder 
     int page = Math.max(value.page(), 0);
     int size = value.size() <= 0 ? DEFAULT_PAGE_SIZE : Math.min(value.size(), MAX_PAGE_SIZE);
     var login = normalize(value.login(), 150);
-    return new Filter(
+    return new LoginEventFilter(
         value.schoolId(), subjectType, login, value.succeeded(), value.from(), value.to(), page, size);
   }
 
-  private void apply(Filter filter, List<String> where, List<Object> args) {
+  private void apply(LoginEventFilter filter, List<String> where, List<Object> args) {
     if (filter.subjectType() != null) {
       where.add("subject_type=?");
       args.add(filter.subjectType());

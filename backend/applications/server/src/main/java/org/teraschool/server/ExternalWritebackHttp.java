@@ -23,7 +23,7 @@ class ExternalWritebackHttp {
   }
 
   @GetMapping("/api/teaching/external-writebacks")
-  ExternalWritebackQueries.Page list(
+  ExternalWritebackQueries.ExternalWritebackPage list(
       @RequestParam(required = false) UUID lessonId,
       @RequestParam(required = false) UUID classId,
       @RequestParam(required = false) UUID schoolId,
@@ -50,7 +50,7 @@ class ExternalWritebackHttp {
         .body(writebacks.exportCsv(filter(lessonId, classId, schoolId, status, from, to, 0, 0)));
   }
 
-  private static ExternalWritebackQueries.Filter filter(
+  private static ExternalWritebackQueries.ExternalWritebackFilter filter(
       UUID lessonId,
       UUID classId,
       UUID schoolId,
@@ -59,7 +59,7 @@ class ExternalWritebackHttp {
       String to,
       int page,
       int size) {
-    return new ExternalWritebackQueries.Filter(
+    return new ExternalWritebackQueries.ExternalWritebackFilter(
         lessonId, classId, schoolId, status, date(from, "起始日期"), date(to, "结束日期"), page, size);
   }
 

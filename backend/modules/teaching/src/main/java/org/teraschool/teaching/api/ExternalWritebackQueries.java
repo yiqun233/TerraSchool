@@ -24,7 +24,7 @@ public interface ExternalWritebackQueries {
   int MAX_PAGE_SIZE = 200;
 
   /** 查询条件；时间按机构所在时区的自然日闭区间过滤。 */
-  record Filter(
+  record ExternalWritebackFilter(
       UUID lessonId,
       UUID classId,
       UUID schoolId,
@@ -34,7 +34,7 @@ public interface ExternalWritebackQueries {
       int page,
       int size) {}
 
-  record Row(
+  record ExternalWritebackRow(
       UUID id,
       UUID lessonId,
       UUID classId,
@@ -50,13 +50,13 @@ public interface ExternalWritebackQueries {
       String actorLogin,
       OffsetDateTime occurredAt) {}
 
-  record Page(List<Row> items, long total, int page, int size) {
-    public Page {
+  record ExternalWritebackPage(List<ExternalWritebackRow> items, long total, int page, int size) {
+    public ExternalWritebackPage {
       items = List.copyOf(items);
     }
   }
 
-  Page list(Filter filter);
+  ExternalWritebackPage list(ExternalWritebackFilter filter);
 
-  String exportCsv(Filter filter);
+  String exportCsv(ExternalWritebackFilter filter);
 }

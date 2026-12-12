@@ -24,12 +24,12 @@ class AuditHttp {
 
   /** 审计页面筛选用的学校列表；与登录事件行无关，只用于授权范围内取名。 */
   @GetMapping("/api/audit/capabilities")
-  LoginEventQueries.Capabilities capabilities() {
+  LoginEventQueries.LoginEventCapabilities capabilities() {
     return logins.capabilities();
   }
 
   @GetMapping("/api/audit/login-events")
-  LoginEventQueries.Page loginEvents(
+  LoginEventQueries.LoginEventPage loginEvents(
       @RequestParam(required = false) UUID schoolId,
       @RequestParam(required = false) String subjectType,
       @RequestParam(required = false) String login,
@@ -39,7 +39,7 @@ class AuditHttp {
       @RequestParam(defaultValue = "0") int page,
       @RequestParam(defaultValue = "20") int size) {
     return logins.list(
-        new LoginEventQueries.Filter(
+        new LoginEventQueries.LoginEventFilter(
             schoolId, subjectType, login, succeeded, date(from, "起始日期"), date(to, "结束日期"), page, size));
   }
 
@@ -54,13 +54,13 @@ class AuditHttp {
     return csv(
         "login-events.csv",
         logins.exportCsv(
-            new LoginEventQueries.Filter(
+            new LoginEventQueries.LoginEventFilter(
                 schoolId, subjectType, login, succeeded, date(from, "起始日期"), date(to, "结束日期"), 0, 0)));
   }
 
   /** 学员登录日志：当前系统没有学员端登录入口（N02-01 未开发），因此查询结果恒为空。 */
   @GetMapping("/api/audit/student-login-events")
-  LoginEventQueries.Page studentLoginEvents(
+  LoginEventQueries.LoginEventPage studentLoginEvents(
       @RequestParam(required = false) UUID schoolId,
       @RequestParam(required = false) String login,
       @RequestParam(required = false) String from,
@@ -68,7 +68,7 @@ class AuditHttp {
       @RequestParam(defaultValue = "0") int page,
       @RequestParam(defaultValue = "20") int size) {
     return logins.list(
-        new LoginEventQueries.Filter(
+        new LoginEventQueries.LoginEventFilter(
             schoolId, "STUDENT", login, null, date(from, "起始日期"), date(to, "结束日期"), page, size));
   }
 
@@ -83,7 +83,7 @@ class AuditHttp {
     return csv(
         "student-login-events.csv",
         logins.exportCsv(
-            new LoginEventQueries.Filter(
+            new LoginEventQueries.LoginEventFilter(
                 schoolId, "STUDENT", login, null, date(from, "起始日期"), date(to, "结束日期"), 0, 0)));
   }
 

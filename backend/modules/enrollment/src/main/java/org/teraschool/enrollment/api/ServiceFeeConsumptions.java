@@ -10,21 +10,21 @@ import java.util.UUID;
  * 金额与日期是十进制/YYYY-MM-DD 字符串，与报名域其它视图保持一致。
  */
 public interface ServiceFeeConsumptions {
-  Entry register(UUID enrollmentId, Register command);
+  ServiceFeeConsumptionEntry register(UUID enrollmentId, ServiceFeeConsumptionRegister command);
 
-  Entry review(UUID id, Review command);
+  ServiceFeeConsumptionEntry review(UUID id, ServiceFeeConsumptionReview command);
 
-  List<Entry> list(UUID schoolId, String status, String from, String to);
+  List<ServiceFeeConsumptionEntry> list(UUID schoolId, String status, String from, String to);
 
-  List<Entry> byEnrollment(UUID enrollmentId);
+  List<ServiceFeeConsumptionEntry> byEnrollment(UUID enrollmentId);
 
   /** itemId 为空时由服务端在唯一项目上推断；requestId 用于幂等重放。 */
-  record Register(UUID itemId, String amount, String consumedOn, String memo, UUID requestId) {}
+  record ServiceFeeConsumptionRegister(UUID itemId, String amount, String consumedOn, String memo, UUID requestId) {}
 
   /** decision 取 APPROVE 或 REJECT；审核说明必填。 */
-  record Review(String decision, String reason, Long version) {}
+  record ServiceFeeConsumptionReview(String decision, String reason, Long version) {}
 
-  record Entry(
+  record ServiceFeeConsumptionEntry(
       UUID id,
       UUID enrollmentId,
       UUID itemId,

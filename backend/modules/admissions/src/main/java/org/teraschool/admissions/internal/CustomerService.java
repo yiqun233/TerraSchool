@@ -1772,7 +1772,7 @@ class CustomerService implements CustomerQueries, CustomerCommands, CustomerDupl
   }
 
   @Override
-  public CustomerClaimRequest.Page pendingClaims(UUID schoolId, int page, int size) {
+  public CustomerClaimRequest.CustomerClaimRequestPage pendingClaims(UUID schoolId, int page, int size) {
     if (schoolId == null || page < 0 || page > 100000 || size < 1 || size > 100)
       throw new IllegalArgumentException("学校或分页无效");
     var manager = actors.requireAction("CUSTOMER_POOL_MANAGE");
@@ -1811,7 +1811,7 @@ class CustomerService implements CustomerQueries, CustomerCommands, CustomerDupl
           bindings.add(size + 1);
           bindings.add((long) page * size);
           var rows = sql.fetch(query.toString(), bindings.toArray());
-          return new CustomerClaimRequest.Page(
+          return new CustomerClaimRequest.CustomerClaimRequestPage(
               rows.stream()
                   .limit(size)
                   .map(

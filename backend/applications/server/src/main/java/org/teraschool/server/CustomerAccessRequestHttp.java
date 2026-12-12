@@ -23,7 +23,7 @@ class CustomerAccessRequestHttp {
   }
 
   @GetMapping("/transfer-requests")
-  ResponseEntity<CustomerAccessRequest.Page> transferRequests(
+  ResponseEntity<CustomerAccessRequest.CustomerAccessRequestPage> transferRequests(
       @RequestParam UUID schoolId,
       @RequestParam(required = false) String status,
       @RequestParam(defaultValue = "0") int page,
@@ -50,7 +50,7 @@ class CustomerAccessRequestHttp {
   }
 
   @GetMapping("/share-requests")
-  ResponseEntity<CustomerAccessRequest.Page> shareRequests(
+  ResponseEntity<CustomerAccessRequest.CustomerAccessRequestPage> shareRequests(
       @RequestParam UUID schoolId,
       @RequestParam(required = false) String status,
       @RequestParam(defaultValue = "0") int page,

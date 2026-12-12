@@ -59,18 +59,18 @@ class CustomerAccessRequestService
   // ---------- 查询 ----------
 
   @Override
-  public CustomerAccessRequest.Page transferRequests(
+  public CustomerAccessRequest.CustomerAccessRequestPage transferRequests(
       UUID schoolId, String status, int page, int size) {
     return listRequests("transfer", schoolId, status, page, size);
   }
 
   @Override
-  public CustomerAccessRequest.Page shareRequests(
+  public CustomerAccessRequest.CustomerAccessRequestPage shareRequests(
       UUID schoolId, String status, int page, int size) {
     return listRequests("share", schoolId, status, page, size);
   }
 
-  private CustomerAccessRequest.Page listRequests(
+  private CustomerAccessRequest.CustomerAccessRequestPage listRequests(
       String kind, UUID schoolId, String status, int page, int size) {
     if (schoolId == null) throw new IllegalArgumentException("需要指定学校");
     var safePage = Math.max(1, page);
@@ -120,7 +120,7 @@ class CustomerAccessRequestService
           for (var row : rows) items.add(view(kind, row));
           var hasMore = items.size() > safeSize;
           if (hasMore) items = new ArrayList<>(items.subList(0, safeSize));
-          return new CustomerAccessRequest.Page(items, safePage, safeSize, hasMore);
+          return new CustomerAccessRequest.CustomerAccessRequestPage(items, safePage, safeSize, hasMore);
         });
   }
 

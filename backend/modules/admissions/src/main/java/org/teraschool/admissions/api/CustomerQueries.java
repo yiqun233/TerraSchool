@@ -55,7 +55,7 @@ public interface CustomerQueries {
 
   CustomerClaimPolicy claimPolicy(UUID schoolId);
 
-  CustomerClaimRequest.Page pendingClaims(UUID schoolId, int page, int size);
+  CustomerClaimRequest.CustomerClaimRequestPage pendingClaims(UUID schoolId, int page, int size);
 
   default CustomerPage list(UUID schoolId, int page, int size) {
     return list(schoolId, page, size, null, null, null);

@@ -69,7 +69,7 @@ class EnrollmentSettlementService implements ServiceFeeConsumptions, ExtraConsum
   // ------------------------------------------------------------ 服务费消费
 
   @Override
-  public ServiceFeeConsumptions.Entry register(UUID enrollmentId, ServiceFeeConsumptions.Register command) {
+  public ServiceFeeConsumptions.ServiceFeeConsumptionEntry register(UUID enrollmentId, ServiceFeeConsumptions.ServiceFeeConsumptionRegister command) {
     if (enrollmentId == null || command == null || command.requestId() == null)
       throw new IllegalArgumentException("需要报名、服务费金额和请求身份");
     var amount = positiveMoney(command.amount(), "服务费消费金额");
@@ -152,7 +152,7 @@ class EnrollmentSettlementService implements ServiceFeeConsumptions, ExtraConsum
   }
 
   @Override
-  public ServiceFeeConsumptions.Entry review(UUID id, ServiceFeeConsumptions.Review command) {
+  public ServiceFeeConsumptions.ServiceFeeConsumptionEntry review(UUID id, ServiceFeeConsumptions.ServiceFeeConsumptionReview command) {
     if (id == null || command == null || command.decision() == null)
       throw new IllegalArgumentException("需要消费单与审核决定");
     var target = decision(command.decision());
@@ -224,7 +224,7 @@ class EnrollmentSettlementService implements ServiceFeeConsumptions, ExtraConsum
   }
 
   @Override
-  public List<ServiceFeeConsumptions.Entry> list(UUID schoolId, String status, String from, String to) {
+  public List<ServiceFeeConsumptions.ServiceFeeConsumptionEntry> list(UUID schoolId, String status, String from, String to) {
     var actor = actors.requireAction(SERVICE_FEE_REVIEW);
     var normalized = optionalStatus(status);
     var start = optionalDate(from, "开始日期");
@@ -274,7 +274,7 @@ class EnrollmentSettlementService implements ServiceFeeConsumptions, ExtraConsum
   }
 
   @Override
-  public List<ServiceFeeConsumptions.Entry> byEnrollment(UUID enrollmentId) {
+  public List<ServiceFeeConsumptions.ServiceFeeConsumptionEntry> byEnrollment(UUID enrollmentId) {
     if (enrollmentId == null) throw new IllegalArgumentException("需要报名");
     var scope = actors.requireResourceScope("ENROLLMENT");
     return tx.execute(
@@ -398,7 +398,7 @@ class EnrollmentSettlementService implements ServiceFeeConsumptions, ExtraConsum
   // -------------------------------------------------------------- 额外消费
 
   @Override
-  public ExtraConsumptions.Entry registerExtra(UUID enrollmentId, ExtraConsumptions.Register command) {
+  public ExtraConsumptions.ExtraConsumptionEntry registerExtra(UUID enrollmentId, ExtraConsumptions.ExtraConsumptionRegister command) {
     if (enrollmentId == null || command == null || command.requestId() == null)
       throw new IllegalArgumentException("需要报名、额外消费金额和请求身份");
     var category = category(command.category());
@@ -494,7 +494,7 @@ class EnrollmentSettlementService implements ServiceFeeConsumptions, ExtraConsum
   }
 
   @Override
-  public ExtraConsumptions.Entry reviewExtra(UUID id, ExtraConsumptions.Review command) {
+  public ExtraConsumptions.ExtraConsumptionEntry reviewExtra(UUID id, ExtraConsumptions.ExtraConsumptionReview command) {
     if (id == null || command == null || command.decision() == null)
       throw new IllegalArgumentException("需要额外消费单与审核决定");
     var target = decision(command.decision());
@@ -579,7 +579,7 @@ class EnrollmentSettlementService implements ServiceFeeConsumptions, ExtraConsum
   }
 
   @Override
-  public List<ExtraConsumptions.Entry> listExtra(UUID schoolId, String status, String from, String to) {
+  public List<ExtraConsumptions.ExtraConsumptionEntry> listExtra(UUID schoolId, String status, String from, String to) {
     var actor = actors.requireAction(EXTRA_MAINTAIN);
     var normalized = optionalStatus(status);
     var start = optionalDate(from, "开始日期");
@@ -626,7 +626,7 @@ class EnrollmentSettlementService implements ServiceFeeConsumptions, ExtraConsum
   }
 
   @Override
-  public List<ExtraConsumptions.Entry> byEnrollmentExtra(UUID enrollmentId) {
+  public List<ExtraConsumptions.ExtraConsumptionEntry> byEnrollmentExtra(UUID enrollmentId) {
     if (enrollmentId == null) throw new IllegalArgumentException("需要报名");
     var scope = actors.requireResourceScope("ENROLLMENT");
     return tx.execute(
@@ -645,7 +645,7 @@ class EnrollmentSettlementService implements ServiceFeeConsumptions, ExtraConsum
 
   // ---------------------------------------------------------------- 工具
 
-  private ServiceFeeConsumptions.Entry entry(UUID id) {
+  private ServiceFeeConsumptions.ServiceFeeConsumptionEntry entry(UUID id) {
     var row =
         sql.fetchOne(
             "select c.id,c.enrollment_id,c.service_fee_item_id,i.name as item_name,c.amount,"
@@ -657,8 +657,8 @@ class EnrollmentSettlementService implements ServiceFeeConsumptions, ExtraConsum
     return serviceFeeEntry(row);
   }
 
-  private ServiceFeeConsumptions.Entry serviceFeeEntry(Record row) {
-    return new ServiceFeeConsumptions.Entry(
+  private ServiceFeeConsumptions.ServiceFeeConsumptionEntry serviceFeeEntry(Record row) {
+    return new ServiceFeeConsumptions.ServiceFeeConsumptionEntry(
         row.get("id", UUID.class),
         row.get("enrollment_id", UUID.class),
         row.get("service_fee_item_id", UUID.class),
@@ -675,7 +675,7 @@ class EnrollmentSettlementService implements ServiceFeeConsumptions, ExtraConsum
         row.get("version", Long.class));
   }
 
-  private ExtraConsumptions.Entry extraEntry(UUID id) {
+  private ExtraConsumptions.ExtraConsumptionEntry extraEntry(UUID id) {
     var row =
         sql.fetchOne(
             "select x.id,x.enrollment_id,x.class_id,x.lesson_id,x.category,x.amount,x.occurred_on,"
@@ -686,8 +686,8 @@ class EnrollmentSettlementService implements ServiceFeeConsumptions, ExtraConsum
     return extraRow(row);
   }
 
-  private ExtraConsumptions.Entry extraRow(Record row) {
-    return new ExtraConsumptions.Entry(
+  private ExtraConsumptions.ExtraConsumptionEntry extraRow(Record row) {
+    return new ExtraConsumptions.ExtraConsumptionEntry(
         row.get("id", UUID.class),
         row.get("enrollment_id", UUID.class),
         row.get("class_id", UUID.class),
