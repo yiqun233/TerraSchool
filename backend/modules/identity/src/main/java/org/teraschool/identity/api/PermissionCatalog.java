@@ -757,6 +757,46 @@ public final class PermissionCatalog {
               List.of("教务与考勤"),
               Scope.SCHOOL,
               Risk.NORMAL),
+          new Action(
+              "TEACHING_CONTENT_MAINTAIN",
+              "教务",
+              "课堂内容维护",
+              "编写课次课堂内容草稿并发布版本",
+              List.of("教务与考勤"),
+              Scope.SCHOOL,
+              Risk.NORMAL),
+          new Action(
+              "HOMEWORK_MAINTAIN",
+              "教务",
+              "作业维护",
+              "布置作业，查看提交并批改或退回重交",
+              List.of("教务与考勤"),
+              Scope.SCHOOL,
+              Risk.NORMAL),
+          new Action(
+              "HOMEWORK_SUBMIT",
+              "教务",
+              "作业提交",
+              "以学员身份提交本人作业与查看批改结果（学员与家长侧）",
+              List.of("教务与考勤"),
+              Scope.SCHOOL,
+              Risk.NORMAL),
+          new Action(
+              "FEEDBACK_MAINTAIN",
+              "教务",
+              "反馈登记",
+              "登记授课反馈与结课反馈",
+              List.of("教务与考勤"),
+              Scope.SCHOOL,
+              Risk.NORMAL),
+          new Action(
+              "FEEDBACK_READ",
+              "教务",
+              "反馈查阅",
+              "按分班范围查阅授课与结课反馈",
+              List.of("教务与考勤"),
+              Scope.SCHOOL,
+              Risk.NORMAL),
           // 审批
           new Action(
               "APPROVAL_READ",
@@ -1032,7 +1072,11 @@ public final class PermissionCatalog {
           "FINANCE_REPORT_READ",
           "REPORT_READ",
           "REPORT_EXPORT",
-          "REPORT_TEMPLATE_MAINTAIN");
+          "REPORT_TEMPLATE_MAINTAIN",
+          "TEACHING_CONTENT_MAINTAIN",
+          "HOMEWORK_MAINTAIN",
+          "FEEDBACK_MAINTAIN",
+          "FEEDBACK_READ");
 
   /** 明确不随建校铺开的按学校动作；租户级动作不随学校生效，不在此列。 */
   public static final Set<String> SCHOOL_PROVISION_EXCLUDED =
@@ -1042,5 +1086,6 @@ public final class PermissionCatalog {
           "CUSTOMER_SHARE_APPLY",
           "CUSTOMER_IMPORT",
           "RECEIPT_REVIEW_DATE_CORRECT",
-          "TEACHING_SWAP_OVERCAPACITY");
+          "TEACHING_SWAP_OVERCAPACITY",
+          "HOMEWORK_SUBMIT");
 }

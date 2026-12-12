@@ -8,11 +8,13 @@ import java.util.Collection;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import java.util.UUID;
 import org.jooq.DSLContext;
 import org.jooq.Record;
 import org.springframework.security.access.AccessDeniedException;
 import org.springframework.stereotype.Component;
+import org.teraschool.identity.api.Actor;
 import org.teraschool.identity.api.CurrentActor;
 import org.teraschool.identity.api.ResourceScope;
 import org.teraschool.teaching.api.ClassMemberView;
@@ -292,4 +294,24 @@ class TeachingLookups {
   String time(LocalTime value) {
     return value == null ? null : value.toString();
   }
+
+  /**
+   * 教务读取上下文：持有全校教务读取动作时按可读学校放行；否则退到本人授课范围（TEACHING_SELF_READ）。
+   *
+   * <p>课堂内容、作业与反馈都要“教务看全校、教师看本人课次”，这套两段式判定集中在这里， 避免每个新服务各写一份。
+   */
+  ReadScope readScope() {
+    try {
+      var scope = actors.requireResourceScope("TEACHING");
+      return new ReadScope(scope.accountId(), scope.tenantId(), scope.readableSchoolIds(), false);
+    } catch (AccessDeniedException noSchoolTeachingRead) {
+      Actor self = actors.requireAction("TEACHING_SELF_READ");
+      return new ReadScope(self.accountId(), self.tenantId(), self.schools(), true);
+    }
+  }
+
+  /**
+   * @param selfOnly 只允许本人授课的课次，用于教师自助读取
+   */
+  record ReadScope(UUID accountId, UUID tenantId, Set<UUID> schools, boolean selfOnly) {}
 }
