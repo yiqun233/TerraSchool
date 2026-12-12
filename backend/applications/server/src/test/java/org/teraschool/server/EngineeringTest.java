@@ -26,7 +26,7 @@ import tools.jackson.databind.json.JsonMapper;
 
 /** 使用迁移后的真实临时 PostgreSQL；角色与合成数据不进入产品初始化。 */
 @SpringBootTest(webEnvironment = SpringBootTest.WebEnvironment.RANDOM_PORT)
-class EngineeringTest {
+public class EngineeringTest {
   static final UUID A = UUID.randomUUID(),
       B = UUID.randomUUID(),
       S = UUID.randomUUID(),
@@ -46,7 +46,7 @@ class EngineeringTest {
   DataSource schedulerDataSource;
 
   @DynamicPropertySource
-  static void config(DynamicPropertyRegistry r) {
+  public static void config(DynamicPropertyRegistry r) {
     r.add("teraschool.database.url", () -> System.getenv("TS_JDBC_URL"));
     for (String kind : List.of("app", "identity", "session", "audit", "scheduler", "platform")) {
       r.add("teraschool.database." + kind + ".username", () -> "ts_" + kind);
@@ -83,7 +83,7 @@ class EngineeringTest {
         System.getenv("TS_JDBC_URL"), "postgres", System.getenv("TS_ADMIN_PASSWORD"));
   }
 
-  static void update(String text, Object... args) throws Exception {
+  public static void update(String text, Object... args) throws Exception {
     try (var c = admin();
         var s = c.prepareStatement(text)) {
       for (int i = 0; i < args.length; i++) s.setObject(i + 1, args[i]);
@@ -116,7 +116,7 @@ class EngineeringTest {
           action);
   }
 
-  static String principal(UUID account) {
+  public static String principal(UUID account) {
     try (var c = admin();
         var s = c.prepareStatement("select credential_version from identity.account where id=?")) {
       s.setObject(1, account);

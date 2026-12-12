@@ -853,6 +853,22 @@ public final class PermissionCatalog {
               List.of("教务与考勤"),
               Scope.SCHOOL,
               Risk.NORMAL),
+          new Action(
+              "PAYROLL_READ",
+              "教务",
+              "课酬查阅",
+              "查看计酬规则与按月课酬单明细",
+              List.of("教务与考勤"),
+              Scope.SCHOOL,
+              Risk.SENSITIVE),
+          new Action(
+              "PAYROLL_MAINTAIN",
+              "教务",
+              "课酬生成与确认",
+              "维护计酬规则、按月生成并确认课酬单",
+              List.of("教务与考勤"),
+              Scope.SCHOOL,
+              Risk.SENSITIVE),
           // 审批
           new Action(
               "APPROVAL_READ",
@@ -988,6 +1004,14 @@ public final class PermissionCatalog {
               List.of("结算"),
               Scope.SCHOOL,
               Risk.NORMAL),
+          new Action(
+              "COMMISSION_RULE_MAINTAIN",
+              "结算",
+              "顾问提成规则维护",
+              "维护学校顾问提成比例与提成基数",
+              List.of("结算"),
+              Scope.SCHOOL,
+              Risk.SENSITIVE),
           new Action(
               "REPORT_READ",
               "统计报表",
@@ -1148,7 +1172,10 @@ public final class PermissionCatalog {
           "TEACHER_REPORT_EXPORT",
           "CONTRACT_ARCHIVE_READ",
           "CONTRACT_PRECONTRACT_USE",
-          "STUDENT_REVIEW");
+          "STUDENT_REVIEW",
+          "PAYROLL_READ",
+          "PAYROLL_MAINTAIN",
+          "COMMISSION_RULE_MAINTAIN");
 
   /** 明确不随建校铺开的按学校动作；租户级动作不随学校生效，不在此列。 */
   public static final Set<String> SCHOOL_PROVISION_EXCLUDED =

@@ -99,6 +99,30 @@ it("登录落点按能力选择，没有业务权限时去说明页", () => {
   expect(startPath(null)).toBe("/start");
 });
 
+it("课酬与顾问业绩入口按动作显隐", () => {
+  const payroll = visibleNavigation(
+    permissions(["PAYROLL_READ", "PAYROLL_MAINTAIN"]),
+    false,
+  ).map((item) => item.path);
+  expect(payroll).toContain("/teaching/payroll");
+  expect(payroll).not.toContain("/teaching/my-payroll");
+  expect(payroll).not.toContain("/reports/advisor-performance");
+
+  const teacher = visibleNavigation(
+    permissions(["TEACHING_SELF_READ"]),
+    false,
+  ).map((item) => item.path);
+  expect(teacher).toContain("/teaching/my-payroll");
+  expect(teacher).not.toContain("/teaching/payroll");
+
+  const advisor = visibleNavigation(
+    permissions(["ENROLLMENT_READ"]),
+    false,
+  ).map((item) => item.path);
+  expect(advisor).toContain("/reports/advisor-performance");
+  expect(advisor).not.toContain("/teaching/payroll");
+});
+
 it("教师本人权限可进入教务入口且无法进入全校排课和收入页面", () => {
   const teacher = {
     ...permissions(["TEACHING_SELF_READ"]),

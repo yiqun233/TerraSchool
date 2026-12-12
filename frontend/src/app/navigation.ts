@@ -271,6 +271,22 @@ export const TENANT_NAV: NavItem[] = [
     visible: (permissions) => granted(permissions, "TEACHER_REPORT_READ"),
   },
   {
+    path: "/teaching/payroll",
+    label: "教师课酬",
+    group: "教务",
+    enabled: true,
+    title: "教师课酬",
+    visible: (permissions) => granted(permissions, "PAYROLL_READ"),
+  },
+  {
+    path: "/teaching/my-payroll",
+    label: "我的课酬",
+    group: "教务",
+    enabled: true,
+    title: "我的课酬",
+    visible: (permissions) => granted(permissions, "TEACHING_SELF_READ"),
+  },
+  {
     path: "/teaching/unassigned",
     label: "未进班监控",
     group: "教务",
@@ -491,6 +507,16 @@ export const TENANT_NAV: NavItem[] = [
     enabled: true,
     title: "销售额与业务构成",
     visible: (permissions) => granted(permissions, "REPORT_READ"),
+  },
+  {
+    path: "/reports/advisor-performance",
+    label: "顾问业绩对账",
+    group: "财务",
+    enabled: true,
+    title: "顾问业绩对账",
+    visible: (permissions) =>
+      granted(permissions, "REPORT_READ") ||
+      granted(permissions, "ENROLLMENT_READ"),
   },
   {
     path: "/permissions",
