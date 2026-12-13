@@ -28,6 +28,7 @@ import {
 import { ResourceDetails } from "./ResourceDetails";
 import { PersonnelAttachments } from "./PersonnelAttachments";
 import { newRequestId } from "../../shared/ids";
+import { useSession } from "../../app/session";
 import { typeLabel, typeOptions } from "./personTypes";
 import { PersonDetail } from "./PersonDetail";
 import { RoomBatchDialog } from "./RoomBatchDialog";
@@ -86,6 +87,22 @@ type Draft = {
   type?: string;
   hireDate?: string;
   terminationDate?: string;
+};
+type SupervisorView = {
+  employeeId: string;
+  schoolId: string;
+  managerEmployeeId?: string | null;
+  managerName?: string | null;
+  version: number;
+};
+const SUPERVISOR_ERRORS: Record<string, string> = {
+  VERSION_CONFLICT: "直属主管刚被他人修改，已刷新为最新数据，请重新选择",
+  IDEMPOTENCY_MISMATCH: "请求编号已用于其它修改，请重新提交",
+  SUPERVISOR_SELF: "不能把员工本人设为直属主管",
+  SUPERVISOR_CYCLE: "主管链会成环，请改选其它员工",
+  SUPERVISOR_OTHER_SCHOOL: "直属主管必须与下属同校",
+  SUPERVISOR_INACTIVE: "直属主管须在职",
+  SUPERVISOR_CHAIN_TOO_DEEP: "主管链层级过深，请先简化上级关系",
 };
 const labels: Record<Kind, string> = {
   EMPLOYEE: "员工",
@@ -1787,6 +1804,19 @@ export function ResourceForm({
   onCancel: () => void;
 }) {
   const [form] = Form.useForm<Draft>();
+  const { permissions, onUnauthorized } = useSession();
+  // 直属主管单独走维护端点：它不属于员工资料版本，保存即时生效并写审计。
+  const canSupervise =
+    kind === "EMPLOYEE" &&
+    !!selected &&
+    (permissions?.grantedActions?.includes("EMPLOYEE_SUPERVISOR_MAINTAIN") ??
+      false);
+  const [supervisor, setSupervisor] = useState<SupervisorView | null>(null);
+  const [supervisorManagerId, setSupervisorManagerId] = useState<string>();
+  const [supervisorLoading, setSupervisorLoading] = useState(false);
+  const [supervisorSaving, setSupervisorSaving] = useState(false);
+  const [supervisorError, setSupervisorError] = useState("");
+  const [supervisorNotice, setSupervisorNotice] = useState("");
   const [searches, setSearches] = useState({
     SCHOOL: "",
     CAMPUS: "",
@@ -1881,6 +1911,109 @@ export function ResourceForm({
     void checkOffboarding();
   }, [checkOffboarding, employeeDeactivating, selected?.id, selected?.version]);
 
+  const supervisorEmployeeId = selected?.id;
+  const supervisorVersion = selected?.version;
+
+  const loadSupervisor = useCallback(
+    async (employeeId: string) => {
+      setSupervisorLoading(true);
+      setSupervisorError("");
+      try {
+        const response = await fetch(
+          `/api/organization/employees/${encodeURIComponent(employeeId)}/supervisor`,
+          { credentials: "same-origin" },
+        );
+        if (response.status === 401) {
+          onUnauthorized();
+          return;
+        }
+        if (!response.ok) {
+          setSupervisor(null);
+          setSupervisorError("无法读取直属主管，请核对员工查看权限");
+          return;
+        }
+        const data = (await response.json()) as SupervisorView;
+        setSupervisor(data);
+        setSupervisorManagerId(data.managerEmployeeId ?? undefined);
+      } catch {
+        setSupervisor(null);
+        setSupervisorError("直属主管读取失败，请检查网络后重试");
+      } finally {
+        setSupervisorLoading(false);
+      }
+    },
+    [onUnauthorized],
+  );
+
+  useEffect(() => {
+    if (!canSupervise || !supervisorEmployeeId || supervisorVersion == null) {
+      setSupervisor(null);
+      setSupervisorManagerId(undefined);
+      setSupervisorError("");
+      setSupervisorNotice("");
+      return;
+    }
+    void loadSupervisor(supervisorEmployeeId);
+  }, [canSupervise, loadSupervisor, supervisorEmployeeId, supervisorVersion]);
+
+  async function saveSupervisor() {
+    if (!supervisor || !supervisorEmployeeId) return;
+    setSupervisorSaving(true);
+    setSupervisorError("");
+    setSupervisorNotice("");
+    try {
+      const token = await csrf();
+      const response = await fetch(
+        `/api/organization/employees/${encodeURIComponent(supervisorEmployeeId)}/supervisor`,
+        {
+          method: "POST",
+          credentials: "same-origin",
+          headers: {
+            "content-type": "application/json",
+            [token.headerName!]: token.token!,
+          },
+          body: JSON.stringify({
+            requestId: newRequestId(),
+            expectedVersion: supervisor.version,
+            managerEmployeeId: supervisorManagerId ?? null,
+            reason: "员工详情维护直属主管",
+          }),
+        },
+      );
+      if (response.status === 401) {
+        onUnauthorized();
+        return;
+      }
+      if (!response.ok) {
+        const body = (await response.json().catch(() => null)) as {
+          code?: string;
+          detail?: string;
+        } | null;
+        const mapped = body?.code ? SUPERVISOR_ERRORS[body.code] : undefined;
+        setSupervisorError(
+          mapped ??
+            body?.detail ??
+            "保存直属主管失败，请核对主管同校在职后重试",
+        );
+        if (body?.code === "VERSION_CONFLICT")
+          void loadSupervisor(supervisorEmployeeId);
+        return;
+      }
+      const data = (await response.json()) as SupervisorView;
+      setSupervisor(data);
+      setSupervisorManagerId(data.managerEmployeeId ?? undefined);
+      setSupervisorNotice(
+        data.managerName
+          ? `已保存：直属主管 ${data.managerName}`
+          : "已保存：无直属主管",
+      );
+    } catch {
+      setSupervisorError("保存直属主管失败，请检查网络后重试");
+    } finally {
+      setSupervisorSaving(false);
+    }
+  }
+
   function useOptions(
     type: "SCHOOL" | "CAMPUS" | "DEPARTMENT" | "EMPLOYEE",
     enabled: boolean,
@@ -1919,7 +2052,10 @@ export function ResourceForm({
       !!school && (kind === "EMPLOYEE" || kind === "ROOM"),
     ),
     departments = useOptions("DEPARTMENT", !!school && kind === "EMPLOYEE"),
-    employees = useOptions("EMPLOYEE", !!school && kind === "TEACHER");
+    employees = useOptions(
+      "EMPLOYEE",
+      !!school && (kind === "TEACHER" || canSupervise),
+    );
   const opts = (items: components["schemas"]["ResourceOption"][] | undefined) =>
     (items ?? []).map((item) => ({ value: item.id!, label: item.name! }));
   function fields(values: Draft) {
@@ -2508,6 +2644,44 @@ export function ResourceForm({
               options={opts(departments.data)}
               showSearch={searchProps("DEPARTMENT")}
             />
+          </Form.Item>
+        ) : null}
+        {kind === "EMPLOYEE" && selected && canSupervise ? (
+          <Form.Item
+            label="直属主管（可选）"
+            extra="主管须与下属同校且在职；保存即时生效并写审计，写入时检测主管链成环。"
+          >
+            <Space.Compact style={{ width: "100%" }}>
+              <Select
+                aria-label="直属主管"
+                allowClear
+                value={supervisorManagerId}
+                placeholder={supervisorLoading ? "正在读取…" : "未设置"}
+                disabled={busy || supervisorLoading || supervisorSaving}
+                options={opts(employees.data).filter(
+                  (item) => item.value !== selected.id,
+                )}
+                showSearch={searchProps("EMPLOYEE")}
+                onChange={(value) => setSupervisorManagerId(value)}
+              />
+              <Button
+                onClick={() => void saveSupervisor()}
+                loading={supervisorSaving}
+                disabled={
+                  busy || supervisorLoading || supervisorSaving || !supervisor
+                }
+              >
+                保存直属主管
+              </Button>
+            </Space.Compact>
+            {supervisorError ? (
+              <Typography.Text type="danger">{supervisorError}</Typography.Text>
+            ) : null}
+            {supervisorNotice ? (
+              <Typography.Text type="secondary">
+                {supervisorNotice}
+              </Typography.Text>
+            ) : null}
           </Form.Item>
         ) : null}
         {kind === "TEACHER" ? (
