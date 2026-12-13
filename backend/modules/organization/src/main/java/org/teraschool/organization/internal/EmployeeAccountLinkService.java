@@ -113,6 +113,17 @@ public class EmployeeAccountLinkService {
     return isActiveEmployeeAccount(tenantId, schoolId, accountId);
   }
 
+  /** 只按员工与学校状态校验，不再要求调用方持有分派动作；调用方已完成自身授权。 */
+  public boolean isActiveSchoolEmployee(UUID schoolId, UUID accountId) {
+    if (schoolId == null || accountId == null) return false;
+    var tenantId = actors.permissions().tenantId();
+    if (!sql.fetchExists(
+        sql.selectOne()
+            .from("organization.unit")
+            .where("tenant_id=? and id=? and active", tenantId, schoolId))) return false;
+    return isActiveEmployeeAccount(tenantId, schoolId, accountId);
+  }
+
   public boolean isActiveStudentAssignee(UUID schoolId, UUID accountId) {
     if (schoolId == null || accountId == null) return false;
     var actor = actors.requireActionInTransaction("STUDENT_ASSIGN");

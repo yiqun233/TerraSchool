@@ -647,7 +647,7 @@ class RoleTemplateManagementTest {
             "START_HR");
     assertThat(templates)
         .extracting(StartingTemplate::actionCount)
-        .containsExactly(118, 24, 39, 16, 26, 37, 16, 43, 5, 8);
+        .containsExactly(119, 24, 39, 16, 26, 40, 19, 46, 5, 9);
     var byCode =
         templates.stream()
             .collect(java.util.stream.Collectors.toMap(StartingTemplate::code, item -> item));
@@ -783,7 +783,7 @@ class RoleTemplateManagementTest {
             new GenerateFromTemplate(UUID.randomUUID(), "START_HR", "人力二组", "HR_TEAM_2"));
     assertThat(edited.code()).isEqualTo("HR_TEAM_2");
     assertThat(edited.name()).isEqualTo("人力二组");
-    assertThat(edited.actions()).hasSize(8);
+    assertThat(edited.actions()).hasSize(9);
 
     assertThatThrownBy(
             () ->

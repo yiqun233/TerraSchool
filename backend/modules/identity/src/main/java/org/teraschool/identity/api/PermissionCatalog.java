@@ -1116,6 +1116,38 @@ public final class PermissionCatalog {
               "登记学校或校区的成本支出，并对已登记支出填写原因作废",
               List.of("月结与成本"),
               Scope.SCHOOL,
+              Risk.SENSITIVE),
+          new Action(
+              "ADVISOR_WORKBENCH_READ",
+              "学习顾问",
+              "学习顾问工作台",
+              "查看我的班级、专属学员与待办：待跟进、待续费意愿、访谈到期、未读提醒",
+              List.of("学习顾问工作台"),
+              Scope.SCHOOL,
+              Risk.NORMAL),
+          new Action(
+              "ADVISOR_ASSIGN",
+              "学习顾问",
+              "学习顾问分派",
+              "把学员或班级指派给学习顾问，写分配历史与审计",
+              List.of("学习顾问工作台"),
+              Scope.SCHOOL,
+              Risk.NORMAL),
+          new Action(
+              "ADVISOR_TEAM_READ",
+              "学习顾问",
+              "学习顾问主管看板",
+              "按所属团队查看成员待办数、完成率、续费意愿数与跟进超期数",
+              List.of("学习顾问工作台"),
+              Scope.SCHOOL,
+              Risk.NORMAL),
+          new Action(
+              "EMPLOYEE_SUPERVISOR_MAINTAIN",
+              "学习顾问",
+              "员工直属主管维护",
+              "设置员工直属主管，拒绝自指与成环，主管链用于下属团队数据范围",
+              List.of("组织与人员"),
+              Scope.SCHOOL,
               Risk.SENSITIVE));
 
   /** 全部动作码；授权校验只接受这里的取值。 */
@@ -1257,7 +1289,11 @@ public final class PermissionCatalog {
           "FINANCE_SETTLEMENT_MAINTAIN",
           "FINANCE_SETTLEMENT_REOPEN",
           "EXPENSE_READ",
-          "EXPENSE_MAINTAIN");
+          "EXPENSE_MAINTAIN",
+          "ADVISOR_WORKBENCH_READ",
+          "ADVISOR_ASSIGN",
+          "ADVISOR_TEAM_READ",
+          "EMPLOYEE_SUPERVISOR_MAINTAIN");
 
   /** 明确不随建校铺开的按学校动作；租户级动作不随学校生效，不在此列。 */
   public static final Set<String> SCHOOL_PROVISION_EXCLUDED =

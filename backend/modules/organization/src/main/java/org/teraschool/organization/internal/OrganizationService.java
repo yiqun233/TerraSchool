@@ -458,6 +458,11 @@ public class OrganizationService implements OrganizationQueries {
   }
 
   @Override
+  public boolean isActiveSchoolEmployee(java.util.UUID schoolId, java.util.UUID accountId) {
+    return employeeLinks.isActiveSchoolEmployee(schoolId, accountId);
+  }
+
+  @Override
   public boolean isActiveCustomerConversionOwner(java.util.UUID schoolId) {
     return employeeLinks.isActiveCustomerConversionOwner(schoolId);
   }

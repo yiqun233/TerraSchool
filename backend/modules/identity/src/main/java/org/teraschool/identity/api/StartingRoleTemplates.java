@@ -33,6 +33,7 @@ public final class StartingRoleTemplates {
                   "TENANT_BRANDING_WRITE",
                   "EMPLOYEE_READ",
                   "EMPLOYEE_MAINTAIN",
+                  "EMPLOYEE_SUPERVISOR_MAINTAIN",
                   "TEACHER_READ",
                   "TEACHER_MAINTAIN",
                   "ROOM_READ",
@@ -312,7 +313,10 @@ public final class StartingRoleTemplates {
                   "APPROVAL_READ",
                   "APPROVAL_DECIDE",
                   "COMMISSION_RULE_MAINTAIN",
-                  "REPORT_READ")),
+                  "REPORT_READ",
+                  "ADVISOR_WORKBENCH_READ",
+                  "ADVISOR_ASSIGN",
+                  "ADVISOR_TEAM_READ")),
           new Template(
               "START_LEARNING_ADVISOR",
               "学习顾问",
@@ -333,7 +337,10 @@ public final class StartingRoleTemplates {
                   "STUDENT_REVIEW",
                   "TEACHING_READ",
                   "ATTENDANCE_RECORD",
-                  "FEEDBACK_READ")),
+                  "FEEDBACK_READ",
+                  "ADVISOR_WORKBENCH_READ",
+                  "ADVISOR_ASSIGN",
+                  "STUDENT_ASSIGN")),
           new Template(
               "START_ACADEMIC",
               "教务",
@@ -381,7 +388,10 @@ public final class StartingRoleTemplates {
                   "SURVEY_READ",
                   "SURVEY_MAINTAIN",
                   "AUDIT_READ",
-                  "REPORT_READ")),
+                  "REPORT_READ",
+                  "ADVISOR_WORKBENCH_READ",
+                  "ADVISOR_ASSIGN",
+                  "ADVISOR_TEAM_READ")),
           new Template(
               "START_TEACHER",
               "教师",
@@ -404,7 +414,8 @@ public final class StartingRoleTemplates {
                   "TEACHER_MAINTAIN",
                   "PERSONNEL_READ",
                   "PERSONNEL_MAINTAIN",
-                  "AUDIT_READ")));
+                  "AUDIT_READ",
+                  "EMPLOYEE_SUPERVISOR_MAINTAIN")));
 
   /** 按代码查找；调用方传入的代码先去除首尾空白并转大写。 */
   public static Optional<Template> find(String code) {
