@@ -6,6 +6,7 @@ import static org.teraschool.server.EngineeringTest.update;
 
 import java.net.*;
 import java.net.http.*;
+import java.time.*;
 import java.util.*;
 import java.util.function.Supplier;
 import org.junit.jupiter.api.*;
@@ -17,6 +18,7 @@ import org.springframework.security.core.context.SecurityContextHolder;
 import org.springframework.test.context.DynamicPropertyRegistry;
 import org.springframework.test.context.DynamicPropertySource;
 import org.teraschool.enrollment.api.*;
+import org.teraschool.finance.api.*;
 import org.teraschool.funds.api.*;
 import org.teraschool.teaching.api.*;
 import tools.jackson.databind.json.JsonMapper;
@@ -30,7 +32,8 @@ class EnrollmentUnapproveTest {
       PRODUCT = UUID.randomUUID(),
       PRICE = UUID.randomUUID(),
       OPS = UUID.randomUUID(),
-      READER = UUID.randomUUID();
+      READER = UUID.randomUUID(),
+      LOCKER = UUID.randomUUID();
   static final String PASSWORD = UUID.randomUUID().toString();
   static final String LOGIN_SUFFIX = UUID.randomUUID().toString().substring(0, 8);
 
@@ -39,6 +42,7 @@ class EnrollmentUnapproveTest {
   @Autowired FundsCommands funds;
   @Autowired FundsQueries fundsQueries;
   @Autowired TeachingCommands teaching;
+  @Autowired PeriodCommands periods;
   @Autowired org.jooq.DSLContext sql;
 
   @DynamicPropertySource
@@ -81,7 +85,8 @@ class EnrollmentUnapproveTest {
     for (var entry :
         Map.of(
                 OPS, "unapprove-ops-" + LOGIN_SUFFIX,
-                READER, "unapprove-reader-" + LOGIN_SUFFIX)
+                READER, "unapprove-reader-" + LOGIN_SUFFIX,
+                LOCKER, "unapprove-locker-" + LOGIN_SUFFIX)
             .entrySet())
       update(
           "insert into identity.account(id,tenant_id,login,password_hash) values (?,?,?,?)",
@@ -119,6 +124,15 @@ class EnrollmentUnapproveTest {
         TENANT,
         READER,
         SCHOOL);
+    // 锁月与解锁需要独立的财务期间动作，不复用反审核账号的授权。
+    for (var action : new String[] {"PERIOD_LOCK", "PERIOD_UNLOCK", "ENROLLMENT_READ"})
+      update(
+          "insert into identity.account_permission(tenant_id,account_id,school_id,action,effect)"
+              + " values (?,?,?,?,'ALLOW')",
+          TENANT,
+          LOCKER,
+          SCHOOL,
+          action);
   }
 
   <T> T asActor(UUID account, Supplier<T> work) {
@@ -329,6 +343,41 @@ class EnrollmentUnapproveTest {
                         enrollments.unapprove(
                             enrollment.id(), new UnapproveEnrollment(UUID.randomUUID(), "越权"))))
         .isInstanceOf(org.springframework.security.access.AccessDeniedException.class);
+  }
+
+  /** D06：已锁月不能反审核，拒绝时报名仍是已审核；解锁后同一报名可以反审核。 */
+  @Test
+  void lockedPeriodBlocksUnapproveUntilUnlocked() throws Exception {
+    var student = freshStudent();
+    var enrollment = activeEnrollment(student);
+    var period = YearMonth.now(ZoneId.of("Asia/Shanghai")).toString();
+    asActor(LOCKER, () -> periods.lock(SCHOOL, new LockPeriod(SCHOOL, period, "D06 锁月", null)));
+    try {
+      assertThatThrownBy(() -> unapprove(enrollment.id(), UUID.randomUUID(), "锁月反审核"))
+          .isInstanceOf(PeriodConflict.class)
+          .hasMessage("PERIOD_LOCKED");
+      assertThat(statusOf(enrollment.id())).isEqualTo("ACTIVE");
+    } finally {
+      // 本类用例共享同一学校：用管理员 SQL 直接恢复开放状态，避开“锁月人与解锁人必须不同”
+      // 的人事规则，避免清理失败后把当前月锁死、连带其余用例报 PERIOD_LOCKED。
+      update(
+          "update finance.period set status='OPEN',locked_at=null,locked_by=null"
+              + " where school_id=? and period=?",
+          SCHOOL,
+          period);
+    }
+    assertThat(unapprove(enrollment.id(), UUID.randomUUID(), "解锁后反审核").status())
+        .isEqualTo("PENDING_AUDIT");
+  }
+
+  static String statusOf(UUID enrollmentId) throws Exception {
+    try (var c = EngineeringTest.admin();
+        var s = c.prepareStatement("select status from enrollment.enrollment where id=?")) {
+      s.setObject(1, enrollmentId);
+      var r = s.executeQuery();
+      r.next();
+      return r.getString(1);
+    }
   }
 
   @Test

@@ -67,6 +67,93 @@ class SchoolProfileTest {
     SecurityContextHolder.clearContext();
   }
 
+  /**
+   * D04：档案保存后能读到最近修改的账号与本地时间；换另一名管理员修改后随之更新。
+   *
+   * <p>时间按学校所在时区（Asia/Shanghai）格式化为分钟精度，账号取登录名；账号被删除后只保留主键，登录名为空。
+   */
+  @Test
+  void profileRemembersLastModifierAndLocalTime() throws Exception {
+    var first =
+        schools.updateSchool(
+            school,
+            new SchoolManagement.UpdateSchool(
+                0L, "档案学校", true, "PROF-4", null, null, null, null, null, null, null));
+    assertThat(first.updatedBy()).isEqualTo("profile-" + user);
+    assertThat(first.updatedAt()).matches("\\d{4}-\\d{2}-\\d{2} \\d{2}:\\d{2}");
+
+    var second = UUID.randomUUID();
+    update(
+        "insert into identity.account(id,tenant_id,login,password_hash,tenant_admin) values (?,?,?,'unused',true)",
+        second,
+        tenant,
+        "profile2-" + second);
+    var changed =
+        asActor(
+            second,
+            () ->
+                schools.updateSchool(
+                    school,
+                    new SchoolManagement.UpdateSchool(
+                        first.version(),
+                        "档案学校（换人改）",
+                        true,
+                        null,
+                        null,
+                        null,
+                        null,
+                        null,
+                        null,
+                        null,
+                        null)));
+    assertThat(changed.updatedBy()).isEqualTo("profile2-" + second);
+    assertThat(schools.getSchool(school).updatedBy()).isEqualTo("profile2-" + second);
+    // 没有档案保存的学校仍显示未记录，不伪造修改人。
+    assertThat(schools.getSchool(otherSchool).updatedBy()).isNull();
+    assertThat(schools.getSchool(otherSchool).updatedAt()).isNull();
+  }
+
+  /** D03：开通学校时可以同时填写编码，编码在租户内唯一，重放请求必须与第一次完全一致。 */
+  @Test
+  void createSchoolAcceptsCodeAndKeepsTenantWideUniqueness() {
+    var request = new SchoolManagement.CreateSchool(UUID.randomUUID(), "建码学校", "ACC-B");
+    var created = schools.createSchool(request);
+    assertThat(schools.getSchool(created.id()).code()).isEqualTo("ACC-B");
+    // 同一 requestId 原样重放返回同一所学校，不重复建校。
+    assertThat(schools.createSchool(request)).isEqualTo(created);
+    assertThatThrownBy(
+            () ->
+                schools.createSchool(
+                    new SchoolManagement.CreateSchool(request.requestId(), "建码学校", "ACC-C")))
+        .isInstanceOf(OrganizationConflict.class)
+        .hasMessage("IDEMPOTENCY_MISMATCH");
+    assertThatThrownBy(
+            () ->
+                schools.createSchool(
+                    new SchoolManagement.CreateSchool(UUID.randomUUID(), "另一所学校", "ACC-B")))
+        .isInstanceOf(OrganizationConflict.class)
+        .hasMessage("SCHOOL_CODE_EXISTS");
+    // 留空编码等同于未维护，不占用租户内唯一编码。
+    var blank =
+        schools.createSchool(new SchoolManagement.CreateSchool(UUID.randomUUID(), "无码学校", "  "));
+    assertThat(schools.getSchool(blank.id()).code()).isNull();
+  }
+
+  /** 在指定账号身份下执行；档案保存按当前登录账号记录修改人。 */
+  <T> T asActor(UUID account, java.util.function.Supplier<T> work) {
+    var old = SecurityContextHolder.getContext();
+    var context = SecurityContextHolder.createEmptyContext();
+    context.setAuthentication(
+        new UsernamePasswordAuthenticationToken(
+            EngineeringTest.principal(account), null, List.of()));
+    SecurityContextHolder.setContext(context);
+    try {
+      return work.get();
+    } finally {
+      SecurityContextHolder.setContext(old);
+    }
+  }
+
   @Test
   void updatePersistsEveryEditPageFieldAndDerivesLargeZone() throws Exception {
     city("310000", "上海", "华东", true);

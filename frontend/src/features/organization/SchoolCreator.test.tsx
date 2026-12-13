@@ -65,3 +65,28 @@ it("安全令牌未取得时修改名称，重试提交当前名称", async () =
   await waitFor(() => expect(post).toHaveBeenCalledTimes(1));
   expect(post.mock.calls[0][1].body.name).toBe("新名称");
 });
+it("建校时提交学校编码，编码被占用时提示留空后补录", async () => {
+  vi.clearAllMocks();
+  get.mockResolvedValue({ response: { ok: true }, data: { canCreate: true } });
+  csrf.mockResolvedValue({ headerName: "X-CSRF-TOKEN", token: "test" });
+  post.mockResolvedValue({
+    response: { ok: false, status: 409 },
+    error: { code: "SCHOOL_CODE_EXISTS" },
+  });
+  const user = userEvent.setup();
+  render(
+    <QueryClientProvider
+      client={
+        new QueryClient({ defaultOptions: { queries: { retry: false } } })
+      }
+    >
+      <SchoolCreator onClosed={vi.fn()} />
+    </QueryClientProvider>,
+  );
+  await user.click(await screen.findByRole("button", { name: "开通学校" }));
+  await user.type(screen.getByLabelText("学校名称"), "编码学校");
+  await user.type(screen.getByLabelText("学校编码"), "ACC-B");
+  await user.click(screen.getByRole("button", { name: "创建学校" }));
+  await screen.findByText(/学校编码在租户内已被占用/);
+  expect(post.mock.calls[0][1].body.code).toBe("ACC-B");
+});

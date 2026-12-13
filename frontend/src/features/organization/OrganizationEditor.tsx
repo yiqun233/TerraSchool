@@ -284,7 +284,9 @@ export function OrganizationEditor({
                   businessLicenseValidTo: values.businessLicenseValidTo,
                   businessHours: values.businessHours,
                   district: values.district,
-                  displayColor: values.displayColor?.trim() || undefined,
+                  // 展示色允许清空：空串表示清空，缺省（undefined）才表示不改；
+                  // 否则清空后的空串被序列化成缺省字段，后端会按“保留原值”处理。
+                  displayColor: values.displayColor?.trim() ?? "",
                   isVirtual: values.isVirtual ?? false,
                   contractTemplateType: values.contractTemplateType,
                   contactPhone: values.contactPhone,

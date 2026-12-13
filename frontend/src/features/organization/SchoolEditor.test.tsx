@@ -201,4 +201,20 @@ describe("学校档案与停恢复", () => {
       active: false,
     });
   });
+
+  it("档案顶部显示最近修改人与本地时间", async () => {
+    mockApi({ updatedBy: "admin-a", updatedAt: "2026-12-13 20:15" });
+    const user = userEvent.setup();
+    view();
+    await user.click(screen.getByRole("button", { name: "管理学校" }));
+    await screen.findByText("最近修改：admin-a · 2026-12-13 20:15");
+  });
+
+  it("档案从未记录修改人时显示未记录", async () => {
+    mockApi({ updatedBy: null, updatedAt: null });
+    const user = userEvent.setup();
+    view();
+    await user.click(screen.getByRole("button", { name: "管理学校" }));
+    await screen.findByText("最近修改：未记录");
+  });
 });

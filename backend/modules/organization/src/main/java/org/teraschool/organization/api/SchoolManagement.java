@@ -5,7 +5,17 @@ import java.util.UUID;
 
 /** 学校主体档案、城市大区展示和启停状态。 */
 public interface SchoolManagement {
-  record CreateSchool(UUID requestId, String name) {}
+  /**
+   * 开通学校请求。
+   *
+   * <p>{@code code} 可在建校时直接填写，留空表示编码未维护、之后在学校档案里补录；租户内已占用时返回 {@code SCHOOL_CODE_EXISTS}。
+   */
+  record CreateSchool(UUID requestId, String name, String code) {
+    /** 不带编码建校。 */
+    public CreateSchool(UUID requestId, String name) {
+      this(requestId, name, null);
+    }
+  }
 
   /**
    * 学校档案。
@@ -30,11 +40,13 @@ public interface SchoolManagement {
       boolean cityActive,
       String schoolmaster,
       Boolean k12,
-      String legacyCodeB) {
+      String legacyCodeB,
+      String updatedBy,
+      String updatedAt) {
     public SchoolView(UUID id, String name, boolean active, long version) {
       this(
           id, name, active, version, null, null, null, null, null, false, null, null, null, true,
-          null, null, null);
+          null, null, null, null, null);
     }
   }
 

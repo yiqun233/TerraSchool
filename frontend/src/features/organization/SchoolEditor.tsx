@@ -373,6 +373,10 @@ export function SchoolEditor({
               未维护与“否”分开保存，不会默认成否。
             </p>
             {error ? <Alert type="error" title={error} /> : null}
+            <p>
+              最近修改：{info.data.updatedBy || "未记录"}
+              {info.data.updatedAt ? ` · ${info.data.updatedAt}` : ""}
+            </p>
             <Form
               key={info.data.version}
               layout="vertical"

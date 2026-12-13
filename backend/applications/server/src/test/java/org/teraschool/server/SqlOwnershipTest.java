@@ -355,6 +355,8 @@ class SqlOwnershipTest {
               Set.of(
                   "archive.student",
                   "enrollment.enrollment",
+                  // 学校档案要显示最近修改人，只读账号登录名作为历史快照
+                  "identity.account",
                   "funds.cash_refund",
                   "funds.receipt",
                   "teaching.class",

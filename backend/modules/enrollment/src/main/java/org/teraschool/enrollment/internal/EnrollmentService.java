@@ -754,6 +754,9 @@ public class EnrollmentService implements EnrollmentQueries, EnrollmentCommands,
                 students.require(row.get("student_id", UUID.class)).name());
           if (!"ACTIVE".equals(row.get("status", String.class)))
             throw new EnrollmentConflict("ENROLLMENT_NOT_ACTIVE");
+          // 反审核会把已审核报名退回待审，属于对已确认审核事实的回退；当月财务期间已锁定时拒绝，
+          // 避免结账后从业务侧改掉审核结论。重放同一 requestId 已在上方返回原结果，不受锁定影响。
+          periods.requireOpen(schoolId, LocalDate.now());
           for (var guard : unapproveGuards) guard.requireUnapprovable(id, schoolId);
           int updated =
               sql.execute(

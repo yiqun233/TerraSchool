@@ -318,4 +318,33 @@ describe("组织维护提交保护", () => {
       clearManagerEmployee: true,
     });
   }, 60000);
+  it("清空展示色时提交空串而不是省略字段", async () => {
+    const user = userEvent.setup();
+    const saved = vi.fn();
+    post.mockResolvedValue({ response: { ok: true, status: 200 } });
+    render(
+      wrapper(
+        <OrganizationEditor
+          selected={{
+            id: "campus-d",
+            schoolId: "school-a",
+            kind: "CAMPUS",
+            name: "校区丁",
+            version: 3,
+            displayColor: "#2F80ED",
+          }}
+          identityKey="a"
+          onSaved={saved}
+        />,
+      ),
+    );
+    await user.click(
+      await screen.findByRole("button", { name: /编辑校区资料/ }),
+    );
+    const color = screen.getByRole("textbox", { name: "展示色" });
+    await user.clear(color);
+    await user.click(screen.getByRole("button", { name: /保\s*存/ }));
+    await waitFor(() => expect(saved).toHaveBeenCalledTimes(1));
+    expect(post.mock.calls[0][1].body).toMatchObject({ displayColor: "" });
+  }, 60000);
 });

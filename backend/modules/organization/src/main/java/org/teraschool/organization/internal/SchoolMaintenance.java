@@ -118,7 +118,8 @@ public class SchoolMaintenance implements SchoolManagement {
           try {
             sql.execute(
                 "update organization.unit set name=?,short_name=?,full_name=?,code=?,legacy_code_b=?,"
-                    + "city=?,city_code=?,schoolmaster=?,is_k12=?,version=version+1"
+                    + "city=?,city_code=?,schoolmaster=?,is_k12=?,version=version+1,"
+                    + "updated_at=CURRENT_TIMESTAMP,updated_by=?"
                     + " where id=? and version=? and kind='SCHOOL'",
                 name,
                 nextShortName,
@@ -129,6 +130,7 @@ public class SchoolMaintenance implements SchoolManagement {
                 nextCityCode,
                 nextSchoolmaster,
                 nextK12,
+                actor.accountId(),
                 id,
                 version);
           } catch (DuplicateKeyException duplicate) {
@@ -194,8 +196,11 @@ public class SchoolMaintenance implements SchoolManagement {
             if (!blockers.isEmpty()) throw new OrganizationBlocked("SCHOOL_HAS_BLOCKERS", blockers);
           }
           sql.execute(
-              "update organization.unit set active=?,version=version+1 where id=? and version=? and kind='SCHOOL'",
+              "update organization.unit set active=?,version=version+1,"
+                  + "updated_at=CURRENT_TIMESTAMP,updated_by=?"
+                  + " where id=? and version=? and kind='SCHOOL'",
               input.active(),
+              actor.accountId(),
               id,
               version);
           var changed = schoolRow(id, false);
@@ -467,35 +472,51 @@ public class SchoolMaintenance implements SchoolManagement {
         || input.name().codePoints().anyMatch(Character::isISOControl))
       throw new IllegalArgumentException("需要请求身份和有效学校名称");
     String name = input.name().strip();
+    String submittedCode = profile(input.code(), 50, "学校编码");
+    // 空白等同于未填写：编码可后补，未填写时不占租户内唯一编码。
+    String code = submittedCode == null || submittedCode.isEmpty() ? null : submittedCode;
     var result =
         provisioner.provision(
             actor -> {
               var previous =
                   sql.fetchOne(
-                      "select school_id,name from organization.school_creation_request where tenant_id=? and actor_id=? and request_id=?",
+                      "select school_id,name,code from organization.school_creation_request where tenant_id=? and actor_id=? and request_id=?",
                       actor.tenantId(),
                       actor.accountId(),
                       input.requestId());
               if (previous != null) {
-                if (!name.equals(previous.get("name", String.class)))
+                // 重放必须与原请求完全一致，避免同一 requestId 被换成另一所学校或另一个编码。
+                if (!name.equals(previous.get("name", String.class))
+                    || !Objects.equals(code, previous.get("code", String.class)))
                   throw new OrganizationConflict("IDEMPOTENCY_MISMATCH");
                 return new SchoolProvisioning.Result(
                     previous.get("school_id", UUID.class), name, 0, false);
               }
               UUID id = sql.fetchOne("select uuidv7()", new Object[] {}).get(0, UUID.class);
+              try {
+                sql.execute(
+                    "insert into organization.unit"
+                        + "(id,tenant_id,school_id,kind,name,code,updated_at,updated_by)"
+                        + " values (?,?,?,'SCHOOL',?,?,CURRENT_TIMESTAMP,?)",
+                    id,
+                    actor.tenantId(),
+                    id,
+                    name,
+                    code,
+                    actor.accountId());
+              } catch (DuplicateKeyException duplicate) {
+                if (Objects.toString(duplicate.getMessage(), "").contains("unit_school_code"))
+                  throw new OrganizationConflict("SCHOOL_CODE_EXISTS");
+                throw duplicate;
+              }
               sql.execute(
-                  "insert into organization.unit(id,tenant_id,school_id,kind,name) values (?,?,?,'SCHOOL',?)",
-                  id,
-                  actor.tenantId(),
-                  id,
-                  name);
-              sql.execute(
-                  "insert into organization.school_creation_request(tenant_id,actor_id,request_id,school_id,name) values (?,?,?,?,?)",
+                  "insert into organization.school_creation_request(tenant_id,actor_id,request_id,school_id,name,code) values (?,?,?,?,?,?)",
                   actor.tenantId(),
                   actor.accountId(),
                   input.requestId(),
                   id,
-                  name);
+                  name,
+                  code);
               audit.append(
                   actor.tenantId(), actor.accountId(), "SCHOOL_CREATED", id, id, null, name);
               return new SchoolProvisioning.Result(id, name, 0, true);
@@ -517,10 +538,14 @@ public class SchoolMaintenance implements SchoolManagement {
     return sql.fetchOne(
         "select u.id,u.name,u.active,u.version,u.code,u.short_name,u.full_name,u.city,u.city_code,"
             + "u.schoolmaster,u.is_k12,u.legacy_code_b,u.deleted_at,u.deleted_by,u.delete_reason,"
+            + "u.updated_by,au.login as updated_by_login,"
+            + "to_char(u.updated_at at time zone 'Asia/Shanghai','YYYY-MM-DD HH24:MI') as updated_at_local,"
             + "c.name as city_name,c.large_zone_code,c.large_zone_name,c.active as city_active"
             + " from organization.unit u"
             + " left join organization.geo_city c"
             + " on c.tenant_id=u.tenant_id and c.code=u.city_code"
+            + " left join identity.account au"
+            + " on au.tenant_id=u.tenant_id and au.id=u.updated_by"
             + " where u.id=? and u.kind='SCHOOL'"
             + (includeDeleted ? "" : " and u.deleted_at is null")
             + (forUpdate ? " for update of u" : ""),
@@ -555,7 +580,10 @@ public class SchoolMaintenance implements SchoolManagement {
         cityMaintained && Boolean.TRUE.equals(row.get("city_active", Boolean.class)),
         row.get("schoolmaster", String.class),
         row.get("is_k12", Boolean.class),
-        row.get("legacy_code_b", String.class));
+        row.get("legacy_code_b", String.class),
+        // 账号登录名作为历史快照；账号被删除时只保留主键，名称显示为未记录。
+        row.get("updated_by_login", String.class),
+        row.get("updated_at_local", String.class));
   }
 
   private static String profile(String incoming, int limit, String label) {

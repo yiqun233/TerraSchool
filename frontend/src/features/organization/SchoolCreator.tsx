@@ -11,7 +11,7 @@ export function SchoolCreator({ onClosed }: { onClosed: () => void }) {
     [locked, setLocked] = useState(false),
     [blocked, setBlocked] = useState(false),
     [error, setError] = useState("");
-  const [form] = Form.useForm<{ name: string }>();
+  const [form] = Form.useForm<{ name: string; code?: string }>();
   const inFlight = useRef(false),
     pending = useRef<CreateSchool | null>(null);
   const capability = useQuery({
@@ -35,21 +35,31 @@ export function SchoolCreator({ onClosed }: { onClosed: () => void }) {
       onClosed();
     }
   }
-  async function save(values: { name: string }) {
+  async function save(values: { name: string; code?: string }) {
     if (inFlight.current || blocked) return;
     inFlight.current = true;
     setBusy(true);
     setError("");
     let sent = false;
     try {
-      if (!pending.current)
-        pending.current = { requestId: newRequestId(), name: values.name };
+      if (!pending.current) {
+        // 建校时可同时填写编码；留空表示后补，重试沿用第一次的完整载荷。
+        const code = values.code?.trim();
+        pending.current = {
+          requestId: newRequestId(),
+          name: values.name,
+          code: code ? code : undefined,
+        };
+      }
       const token = await csrf();
       sent = true;
-      const { response } = await api.POST("/api/organization/schools", {
-        headers: { [token.headerName!]: token.token! },
-        body: pending.current,
-      });
+      const { response, error: failure } = await api.POST(
+        "/api/organization/schools",
+        {
+          headers: { [token.headerName!]: token.token! },
+          body: pending.current,
+        },
+      );
       if (!response.ok) {
         if (response.status >= 500 || response.status === 408) {
           setLocked(true);
@@ -63,7 +73,12 @@ export function SchoolCreator({ onClosed }: { onClosed: () => void }) {
         } else {
           pending.current = null;
           setLocked(false);
-          setError("学校创建失败，请核对权限和名称。");
+          setError(
+            (failure as { code?: string } | undefined)?.code ===
+              "SCHOOL_CODE_EXISTS"
+              ? "学校编码在租户内已被占用，请换一个编码，或留空后在建校后补录。"
+              : "学校创建失败，请核对权限和名称。",
+          );
         }
         return;
       }
@@ -115,6 +130,13 @@ export function SchoolCreator({ onClosed }: { onClosed: () => void }) {
             ]}
           >
             <Input maxLength={100} disabled={busy || locked || blocked} />
+          </Form.Item>
+          <Form.Item
+            label="学校编码"
+            name="code"
+            extra="可留空，之后在学校档案里补录；填写时租户内唯一。"
+          >
+            <Input maxLength={50} disabled={busy || locked || blocked} />
           </Form.Item>
           <Button
             type="primary"
