@@ -408,6 +408,50 @@ public class OrganizationService implements OrganizationQueries {
   }
 
   @Override
+  public java.util.List<OrganizationUnit> departmentUnits(java.util.UUID schoolId) {
+    if (schoolId == null) throw new IllegalArgumentException("需要学校身份");
+    var permissions = actors.permissions();
+    return tx.execute(
+        permissions.tenantId(),
+        () ->
+            sql.selectFrom(UNIT)
+                .where(
+                    UNIT.SCHOOL_ID
+                        .eq(schoolId)
+                        .and(UNIT.KIND.eq("DEPARTMENT"))
+                        .and(UNIT.DELETED_AT.isNull()))
+                .orderBy(UNIT.NAME, UNIT.ID)
+                .fetch(
+                    r ->
+                        new OrganizationUnit(
+                            r.getId(),
+                            r.getSchoolId(),
+                            r.getKind(),
+                            r.getName(),
+                            r.getVersion(),
+                            r.getActive())));
+  }
+
+  @Override
+  public java.util.UUID employeeDepartmentId(java.util.UUID schoolId, java.util.UUID accountId) {
+    if (schoolId == null || accountId == null) return null;
+    var permissions = actors.permissions();
+    return tx.execute(
+        permissions.tenantId(),
+        () -> {
+          var row =
+              sql.fetchOne(
+                  "select department_id from organization.employee"
+                      + " where tenant_id=? and school_id=? and account_id=? and active"
+                      + " order by id limit 1",
+                  permissions.tenantId(),
+                  schoolId,
+                  accountId);
+          return row == null ? null : row.get("department_id", UUID.class);
+        });
+  }
+
+  @Override
   public java.util.List<OrganizationUnit> schoolOptions(String search) {
     var actor = actors.requireOrganizationMaintainer();
     if (search == null || search.length() > 100) throw new IllegalArgumentException("学校检索条件过长");

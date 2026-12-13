@@ -541,6 +541,18 @@ const BankAccountsPage = lazy(async () => {
   return { default: withUnauthorized(BankAccountsSettings) };
 });
 
+const NotificationTemplatesPage = lazy(async () => {
+  const { NotificationTemplatesSettings } =
+    await import("../features/settings/NotificationTemplatesSettings");
+  return { default: withUnauthorized(NotificationTemplatesSettings) };
+});
+
+const ApprovalConfigPage = lazy(async () => {
+  const { ApprovalConfigSettings } =
+    await import("../features/settings/ApprovalConfigSettings");
+  return { default: withUnauthorized(ApprovalConfigSettings) };
+});
+
 const SurveysPage = lazy(async () => {
   const { SurveyTemplatesPage } =
     await import("../features/surveys/SurveyTemplatesPage");
@@ -731,6 +743,14 @@ export const router = createBrowserRouter([
       { path: "permissions", element: <PermissionsPage /> },
       { path: "settings/branding", element: <BrandingPage /> },
       { path: "settings/bank-accounts", element: <BankAccountsPage /> },
+      {
+        path: "settings/notification-templates",
+        element: <NotificationTemplatesPage />,
+      },
+      {
+        path: "settings/approval-config",
+        element: <ApprovalConfigPage />,
+      },
       { path: "surveys", element: <SurveysPage /> },
       { path: "surveys/:publishId", element: <SurveyFillPage /> },
       { path: "login", element: <Navigate to="/" replace /> },

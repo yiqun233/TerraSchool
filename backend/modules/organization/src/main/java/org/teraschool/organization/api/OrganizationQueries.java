@@ -113,4 +113,14 @@ public interface OrganizationQueries {
    * <p>用于把账号落到需要员工标识的业务字段上，例如试听预约转报名时把预约顾问写入报名课程顾问。
    */
   java.util.UUID employeeId(java.util.UUID schoolId, java.util.UUID accountId);
+
+  /**
+   * 学校下未删除的部门（含停用），按名称与 id 排序。
+   *
+   * <p>供审批配置的节点部门范围选择与校验收口：调用方已自行校验学校级动作，本方法只按租户和学校返回组织事实， 不额外要求组织读权限。
+   */
+  java.util.List<OrganizationUnit> departmentUnits(java.util.UUID schoolId);
+
+  /** 账号在本校在职员工档案的部门；没有在职员工或未设部门时返回 null。 */
+  java.util.UUID employeeDepartmentId(java.util.UUID schoolId, java.util.UUID accountId);
 }
