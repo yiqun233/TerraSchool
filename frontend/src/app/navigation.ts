@@ -616,6 +616,26 @@ export const TENANT_NAV: NavItem[] = [
     visible: (permissions) => granted(permissions, "BANK_ACCOUNT_READ"),
   },
   {
+    path: "/settings/notification-templates",
+    label: "消息模板与接收人",
+    group: "设置",
+    enabled: true,
+    title: "消息模板与接收人",
+    visible: (permissions) =>
+      granted(permissions, "NOTIFICATION_TEMPLATE_READ") ||
+      granted(permissions, "NOTIFICATION_TEMPLATE_MANAGE"),
+  },
+  {
+    path: "/settings/approval-config",
+    label: "审批类型与节点",
+    group: "设置",
+    enabled: true,
+    title: "审批类型与节点",
+    visible: (permissions) =>
+      granted(permissions, "APPROVAL_CONFIG_READ") ||
+      granted(permissions, "APPROVAL_CONFIG_MANAGE"),
+  },
+  {
     path: "/surveys",
     label: "问卷模板",
     group: "设置",

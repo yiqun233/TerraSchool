@@ -75,7 +75,13 @@ class PermissionCatalogTest {
           Map.entry(
               "ENROLLMENT_CUSTOM_QUOTE",
               "由 EnrollmentChangeService 的私有常量 CUSTOM_QUOTE 传入，正则扫不到字面量"),
-          Map.entry("ENROLLMENT_SUSPEND", "由 EnrollmentChangeService 的私有常量 SUSPEND 传入，正则扫不到字面量"));
+          Map.entry("ENROLLMENT_SUSPEND", "由 EnrollmentChangeService 的私有常量 SUSPEND 传入，正则扫不到字面量"),
+          Map.entry(
+              "NOTIFICATION_TEMPLATE_READ",
+              "由 TeachingNotificationSettings 的私有常量 READ_ACTION 传入，正则扫不到字面量"),
+          Map.entry(
+              "NOTIFICATION_TEMPLATE_MANAGE",
+              "由 TeachingNotificationSettings 的私有常量 MANAGE_ACTION 传入，正则扫不到字面量"));
 
   /**
    * 目录里存在、但当前没有任何校验入口的动作。

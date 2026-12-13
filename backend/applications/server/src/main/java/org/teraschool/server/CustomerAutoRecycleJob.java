@@ -161,7 +161,7 @@ class CustomerAutoRecycleJob {
               "CUSTOMER_READ",
               eventKey,
               "客户即将回到公海",
-              "{{customer}} · {{reason}} · 预计回收 {{due_on}}",
+              "${customer} · ${reason} · 预计回收 ${due_on}",
               "CUSTOMER",
               customerId,
               "/customers?schoolId=" + policy.schoolId() + "&customerId=" + customerId,

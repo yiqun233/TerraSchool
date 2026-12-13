@@ -5,6 +5,9 @@ import java.util.UUID;
 public interface ApprovalCommands {
   ApprovalPolicyView upsertPolicy(UpsertPolicy command);
 
+  /** 维护审批类型目录（显示名、说明、业务域、启停）。 */
+  ApprovalTypeView upsertType(UpsertApprovalType command);
+
   ApprovalRequestView request(CreateApprovalRequest command);
 
   ApprovalRequestView decide(UUID id, DecideApproval command);

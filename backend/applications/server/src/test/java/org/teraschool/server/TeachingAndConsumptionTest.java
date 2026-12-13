@@ -199,12 +199,14 @@ class TeachingAndConsumptionTest {
         TENANT,
         READER,
         SCHOOL);
-    update(
-        "insert into identity.account_permission(tenant_id,account_id,school_id,action,effect)"
-            + " values (?,?,?,'ORGANIZATION_MAINTAIN','ALLOW')",
-        TENANT,
-        NOTIFICATION_MANAGER,
-        SCHOOL);
+    for (var action : new String[] {"NOTIFICATION_TEMPLATE_READ", "NOTIFICATION_TEMPLATE_MANAGE"})
+      update(
+          "insert into identity.account_permission(tenant_id,account_id,school_id,action,effect)"
+              + " values (?,?,?,?,'ALLOW')",
+          TENANT,
+          NOTIFICATION_MANAGER,
+          SCHOOL,
+          action);
   }
 
   <T> T asActor(UUID account, Supplier<T> work) {
@@ -215,7 +217,11 @@ class TeachingAndConsumptionTest {
             EngineeringTest.principal(account), null, List.of()));
     SecurityContextHolder.setContext(context);
     try {
-      return work.get();
+      try (var trace =
+          org.teraschool.platform.api.RequestTrace.open(
+              org.teraschool.platform.api.RequestTrace.Source.APPLICATION)) {
+        return work.get();
+      }
     } finally {
       SecurityContextHolder.setContext(old);
     }
@@ -730,14 +736,19 @@ class TeachingAndConsumptionTest {
             () ->
                 notificationSettings.saveTemplate(
                     new NotificationSettings.TemplateCommand(
-                        SCHOOL, "LESSON_RESCHEDULED", "调整：{{title}}", "{{summary}}", 0)));
+                        UUID.randomUUID(),
+                        SCHOOL,
+                        "LESSON_RESCHEDULED",
+                        "调整：${title}",
+                        "${summary}",
+                        0)));
     assertThat(saved.version()).isEqualTo(1);
     asActor(
         NOTIFICATION_MANAGER,
         () ->
             notificationSettings.addRecipient(
                 new NotificationSettings.RecipientCommand(
-                    SCHOOL, "LESSON_RESCHEDULED", "ACCOUNT", READER)));
+                    UUID.randomUUID(), SCHOOL, "LESSON_RESCHEDULED", "ACCOUNT", READER)));
     assertThatThrownBy(
             () ->
                 asActor(
@@ -745,10 +756,11 @@ class TeachingAndConsumptionTest {
                     () ->
                         notificationSettings.saveTemplate(
                             new NotificationSettings.TemplateCommand(
+                                UUID.randomUUID(),
                                 SCHOOL,
                                 "LESSON_RESCHEDULED",
-                                "回访：{{customer}}",
-                                "{{summary}}",
+                                "回访：${customer}",
+                                "${summary}",
                                 1))))
         .isInstanceOf(IllegalArgumentException.class);
     assertThatThrownBy(
@@ -758,7 +770,12 @@ class TeachingAndConsumptionTest {
                     () ->
                         notificationSettings.saveTemplate(
                             new NotificationSettings.TemplateCommand(
-                                SCHOOL, "LESSON_RESCHEDULED", "调整：{{title}", "{{summary}}", 1))))
+                                UUID.randomUUID(),
+                                SCHOOL,
+                                "LESSON_RESCHEDULED",
+                                "调整：${title",
+                                "${summary}",
+                                1))))
         .isInstanceOf(IllegalArgumentException.class)
         .hasMessage("模板变量格式无效");
 

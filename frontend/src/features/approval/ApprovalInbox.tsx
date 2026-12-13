@@ -875,6 +875,21 @@ export function PolicyEditor({
   const [error, setError] = useState("");
   const [search, setSearch] = useState("");
   const [form] = Form.useForm();
+  const departments = useQuery({
+    queryKey: ["approval-departments", schoolId],
+    queryFn: async ({ signal }) => {
+      const { data, response } = await api.GET("/api/approval/departments", {
+        params: { query: { schoolId } },
+        signal,
+      });
+      if (response.status === 401) {
+        onUnauthorized();
+        throw new Error("登录已失效，请重新登录");
+      }
+      if (!response.ok || !data) throw new Error("无法读取本校部门列表");
+      return data;
+    },
+  });
   const approvers = useQuery({
     queryKey: ["approval-approvers", schoolId, search],
     queryFn: async ({ signal }) => {
@@ -911,10 +926,25 @@ export function PolicyEditor({
           active: values.active,
           expectedVersion: policy.version,
           stages: values.stages.map(
-            (stage: { targetType: string; targetId: string }) =>
-              stage.targetType === "ROLE"
+            (stage: {
+              targetType: string;
+              targetId: string;
+              conditionOperator?: string;
+              conditionAmount?: number;
+              departmentIds?: string[];
+            }) => ({
+              ...(stage.targetType === "ROLE"
                 ? { roleId: stage.targetId }
-                : { accountId: stage.targetId },
+                : { accountId: stage.targetId }),
+              conditionOperator: stage.conditionOperator ?? "NONE",
+              conditionAmount:
+                stage.conditionOperator && stage.conditionOperator !== "NONE"
+                  ? String(stage.conditionAmount)
+                  : null,
+              departmentIds: stage.departmentIds?.length
+                ? stage.departmentIds
+                : null,
+            }),
           ),
         },
       });
@@ -955,8 +985,21 @@ export function PolicyEditor({
             ? policy.stages.map((stage) => ({
                 targetType: stage.roleId ? "ROLE" : "ACCOUNT",
                 targetId: stage.roleId ?? stage.accountId,
+                conditionOperator: stage.conditionOperator ?? "NONE",
+                conditionAmount:
+                  stage.conditionAmount != null
+                    ? Number(stage.conditionAmount)
+                    : undefined,
+                departmentIds: stage.departmentIds ?? [],
               }))
-            : [{ targetType: "ROLE", targetId: undefined }],
+            : [
+                {
+                  targetType: "ROLE",
+                  targetId: undefined,
+                  conditionOperator: "NONE",
+                  departmentIds: [],
+                },
+              ],
         }}
       >
         <Form.Item
@@ -1021,95 +1064,176 @@ export function PolicyEditor({
             <>
               <Typography.Text strong>顺序审批节点</Typography.Text>
               {fields.map((field, index) => (
-                <Space
+                <div
                   key={field.key}
-                  align="start"
-                  style={{ display: "flex" }}
+                  style={{
+                    border: "1px solid #f0f0f0",
+                    borderRadius: 8,
+                    padding: 12,
+                    marginBottom: 12,
+                  }}
                 >
-                  <Typography.Text style={{ paddingTop: 8 }}>
-                    第 {index + 1} 级
-                  </Typography.Text>
-                  <Form.Item
-                    name={[field.name, "targetType"]}
-                    rules={[{ required: true, message: "请选择审批人类型" }]}
-                  >
-                    <Select
-                      aria-label={`第 ${index + 1} 级审批人类型`}
-                      style={{ width: 130 }}
-                      disabled={busy}
-                      options={[
-                        { value: "ROLE", label: "指定角色" },
-                        { value: "ACCOUNT", label: "指定账号" },
-                      ]}
-                      onChange={() =>
-                        form.setFieldValue(
-                          ["stages", field.name, "targetId"],
-                          undefined,
-                        )
+                  <Space wrap align="start" style={{ display: "flex" }}>
+                    <Typography.Text style={{ paddingTop: 8 }}>
+                      第 {index + 1} 级
+                    </Typography.Text>
+                    <Form.Item
+                      name={[field.name, "targetType"]}
+                      rules={[{ required: true, message: "请选择审批人类型" }]}
+                    >
+                      <Select
+                        aria-label={`第 ${index + 1} 级审批人类型`}
+                        style={{ width: 130 }}
+                        disabled={busy}
+                        options={[
+                          { value: "ROLE", label: "指定角色" },
+                          { value: "ACCOUNT", label: "指定账号" },
+                        ]}
+                        onChange={() =>
+                          form.setFieldValue(
+                            ["stages", field.name, "targetId"],
+                            undefined,
+                          )
+                        }
+                      />
+                    </Form.Item>
+                    <Form.Item
+                      noStyle
+                      shouldUpdate={(before, after) =>
+                        before.stages?.[field.name]?.targetType !==
+                        after.stages?.[field.name]?.targetType
                       }
-                    />
-                  </Form.Item>
-                  <Form.Item
-                    noStyle
-                    shouldUpdate={(before, after) =>
-                      before.stages?.[field.name]?.targetType !==
-                      after.stages?.[field.name]?.targetType
-                    }
-                  >
-                    {({ getFieldValue }) => {
-                      const type = getFieldValue([
-                        "stages",
-                        field.name,
-                        "targetType",
-                      ]);
-                      const options = (approvers.data ?? [])
-                        .filter(
-                          (item: ApprovalApproverOption) => item.type === type,
-                        )
-                        .map((item: ApprovalApproverOption) => ({
-                          value: item.id,
-                          label: item.name,
-                        }));
-                      return (
-                        <Form.Item
-                          name={[field.name, "targetId"]}
-                          rules={[
-                            {
-                              required: true,
-                              message: "请选择有审批权限的对象",
-                            },
-                          ]}
-                        >
-                          <Select
-                            aria-label={`第 ${index + 1} 级审批对象`}
-                            style={{ width: 220 }}
-                            loading={
-                              approvers.isPending || approvers.isFetching
-                            }
-                            disabled={busy || approvers.isError}
-                            showSearch
-                            filterOption={false}
-                            options={options}
-                            placeholder="选择角色；账号请搜索至少两个字符"
-                            onSearch={setSearch}
-                            notFoundContent={
-                              type === "ACCOUNT" && search.trim().length < 2
-                                ? "输入至少两个字符搜索账号"
-                                : "没有符合条件的审批对象"
-                            }
-                          />
-                        </Form.Item>
-                      );
-                    }}
-                  </Form.Item>
-                  <Button
-                    aria-label={`移除第 ${index + 1} 级审批节点`}
-                    disabled={busy || fields.length <= 1}
-                    onClick={() => remove(field.name)}
-                  >
-                    移除
-                  </Button>
-                </Space>
+                    >
+                      {({ getFieldValue }) => {
+                        const type = getFieldValue([
+                          "stages",
+                          field.name,
+                          "targetType",
+                        ]);
+                        const options = (approvers.data ?? [])
+                          .filter(
+                            (item: ApprovalApproverOption) =>
+                              item.type === type,
+                          )
+                          .map((item: ApprovalApproverOption) => ({
+                            value: item.id,
+                            label: item.name,
+                          }));
+                        return (
+                          <Form.Item
+                            name={[field.name, "targetId"]}
+                            rules={[
+                              {
+                                required: true,
+                                message: "请选择有审批权限的对象",
+                              },
+                            ]}
+                          >
+                            <Select
+                              aria-label={`第 ${index + 1} 级审批对象`}
+                              style={{ width: 220 }}
+                              loading={
+                                approvers.isPending || approvers.isFetching
+                              }
+                              disabled={busy || approvers.isError}
+                              showSearch
+                              filterOption={false}
+                              options={options}
+                              placeholder="选择角色；账号请搜索至少两个字符"
+                              onSearch={setSearch}
+                              notFoundContent={
+                                type === "ACCOUNT" && search.trim().length < 2
+                                  ? "输入至少两个字符搜索账号"
+                                  : "没有符合条件的审批对象"
+                              }
+                            />
+                          </Form.Item>
+                        );
+                      }}
+                    </Form.Item>
+                    <Button
+                      aria-label={`移除第 ${index + 1} 级审批节点`}
+                      disabled={busy || fields.length <= 1}
+                      onClick={() => remove(field.name)}
+                    >
+                      移除
+                    </Button>
+                  </Space>
+                  <Space wrap align="start" style={{ marginTop: 8 }}>
+                    <Form.Item
+                      label="生效条件"
+                      name={[field.name, "conditionOperator"]}
+                    >
+                      <Select
+                        aria-label={`第 ${index + 1} 级生效条件`}
+                        style={{ width: 140 }}
+                        disabled={busy}
+                        options={[
+                          { value: "NONE", label: "无条件（总是）" },
+                          { value: "GTE", label: "金额 ≥ 阈值" },
+                          { value: "LTE", label: "金额 ≤ 阈值" },
+                        ]}
+                        onChange={() =>
+                          form.setFieldValue(
+                            ["stages", field.name, "conditionAmount"],
+                            undefined,
+                          )
+                        }
+                      />
+                    </Form.Item>
+                    <Form.Item
+                      noStyle
+                      shouldUpdate={(before, after) =>
+                        before.stages?.[field.name]?.conditionOperator !==
+                        after.stages?.[field.name]?.conditionOperator
+                      }
+                    >
+                      {({ getFieldValue }) => {
+                        const operator = getFieldValue([
+                          "stages",
+                          field.name,
+                          "conditionOperator",
+                        ]);
+                        if (!operator || operator === "NONE") return null;
+                        return (
+                          <Form.Item
+                            label="条件金额（元）"
+                            name={[field.name, "conditionAmount"]}
+                            rules={[
+                              { required: true, message: "请输入条件金额" },
+                            ]}
+                          >
+                            <InputNumber
+                              min={0}
+                              precision={2}
+                              style={{ width: 160 }}
+                              disabled={busy}
+                            />
+                          </Form.Item>
+                        );
+                      }}
+                    </Form.Item>
+                    <Form.Item
+                      label="部门范围（可空）"
+                      name={[field.name, "departmentIds"]}
+                      style={{ minWidth: 260 }}
+                    >
+                      <Select
+                        mode="multiple"
+                        allowClear
+                        aria-label={`第 ${index + 1} 级部门范围`}
+                        style={{ minWidth: 240 }}
+                        loading={departments.isFetching}
+                        disabled={busy || departments.isError}
+                        placeholder="不限部门"
+                        options={(departments.data ?? []).map((item) => ({
+                          value: item.id!,
+                          label: item.name ?? item.id!,
+                        }))}
+                      />
+                    </Form.Item>
+                  </Space>
+                </div>
               ))}
               <Button
                 onClick={() => add({ targetType: "ROLE" })}
@@ -1121,6 +1245,9 @@ export function PolicyEditor({
             </>
           )}
         </Form.List>
+        <Typography.Paragraph type="secondary" style={{ marginTop: 8 }}>
+          节点按顺序执行；金额条件或部门范围不命中的节点会被跳过。条件留空表示该节点总是参与。
+        </Typography.Paragraph>
         <Button
           type="primary"
           style={{ marginTop: 12 }}

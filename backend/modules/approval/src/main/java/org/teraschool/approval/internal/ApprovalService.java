@@ -21,6 +21,8 @@ import org.teraschool.enrollment.api.PromotionApproval;
 import org.teraschool.identity.api.Actor;
 import org.teraschool.identity.api.AuthorizationEligibility;
 import org.teraschool.identity.api.CurrentActor;
+import org.teraschool.organization.api.OrganizationQueries;
+import org.teraschool.organization.api.OrganizationUnit;
 import org.teraschool.organization.api.SchoolAccess;
 import org.teraschool.platform.api.BusinessNotice;
 import org.teraschool.platform.api.BusinessNotificationPublisher;
@@ -75,6 +77,46 @@ public class ApprovalService
           "EXPORTED");
   private static final ZoneId ZONE = ZoneId.of("Asia/Shanghai");
 
+  /** 审批类型目录的固定展示顺序。 */
+  private static final List<String> ACTION_ORDER =
+      List.of(
+          "REFUND_HOURS",
+          "CASH_REFUND",
+          "ENROLLMENT_DISCOUNT",
+          "SERVICE_FEE_REFUND",
+          "SERVICE_FEE_REVERSAL",
+          "ENROLLMENT_TRANSFER",
+          "ENROLLMENT_WITHDRAWAL",
+          "ENROLLMENT_DEFER",
+          "ENROLLMENT_REDUCTION",
+          "SERVICE_FEE_REDUCTION",
+          "PROMOTION_REDEMPTION",
+          "TRIAL_REQUEST");
+
+  /** 节点条件运算符：NONE 无条件，GTE 金额不小于，LTE 金额不大于。 */
+  private static final Set<String> CONDITION_OPERATORS = Set.of("NONE", "GTE", "LTE");
+
+  /** 审批类型业务域。 */
+  private static final Set<String> TYPE_DOMAINS = Set.of("FINANCE", "SETTLEMENT", "ENROLLMENT");
+
+  private record TypeDefault(String name, String description, String domain) {}
+
+  /** 审批类型内置默认目录：显示名、说明、业务域。 */
+  private static final Map<String, TypeDefault> TYPE_DEFAULTS =
+      Map.ofEntries(
+          Map.entry("REFUND_HOURS", new TypeDefault("课时退款", "退还已消耗课时对应的学费", "FINANCE")),
+          Map.entry("CASH_REFUND", new TypeDefault("现金退款", "按现金方式退还学费", "FINANCE")),
+          Map.entry("ENROLLMENT_DISCOUNT", new TypeDefault("报名优惠", "报名时给予的优惠折扣", "ENROLLMENT")),
+          Map.entry("SERVICE_FEE_REFUND", new TypeDefault("服务费退款", "退还已收取的服务费", "SETTLEMENT")),
+          Map.entry("SERVICE_FEE_REVERSAL", new TypeDefault("服务费冲正", "冲正错误收取的服务费", "SETTLEMENT")),
+          Map.entry("ENROLLMENT_TRANSFER", new TypeDefault("转班", "学员从一个班转到另一个班", "ENROLLMENT")),
+          Map.entry("ENROLLMENT_WITHDRAWAL", new TypeDefault("退班", "学员退出所在班级", "ENROLLMENT")),
+          Map.entry("ENROLLMENT_DEFER", new TypeDefault("延期", "延长报名有效期", "ENROLLMENT")),
+          Map.entry("ENROLLMENT_REDUCTION", new TypeDefault("减课时", "减少报名包含的课时", "ENROLLMENT")),
+          Map.entry("SERVICE_FEE_REDUCTION", new TypeDefault("服务费减免", "减免应收服务费", "SETTLEMENT")),
+          Map.entry("PROMOTION_REDEMPTION", new TypeDefault("优惠核销", "核销活动或优惠券", "ENROLLMENT")),
+          Map.entry("TRIAL_REQUEST", new TypeDefault("试听申请", "安排试听并转正式报名", "ENROLLMENT")));
+
   /**
    * 待我审批：当前节点派给我的账号；派给我在本校持有的角色；或未指定审批人的通用节点， 此时任何在本校具备 APPROVAL_DECIDE 的账号都可处理（与 decide 的校验口径一致）。
    */
@@ -122,6 +164,7 @@ public class ApprovalService
   private final TenantTransactions tx;
   private final DSLContext sql;
   private final SchoolAccess schools;
+  private final OrganizationQueries organization;
   private final EnrollmentAccess enrollments;
   private final BusinessNotificationPublisher notifications;
   private final TrialApprovalLink trialApprovals;
@@ -132,6 +175,7 @@ public class ApprovalService
       TenantTransactions tx,
       DSLContext sql,
       SchoolAccess schools,
+      OrganizationQueries organization,
       EnrollmentAccess enrollments,
       BusinessNotificationPublisher notifications,
       TrialApprovalLink trialApprovals) {
@@ -140,6 +184,7 @@ public class ApprovalService
     this.tx = tx;
     this.sql = sql;
     this.schools = schools;
+    this.organization = organization;
     this.enrollments = enrollments;
     this.notifications = notifications;
     this.trialApprovals = trialApprovals;
@@ -181,10 +226,19 @@ public class ApprovalService
 
   @Override
   public List<ApprovalPolicyView> policies(UUID schoolId) {
-    var scope = actors.requireResourceScope("APPROVAL");
-    requireReadable(scope, schoolId);
+    if (schoolId == null) throw new IllegalArgumentException("需要学校");
+    UUID tenantId;
+    try {
+      var scope = actors.requireResourceScope("APPROVAL");
+      requireReadable(scope, schoolId);
+      tenantId = scope.tenantId();
+    } catch (AccessDeniedException denied) {
+      var reader = requireConfigRead();
+      if (!reader.schools().contains(schoolId)) throw new AccessDeniedException("无该学校的审批策略读取权限");
+      tenantId = reader.tenantId();
+    }
     return tx.execute(
-        scope.tenantId(),
+        tenantId,
         () ->
             sql.fetch(
                     "select id,school_id,action,free_below,active,version from approval.policy"
@@ -195,12 +249,12 @@ public class ApprovalService
 
   @Override
   public List<ApprovalApproverOption> approvers(UUID schoolId, String search) {
-    var manager = actors.requireAction("APPROVAL_MANAGE");
+    var manager = requireConfigManage();
     if (schoolId == null) throw new IllegalArgumentException("需要学校");
     return tx.execute(
         manager.tenantId(),
         () -> {
-          var verified = actors.requireActionInTransaction("APPROVAL_MANAGE");
+          var verified = requireConfigManageInTransaction();
           if (!verified.schools().contains(schoolId))
             throw new AccessDeniedException("无该学校的审批策略维护权限");
           var options = new ArrayList<ApprovalApproverOption>();
@@ -264,6 +318,229 @@ public class ApprovalService
         });
   }
 
+  @Override
+  public List<ApprovalTypeView> types(UUID schoolId) {
+    if (schoolId == null) throw new IllegalArgumentException("需要学校");
+    var reader = requireConfigRead();
+    return tx.execute(
+        reader.tenantId(),
+        () -> {
+          var verified = requireConfigRead();
+          if (!verified.schools().contains(schoolId))
+            throw new AccessDeniedException("无该学校的审批类型配置读取权限");
+          var stored = new HashMap<String, Record>();
+          sql.fetch(
+                  "select action,name,description,domain,active,version from approval.action_type"
+                      + " where school_id=?",
+                  schoolId)
+              .forEach(row -> stored.put(row.get("action", String.class), row));
+          var views = new ArrayList<ApprovalTypeView>();
+          for (var action : ACTION_ORDER) {
+            var defaults = TYPE_DEFAULTS.get(action);
+            var row = stored.get(action);
+            if (row == null) {
+              views.add(
+                  new ApprovalTypeView(
+                      schoolId,
+                      action,
+                      defaults.name(),
+                      defaults.description(),
+                      defaults.domain(),
+                      true,
+                      0L,
+                      false));
+            } else {
+              views.add(
+                  new ApprovalTypeView(
+                      schoolId,
+                      action,
+                      row.get("name", String.class),
+                      row.get("description", String.class),
+                      row.get("domain", String.class),
+                      row.get("active", Boolean.class),
+                      row.get("version", Long.class),
+                      true));
+            }
+          }
+          return List.copyOf(views);
+        });
+  }
+
+  @Override
+  public ApprovalConfigCapabilities configCapabilities() {
+    var permissions = actors.permissions();
+    var read = permissions.grantedActions().contains("APPROVAL_CONFIG_READ");
+    var manage = permissions.grantedActions().contains("APPROVAL_CONFIG_MANAGE");
+    var preview = permissions.grantedActions().contains("APPROVAL_CONFIG_PREVIEW");
+    if (!read && !manage && !preview)
+      return new ApprovalConfigCapabilities(false, false, false, List.of());
+    var readSchools = schoolsOf("APPROVAL_CONFIG_READ");
+    var manageSchools = schoolsOf("APPROVAL_CONFIG_MANAGE");
+    var previewSchools = schoolsOf("APPROVAL_CONFIG_PREVIEW");
+    return tx.execute(
+        permissions.tenantId(),
+        () -> {
+          var visible = new LinkedHashSet<UUID>();
+          visible.addAll(readSchools);
+          visible.addAll(manageSchools);
+          visible.addAll(previewSchools);
+          var names = schools.names(visible);
+          var options =
+              visible.stream()
+                  .filter(names::containsKey)
+                  .sorted(
+                      Comparator.comparing((UUID id) -> names.get(id))
+                          .thenComparing(UUID::toString))
+                  .map(
+                      id ->
+                          new ApprovalConfigCapabilities.School(
+                              id,
+                              names.get(id),
+                              manageSchools.contains(id),
+                              previewSchools.contains(id)))
+                  .toList();
+          return new ApprovalConfigCapabilities(read, manage, preview, options);
+        });
+  }
+
+  @Override
+  public ApprovalPathPreview previewPath(
+      UUID schoolId, String action, BigDecimal amount, UUID departmentId) {
+    if (schoolId == null) throw new IllegalArgumentException("需要学校");
+    var normalized = action(action);
+    var viewer = actors.requireAction("APPROVAL_CONFIG_PREVIEW");
+    return tx.execute(
+        viewer.tenantId(),
+        () -> {
+          var verified = actors.requireActionInTransaction("APPROVAL_CONFIG_PREVIEW");
+          if (!verified.schools().contains(schoolId))
+            throw new AccessDeniedException("无该学校的审批配置预览权限");
+          var departmentName = departmentName(schoolId, departmentId);
+          var policy =
+              sql.fetchOne(
+                  "select id,free_below from approval.policy where school_id=? and action=?",
+                  schoolId,
+                  normalized);
+          if (policy == null)
+            return new ApprovalPathPreview(
+                schoolId,
+                normalized,
+                money(amount),
+                departmentId,
+                departmentName,
+                null,
+                false,
+                List.of(
+                    new ApprovalPathPreview.PreviewStage(
+                        1,
+                        null,
+                        null,
+                        "学校通用审批权限",
+                        "NONE",
+                        null,
+                        List.of(),
+                        true,
+                        "未配置审批策略，按学校通用审批权限审批")));
+          var freeBelow = policy.get("free_below", BigDecimal.class);
+          if (amount != null && amount.compareTo(freeBelow) < 0)
+            return new ApprovalPathPreview(
+                schoolId,
+                normalized,
+                money(amount),
+                departmentId,
+                departmentName,
+                money(freeBelow),
+                true,
+                List.of());
+          var stages = policyStages(policy.get("id", UUID.class));
+          if (stages.isEmpty()) stages = List.of(new ApprovalPolicyStage(null, null));
+          var previews = new ArrayList<ApprovalPathPreview.PreviewStage>();
+          for (int index = 0; index < stages.size(); index++) {
+            var stage = stages.get(index);
+            var match = matchStage(stage, amount, departmentId);
+            previews.add(
+                new ApprovalPathPreview.PreviewStage(
+                    index + 1,
+                    stage.roleId(),
+                    stage.accountId(),
+                    targetName(stage),
+                    stage.conditionOperator(),
+                    stage.conditionAmount(),
+                    stage.departmentIds(),
+                    match.matched(),
+                    match.reason()));
+          }
+          return new ApprovalPathPreview(
+              schoolId,
+              normalized,
+              money(amount),
+              departmentId,
+              departmentName,
+              money(freeBelow),
+              false,
+              List.copyOf(previews));
+        });
+  }
+
+  @Override
+  public ApprovalImpact impact(String action) {
+    var normalized = action(action);
+    var viewer = actors.requireAction("APPROVAL_CONFIG_PREVIEW");
+    return tx.execute(
+        viewer.tenantId(),
+        () -> {
+          var verified = actors.requireActionInTransaction("APPROVAL_CONFIG_PREVIEW");
+          var schoolIds = verified.schools();
+          if (schoolIds.isEmpty()) return new ApprovalImpact(normalized, 0L, "0.00", List.of());
+          var args = new ArrayList<Object>();
+          args.add(normalized);
+          args.addAll(schoolIds);
+          var rows =
+              sql.fetch(
+                  "select school_id,count(*) as total,coalesce(sum(amount),0) as amount"
+                      + " from approval.request where action=? and status='PENDING' and school_id in ("
+                      + questions(schoolIds.size())
+                      + ") group by school_id",
+                  args.toArray());
+          var names = schools.names(schoolIds);
+          long totalCount = 0L;
+          var totalAmount = BigDecimal.ZERO;
+          var impactSchools = new ArrayList<ApprovalImpact.ImpactSchool>();
+          for (var row : rows) {
+            var count = row.get("total", Long.class);
+            var amount = row.get("amount", BigDecimal.class);
+            totalCount += count;
+            totalAmount = totalAmount.add(amount == null ? BigDecimal.ZERO : amount);
+            var schoolId = row.get("school_id", UUID.class);
+            impactSchools.add(
+                new ApprovalImpact.ImpactSchool(
+                    schoolId, names.getOrDefault(schoolId, "未知学校"), count, money(amount)));
+          }
+          impactSchools.sort(
+              Comparator.comparing(ApprovalImpact.ImpactSchool::schoolName)
+                  .thenComparing(ApprovalImpact.ImpactSchool::schoolId));
+          return new ApprovalImpact(
+              normalized, totalCount, money(totalAmount), List.copyOf(impactSchools));
+        });
+  }
+
+  @Override
+  public List<ApprovalDepartmentOption> departments(UUID schoolId) {
+    if (schoolId == null) throw new IllegalArgumentException("需要学校");
+    var reader = requireConfigRead();
+    return tx.execute(
+        reader.tenantId(),
+        () -> {
+          var verified = requireConfigRead();
+          if (!verified.schools().contains(schoolId))
+            throw new AccessDeniedException("无该学校的审批配置查看权限");
+          return organization.departmentUnits(schoolId).stream()
+              .filter(OrganizationUnit::active)
+              .map(unit -> new ApprovalDepartmentOption(unit.id(), unit.name()))
+              .toList();
+        });
+  }
+
   // ---------------------------------------------------------------- 策略
 
   @Override
@@ -280,12 +557,12 @@ public class ApprovalService
     if (("ENROLLMENT_DEFER".equals(action) || "ENROLLMENT_SUSPEND".equals(action))
         && freeBelow.signum() != 0) throw new IllegalArgumentException("延期与停课审批不使用金额免批额度");
     validateStageShape(command.stages());
-    var manage = actors.requireAction("APPROVAL_MANAGE");
+    var manage = requireConfigManage();
     return tx.execute(
         manage.tenantId(),
         () -> {
           schools.lockTenant(manage.tenantId());
-          var verified = actors.requireActionInTransaction("APPROVAL_MANAGE");
+          var verified = requireConfigManageInTransaction();
           if (!verified.schools().contains(command.schoolId()))
             throw new AccessDeniedException("无该学校的审批策略维护权限");
           if (!schools.require(command.schoolId()).active())
@@ -471,6 +748,7 @@ public class ApprovalService
             }
           }
           if (!schools.require(schoolId).active()) throw new AccessDeniedException("学校已停用，不能申请审批");
+          requireEnabledType(schoolId, action);
           var pending =
               trial
                   ? sql.fetchOne(
@@ -483,7 +761,9 @@ public class ApprovalService
                       action);
           if (pending != null) throw new ApprovalConflict("APPROVAL_ALREADY_PENDING");
           var id = UUID.randomUUID();
-          var workflow = configuredWorkflow(schoolId, action);
+          var departmentId = applicantDepartment(apply.accountId(), schoolId);
+          var workflow = configuredWorkflow(schoolId, action, amount, departmentId);
+          if (workflow.stages().isEmpty()) throw new ApprovalConflict("APPROVAL_NO_MATCHING_STAGE");
           sql.execute(
               "insert into approval.request(id,tenant_id,school_id,action,enrollment_id,amount,reason,"
                   + "requested_by,requested_until,policy_id,policy_version,stage_count,promotion_id,"
@@ -509,13 +789,19 @@ public class ApprovalService
           for (int index = 0; index < stages.size(); index++) {
             var stage = stages.get(index);
             sql.execute(
-                "insert into approval.request_stage(tenant_id,request_id,stage_number,target_role_id,target_account_id)"
-                    + " values (?,?,?,?,?)",
+                "insert into approval.request_stage(tenant_id,request_id,stage_number,target_role_id,"
+                    + "target_account_id,condition_operator,condition_amount,department_ids)"
+                    + " values (?,?,?,?,?,?,?,cast(? as uuid[]))",
                 apply.tenantId(),
                 id,
                 index + 1,
                 stage.roleId(),
-                stage.accountId());
+                stage.accountId(),
+                normalizedOperator(stage.conditionOperator()),
+                stage.conditionAmount() == null
+                    ? null
+                    : amount(stage.conditionAmount(), "节点金额阈值", false),
+                uuidArrayText(stage.departmentIds()));
           }
           sql.execute(
               "insert into approval.request_command(tenant_id,actor_id,request_id,fingerprint,approval_id)"
@@ -538,7 +824,7 @@ public class ApprovalService
               "APPROVAL_REQUESTED",
               "approval:" + id + ":stage:1:v1",
               "approval:" + id + ":stage:1",
-              "{{action}} · {{amount}} · 第 {{stage}} 级待处理");
+              "${action} · ${amount} · 第 ${stage} 级待处理");
           return requestView(requireRequest(id));
         });
   }
@@ -654,7 +940,7 @@ public class ApprovalService
                     + ":v"
                     + (command.expectedVersion() + 1),
                 "approval:" + id + ":stage:" + (stageNumber + 1),
-                "{{action}} · {{amount}} · 第 {{stage}} 级待处理");
+                "${action} · ${amount} · 第 ${stage} 级待处理");
           return requestView(requireRequest(id));
         });
   }
@@ -886,7 +1172,7 @@ public class ApprovalService
               "APPROVAL_STAGE_REASSIGNED",
               "approval:" + id + ":reassigned:v" + (command.expectedVersion() + 1),
               "approval:" + id + ":stage:" + stageNumber,
-              "{{action}} · {{amount}} · 第 {{stage}} 级审批人已变更");
+              "${action} · ${amount} · 第 ${stage} 级审批人已变更");
           return requestView(requireRequest(id));
         });
   }
@@ -906,6 +1192,7 @@ public class ApprovalService
     // 不将漏配或停用误解释为免审批；显式配置阈值后才允许免批或审批执行。
     if (policy == null || !policy.get("active", Boolean.class))
       throw new ApprovalConflict("APPROVAL_POLICY_NOT_CONFIGURED");
+    requireEnabledType(schoolId, action);
     if (amount.compareTo(policy.get("free_below", BigDecimal.class)) < 0) return;
     if (approvalId == null) throw new ApprovalConflict("APPROVAL_REQUIRED");
     var row = requireRequestForUpdate(approvalId);
@@ -958,6 +1245,7 @@ public class ApprovalService
             schoolId);
     if (policy == null || !policy.get("active", Boolean.class))
       throw new ApprovalConflict("APPROVAL_POLICY_NOT_CONFIGURED");
+    requireEnabledType(schoolId, "ENROLLMENT_DEFER");
     int updated =
         sql.execute(
             "update approval.request set used_at=CURRENT_TIMESTAMP where id=? and used_at is null",
@@ -992,6 +1280,7 @@ public class ApprovalService
             schoolId);
     if (policy == null || !policy.get("active", Boolean.class))
       throw new ApprovalConflict("APPROVAL_POLICY_NOT_CONFIGURED");
+    requireEnabledType(schoolId, "ENROLLMENT_WITHDRAWAL");
     int updated =
         sql.execute(
             "update approval.request set used_at=CURRENT_TIMESTAMP where id=? and used_at is null",
@@ -1430,6 +1719,7 @@ public class ApprovalService
       UUID approvalId) {
     if (schoolId == null || enrollmentId == null || discountAmount == null || approvalId == null)
       throw new ApprovalConflict("APPROVAL_REQUIRED");
+    requireEnabledType(schoolId, "PROMOTION_REDEMPTION");
     var row = requireRequestForUpdate(approvalId);
     if (!"APPROVED".equals(row.get("status", String.class)))
       throw new ApprovalConflict("APPROVAL_NOT_APPROVED");
@@ -1477,6 +1767,257 @@ public class ApprovalService
             promotionId,
             couponCode(couponCode));
     return row == null ? null : row.get("id", UUID.class);
+  }
+
+  private static String normalizedOperator(String value) {
+    var operator = value == null ? "NONE" : value.strip().toUpperCase(Locale.ROOT);
+    if (!CONDITION_OPERATORS.contains(operator)) throw new IllegalArgumentException("审批节点条件运算符无效");
+    return operator;
+  }
+
+  private record StageMatch(boolean matched, String reason) {}
+
+  /** 判断节点条件是否命中：部门范围先判定，再按金额阈值判定。 */
+  private StageMatch matchStage(ApprovalPolicyStage stage, BigDecimal amount, UUID departmentId) {
+    var departments = stage.departmentIds();
+    if (!departments.isEmpty()) {
+      if (departmentId == null || !departments.contains(departmentId))
+        return new StageMatch(false, "申请人部门不在节点部门范围");
+    }
+    var operator = normalizedOperator(stage.conditionOperator());
+    if ("NONE".equals(operator))
+      return new StageMatch(true, departments.isEmpty() ? "无条件节点，命中" : "申请人部门在节点部门范围，命中");
+    var threshold = new BigDecimal(stage.conditionAmount());
+    if (amount == null) return new StageMatch(false, "该审批无金额，金额条件不命中");
+    var comparison = amount.compareTo(threshold);
+    if ("GTE".equals(operator))
+      return comparison >= 0
+          ? new StageMatch(true, "金额 " + money(amount) + " ≥ 阈值 " + money(threshold) + "，命中")
+          : new StageMatch(false, "金额 " + money(amount) + " 小于阈值 " + money(threshold) + "，跳过");
+    return comparison <= 0
+        ? new StageMatch(true, "金额 " + money(amount) + " ≤ 阈值 " + money(threshold) + "，命中")
+        : new StageMatch(false, "金额 " + money(amount) + " 大于阈值 " + money(threshold) + "，跳过");
+  }
+
+  private String targetName(ApprovalPolicyStage stage) {
+    if (stage.roleId() != null) {
+      var role =
+          sql.fetchOne("select name from identity.permission_role where id=?", stage.roleId());
+      return role == null ? "未知角色" : role.get("name", String.class);
+    }
+    if (stage.accountId() != null) {
+      var account =
+          sql.fetchOne("select login from identity.account where id=?", stage.accountId());
+      return account == null ? "未知账号" : account.get("login", String.class);
+    }
+    return "学校通用审批权限";
+  }
+
+  private String departmentName(UUID schoolId, UUID departmentId) {
+    if (departmentId == null) return null;
+    return organization.departmentUnits(schoolId).stream()
+        .filter(unit -> unit.id().equals(departmentId))
+        .map(OrganizationUnit::name)
+        .findFirst()
+        .orElse("未知部门");
+  }
+
+  /** 申请人所在部门：唯一在职员工档案的部门，缺省为空。 */
+  private UUID applicantDepartment(UUID accountId, UUID schoolId) {
+    return organization.employeeDepartmentId(schoolId, accountId);
+  }
+
+  private static String questions(int count) {
+    return String.join(",", Collections.nCopies(count, "?"));
+  }
+
+  /** 读取 Postgres uuid[] 文本字面量 {a,b}。 */
+  private static List<UUID> uuidList(String value) {
+    if (value == null) return List.of();
+    var body = value.strip();
+    if (body.startsWith("{")) body = body.substring(1, body.length() - 1);
+    if (body.isBlank()) return List.of();
+    return Arrays.stream(body.split(","))
+        .map(String::strip)
+        .filter(part -> !part.isEmpty())
+        .map(UUID::fromString)
+        .toList();
+  }
+
+  private static String uuidArrayText(List<UUID> ids) {
+    if (ids == null || ids.isEmpty()) return null;
+    return "{" + String.join(",", ids.stream().map(UUID::toString).toList()) + "}";
+  }
+
+  @Override
+  public ApprovalTypeView upsertType(UpsertApprovalType command) {
+    try (var trace = RequestTrace.open(RequestTrace.Source.APPLICATION)) {
+      return upsertTypeWithTrace(command);
+    }
+  }
+
+  private ApprovalTypeView upsertTypeWithTrace(UpsertApprovalType command) {
+    if (command == null || command.requestId() == null)
+      throw new IllegalArgumentException("需要请求标识");
+    if (command.schoolId() == null) throw new IllegalArgumentException("需要学校");
+    var action = action(command.action());
+    var name = typeName(command.name());
+    var description = typeDescription(command.description());
+    var domain = typeDomain(command.domain());
+    var active = command.active() == null || command.active();
+    var fingerprint =
+        fingerprint(
+            action,
+            name,
+            description,
+            domain,
+            Boolean.toString(active),
+            Objects.toString(command.expectedVersion(), ""));
+    var manage = actors.requireAction("APPROVAL_CONFIG_MANAGE");
+    return tx.execute(
+        manage.tenantId(),
+        () -> {
+          schools.lockTenant(manage.tenantId());
+          sql.fetch(
+              "select pg_advisory_xact_lock(hashtextextended(?,0))",
+              "approval-type:"
+                  + manage.tenantId()
+                  + ":"
+                  + manage.accountId()
+                  + ":"
+                  + command.requestId());
+          var verified = actors.requireActionInTransaction("APPROVAL_CONFIG_MANAGE");
+          if (!verified.schools().contains(command.schoolId()))
+            throw new AccessDeniedException("无该学校的审批类型配置维护权限");
+          var previous =
+              sql.fetchOne(
+                  "select fingerprint,type_id from approval.action_type_command"
+                      + " where tenant_id=? and actor_id=? and request_id=?",
+                  manage.tenantId(),
+                  manage.accountId(),
+                  command.requestId());
+          if (previous != null) {
+            if (!fingerprint.equals(previous.get("fingerprint", String.class)))
+              throw new ApprovalConflict("IDEMPOTENCY_KEY_REUSED");
+            var prior = requireType(previous.get("type_id", UUID.class));
+            if (!command.schoolId().equals(prior.get("school_id", UUID.class)))
+              throw new AccessDeniedException("当前无权读取原审批类型配置");
+            return typeView(prior);
+          }
+          if (!schools.require(command.schoolId()).active())
+            throw new AccessDeniedException("学校已停用，不能修改审批类型");
+          var existing =
+              sql.fetchOne(
+                  "select id,version from approval.action_type where school_id=? and action=? for update",
+                  command.schoolId(),
+                  action);
+          UUID id;
+          if (existing == null) {
+            if (command.expectedVersion() != null && command.expectedVersion() != 0)
+              throw new ApprovalConflict("VERSION_CONFLICT");
+            id = UUID.randomUUID();
+            sql.execute(
+                "insert into approval.action_type(id,tenant_id,school_id,action,name,description,"
+                    + "domain,active,updated_by) values (?,?,?,?,?,?,?,?,?)",
+                id,
+                manage.tenantId(),
+                command.schoolId(),
+                action,
+                name,
+                description,
+                domain,
+                active,
+                manage.accountId());
+            audit(manage, "TYPE_UPDATED", id, command.schoolId(), null, "create:" + action);
+          } else {
+            if (command.expectedVersion() != null
+                && existing.get("version", Long.class) != command.expectedVersion().longValue())
+              throw new ApprovalConflict("VERSION_CONFLICT");
+            id = existing.get("id", UUID.class);
+            var updated =
+                sql.execute(
+                    "update approval.action_type set name=?,description=?,domain=?,active=?,"
+                        + "version=version+1,updated_by=?,updated_at=CURRENT_TIMESTAMP"
+                        + " where id=? and version=?",
+                    name,
+                    description,
+                    domain,
+                    active,
+                    manage.accountId(),
+                    id,
+                    command.expectedVersion() == null
+                        ? existing.get("version", Long.class)
+                        : command.expectedVersion());
+            if (updated != 1) throw new ApprovalConflict("VERSION_CONFLICT");
+            audit(
+                manage,
+                "TYPE_UPDATED",
+                id,
+                command.schoolId(),
+                null,
+                "name,description,domain,active:" + action);
+          }
+          sql.execute(
+              "insert into approval.action_type_command(tenant_id,actor_id,request_id,fingerprint,"
+                  + "action,type_id) values (?,?,?,?,?,?)",
+              manage.tenantId(),
+              manage.accountId(),
+              command.requestId(),
+              fingerprint,
+              action,
+              id);
+          return typeView(requireType(id));
+        });
+  }
+
+  // ---------------------------------------------------------------- 审批类型内部
+
+  private Record requireType(UUID id) {
+    var row =
+        sql.fetchOne(
+            "select id,school_id,action,name,description,domain,active,version"
+                + " from approval.action_type where id=?",
+            id);
+    if (row == null) throw new IllegalArgumentException("审批类型不存在");
+    return row;
+  }
+
+  private ApprovalTypeView typeView(Record row) {
+    return new ApprovalTypeView(
+        row.get("school_id", UUID.class),
+        row.get("action", String.class),
+        row.get("name", String.class),
+        row.get("description", String.class),
+        row.get("domain", String.class),
+        row.get("active", Boolean.class),
+        row.get("version", Long.class),
+        true);
+  }
+
+  private void requireEnabledType(UUID schoolId, String action) {
+    var type =
+        sql.fetchOne(
+            "select active from approval.action_type where school_id=? and action=?",
+            schoolId,
+            action);
+    if (type != null && !type.get("active", Boolean.class))
+      throw new ApprovalConflict("APPROVAL_TYPE_DISABLED");
+  }
+
+  private String typeName(String value) {
+    if (value == null || value.isBlank()) throw new IllegalArgumentException("审批类型名称必填");
+    return text(value, 60, "审批类型名称");
+  }
+
+  private String typeDescription(String value) {
+    if (value == null || value.isBlank()) return "";
+    return text(value, 200, "审批类型说明");
+  }
+
+  private String typeDomain(String value) {
+    var domain = value == null ? null : value.strip().toUpperCase(Locale.ROOT);
+    if (!TYPE_DOMAINS.contains(domain)) throw new IllegalArgumentException("审批类型业务域无效");
+    return domain;
   }
 
   // ---------------------------------------------------------------- 工作台内部
@@ -1743,6 +2284,32 @@ public class ApprovalService
     }
   }
 
+  /** 配置页读取：优先审批配置查看，其次审批配置维护；都无权限时抛出。 */
+  private Actor requireConfigRead() {
+    try {
+      return actors.requireAction("APPROVAL_CONFIG_READ");
+    } catch (AccessDeniedException denied) {
+      return requireConfigManage();
+    }
+  }
+
+  /** 配置页维护：审批配置维护或既有审批维护二者之一即可。 */
+  private Actor requireConfigManage() {
+    try {
+      return actors.requireAction("APPROVAL_CONFIG_MANAGE");
+    } catch (AccessDeniedException denied) {
+      return actors.requireAction("APPROVAL_MANAGE");
+    }
+  }
+
+  private Actor requireConfigManageInTransaction() {
+    try {
+      return actors.requireActionInTransaction("APPROVAL_CONFIG_MANAGE");
+    } catch (AccessDeniedException denied) {
+      return actors.requireActionInTransaction("APPROVAL_MANAGE");
+    }
+  }
+
   private void requireReadable(org.teraschool.identity.api.ResourceScope scope, UUID schoolId) {
     if (schoolId == null) throw new IllegalArgumentException("需要学校");
     if (!scope.readableSchoolIds().contains(schoolId))
@@ -1781,17 +2348,22 @@ public class ApprovalService
 
   private List<ApprovalPolicyStage> policyStages(UUID policyId) {
     return sql.fetch(
-            "select target_role_id,target_account_id from approval.policy_stage"
+            "select target_role_id,target_account_id,condition_operator,condition_amount,"
+                + "department_ids::text as department_ids from approval.policy_stage"
                 + " where policy_id=? order by stage_number",
             policyId)
         .map(
             row ->
                 new ApprovalPolicyStage(
                     row.get("target_role_id", UUID.class),
-                    row.get("target_account_id", UUID.class)));
+                    row.get("target_account_id", UUID.class),
+                    row.get("condition_operator", String.class),
+                    money(row.get("condition_amount", BigDecimal.class)),
+                    uuidList(row.get("department_ids", String.class))));
   }
 
-  private ConfiguredWorkflow configuredWorkflow(UUID schoolId, String action) {
+  private ConfiguredWorkflow configuredWorkflow(
+      UUID schoolId, String action, BigDecimal amount, UUID departmentId) {
     var policy =
         sql.fetchOne(
             "select id,version from approval.policy where school_id=? and action=?",
@@ -1801,8 +2373,10 @@ public class ApprovalService
       return new ConfiguredWorkflow(null, null, List.of(new ApprovalPolicyStage(null, null)));
     var stages = policyStages(policy.get("id", UUID.class));
     if (stages.isEmpty()) stages = List.of(new ApprovalPolicyStage(null, null));
+    var matched =
+        stages.stream().filter(stage -> matchStage(stage, amount, departmentId).matched()).toList();
     return new ConfiguredWorkflow(
-        policy.get("id", UUID.class), policy.get("version", Long.class), stages);
+        policy.get("id", UUID.class), policy.get("version", Long.class), matched);
   }
 
   private void replacePolicyStages(UUID tenantId, UUID policyId, List<ApprovalPolicyStage> stages) {
@@ -1810,24 +2384,37 @@ public class ApprovalService
     for (int index = 0; index < stages.size(); index++) {
       var stage = stages.get(index);
       sql.execute(
-          "insert into approval.policy_stage(tenant_id,policy_id,stage_number,target_role_id,target_account_id)"
-              + " values (?,?,?,?,?)",
+          "insert into approval.policy_stage(tenant_id,policy_id,stage_number,target_role_id,"
+              + "target_account_id,condition_operator,condition_amount,department_ids)"
+              + " values (?,?,?,?,?,?,?,cast(? as uuid[]))",
           tenantId,
           policyId,
           index + 1,
           stage.roleId(),
-          stage.accountId());
+          stage.accountId(),
+          normalizedOperator(stage.conditionOperator()),
+          stage.conditionAmount() == null ? null : amount(stage.conditionAmount(), "节点金额阈值", false),
+          uuidArrayText(stage.departmentIds()));
     }
   }
 
   private void validateStageTargets(
       UUID tenantId, UUID schoolId, List<ApprovalPolicyStage> stages) {
+    var activeDepartments =
+        organization.departmentUnits(schoolId).stream()
+            .filter(OrganizationUnit::active)
+            .map(OrganizationUnit::id)
+            .collect(java.util.stream.Collectors.toSet());
     for (var stage : stages) {
       if (stage.roleId() != null && !roleHasEligibleApprover(tenantId, schoolId, stage.roleId()))
         throw new ApprovalConflict("APPROVAL_STAGE_NO_APPROVER");
       if (stage.accountId() != null
           && !authorization.hasActionAtSchool(stage.accountId(), "APPROVAL_DECIDE", schoolId))
         throw new ApprovalConflict("APPROVAL_STAGE_NO_APPROVER");
+      for (var departmentId : stage.departmentIds()) {
+        if (!activeDepartments.contains(departmentId))
+          throw new ApprovalConflict("APPROVAL_STAGE_DEPARTMENT_INVALID");
+      }
     }
   }
 
@@ -1866,14 +2453,34 @@ public class ApprovalService
         && authorization.hasActionAtSchool(accountId, "APPROVAL_DECIDE", schoolId);
   }
 
-  private static void validateStageShape(List<ApprovalPolicyStage> stages) {
+  private void validateStageShape(List<ApprovalPolicyStage> stages) {
     if (stages == null) return;
     if (stages.isEmpty()) throw new IllegalArgumentException("审批节点至少需要一项");
     var seen = new HashSet<String>();
     for (var stage : stages) {
       if (stage == null || (stage.roleId() == null) == (stage.accountId() == null))
         throw new IllegalArgumentException("每个审批节点须指定一个角色或账号");
-      var key = stage.roleId() == null ? "ACCOUNT:" + stage.accountId() : "ROLE:" + stage.roleId();
+      var operator = normalizedOperator(stage.conditionOperator());
+      if ("NONE".equals(operator)) {
+        if (stage.conditionAmount() != null) throw new IllegalArgumentException("无条件节点不得设置金额阈值");
+      } else {
+        if (stage.conditionAmount() == null) throw new IllegalArgumentException("金额条件节点需要阈值");
+        amount(stage.conditionAmount(), "节点金额阈值", false);
+      }
+      var departments = stage.departmentIds();
+      if (departments.stream().anyMatch(Objects::isNull)
+          || new HashSet<>(departments).size() != departments.size())
+        throw new IllegalArgumentException("审批节点部门范围不能重复或为空");
+      var departmentKey =
+          String.join(",", departments.stream().map(UUID::toString).sorted().toList());
+      var key =
+          (stage.roleId() == null ? "ACCOUNT:" + stage.accountId() : "ROLE:" + stage.roleId())
+              + "|"
+              + operator
+              + "|"
+              + Objects.toString(stage.conditionAmount(), "")
+              + "|"
+              + departmentKey;
       if (!seen.add(key)) throw new IllegalArgumentException("审批节点不能重复指定同一角色或账号");
     }
   }
@@ -1990,7 +2597,7 @@ public class ApprovalService
             "APPROVAL_READ",
             eventKey,
             "审批状态已更新",
-            "{{action}} · {{amount}} · {{status}}",
+            "${action} · ${amount} · ${status}",
             "APPROVAL",
             requestId,
             "/approval?schoolId="

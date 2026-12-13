@@ -195,6 +195,7 @@ class TeachingNotices implements BusinessNotificationPublisher {
         || notice.eventKey() == null
         || notice.eventKey().isBlank()
         || notice.eventKey().length() > 200) throw new IllegalArgumentException("站内消息事件缺少必要身份");
+    if (!enabled(notice.schoolId(), notice.kind())) return;
     var recipients = recipients(notice);
     var template =
         sql.fetchOne(
@@ -264,6 +265,16 @@ class TeachingNotices implements BusinessNotificationPublisher {
         todoKey);
   }
 
+  /** 类型停用后不再投递：缺行视为内置默认启用。 */
+  private boolean enabled(UUID schoolId, String kind) {
+    var row =
+        sql.fetchOne(
+            "select active from teaching.notification_type where school_id=? and kind=?",
+            schoolId,
+            kind);
+    return row == null || row.get("active", Boolean.class);
+  }
+
   private LinkedHashMap<UUID, Boolean> recipients(BusinessNotice notice) {
     var candidates = new LinkedHashMap<UUID, Boolean>();
     notice.accountRecipients().stream()
@@ -272,6 +283,10 @@ class TeachingNotices implements BusinessNotificationPublisher {
     notice.todoAccountRecipients().stream()
         .filter(id -> id != null)
         .forEach(id -> candidates.put(id, true));
+    // 相关人规则：消息关联账号（操作人与自定义关联人）不受业务查看权限过滤。
+    var related = new LinkedHashSet<UUID>();
+    if (notice.actorId() != null) related.add(notice.actorId());
+    notice.selfReadRecipients().stream().filter(id -> id != null).forEach(related::add);
     var roles = new LinkedHashSet<UUID>();
     var todoRoles = new LinkedHashSet<UUID>();
     notice.roleRecipients().stream().filter(id -> id != null).forEach(roles::add);
@@ -283,12 +298,14 @@ class TeachingNotices implements BusinessNotificationPublisher {
               todoRoles.add(id);
             });
     sql.fetch(
-            "select target_role_id,target_account_id from teaching.notification_recipient_rule"
-                + " where school_id=? and kind=?",
+            "select target_role_id,target_account_id,target_related"
+                + " from teaching.notification_recipient_rule where school_id=? and kind=?",
             notice.schoolId(),
             notice.kind())
         .forEach(
             row -> {
+              if (Boolean.TRUE.equals(row.get("target_related", Boolean.class)))
+                related.forEach(id -> candidates.putIfAbsent(id, false));
               var roleId = row.get("target_role_id", UUID.class);
               var accountId = row.get("target_account_id", UUID.class);
               if (roleId != null) roles.add(roleId);
@@ -313,7 +330,8 @@ class TeachingNotices implements BusinessNotificationPublisher {
         .keySet()
         .removeIf(
             accountId ->
-                !authorization.hasActionAtSchool(
+                !related.contains(accountId)
+                    && !authorization.hasActionAtSchool(
                         accountId, notice.requiredAction(), notice.schoolId())
                     && !(selfReadRecipients.contains(accountId)
                         && authorization.hasActionAtSchool(
@@ -324,11 +342,13 @@ class TeachingNotices implements BusinessNotificationPublisher {
   private static String render(String template, Map<String, String> variables, int maxLength) {
     var value = template;
     for (var entry : variables.entrySet()) {
-      if (entry.getKey() == null || !entry.getKey().matches("[a-z][a-z0-9_]{0,39}")) continue;
+      if (entry.getKey() == null || !entry.getKey().matches("[a-zA-Z][a-zA-Z0-9_]{0,39}")) continue;
       value =
           value.replace(
-              "{{" + entry.getKey() + "}}", entry.getValue() == null ? "" : entry.getValue());
+              "${" + entry.getKey() + "}", entry.getValue() == null ? "" : entry.getValue());
     }
+    // 白名单内未提供的变量渲染为空，保留模板里未知占位符不会泄露到消息正文。
+    value = value.replaceAll("\\$\\{[a-zA-Z0-9_]+}", "");
     return value.length() <= maxLength ? value : value.substring(0, maxLength);
   }
 }

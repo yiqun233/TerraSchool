@@ -178,6 +178,7 @@ class RejectedRequestAudit {
         /* 不保存原始路径文本。 */
       }
     } else if (path.equals("/api/approval/policies")) action = FailureAudit.Action.APPROVAL_POLICY;
+    else if (path.equals("/api/approval/types")) action = FailureAudit.Action.APPROVAL_POLICY;
     else if (path.equals("/api/approval/requests")) action = FailureAudit.Action.APPROVAL_REQUEST;
     else if (path.matches("/api/approval/requests/[^/]+/decide")) {
       action = FailureAudit.Action.APPROVAL_DECIDE;

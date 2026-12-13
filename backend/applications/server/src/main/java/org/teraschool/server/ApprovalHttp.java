@@ -34,6 +34,12 @@ class ApprovalHttp {
     return queries.capabilities();
   }
 
+  /** 审批类型配置能力：查看/维护/预览分别授权，学校清单取并集。 */
+  @GetMapping("/api/approval/config-capabilities")
+  ApprovalConfigCapabilities configCapabilities() {
+    return queries.configCapabilities();
+  }
+
   @GetMapping("/api/approval/policies")
   List<ApprovalPolicyView> policies(@RequestParam UUID schoolId) {
     return queries.policies(schoolId);
@@ -43,6 +49,40 @@ class ApprovalHttp {
   List<ApprovalApproverOption> approvers(
       @RequestParam UUID schoolId, @RequestParam(defaultValue = "") String search) {
     return queries.approvers(schoolId, search);
+  }
+
+  /** 审批类型目录：内置动作 + 显示名/说明/业务域/启停。 */
+  @GetMapping("/api/approval/types")
+  List<ApprovalTypeView> types(@RequestParam UUID schoolId) {
+    return queries.types(schoolId);
+  }
+
+  /** 审批类型维护：显示名、说明、业务域与启停，带版本号与幂等号。 */
+  @PostMapping(value = "/api/approval/types", consumes = "application/json")
+  ApprovalTypeView upsertType(@RequestBody UpsertApprovalType command) {
+    return commands.upsertType(command);
+  }
+
+  /** 路径预览：按金额与部门判断这类单子会命中哪些节点。 */
+  @GetMapping("/api/approval/preview")
+  ApprovalPathPreview preview(
+      @RequestParam UUID schoolId,
+      @RequestParam String action,
+      @RequestParam(required = false) String amount,
+      @RequestParam(required = false) UUID departmentId) {
+    return queries.previewPath(schoolId, action, money(amount, "金额"), departmentId);
+  }
+
+  /** 影响预览：该类型当前在途审批单数、涉及金额与学校清单。 */
+  @GetMapping("/api/approval/impact")
+  ApprovalImpact impact(@RequestParam String action) {
+    return queries.impact(action);
+  }
+
+  /** 节点部门范围候选：同校启用中的部门。 */
+  @GetMapping("/api/approval/departments")
+  List<ApprovalDepartmentOption> departments(@RequestParam UUID schoolId) {
+    return queries.departments(schoolId);
   }
 
   @GetMapping("/api/approval/requests")
@@ -208,6 +248,15 @@ class ApprovalHttp {
       return LocalDate.parse(value.trim());
     } catch (DateTimeParseException error) {
       throw new IllegalArgumentException(label + "格式应为 yyyy-MM-dd");
+    }
+  }
+
+  private static java.math.BigDecimal money(String value, String label) {
+    if (value == null || value.isBlank()) return null;
+    try {
+      return new java.math.BigDecimal(value.trim());
+    } catch (NumberFormatException error) {
+      throw new IllegalArgumentException(label + "格式无效");
     }
   }
 }
