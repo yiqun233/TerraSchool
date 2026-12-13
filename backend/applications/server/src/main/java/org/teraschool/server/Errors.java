@@ -136,6 +136,12 @@ class Errors {
     return problem(409, error.code());
   }
 
+  @ExceptionHandler(org.teraschool.servicerecords.api.ServiceRecordsConflict.class)
+  ResponseEntity<ProblemDetail> serviceRecordsConflict(
+      org.teraschool.servicerecords.api.ServiceRecordsConflict error) {
+    return problem(409, error.code());
+  }
+
   @ExceptionHandler(org.teraschool.teaching.api.ClassOperationConflict.class)
   ResponseEntity<ProblemDetail> classOperationConflict(
       org.teraschool.teaching.api.ClassOperationConflict error) {

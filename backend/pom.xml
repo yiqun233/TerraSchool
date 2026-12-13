@@ -25,6 +25,7 @@
         <module>modules/report</module>
         <module>modules/migration</module>
         <module>modules/admissions</module>
+        <module>modules/servicerecords</module>
         <module>applications/server</module>
     </modules>
     <properties>

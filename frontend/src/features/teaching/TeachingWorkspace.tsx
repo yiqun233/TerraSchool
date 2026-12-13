@@ -59,6 +59,8 @@ import { LESSON_STATUS, TeacherWorkbenchPanel } from "./TeachingPanels";
 import { storedClashNotes } from "./clashNotes";
 import { ClassRestDayTab } from "./ClassRestDayTab";
 import { ClassSettingsPanel } from "./ClassSettingsPanel";
+import { ExamPanel } from "../service-records/ExamPanel";
+import { InterviewPanel } from "../service-records/InterviewPanel";
 import {
   AttendanceReportPanel,
   ResourceDailyPanel,
@@ -1760,6 +1762,26 @@ export function TeachingWorkspace({
                     onError={setError}
                     onUnauthorized={onUnauthorized}
                   />
+                ),
+              },
+              {
+                key: "service-records",
+                label: "服务记录",
+                children: (
+                  <>
+                    <InterviewPanel
+                      compact
+                      fixedSchoolId={current}
+                      fixedClassId={classId}
+                      onUnauthorized={onUnauthorized}
+                    />
+                    <ExamPanel
+                      compact
+                      fixedSchoolId={current}
+                      fixedClassId={classId}
+                      onUnauthorized={onUnauthorized}
+                    />
+                  </>
                 ),
               },
               {

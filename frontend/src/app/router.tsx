@@ -55,6 +55,12 @@ const StudentsPage = lazy(async () => {
   return { default: withUnauthorized(StudentDirectory) };
 });
 
+const ServiceRecordsPage = lazy(async () => {
+  const { ServiceRecordsWorkspace } =
+    await import("../features/service-records/ServiceRecordsWorkspace");
+  return { default: withUnauthorized(ServiceRecordsWorkspace) };
+});
+
 const ProductsPage = lazy(async () => {
   const { ProductCatalogWorkspace } =
     await import("../features/product/ProductCatalog");
@@ -681,6 +687,16 @@ export const router = createBrowserRouter([
       { path: "portal/notifications", element: <PortalNotificationsPage /> },
       { path: "students", element: <StudentsPage /> },
       { path: "students/merge-records", element: <MergeRecordsRoute /> },
+      {
+        path: "service-records",
+        element: <Navigate to="/service-records/interviews" replace />,
+      },
+      {
+        path: "service-records/interviews",
+        element: <ServiceRecordsPage />,
+      },
+      { path: "service-records/exams", element: <ServiceRecordsPage /> },
+      { path: "service-records/renewals", element: <ServiceRecordsPage /> },
       { path: "products", element: <ProductsPage /> },
       { path: "enrollment", element: <EnrollmentPage /> },
       { path: "enrollment/class-batches", element: <ClassBatchPage /> },
