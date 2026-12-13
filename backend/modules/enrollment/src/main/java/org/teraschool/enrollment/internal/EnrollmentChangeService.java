@@ -25,6 +25,7 @@ import org.teraschool.enrollment.api.DiscountApproval;
 import org.teraschool.enrollment.api.EnrollmentConflict;
 import org.teraschool.enrollment.api.EnrollmentCorrections;
 import org.teraschool.enrollment.api.EnrollmentPaymentEvidence;
+import org.teraschool.enrollment.api.SuspensionRequests;
 import org.teraschool.identity.api.Actor;
 import org.teraschool.identity.api.CurrentActor;
 import org.teraschool.identity.api.ResourceScope;
@@ -41,10 +42,15 @@ import org.teraschool.platform.api.TenantTransactions;
  */
 @Service
 class EnrollmentChangeService
-    implements EnrollmentCorrections, ClassWithdrawals, DeferralRequests, CustomQuotes {
+    implements EnrollmentCorrections,
+        ClassWithdrawals,
+        DeferralRequests,
+        CustomQuotes,
+        SuspensionRequests {
   private static final String CORRECT = "ENROLLMENT_CORRECT";
   private static final String WITHDRAW = "ENROLLMENT_WITHDRAW";
   private static final String DEFER = "ENROLLMENT_DEFER";
+  private static final String SUSPEND = "ENROLLMENT_SUSPEND";
   private static final String CUSTOM_QUOTE = "ENROLLMENT_CUSTOM_QUOTE";
 
   /** 同一报名的延期应用次数上限；超过后要求重新评估有效期而不是无限顺延。 */
@@ -690,6 +696,335 @@ class EnrollmentChangeService
                 enrollmentId)
             .get(0, Integer.class);
     return count == null ? 0 : count;
+  }
+
+  // ---------------------------------------------------------------- 停课
+
+  @Override
+  public SuspensionView request(UUID enrollmentId, RequestSuspension command) {
+    if (enrollmentId == null || command == null || command.requestId() == null)
+      throw new IllegalArgumentException("需要报名与请求身份");
+    var suspendFrom = date(command.suspendFrom(), "停课开始日");
+    var plannedResumeOn = date(command.plannedResumeOn(), "计划复课日");
+    if (!plannedResumeOn.isAfter(suspendFrom))
+      throw new EnrollmentConflict("SUSPENSION_RESUME_MUST_FOLLOW_START");
+    if (plannedResumeOn.toEpochDay() - suspendFrom.toEpochDay() > 365)
+      throw new IllegalArgumentException("单次停课不能超过 365 天");
+    var reasonKind = suspensionReason(command.reasonKind());
+    var reason = text(command.reason(), 200, "停课原因");
+    if (reason == null) throw new IllegalArgumentException("需要停课原因");
+    var actor = actors.requireAction(SUSPEND);
+    try (var trace = RequestTrace.open(RequestTrace.Source.APPLICATION)) {
+      return tx.execute(
+          actor.tenantId(),
+          () -> {
+            schools.lockTenant(actor.tenantId());
+            var verified = actors.requireActionInTransaction(SUSPEND);
+            var enrollment = requireEnrollmentForUpdate(enrollmentId);
+            var schoolId = enrollment.get("school_id", UUID.class);
+            if (!verified.schools().contains(schoolId))
+              throw new AccessDeniedException("无该学校的报名停课权限");
+            if (!schools.require(schoolId).active()) throw new AccessDeniedException("学校已停用");
+            if (!"ACTIVE".equals(enrollment.get("status", String.class)))
+              throw new EnrollmentConflict("ENROLLMENT_NOT_ACTIVE");
+            var currentUntil = enrollment.get("valid_until", LocalDate.class);
+            if (currentUntil == null)
+              throw new EnrollmentConflict("ENROLLMENT_TERM_NOT_CONFIGURED");
+            var digest =
+                fingerprint(
+                    "SUSPENSION_REQUEST",
+                    enrollmentId.toString(),
+                    suspendFrom.toString(),
+                    plannedResumeOn.toString(),
+                    reasonKind,
+                    reason,
+                    currentUntil.toString());
+            var prior =
+                previousRequest(verified, command.requestId(), "SUSPENSION_REQUEST", digest);
+            if (prior != null) return suspensionView(prior);
+            var open =
+                sql.fetchOne(
+                    "select id,status from enrollment.enrollment_suspension"
+                        + " where enrollment_id=? and status in ('PENDING','ACTIVE') for update",
+                    enrollmentId);
+            if (open != null) {
+              if ("ACTIVE".equals(open.get("status", String.class)))
+                throw new EnrollmentConflict("SUSPENSION_ALREADY_ACTIVE");
+              throw new EnrollmentConflict("SUSPENSION_ALREADY_OPEN");
+            }
+            var id = UUID.randomUUID();
+            sql.execute(
+                "insert into enrollment.enrollment_suspension"
+                    + "(id,tenant_id,school_id,enrollment_id,request_id,fingerprint,reason_kind,reason,"
+                    + "suspend_from,planned_resume_on,status,valid_until_before,extension_days,requested_by)"
+                    + " values (?,?,?,?,?,?,?,?,?,?,'PENDING',?,?,?)",
+                id,
+                actor.tenantId(),
+                schoolId,
+                enrollmentId,
+                command.requestId().toString(),
+                digest,
+                reasonKind,
+                reason,
+                suspendFrom,
+                plannedResumeOn,
+                currentUntil,
+                (int) (plannedResumeOn.toEpochDay() - suspendFrom.toEpochDay()),
+                actor.accountId());
+            rememberRequest(verified, command.requestId(), "SUSPENSION_REQUEST", id, digest);
+            audit(
+                actor,
+                "SUSPENSION_REQUESTED",
+                id,
+                schoolId,
+                truncate(
+                    "window=" + suspendFrom + "~" + plannedResumeOn + ";reason=" + reasonKind,
+                    400));
+            return suspensionView(id);
+          });
+    }
+  }
+
+  @Override
+  public SuspensionView apply(UUID suspensionId, ApplySuspension command) {
+    if (suspensionId == null || command == null || command.requestId() == null)
+      throw new IllegalArgumentException("需要停课登记与请求身份");
+    if (command.approvalId() == null) throw new EnrollmentConflict("SUSPENSION_APPROVAL_REQUIRED");
+    var actor = actors.requireAction(SUSPEND);
+    try (var trace = RequestTrace.open(RequestTrace.Source.APPLICATION)) {
+      return tx.execute(
+          actor.tenantId(),
+          () -> {
+            schools.lockTenant(actor.tenantId());
+            var verified = actors.requireActionInTransaction(SUSPEND);
+            var row = requireSuspensionForUpdate(suspensionId);
+            var schoolId = row.get("school_id", UUID.class);
+            if (!verified.schools().contains(schoolId))
+              throw new AccessDeniedException("无该学校的报名停课权限");
+            if (!schools.require(schoolId).active()) throw new AccessDeniedException("学校已停用");
+            var digest =
+                fingerprint(
+                    "SUSPENSION_APPLY", suspensionId.toString(), command.approvalId().toString());
+            var prior = previousRequest(verified, command.requestId(), "SUSPENSION_APPLY", digest);
+            if (prior != null) return suspensionView(prior);
+            if (!"PENDING".equals(row.get("status", String.class)))
+              throw new EnrollmentConflict("SUSPENSION_NOT_PENDING");
+            var enrollmentId = row.get("enrollment_id", UUID.class);
+            var suspendFrom = row.get("suspend_from", LocalDate.class);
+            var plannedResumeOn = row.get("planned_resume_on", LocalDate.class);
+            var enrollment = requireEnrollmentForUpdate(enrollmentId);
+            var currentUntil = enrollment.get("valid_until", LocalDate.class);
+            if (currentUntil == null)
+              throw new EnrollmentConflict("ENROLLMENT_TERM_NOT_CONFIGURED");
+            // 申请后有效期被其他动作改过时不允许按旧基准顺延，避免覆盖别人的延期结果。
+            if (!currentUntil.equals(row.get("valid_until_before", LocalDate.class)))
+              throw new EnrollmentConflict("SUSPENSION_ENROLLMENT_CHANGED");
+            if (approvals.consumeSuspend(
+                schoolId, enrollmentId, suspendFrom, plannedResumeOn, command.approvalId()))
+              throw new EnrollmentConflict("APPROVAL_ALREADY_USED");
+            var days = (int) (plannedResumeOn.toEpochDay() - suspendFrom.toEpochDay());
+            var extendedUntil = currentUntil.plusDays(days);
+            int updatedEnrollment =
+                sql.execute(
+                    "update enrollment.enrollment set valid_until=?,version=version+1"
+                        + " where id=? and version=?",
+                    extendedUntil,
+                    enrollmentId,
+                    enrollment.get("version", Long.class));
+            if (updatedEnrollment != 1) throw new EnrollmentConflict("VERSION_CONFLICT");
+            sql.execute(
+                "update enrollment.enrollment_suspension set status='ACTIVE',approval_id=?,"
+                    + "valid_until_after=?,applied_by=?,applied_at=CURRENT_TIMESTAMP,"
+                    + "version=version+1 where id=?",
+                command.approvalId(),
+                extendedUntil,
+                actor.accountId(),
+                suspensionId);
+            rememberRequest(
+                verified, command.requestId(), "SUSPENSION_APPLY", suspensionId, digest);
+            audit(
+                actor,
+                "SUSPENSION_APPLIED",
+                suspensionId,
+                schoolId,
+                truncate("until=" + currentUntil + "->" + extendedUntil + ";days=" + days, 400));
+            return suspensionView(suspensionId);
+          });
+    }
+  }
+
+  @Override
+  public SuspensionView resume(UUID suspensionId, ResumeSuspension command) {
+    if (suspensionId == null || command == null || command.requestId() == null)
+      throw new IllegalArgumentException("需要停课登记与请求身份");
+    var resumedOn = date(command.resumedOn(), "实际复课日期");
+    var actor = actors.requireAction(SUSPEND);
+    try (var trace = RequestTrace.open(RequestTrace.Source.APPLICATION)) {
+      return tx.execute(
+          actor.tenantId(),
+          () -> {
+            schools.lockTenant(actor.tenantId());
+            var verified = actors.requireActionInTransaction(SUSPEND);
+            var row = requireSuspensionForUpdate(suspensionId);
+            var schoolId = row.get("school_id", UUID.class);
+            if (!verified.schools().contains(schoolId))
+              throw new AccessDeniedException("无该学校的报名停课权限");
+            if (!schools.require(schoolId).active()) throw new AccessDeniedException("学校已停用");
+            var digest =
+                fingerprint("SUSPENSION_RESUME", suspensionId.toString(), resumedOn.toString());
+            var prior = previousRequest(verified, command.requestId(), "SUSPENSION_RESUME", digest);
+            if (prior != null) return suspensionView(prior);
+            if (!"ACTIVE".equals(row.get("status", String.class)))
+              throw new EnrollmentConflict("SUSPENSION_NOT_ACTIVE");
+            var suspendFrom = row.get("suspend_from", LocalDate.class);
+            var plannedResumeOn = row.get("planned_resume_on", LocalDate.class);
+            if (!resumedOn.isAfter(suspendFrom))
+              throw new EnrollmentConflict("SUSPENSION_RESUME_MUST_FOLLOW_START");
+            if (resumedOn.isAfter(plannedResumeOn))
+              throw new EnrollmentConflict("SUSPENSION_RESUME_AFTER_PLAN");
+            var enrollmentId = row.get("enrollment_id", UUID.class);
+            var enrollment = requireEnrollmentForUpdate(enrollmentId);
+            var before = row.get("valid_until_before", LocalDate.class);
+            var plannedDays = (int) (plannedResumeOn.toEpochDay() - suspendFrom.toEpochDay());
+            var plannedUntil = before.plusDays(plannedDays);
+            if (!plannedUntil.equals(enrollment.get("valid_until", LocalDate.class)))
+              throw new EnrollmentConflict("SUSPENSION_ENROLLMENT_CHANGED");
+            // 提前复课按实际停课天数收缩顺延，顺延前/后都留在登记行上。
+            var actualDays = (int) (resumedOn.toEpochDay() - suspendFrom.toEpochDay());
+            var resumedUntil = before.plusDays(actualDays);
+            int updatedEnrollment =
+                sql.execute(
+                    "update enrollment.enrollment set valid_until=?,version=version+1"
+                        + " where id=? and version=?",
+                    resumedUntil,
+                    enrollmentId,
+                    enrollment.get("version", Long.class));
+            if (updatedEnrollment != 1) throw new EnrollmentConflict("VERSION_CONFLICT");
+            sql.execute(
+                "update enrollment.enrollment_suspension set status='RESUMED',resumed_on=?,"
+                    + "extension_days=?,valid_until_after=?,resumed_by=?,"
+                    + "resumed_at=CURRENT_TIMESTAMP,version=version+1 where id=?",
+                resumedOn,
+                actualDays,
+                resumedUntil,
+                actor.accountId(),
+                suspensionId);
+            rememberRequest(
+                verified, command.requestId(), "SUSPENSION_RESUME", suspensionId, digest);
+            audit(
+                actor,
+                "SUSPENSION_RESUMED",
+                suspensionId,
+                schoolId,
+                truncate(
+                    "resumed=" + resumedOn + ";until=" + plannedUntil + "->" + resumedUntil, 400));
+            return suspensionView(suspensionId);
+          });
+    }
+  }
+
+  @Override
+  public SuspensionView cancel(UUID suspensionId, CancelSuspension command) {
+    if (suspensionId == null || command == null || command.requestId() == null)
+      throw new IllegalArgumentException("需要停课登记与请求身份");
+    var reason = text(command.reason(), 200, "撤销原因");
+    if (reason == null) throw new IllegalArgumentException("需要撤销原因");
+    var actor = actors.requireAction(SUSPEND);
+    try (var trace = RequestTrace.open(RequestTrace.Source.APPLICATION)) {
+      return tx.execute(
+          actor.tenantId(),
+          () -> {
+            schools.lockTenant(actor.tenantId());
+            var verified = actors.requireActionInTransaction(SUSPEND);
+            var row = requireSuspensionForUpdate(suspensionId);
+            var schoolId = row.get("school_id", UUID.class);
+            if (!verified.schools().contains(schoolId))
+              throw new AccessDeniedException("无该学校的报名停课权限");
+            if (!schools.require(schoolId).active()) throw new AccessDeniedException("学校已停用");
+            var digest = fingerprint("SUSPENSION_CANCEL", suspensionId.toString(), reason);
+            var prior = previousRequest(verified, command.requestId(), "SUSPENSION_CANCEL", digest);
+            if (prior != null) return suspensionView(prior);
+            if (!"PENDING".equals(row.get("status", String.class)))
+              throw new EnrollmentConflict("SUSPENSION_NOT_PENDING");
+            sql.execute(
+                "update enrollment.enrollment_suspension set status='CANCELED',"
+                    + "version=version+1 where id=?",
+                suspensionId);
+            rememberRequest(
+                verified, command.requestId(), "SUSPENSION_CANCEL", suspensionId, digest);
+            audit(
+                actor,
+                "SUSPENSION_CANCELED",
+                suspensionId,
+                schoolId,
+                truncate("reason=" + reason, 400));
+            return suspensionView(suspensionId);
+          });
+    }
+  }
+
+  @Override
+  public List<SuspensionView> suspensions(UUID enrollmentId) {
+    if (enrollmentId == null) throw new IllegalArgumentException("需要报名");
+    var scope = actors.requireResourceScope("ENROLLMENT");
+    return tx.execute(
+        scope.tenantId(),
+        () -> {
+          requireReadable(scope, enrollmentId);
+          return sql.fetch(
+                  "select * from enrollment.enrollment_suspension where enrollment_id=?"
+                      + " order by suspend_from desc,created_at desc",
+                  enrollmentId)
+              .map(this::suspensionRow);
+        });
+  }
+
+  private SuspensionView suspensionView(UUID id) {
+    var row = sql.fetchOne("select * from enrollment.enrollment_suspension where id=?", id);
+    if (row == null) throw new IllegalArgumentException("停课登记不存在");
+    return suspensionRow(row);
+  }
+
+  private SuspensionView suspensionRow(Record row) {
+    return new SuspensionView(
+        row.get("id", UUID.class),
+        row.get("enrollment_id", UUID.class),
+        row.get("suspend_from", LocalDate.class).toString(),
+        row.get("planned_resume_on", LocalDate.class).toString(),
+        row.get("resumed_on", LocalDate.class) == null
+            ? null
+            : row.get("resumed_on", LocalDate.class).toString(),
+        row.get("reason_kind", String.class),
+        row.get("reason", String.class),
+        row.get("status", String.class),
+        row.get("approval_id", UUID.class),
+        row.get("valid_until_before", LocalDate.class) == null
+            ? null
+            : row.get("valid_until_before", LocalDate.class).toString(),
+        row.get("valid_until_after", LocalDate.class) == null
+            ? null
+            : row.get("valid_until_after", LocalDate.class).toString(),
+        row.get("extension_days", Integer.class),
+        row.get("requested_by", UUID.class),
+        row.get("applied_by", UUID.class),
+        timestamp(row.get("applied_at", OffsetDateTime.class)),
+        row.get("resumed_by", UUID.class),
+        timestamp(row.get("resumed_at", OffsetDateTime.class)),
+        timestamp(row.get("created_at", OffsetDateTime.class)));
+  }
+
+  private Record requireSuspensionForUpdate(UUID id) {
+    var row =
+        sql.fetchOne("select * from enrollment.enrollment_suspension where id=? for update", id);
+    if (row == null) throw new AccessDeniedException("停课登记不存在或不可访问");
+    return row;
+  }
+
+  private String suspensionReason(String value) {
+    var kind = value == null ? null : value.strip().toUpperCase(java.util.Locale.ROOT);
+    if (kind == null || !java.util.Set.of("ILLNESS", "ABROAD", "OTHER").contains(kind))
+      throw new IllegalArgumentException("停课原因须为疾病(ILLNESS)、出国(ABROAD)或其他(OTHER)");
+    return kind;
   }
 
   // ---------------------------------------------------------------- 自选课一次性报价

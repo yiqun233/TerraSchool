@@ -24,4 +24,5 @@ public record ApprovalRequestView(
     Long policyVersion,
     java.util.UUID promotionId,
     String couponCode,
-    UUID trialRequestId) {}
+    UUID trialRequestId,
+    LocalDate requestedFrom) {}

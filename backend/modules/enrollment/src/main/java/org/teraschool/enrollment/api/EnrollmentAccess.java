@@ -41,6 +41,15 @@ public interface EnrollmentAccess {
     }
   }
 
+  /**
+   * 报名在给定日期是否处于停课冻结期；返回空表示当日可出勤与课消。
+   *
+   * <p>冻结区间是左闭右开：停课开始日起冻结，复课当日（实际复课优先于计划复课）恢复。
+   */
+  SuspensionWindow suspensionOn(UUID enrollmentId, LocalDate date);
+
+  record SuspensionWindow(UUID suspensionId, LocalDate suspendFrom, LocalDate resumeOn) {}
+
   EnrollmentRef require(UUID enrollmentId);
 
   /**
