@@ -49,7 +49,7 @@ class Errors {
 
   @ExceptionHandler(RuntimeException.class)
   ResponseEntity<ProblemDetail> unexpected(RuntimeException error) {
- 
+
     if (error instanceof org.springframework.web.ErrorResponse response)
       return problem(response.getStatusCode().value(), "REQUEST_REJECTED");
     return problem(500, "OPERATION_FAILED");

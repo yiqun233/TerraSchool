@@ -187,6 +187,14 @@ class AuditedChannelCommands
   }
 
   @Override
+  public CustomerFollowupQueries.Followup createForStudent(StudentFollowupCreate command) {
+    return invoke(
+        FailureAudit.Action.CUSTOMER_FOLLOWUP_CREATE,
+        command == null ? null : command.studentId(),
+        () -> followups.createForStudent(command));
+  }
+
+  @Override
   public CustomerFollowupQueries.FollowupPage list(UUID customerId, int page, int size) {
     return invoke(
         FailureAudit.Action.CUSTOMER_FOLLOWUP_READ,

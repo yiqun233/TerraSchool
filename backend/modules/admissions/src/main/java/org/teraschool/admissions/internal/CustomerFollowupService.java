@@ -14,6 +14,7 @@ import org.springframework.security.access.AccessDeniedException;
 import org.springframework.stereotype.Service;
 import org.teraschool.admissions.api.CustomerConflict;
 import org.teraschool.admissions.api.CustomerFollowupCommands.FollowupCreate;
+import org.teraschool.admissions.api.CustomerFollowupCommands.StudentFollowupCreate;
 import org.teraschool.admissions.api.CustomerFollowupQueries;
 import org.teraschool.identity.api.CurrentActor;
 import org.teraschool.identity.api.ResourceScope;
@@ -56,6 +57,22 @@ class CustomerFollowupService implements CustomerFollowupQueries {
             && (!scope.maintainableSchoolIds().contains(school)
                 || !schools.require(school).active())))
       throw new AccessDeniedException("无客户跟进权限或学校已停用");
+    return school;
+  }
+
+  /**
+   * 续费转跟进的委托路径：调用方已用 RENEWAL_INTENT_WRITE 授权，这里只确认客户存在且学校在本人读取范围内。
+   *
+   * <p>不套用客户归属范围：拟转跟进的客户可能属于其他课程顾问，学习顾问仍需能把续费线索交回招生。
+   */
+  private UUID requireReadableCustomer(ResourceScope scope, UUID customerId) {
+    var customer =
+        sql.fetchOne(
+            "select school_id from admissions.customer where id=? and in_pool=false and merged_into_id is null",
+            customerId);
+    if (customer == null) throw new AccessDeniedException("客户不存在或不可访问");
+    var school = customer.get("school_id", UUID.class);
+    if (!scope.readableSchoolIds().contains(school)) throw new AccessDeniedException("无客户读取权限");
     return school;
   }
 
@@ -315,6 +332,32 @@ class CustomerFollowupService implements CustomerFollowupQueries {
   }
 
   Followup create(UUID customerId, FollowupCreate command) {
+    return createInternal(customerId, command, true);
+  }
+
+  Followup createForStudent(StudentFollowupCreate command) {
+    if (command == null || command.studentId() == null || command.requestId() == null)
+      throw new IllegalArgumentException("需要学员和请求身份");
+    var scope = actors.requireResourceScope("CUSTOMER");
+    var customerId =
+        tx.execute(
+            scope.tenantId(),
+            () -> {
+              var verified = actors.requireResourceScopeInTransaction("CUSTOMER");
+              var link =
+                  sql.fetchOne(
+                      "select customer_id from admissions.customer_student_link"
+                          + " where tenant_id=? and student_id=? order by created_at desc,customer_id limit 1",
+                      verified.tenantId(),
+                      command.studentId());
+              if (link == null) throw new CustomerConflict("CUSTOMER_LINK_MISSING");
+              return link.get("customer_id", UUID.class);
+            });
+    return createInternal(customerId, command.followup(), false);
+  }
+
+  private Followup createInternal(
+      UUID customerId, FollowupCreate command, boolean requireCustomerWrite) {
     if (customerId == null || command == null || command.requestId() == null)
       throw new IllegalArgumentException("需要客户和请求身份");
     var content = command.content() == null ? "" : command.content().strip();
@@ -353,7 +396,10 @@ class CustomerFollowupService implements CustomerFollowupQueries {
         () -> {
           schools.lockTenant(scope.tenantId());
           var verified = actors.requireResourceScopeInTransaction("CUSTOMER");
-          var school = authorize(verified, customerId, true);
+          var school =
+              requireCustomerWrite
+                  ? authorize(verified, customerId, true)
+                  : requireReadableCustomer(verified, customerId);
           var previous =
               sql.fetchOne(
                   "select customer_id,followup_id,fingerprint from admissions.customer_followup_request where actor_id=? and request_id=?",
