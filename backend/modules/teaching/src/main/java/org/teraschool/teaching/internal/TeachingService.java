@@ -75,6 +75,7 @@ public class TeachingService implements TeachingQueries, TeachingCommands, Consu
   private final SchedulingConstraints schedulingConstraints;
   private final TeachingClock clock;
   private final ExternalWritebacks writebacks;
+  private final org.teraschool.organization.api.Supervision supervision;
 
   public TeachingService(
       CurrentActor actors,
@@ -101,7 +102,8 @@ public class TeachingService implements TeachingQueries, TeachingCommands, Consu
       TeacherCourseEligibility eligibility,
       SchedulingConstraints schedulingConstraints,
       TeachingClock clock,
-      ExternalWritebacks writebacks) {
+      ExternalWritebacks writebacks,
+      org.teraschool.organization.api.Supervision supervision) {
     this.actors = actors;
     this.tx = tx;
     this.sql = sql;
@@ -127,6 +129,7 @@ public class TeachingService implements TeachingQueries, TeachingCommands, Consu
     this.schedulingConstraints = schedulingConstraints;
     this.clock = clock;
     this.writebacks = writebacks;
+    this.supervision = supervision;
   } // ---------------------------------------------------------------- 查询
 
   @Override
@@ -431,6 +434,13 @@ public class TeachingService implements TeachingQueries, TeachingCommands, Consu
           var args = TeachingCurriculumScope.baseArguments(schoolId);
           var curriculumPredicate =
               TeachingCurriculumScope.classPredicate(curriculumScope, "c", args);
+          var supervisionPredicate =
+              TeachingClassScope.predicate(
+                  supervision.teamScopes(scope.readableSchoolIds(), scope.accountId()),
+                  scope.tenantId(),
+                  schoolId,
+                  scope.accountId(),
+                  args);
           args.add(200);
           return sql.fetch(
                   "select c.id,c.school_id,c.curriculum_id,c.name,c.status,c.schedule_locked,c.version,c.group_training,c.capacity,c.class_type,"
@@ -440,6 +450,7 @@ public class TeachingService implements TeachingQueries, TeachingCommands, Consu
                       + " join product.curriculum cur on cur.id=c.curriculum_id"
                       + " where c.school_id=?"
                       + curriculumPredicate
+                      + supervisionPredicate
                       + " order by c.name, c.id limit ?",
                   args.toArray())
               .map(row -> classView(row, schoolName));

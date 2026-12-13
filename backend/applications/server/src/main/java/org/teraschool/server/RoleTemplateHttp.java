@@ -4,6 +4,8 @@ import java.util.*;
 import org.springframework.web.bind.annotation.*;
 import org.teraschool.identity.api.RoleCurriculumScopeManagement;
 import org.teraschool.identity.api.RoleCurriculumScopeManagement.*;
+import org.teraschool.identity.api.RoleSupervisionScopeManagement;
+import org.teraschool.identity.api.RoleSupervisionScopeManagement.*;
 import org.teraschool.identity.api.RoleTemplateManagement;
 import org.teraschool.identity.api.RoleTemplateManagement.*;
 
@@ -12,10 +14,15 @@ import org.teraschool.identity.api.RoleTemplateManagement.*;
 class RoleTemplateHttp {
   private final RoleTemplateManagement roles;
   private final RoleCurriculumScopeManagement curriculumScopes;
+  private final RoleSupervisionScopeManagement supervisionScopes;
 
-  RoleTemplateHttp(RoleTemplateManagement roles, RoleCurriculumScopeManagement curriculumScopes) {
+  RoleTemplateHttp(
+      RoleTemplateManagement roles,
+      RoleCurriculumScopeManagement curriculumScopes,
+      RoleSupervisionScopeManagement supervisionScopes) {
     this.roles = roles;
     this.curriculumScopes = curriculumScopes;
+    this.supervisionScopes = supervisionScopes;
   }
 
   @GetMapping
@@ -67,6 +74,23 @@ class RoleTemplateHttp {
   List<CurriculumScope> replaceCurriculumScopes(
       @PathVariable UUID id, @RequestBody CurriculumScopeChange input) {
     return curriculumScopes.replaceCurriculumScopes(id, input);
+  }
+
+  @GetMapping("/{id}/supervision-scopes")
+  List<SupervisionScope> supervisionScopes(@PathVariable UUID id) {
+    return supervisionScopes.supervisionScopes(id);
+  }
+
+  @PostMapping(value = "/{id}/supervision-scopes/preview", consumes = "application/json")
+  SupervisionScopePreview previewSupervisionScopes(
+      @PathVariable UUID id, @RequestBody SupervisionScopeChange input) {
+    return supervisionScopes.previewSupervisionScopes(id, input);
+  }
+
+  @PostMapping(value = "/{id}/supervision-scopes/replace", consumes = "application/json")
+  List<SupervisionScope> replaceSupervisionScopes(
+      @PathVariable UUID id, @RequestBody SupervisionScopeChange input) {
+    return supervisionScopes.replaceSupervisionScopes(id, input);
   }
 
   @PostMapping(value = "/{id}/replace", consumes = "application/json")

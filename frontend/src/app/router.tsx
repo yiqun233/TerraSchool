@@ -72,6 +72,12 @@ const WorkbenchPage = lazy(async () => {
   return { default: withUnauthorized(WorkbenchPage) };
 });
 
+const AdvisorWorkbenchPage = lazy(async () => {
+  const { AdvisorWorkbenchPage } =
+    await import("../features/workbench/AdvisorWorkbenchPage");
+  return { default: withUnauthorized(AdvisorWorkbenchPage) };
+});
+
 const ClassBatchPage = lazy(async () => {
   const { ClassBatchWorkspace } =
     await import("../features/enrollment/ClassBatchWorkspace");
@@ -648,6 +654,7 @@ export const router = createBrowserRouter([
     children: [
       { index: true, element: <StartPage /> },
       { path: "workbench", element: <WorkbenchPage /> },
+      { path: "advisor-workbench", element: <AdvisorWorkbenchPage /> },
       { path: "start", element: <PendingAccessPage /> },
       { path: "organization", element: <OrganizationPage /> },
       { path: "employees", element: <EmployeesPage /> },

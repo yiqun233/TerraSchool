@@ -97,6 +97,9 @@ public interface OrganizationQueries {
 
   boolean isActiveStudentAssignee(java.util.UUID schoolId, java.util.UUID accountId);
 
+  /** 校验账号是否为该校在职员工（含共享校）；不要求调用方持有分派动作，供分派类流程校验目标学习顾问。 */
+  boolean isActiveSchoolEmployee(java.util.UUID schoolId, java.util.UUID accountId);
+
   /** 转学员继承只能用本校在职的当前客户负责人，调用方不能指定其他账号。 */
   boolean isActiveCustomerConversionOwner(java.util.UUID schoolId);
 

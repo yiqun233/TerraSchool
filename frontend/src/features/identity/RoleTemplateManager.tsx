@@ -25,6 +25,7 @@ import type { components } from "../../shared/generated/api";
 import { newRequestId } from "../../shared/ids";
 import { AMOUNT_TYPES } from "../shared/schoolDictionaryLabels";
 import { RoleCurriculumScopeEditor } from "./RoleCurriculumScopeEditor";
+import { RoleSupervisionScopeEditor } from "./RoleSupervisionScopeEditor";
 type Template = components["schemas"]["RoleTemplate"];
 type StartingTemplate = components["schemas"]["StartingTemplate"];
 type Create = components["schemas"]["CreateRole"];
@@ -526,6 +527,12 @@ export function RoleTemplateManager({ onClosed }: { onClosed: () => void }) {
           <>
             <RoleCurriculumScopeEditor
               key={`curriculum-scope-${selectedId}:${selected.data.version}`}
+              roleId={selectedId}
+              roleVersion={selected.data.version!}
+              onSaved={() => void selected.refetch()}
+            />
+            <RoleSupervisionScopeEditor
+              key={`supervision-scope-${selectedId}:${selected.data.version}`}
               roleId={selectedId}
               roleVersion={selected.data.version!}
               onSaved={() => void selected.refetch()}

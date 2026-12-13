@@ -14,7 +14,8 @@ import tools.jackson.databind.json.JsonMapper;
 
 /** 共享角色影响的账号以SQL集合检查，不逐账号加载，停用/启用也走相同保护。 */
 @Service
-public class RoleTemplates implements RoleCurriculumScopeManagement {
+public class RoleTemplates
+    implements RoleCurriculumScopeManagement, RoleSupervisionScopeManagement {
   private final AccountAuthorizations authorization;
   private final DSLContext sql;
   private final JsonMapper json = JsonMapper.builder().build();
@@ -72,6 +73,11 @@ public class RoleTemplates implements RoleCurriculumScopeManagement {
     final List<UUID> maintainers = new ArrayList<>();
   }
 
+  private static final class SupervisionScopeMembers {
+    boolean readIncludeIndirect;
+    boolean maintainIncludeIndirect;
+  }
+
   public RoleTemplates(AccountAuthorizations authorization, DSLContext sql) {
     this.authorization = authorization;
     this.sql = sql;
@@ -120,6 +126,10 @@ public class RoleTemplates implements RoleCurriculumScopeManagement {
         + role
         + " and curriculum_scope.school_id not in ("
         + in
+        + ")) or exists(select 1 from identity.role_supervision_scope supervision_scope where supervision_scope.role_id="
+        + role
+        + " and supervision_scope.school_id not in ("
+        + in
         + ")))";
   }
 
@@ -127,6 +137,8 @@ public class RoleTemplates implements RoleCurriculumScopeManagement {
     var args = new ArrayList<Object>();
     args.add(role);
     args.addAll(actor.manageableSchoolIds());
+    args.addAll(actor.manageableSchoolIds());
+    args.add(role);
     args.addAll(actor.manageableSchoolIds());
     args.add(role);
     args.addAll(actor.manageableSchoolIds());
@@ -150,6 +162,7 @@ public class RoleTemplates implements RoleCurriculumScopeManagement {
           args.add(includeInactive);
           args.add(search(search));
           args.add(search(search));
+          args.addAll(actor.manageableSchoolIds());
           args.addAll(actor.manageableSchoolIds());
           args.addAll(actor.manageableSchoolIds());
           args.addAll(actor.manageableSchoolIds());
@@ -1279,6 +1292,175 @@ public class RoleTemplates implements RoleCurriculumScopeManagement {
                 roleId,
                 json.writeValueAsString(Map.of("curriculumScopes", preview.before())),
                 json.writeValueAsString(Map.of("curriculumScopes", preview.after())),
+                affected,
+                RequestTrace.id());
+            return preview.after();
+          });
+    }
+  }
+
+  private List<SupervisionScope> loadSupervisionScopes(UUID roleId) {
+    var scopes = new LinkedHashMap<ScopeKey, SupervisionScopeMembers>();
+    sql.fetch(
+            "select school_id,resource_kind,access_level,include_indirect from identity.role_supervision_scope where role_id=? order by resource_kind,school_id,access_level",
+            roleId)
+        .forEach(
+            row -> {
+              var key =
+                  new ScopeKey(
+                      row.get("resource_kind", String.class), row.get("school_id", UUID.class));
+              var members = scopes.computeIfAbsent(key, ignored -> new SupervisionScopeMembers());
+              if ("READ".equals(row.get("access_level", String.class))) {
+                members.readIncludeIndirect = row.get("include_indirect", Boolean.class);
+              } else {
+                members.maintainIncludeIndirect = row.get("include_indirect", Boolean.class);
+              }
+            });
+    return scopes.entrySet().stream()
+        .map(
+            entry ->
+                new SupervisionScope(
+                    entry.getKey().resourceKind(),
+                    entry.getKey().schoolId(),
+                    entry.getValue().readIncludeIndirect,
+                    entry.getValue().maintainIncludeIndirect))
+        .toList();
+  }
+
+  @Override
+  public List<SupervisionScope> supervisionScopes(UUID roleId) {
+    return authorization.managed(
+        actor -> {
+          boundary(roleId, actor);
+          return loadSupervisionScopes(roleId);
+        });
+  }
+
+  private List<SupervisionScope> canonicalSupervisionScopes(
+      List<SupervisionScope> values, CurrentPermissions actor) {
+    if (values == null || values.size() > 200) throw new IllegalArgumentException("下属团队范围最多200项");
+    var result = new ArrayList<SupervisionScope>();
+    var keys = new HashSet<ScopeKey>();
+    for (var value : values) {
+      if (value == null || value.schoolId() == null)
+        throw new IllegalArgumentException("下属团队范围缺少学校");
+      if (!Set.of("STUDENT", "CLASS").contains(Objects.toString(value.resourceKind(), "")))
+        throw new IllegalArgumentException("下属团队范围只支持学员与班级");
+      if (!actor.manageableSchoolIds().contains(value.schoolId()))
+        throw new AccessDeniedException("只能为可管理学校配置下属团队范围");
+      if (!keys.add(new ScopeKey(value.resourceKind(), value.schoolId())))
+        throw new IllegalArgumentException("同一学校同一资源只能配置一组下属团队范围");
+      result.add(value);
+    }
+    return result.stream()
+        .sorted(
+            Comparator.comparing(SupervisionScope::resourceKind)
+                .thenComparing(SupervisionScope::schoolId))
+        .toList();
+  }
+
+  private String supervisionScopeToken(
+      UUID roleId, long version, int affectedAccounts, List<SupervisionScope> scopes) {
+    try {
+      var digest = MessageDigest.getInstance("SHA-256");
+      var value =
+          "role-supervision-scope-v1\n"
+              + roleId
+              + "\n"
+              + version
+              + "\n"
+              + affectedAccounts
+              + "\n"
+              + json.writeValueAsString(scopes);
+      return HexFormat.of().formatHex(digest.digest(value.getBytes(StandardCharsets.UTF_8)));
+    } catch (NoSuchAlgorithmException impossible) {
+      throw new IllegalStateException("SHA-256 不可用", impossible);
+    }
+  }
+
+  private SupervisionScopePreview previewSupervisionScopes(
+      UUID roleId, SupervisionScopeChange change, CurrentPermissions actor) {
+    if (roleId == null
+        || change == null
+        || change.expectedRoleVersion() == null
+        || change.expectedRoleVersion() < 0) throw new IllegalArgumentException("需要角色、版本和下属团队范围");
+    boundary(roleId, actor);
+    var role = sql.fetchOne("select version from identity.permission_role where id=?", roleId);
+    if (role == null) throw new IllegalArgumentException("角色不存在");
+    var version = role.get("version", Long.class);
+    if (!version.equals(change.expectedRoleVersion()))
+      throw new AuthorizationConflict("ROLE_VERSION_CONFLICT");
+    var before = loadSupervisionScopes(roleId);
+    var after = canonicalSupervisionScopes(change.scopes(), actor);
+    var affected =
+        sql.fetchOne(
+                "select count(distinct account_id)::integer as total from identity.account_role where role_id=?",
+                roleId)
+            .get("total", Integer.class);
+    return new SupervisionScopePreview(
+        supervisionScopeToken(roleId, version, affected, after), version, affected, before, after);
+  }
+
+  @Override
+  public SupervisionScopePreview previewSupervisionScopes(
+      UUID roleId, SupervisionScopeChange change) {
+    return authorization.managed(actor -> previewSupervisionScopes(roleId, change, actor));
+  }
+
+  private void writeSupervisionScopes(UUID tenant, UUID roleId, List<SupervisionScope> scopes) {
+    sql.execute("delete from identity.role_supervision_scope where role_id=?", roleId);
+    if (scopes.isEmpty()) return;
+    var batch =
+        sql.batch(
+            "insert into identity.role_supervision_scope(tenant_id,role_id,school_id,resource_kind,access_level,include_indirect) values (?,?,?,?,?,?)");
+    for (var scope : scopes) {
+      batch.bind(
+          tenant,
+          roleId,
+          scope.schoolId(),
+          scope.resourceKind(),
+          "READ",
+          scope.readIncludeIndirect());
+      batch.bind(
+          tenant,
+          roleId,
+          scope.schoolId(),
+          scope.resourceKind(),
+          "MAINTAIN",
+          scope.maintainIncludeIndirect());
+    }
+    batch.execute();
+  }
+
+  @Override
+  public List<SupervisionScope> replaceSupervisionScopes(
+      UUID roleId, SupervisionScopeChange change) {
+    try (var trace = RequestTrace.open(RequestTrace.Source.APPLICATION)) {
+      return authorization.managed(
+          actor -> {
+            var preview = previewSupervisionScopes(roleId, change, actor);
+            if (change.impactToken() == null || !preview.impactToken().equals(change.impactToken()))
+              throw new AuthorizationConflict("ROLE_IMPACT_CHANGED");
+            if (sql.execute(
+                    "update identity.permission_role set version=version+1 where id=? and version=?",
+                    roleId,
+                    change.expectedRoleVersion())
+                != 1) throw new AuthorizationConflict("ROLE_VERSION_CONFLICT");
+            writeSupervisionScopes(actor.tenantId(), roleId, preview.after());
+            boundary(roleId, actor);
+            if (!authorization.hasFullAdministrator())
+              throw new AuthorizationConflict("LAST_AUTHORIZATION_ADMINISTRATOR");
+            int affected =
+                sql.execute(
+                    "update identity.account a set authorization_version=authorization_version+1 where exists(select 1 from identity.account_role m where m.account_id=a.id and m.role_id=?)",
+                    roleId);
+            sql.execute(
+                "insert into audit.role_template_event(tenant_id,actor_id,role_id,action,before_template,after_template,affected_accounts,trace_id) values (?,?,?,'ROLE_SUPERVISION_SCOPE_REPLACE',?::jsonb,?::jsonb,?,?)",
+                actor.tenantId(),
+                actor.accountId(),
+                roleId,
+                json.writeValueAsString(Map.of("supervisionScopes", preview.before())),
+                json.writeValueAsString(Map.of("supervisionScopes", preview.after())),
                 affected,
                 RequestTrace.id());
             return preview.after();

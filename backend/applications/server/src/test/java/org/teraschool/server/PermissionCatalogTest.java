@@ -54,6 +54,8 @@ class PermissionCatalogTest {
           Map.entry("CONTRACT_ARCHIVE_READ", "由 ContractService 的私有常量 ARCHIVE_READ 传入，正则扫不到字面量"),
           Map.entry(
               "CONTRACT_PRECONTRACT_USE", "由 ContractService 的私有常量 PRECONTRACT_USE 传入，正则扫不到字面量"),
+          Map.entry(
+              "EMPLOYEE_SUPERVISOR_MAINTAIN", "由 SupervisionService 的私有常量 ACTION 传入，正则扫不到字面量"),
           Map.entry("PAYMENT_EXCEPTION_GRANT", "由 SchoolAdmissionRules 的私有常量 GRANT 传入，正则扫不到字面量"),
           Map.entry("SERVICE_FEE_REVIEW", "由 EnrollmentSettlementService 的私有常量传入，正则扫不到字面量"),
           Map.entry("EXTRA_CONSUMPTION_MAINTAIN", "由 EnrollmentSettlementService 的私有常量传入，正则扫不到字面量"),

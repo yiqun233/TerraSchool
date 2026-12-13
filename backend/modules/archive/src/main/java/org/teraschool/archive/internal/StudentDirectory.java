@@ -17,6 +17,7 @@ import org.teraschool.identity.api.CurrentActor;
 import org.teraschool.identity.api.ResourceScope;
 import org.teraschool.organization.api.BusinessNumbering;
 import org.teraschool.organization.api.SchoolAccess;
+import org.teraschool.organization.api.Supervision;
 import org.teraschool.platform.api.RequestTrace;
 import org.teraschool.platform.api.TenantTransactions;
 
@@ -45,6 +46,7 @@ public class StudentDirectory implements StudentQueries, StudentCommands {
   private final SchoolAccess schools;
   private final BusinessNumbering businessNumbering;
   private final org.teraschool.organization.api.OrganizationQueries organizationQueries;
+  private final Supervision supervision;
 
   private final org.teraschool.identity.api.FieldAccess fieldAccess;
   private final org.teraschool.identity.api.DisplayOptions displayOptions;
@@ -59,6 +61,7 @@ public class StudentDirectory implements StudentQueries, StudentCommands {
       SchoolAccess schools,
       BusinessNumbering businessNumbering,
       org.teraschool.organization.api.OrganizationQueries organizationQueries,
+      Supervision supervision,
       org.teraschool.identity.api.FieldAccess fieldAccess,
       org.teraschool.identity.api.DisplayOptions displayOptions,
       StudentProfileFormPolicyService formPolicies,
@@ -70,6 +73,7 @@ public class StudentDirectory implements StudentQueries, StudentCommands {
     this.schools = schools;
     this.businessNumbering = businessNumbering;
     this.organizationQueries = organizationQueries;
+    this.supervision = supervision;
     this.fieldAccess = fieldAccess;
     this.displayOptions = displayOptions;
     this.formPolicies = formPolicies;
@@ -289,6 +293,16 @@ public class StudentDirectory implements StudentQueries, StudentCommands {
           )
         )
         """;
+    var args = new ArrayList<Object>();
+    args.add(scope.tenantId());
+    args.add(scope.accountId());
+    args.add(action);
+    args.add(action);
+    args.add(scope.tenantId());
+    args.add(scope.accountId());
+    args.add(accessLevel);
+    args.add(scope.accountId());
+    args.add(accessLevel);
     var predicate =
         " and (exists (select 1 from identity.account_permission direct_grant"
             + " where direct_grant.tenant_id=? and direct_grant.account_id=?"
@@ -312,7 +326,7 @@ public class StudentDirectory implements StudentQueries, StudentCommands {
             + " and member.role_id=assignment.role_id and member.school_id=assignment.school_id"
             + " and member.resource_kind='STUDENT' and member.access_level=?"
             + " and member.member_account_id=s.owner_id))"
-            + " "
+            + supervisionScope(scope, accessLevel, args)
             + departmentScope
             + " and (not exists (select 1 from identity.role_campus_scope configured"
             + " where configured.tenant_id=assignment.tenant_id"
@@ -332,22 +346,55 @@ public class StudentDirectory implements StudentQueries, StudentCommands {
             + " and member.school_id=configured.school_id"
             + " and member.resource_kind=configured.resource_kind"
             + " and member.access_level=configured.access_level and member.campus_id=s.campus_id))))))";
-    return new OwnerScopeFilter(
-        predicate,
-        List.of(
-            scope.tenantId(),
-            scope.accountId(),
-            action,
-            action,
-            scope.tenantId(),
-            scope.accountId(),
-            accessLevel,
-            scope.accountId(),
-            accessLevel,
-            accessLevel,
-            accessLevel,
-            accessLevel,
-            accessLevel));
+    args.add(accessLevel);
+    args.add(accessLevel);
+    args.add(accessLevel);
+    args.add(accessLevel);
+    return new OwnerScopeFilter(predicate, args);
+  }
+
+  /**
+   * 下属团队范围：角色配置即收窄到本人与主管链下属；间接下属只在角色显式允许时纳入。
+   *
+   * <p>团队成员按学校预先展开成账号集合，避免在相关子查询内递归；学校条件保证跨校不会互相放大。
+   */
+  private String supervisionScope(ResourceScope scope, String accessLevel, List<Object> args) {
+    var teams = supervision.teamScopes(scope.readableSchoolIds(), scope.accountId());
+    var predicate =
+        new StringBuilder(
+            " and (not exists (select 1 from identity.role_supervision_scope configured"
+                + " where configured.tenant_id=assignment.tenant_id"
+                + " and configured.role_id=assignment.role_id"
+                + " and configured.school_id=assignment.school_id"
+                + " and configured.resource_kind='STUDENT' and configured.access_level=?)"
+                + " or s.owner_id=?");
+    args.add(accessLevel);
+    args.add(scope.accountId());
+    for (var team : teams) {
+      if (!team.directAccountIds().isEmpty()) {
+        predicate
+            .append(" or (s.school_id=? and s.owner_id in (")
+            .append(marks(team.directAccountIds().size()))
+            .append("))");
+        args.add(team.schoolId());
+        args.addAll(team.directAccountIds());
+      }
+      if (!team.indirectAccountIds().isEmpty()) {
+        predicate
+            .append(" or (s.school_id=? and s.owner_id in (")
+            .append(marks(team.indirectAccountIds().size()))
+            .append(") and exists (select 1 from identity.role_supervision_scope configured")
+            .append(" where configured.tenant_id=assignment.tenant_id")
+            .append(" and configured.role_id=assignment.role_id")
+            .append(" and configured.school_id=assignment.school_id")
+            .append(" and configured.resource_kind='STUDENT' and configured.access_level=?")
+            .append(" and configured.include_indirect))");
+        args.add(team.schoolId());
+        args.addAll(team.indirectAccountIds());
+        args.add(accessLevel);
+      }
+    }
+    return predicate.append(")").toString();
   }
 
   @Override

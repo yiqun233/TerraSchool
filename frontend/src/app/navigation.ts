@@ -55,6 +55,17 @@ export const TENANT_NAV: NavItem[] = [
       granted(permissions, "CUSTOMER_READ"),
   },
   {
+    path: "/advisor-workbench",
+    label: "学习顾问工作台",
+    group: "日常",
+    enabled: true,
+    title: "学习顾问工作台",
+    // 我的班级/专属学员/待办入口；主管看板另需 ADVISOR_TEAM_READ，缺权限时页面不给团队页签。
+    visible: (permissions) =>
+      granted(permissions, "ADVISOR_WORKBENCH_READ") ||
+      granted(permissions, "ADVISOR_TEAM_READ"),
+  },
+  {
     path: "/portal",
     label: "学员门户",
     group: "日常",
