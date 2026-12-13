@@ -647,7 +647,7 @@ class RoleTemplateManagementTest {
             "START_HR");
     assertThat(templates)
         .extracting(StartingTemplate::actionCount)
-        .containsExactly(118, 24, 39, 16, 26, 37, 16, 43, 5, 8);
+        .containsExactly(123, 24, 39, 16, 26, 37, 16, 43, 5, 8);
     var byCode =
         templates.stream()
             .collect(java.util.stream.Collectors.toMap(StartingTemplate::code, item -> item));
@@ -668,7 +668,12 @@ class RoleTemplateManagementTest {
             "ENROLLMENT_CORRECT",
             "ENROLLMENT_WITHDRAW",
             "ENROLLMENT_DEFER",
-            "ENROLLMENT_CUSTOM_QUOTE");
+            "ENROLLMENT_CUSTOM_QUOTE",
+            "NOTIFICATION_TEMPLATE_READ",
+            "NOTIFICATION_TEMPLATE_MANAGE",
+            "APPROVAL_CONFIG_READ",
+            "APPROVAL_CONFIG_MANAGE",
+            "APPROVAL_CONFIG_PREVIEW");
     assertThat(byCode.get("START_FRONT_DESK").actions())
         .contains("ENROLLMENT_DEFER")
         .doesNotContain("ENROLLMENT_CORRECT", "ENROLLMENT_WITHDRAW", "ENROLLMENT_CUSTOM_QUOTE");

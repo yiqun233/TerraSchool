@@ -768,8 +768,27 @@ class TeachingHttp {
   }
 
   @GetMapping("/api/teaching/notifications/settings/schools")
-  List<NotificationSettings.SchoolOption> notificationSettingsSchools(@RequestParam String kind) {
-    return notificationSettings.schools(kind);
+  List<NotificationSettings.SchoolOption> notificationSettingsSchools() {
+    return notificationSettings.schools();
+  }
+
+  /** 消息模板配置入口：可读/可维护动作与可操作学校。 */
+  @GetMapping("/api/teaching/notifications/settings/capabilities")
+  NotificationSettings.Capabilities notificationCapabilities() {
+    return notificationSettings.capabilities();
+  }
+
+  /** 消息类型目录：内置类型叠加本校启停状态与模板。 */
+  @GetMapping("/api/teaching/notifications/settings/types")
+  List<NotificationSettings.TypeView> notificationTypes(@RequestParam UUID schoolId) {
+    return notificationSettings.types(schoolId);
+  }
+
+  /** 启停消息类型；requestId 幂等，expectedVersion 冲突返回 409。 */
+  @PostMapping(value = "/api/teaching/notifications/settings/types", consumes = "application/json")
+  NotificationSettings.TypeView saveNotificationType(
+      @RequestBody NotificationSettings.TypeCommand command) {
+    return notificationSettings.saveType(command);
   }
 
   @GetMapping("/api/teaching/notifications/settings/candidates")

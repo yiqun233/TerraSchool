@@ -458,7 +458,7 @@ class CustomerFollowupService implements CustomerFollowupQueries {
                     "CUSTOMER_PHONE_READ",
                     "followup:" + id,
                     "客户回访提醒",
-                    "{{customer}} · 计划回访 {{next_contact_on}}",
+                    "${customer} · 计划回访 ${next_contact_on}",
                     "CUSTOMER",
                     customerId,
                     "/customers?schoolId=" + school + "&customerId=" + customerId,
