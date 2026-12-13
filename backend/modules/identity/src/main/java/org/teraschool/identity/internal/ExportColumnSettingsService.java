@@ -71,13 +71,13 @@ public class ExportColumnSettingsService implements ExportColumns {
             exportType);
     if (rows.isEmpty()) return new Applied(requested, List.of(), List.of());
     var allowed = new LinkedHashSet<String>();
-    var rules = new ArrayList<Rule>();
+    var rules = new ArrayList<ColumnRule>();
     for (var row : rows) {
       var columns = row.get("columns", String[].class);
       var list = columns == null ? List.<String>of() : List.of(columns);
       allowed.addAll(list);
       rules.add(
-          new Rule(
+          new ColumnRule(
               exportType,
               row.get("role_id", UUID.class),
               row.get("role_name", String.class),
@@ -98,8 +98,8 @@ public class ExportColumnSettingsService implements ExportColumns {
           accountId,
           exportType,
           exportTaskId,
-          rules.stream().map(Rule::roleId).toArray(UUID[]::new),
-          rules.stream().map(Rule::roleName).toArray(String[]::new),
+          rules.stream().map(ColumnRule::roleId).toArray(UUID[]::new),
+          rules.stream().map(ColumnRule::roleName).toArray(String[]::new),
           requested.toArray(String[]::new),
           exported.toArray(String[]::new),
           removed.toArray(String[]::new));
@@ -230,7 +230,7 @@ public class ExportColumnSettingsService implements ExportColumns {
     return new View(schoolId, rules(tenantId, schoolId), roles(tenantId));
   }
 
-  private List<Rule> rules(UUID tenantId, UUID schoolId) {
+  private List<ColumnRule> rules(UUID tenantId, UUID schoolId) {
     return sql.fetch(
             "select d.export_type,d.role_id,r.name as role_name,d.columns,d.version"
                 + " from identity.export_column_role_config d"
@@ -240,7 +240,7 @@ public class ExportColumnSettingsService implements ExportColumns {
             schoolId)
         .map(
             row ->
-                new Rule(
+                new ColumnRule(
                     row.get("export_type", String.class),
                     row.get("role_id", UUID.class),
                     row.get("role_name", String.class),

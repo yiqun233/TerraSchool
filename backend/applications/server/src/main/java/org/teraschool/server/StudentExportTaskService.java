@@ -143,7 +143,8 @@ class StudentExportTaskService {
                           format,
                           Objects.toString(dates.from(), ""),
                           Objects.toString(dates.to(), ""),
-                          String.join("\u001f", columns),
+                          // 指纹只认请求参数：用裁剪结果会让「同 request_id 换列」被重放吞掉
+                          String.join("\u001f", requestedColumns),
                           search,
                           status,
                           studentIds.stream()

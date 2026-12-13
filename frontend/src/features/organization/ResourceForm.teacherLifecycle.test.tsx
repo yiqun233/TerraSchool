@@ -14,6 +14,24 @@ vi.mock("../../shared/http", () => ({
   csrf: csrfMock,
 }));
 
+// 资源表单要读会话权限（教务读取范围），这里按统一约定替换会话模块。
+const session = {
+  session: {
+    accountId: "account-1",
+    tenantId: "tenant-1",
+    tenantName: "测试租户",
+    login: "tester",
+    displayName: "测试员",
+    tenantAdmin: true,
+    passwordChangeRequired: false,
+  },
+  permissions: { grantedActions: [] as string[] },
+  permissionsLoading: false,
+  onUnauthorized: vi.fn(),
+  reload: vi.fn(),
+};
+vi.mock("../../app/session", () => ({ useSession: () => session }));
+
 it("停用教师前预览未来课次并阻断保存，展示有教务权限的课次明细", async () => {
   vi.clearAllMocks();
   csrfMock.mockResolvedValue({ headerName: "X-XSRF-TOKEN", token: "csrf" });

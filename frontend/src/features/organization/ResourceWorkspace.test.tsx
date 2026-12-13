@@ -18,6 +18,24 @@ const { get, post, csrf } = vi.hoisted(() => ({
   csrf: vi.fn(),
 }));
 vi.mock("../../shared/http", () => ({ api: { GET: get, POST: post }, csrf }));
+
+// 资源表单要读会话权限（直属主管维护、教务读取），这里按统一约定替换会话模块。
+const session = {
+  session: {
+    accountId: "account-1",
+    tenantId: "tenant-1",
+    tenantName: "测试租户",
+    login: "tester",
+    displayName: "测试员",
+    tenantAdmin: true,
+    passwordChangeRequired: false,
+  },
+  permissions: { grantedActions: [] as string[] },
+  permissionsLoading: false,
+  onUnauthorized: vi.fn(),
+  reload: vi.fn(),
+};
+vi.mock("../../app/session", () => ({ useSession: () => session }));
 it("资源编辑固定读取版本，冲突时保留草稿并禁止覆盖", async () => {
   get.mockResolvedValue({ response: { ok: true }, data: [] });
   csrf.mockResolvedValue({ headerName: "X-CSRF-TOKEN", token: "test" });

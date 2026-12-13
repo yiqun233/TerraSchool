@@ -2,6 +2,8 @@ import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import type { SessionContext } from "../../app/session";
+import { SessionProvider } from "../../app/session";
 import { StudentCreator, StudentDirectory } from "./StudentDirectory";
 
 const { get, post, csrf } = vi.hoisted(() => ({
@@ -112,9 +114,48 @@ function client() {
   return new QueryClient({ defaultOptions: { queries: { retry: false } } });
 }
 
+/** 学员详情抽屉内嵌服务记录面板，它们要读会话权限，测试必须提供与真实页面一致的会话。 */
+const session: SessionContext = {
+  accountId: "account-1",
+  tenantId: "tenant-1",
+  tenantName: "测试租户",
+  login: "tester",
+  displayName: "测试员",
+  tenantAdmin: true,
+  passwordChangeRequired: false,
+};
+
+const permissions = {
+  grantedActions: [],
+  readableSchoolIds: ["school-1"],
+  maintainableSchoolIds: ["school-1"],
+  manageableSchoolIds: ["school-1"],
+  canReadOrganizations: true,
+};
+
+/** 服务记录面板用原始 fetch 取数，未命中时返回空列表，避免测试关心它们的业务数据。 */
+function serviceRecordResponse(input: RequestInfo | URL) {
+  const url = String(input);
+  if (url.startsWith("/api/session/permissions"))
+    return Response.json(permissions, { status: 200 });
+  if (url.startsWith("/api/service-records/interviews"))
+    return Response.json(
+      { items: [], page: 0, size: 20, total: 0 },
+      { status: 200 },
+    );
+  if (url.startsWith("/api/service-records/renewals"))
+    return Response.json(
+      { items: [], page: 0, size: 20, total: 0 },
+      { status: 200 },
+    );
+  return null;
+}
+
 function renderPage(ui: React.ReactElement) {
   return render(
-    <QueryClientProvider client={client()}>{ui}</QueryClientProvider>,
+    <QueryClientProvider client={client()}>
+      <SessionProvider session={session}>{ui}</SessionProvider>
+    </QueryClientProvider>,
   );
 }
 
@@ -191,6 +232,8 @@ it("无敏感字段权限时隐藏电话列，详情提示当前为脱敏值", a
   });
   const fetchMock = vi.fn(
     async (input: RequestInfo | URL, init?: RequestInit) => {
+      const serviceRecord = serviceRecordResponse(input);
+      if (serviceRecord) return serviceRecord;
       if (
         String(input) ===
           "/api/list-view-preferences/archive.students/personal" &&
@@ -302,6 +345,8 @@ it("预览导出范围、创建持久任务并下载", { timeout: 20000 }, async
   const completed = task;
   const fetchMock = vi.fn(
     async (input: RequestInfo | URL, init?: RequestInit) => {
+      const serviceRecord = serviceRecordResponse(input);
+      if (serviceRecord) return serviceRecord;
       const url = String(input);
       if (url === "/api/list-view-preferences/archive.students")
         return Response.json(listPreferenceView, { status: 200 });

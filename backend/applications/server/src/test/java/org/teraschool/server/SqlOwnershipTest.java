@@ -34,6 +34,7 @@ class SqlOwnershipTest {
           Map.entry("audit.admission_source_event", "admissions"),
           Map.entry("audit.document_event", "organization"),
           Map.entry("audit.survey_event", "organization"),
+          Map.entry("audit.setting_event", "identity"),
           Map.entry("infra.mail_key_verifier", "organization"));
 
   /** 经评审允许的跨模块写表；新增条目必须在评审中说明为什么不能回到表所属模块。 */
@@ -144,6 +145,7 @@ class SqlOwnershipTest {
                   "identity.role_campus_scope",
                   "identity.role_department_member",
                   "identity.role_department_scope",
+                  "identity.role_supervision_scope",
                   "identity.role_team_member",
                   "identity.role_team_scope",
                   "organization.employee",
@@ -358,7 +360,15 @@ class SqlOwnershipTest {
                   "teaching.class",
                   "teaching.lesson")),
           Map.entry(
-              "organization/SurveyService.java", Set.of("identity.account", "teaching.class")),
+              "organization/SurveyService.java",
+              Set.of(
+                  // 问卷按学员名单发放要核验学员、家长与学员账号的存在与归属
+                  "archive.guardian",
+                  "archive.guardian_student",
+                  "archive.student",
+                  "archive.student_account",
+                  "identity.account",
+                  "teaching.class")),
           Map.entry("organization/TeacherQualificationService.java", Set.of("product.curriculum")),
           Map.entry("organization/TeacherSharingService.java", Set.of("product.curriculum")),
           Map.entry(
@@ -553,7 +563,31 @@ class SqlOwnershipTest {
                   "organization.teacher",
                   "organization.teacher_curriculum",
                   "organization.teacher_school_curriculum",
-                  "product.curriculum")));
+                  "product.curriculum")),
+          // 第九批：服务记录模块只读学员、账号与员工；上课提醒、班级数据范围与教务契约只读报名/账号权限域。
+          Map.entry(
+              "servicerecords/ExamService.java",
+              Set.of("archive.student", "identity.account", "organization.employee")),
+          Map.entry(
+              "servicerecords/InterviewService.java",
+              Set.of("archive.student", "identity.account", "organization.employee")),
+          Map.entry(
+              "servicerecords/RenewalService.java",
+              Set.of("archive.student", "identity.account", "organization.employee")),
+          Map.entry(
+              "servicerecords/ServiceRecordSupport.java",
+              Set.of("identity.account", "organization.employee", "teaching.class")),
+          Map.entry("teaching/LessonReminderService.java", Set.of("enrollment.enrollment")),
+          Map.entry("teaching/TeachingAccessView.java", Set.of("enrollment.enrollment")),
+          Map.entry(
+              "teaching/TeachingClassScope.java",
+              Set.of(
+                  "identity.account",
+                  "identity.account_permission",
+                  "identity.account_role",
+                  "identity.permission_role",
+                  "identity.role_action",
+                  "identity.role_supervision_scope")));
 
   static final Pattern LITERAL = Pattern.compile("\"\"\"[\\s\\S]*?\"\"\"|\"(?:\\\\.|[^\"\\\\])*\"");
 
@@ -607,6 +641,7 @@ class SqlOwnershipTest {
                   "identity.role_campus_scope",
                   "identity.role_department_member",
                   "identity.role_department_scope",
+                  "identity.role_supervision_scope",
                   "identity.role_team_member",
                   "identity.role_team_scope",
                   "organization.employee",
@@ -688,7 +723,10 @@ class SqlOwnershipTest {
           Map.entry(
               "organization",
               Set.of(
+                  "archive.guardian",
+                  "archive.guardian_student",
                   "archive.student",
+                  "archive.student_account",
                   "enrollment.enrollment",
                   "funds.cash_refund",
                   "funds.receipt",
@@ -726,6 +764,14 @@ class SqlOwnershipTest {
                   "teaching.class",
                   "teaching.consumption",
                   "teaching.lesson")),
+          // 服务记录模块读学员、账号、员工与班级（访谈对象、考试名单、续费负责人回显）。
+          Map.entry(
+              "servicerecords",
+              Set.of(
+                  "archive.student",
+                  "identity.account",
+                  "organization.employee",
+                  "teaching.class")),
           Map.entry(
               "teaching",
               Set.of(
@@ -746,6 +792,7 @@ class SqlOwnershipTest {
                   "identity.account_role",
                   "identity.permission_role",
                   "identity.role_action",
+                  "identity.role_supervision_scope",
                   "organization.campus_distance",
                   "organization.employee",
                   "organization.room",

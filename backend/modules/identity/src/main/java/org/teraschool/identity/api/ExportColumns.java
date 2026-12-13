@@ -10,14 +10,15 @@ import java.util.UUID;
  * audit.setting_event}（EXPORT_COLUMNS_TRIMMED）。
  */
 public interface ExportColumns {
-  record Rule(String exportType, UUID roleId, String roleName, List<String> columns, long version) {
-    public Rule {
+  record ColumnRule(
+      String exportType, UUID roleId, String roleName, List<String> columns, long version) {
+    public ColumnRule {
       columns = List.copyOf(columns);
     }
   }
 
   /** applied 为实际参与裁剪的角色配置，removed 为被裁掉的列。 */
-  record Applied(List<String> columns, List<String> removed, List<Rule> applied) {
+  record Applied(List<String> columns, List<String> removed, List<ColumnRule> applied) {
     public Applied {
       columns = List.copyOf(columns);
       removed = List.copyOf(removed);
@@ -25,7 +26,8 @@ public interface ExportColumns {
     }
   }
 
-  record View(UUID schoolId, List<Rule> rules, List<AuthorizationManagement.RoleOption> roles) {
+  record View(
+      UUID schoolId, List<ColumnRule> rules, List<AuthorizationManagement.RoleOption> roles) {
     public View {
       rules = rules == null ? List.of() : List.copyOf(rules);
       roles = roles == null ? List.of() : List.copyOf(roles);

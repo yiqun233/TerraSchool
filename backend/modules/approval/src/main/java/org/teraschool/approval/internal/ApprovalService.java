@@ -140,7 +140,7 @@ public class ApprovalService
       "select r.id,r.school_id,r.action,r.enrollment_id,s.name as student_name,r.amount,r.reason,"
           + "r.status,r.requested_by,ra.login as requested_by_name,r.decided_by,"
           + "da.login as decided_by_name,r.decision_note,r.used_at,r.version,r.created_at,"
-          + "r.requested_until,r.current_stage,r.stage_count,r.policy_version,r.promotion_id,"
+          + "r.requested_until,r.requested_from,r.current_stage,r.stage_count,r.policy_version,r.promotion_id,"
           + "r.coupon_code,r.trial_request_id,cr.name as current_role_name,ca.login as current_account_name,"
           + "(select rr.read_at from approval.request_read rr where rr.tenant_id=r.tenant_id"
           + " and rr.request_id=r.id and rr.account_id=?) as read_at";
@@ -309,7 +309,7 @@ public class ApprovalService
           if (!filter.isEmpty()) args.add(status);
           return sql.fetch(
                   "select id,school_id,action,enrollment_id,amount,reason,status,requested_by,"
-                      + "decided_by,decision_note,used_at,version,created_at,requested_until,current_stage,stage_count,policy_version,promotion_id,coupon_code,trial_request_id from approval.request"
+                      + "decided_by,decision_note,used_at,version,created_at,requested_until,requested_from,current_stage,stage_count,policy_version,promotion_id,coupon_code,trial_request_id from approval.request"
                       + " where school_id=?"
                       + filter
                       + " order by created_at desc, id limit 200",
