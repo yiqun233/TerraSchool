@@ -327,6 +327,27 @@ public class EnrollmentService implements EnrollmentQueries, EnrollmentCommands,
         Boolean.TRUE.equals(row.get("one_on_one", Boolean.class)));
   }
 
+  @Override
+  public SuspensionWindow suspensionOn(UUID enrollmentId, LocalDate date) {
+    if (enrollmentId == null || date == null) throw new IllegalArgumentException("需要报名与日期");
+    var row =
+        sql.fetchOne(
+            "select id,suspend_from,coalesce(resumed_on,planned_resume_on) as resume_on"
+                + " from enrollment.enrollment_suspension where enrollment_id=?"
+                + " and status in ('ACTIVE','RESUMED') and suspend_from<=?"
+                + " and coalesce(resumed_on,planned_resume_on)>?"
+                + " order by suspend_from desc limit 1",
+            enrollmentId,
+            date,
+            date);
+    return row == null
+        ? null
+        : new SuspensionWindow(
+            row.get("id", UUID.class),
+            row.get("suspend_from", LocalDate.class),
+            row.get("resume_on", LocalDate.class));
+  }
+
   private List<EnrollmentAccess.CourseRef> courseRefs(UUID enrollmentId) {
     return sql.fetch(
             "select curriculum_id,hours,amount,cancelled_hours,cancelled_amount"

@@ -231,7 +231,8 @@ export const TENANT_NAV: NavItem[] = [
       granted(permissions, "ENROLLMENT_CORRECT") ||
       granted(permissions, "ENROLLMENT_WITHDRAW") ||
       granted(permissions, "ENROLLMENT_DEFER") ||
-      granted(permissions, "ENROLLMENT_CUSTOM_QUOTE"),
+      granted(permissions, "ENROLLMENT_CUSTOM_QUOTE") ||
+      granted(permissions, "ENROLLMENT_SUSPEND"),
   },
   {
     path: "/enrollment/insights",
@@ -258,6 +259,14 @@ export const TENANT_NAV: NavItem[] = [
     visible: (permissions) =>
       granted(permissions, "TEACHING_READ") ||
       granted(permissions, "TEACHING_SELF_READ"),
+  },
+  {
+    path: "/teaching/lesson-reminders",
+    label: "上课提醒",
+    group: "教务",
+    enabled: true,
+    title: "逐人上课提醒",
+    visible: (permissions) => granted(permissions, "LESSON_REMINDER_MAINTAIN"),
   },
   {
     path: "/timetable",

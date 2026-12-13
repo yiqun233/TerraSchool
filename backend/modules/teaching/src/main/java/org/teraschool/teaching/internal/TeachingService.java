@@ -6122,6 +6122,7 @@ public class TeachingService implements TeachingQueries, TeachingCommands, Consu
                   : resource(command.actualRoomId(), "ROOM", schoolId, null);
           var sources = lookups.makeupSources(id);
           for (var entry : provided.entrySet()) {
+            requireNotSuspended(entry.getKey(), row.get("lesson_date", LocalDate.class));
             var source = sources.forEnrollment(entry.getKey());
             if (billableAttendance(entry.getValue())) {
               if (source != null
@@ -6249,6 +6250,7 @@ public class TeachingService implements TeachingQueries, TeachingCommands, Consu
           }
           var sources = lookups.makeupSources(id);
           for (var entry : provided.entrySet()) {
+            requireNotSuspended(entry.getKey(), row.get("lesson_date", LocalDate.class));
             var source = sources.forEnrollment(entry.getKey());
             if (billableAttendance(entry.getValue()))
               admission.requireLessonPayment(
@@ -6409,6 +6411,7 @@ public class TeachingService implements TeachingQueries, TeachingCommands, Consu
             var basis = pricing.currentBasis(enrollment, lessonCurriculum);
             if (basis != null) pricing.remember(close.tenantId(), id, enrollmentId, basis);
             if (consumedLessonHours.signum() == 0) continue;
+            requireNotSuspended(enrollmentId, lessonDate);
             if (enrollment.validUntil() != null && lessonDate.isAfter(enrollment.validUntil()))
               throw new TeachingConflict("ENROLLMENT_TERM_EXPIRED");
             if (enrollment.settlementMode() < 1 || enrollment.settlementMode() > 5)
@@ -6450,7 +6453,15 @@ public class TeachingService implements TeachingQueries, TeachingCommands, Consu
               close, "LESSON_CLOSED", id, schoolId, lessonDate + "/" + lessonHours.toPlainString());
           return lessonView(requireLessonForUpdate(id, "LESSON_CLOSE"));
         });
-  } // ---------------------------------------------------------------- 内部
+  }
+
+  /** 停课冻结：停课窗口内的课次不允许登记出勤，也不允许课消；提前复课或顺延结束后的课次照常。窗口按左闭右开计。 */
+  private void requireNotSuspended(UUID enrollmentId, LocalDate lessonDate) {
+    if (enrollments.suspensionOn(enrollmentId, lessonDate) != null)
+      throw new TeachingConflict("ENROLLMENT_SUSPENDED");
+  }
+
+  // ---------------------------------------------------------------- 内部
 
   @Override
   public BatchLessonOutcome publishLessons(BatchLessonIds command) {

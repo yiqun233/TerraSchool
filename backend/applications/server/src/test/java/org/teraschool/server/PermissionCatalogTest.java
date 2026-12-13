@@ -72,7 +72,8 @@ class PermissionCatalogTest {
           Map.entry("ENROLLMENT_DEFER", "由 EnrollmentChangeService 的私有常量 DEFER 传入，正则扫不到字面量"),
           Map.entry(
               "ENROLLMENT_CUSTOM_QUOTE",
-              "由 EnrollmentChangeService 的私有常量 CUSTOM_QUOTE 传入，正则扫不到字面量"));
+              "由 EnrollmentChangeService 的私有常量 CUSTOM_QUOTE 传入，正则扫不到字面量"),
+          Map.entry("ENROLLMENT_SUSPEND", "由 EnrollmentChangeService 的私有常量 SUSPEND 传入，正则扫不到字面量"));
 
   /**
    * 目录里存在、但当前没有任何校验入口的动作。

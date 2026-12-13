@@ -22,6 +22,7 @@ import {
   QUOTE_LABEL,
   businessToday,
 } from "./EnrollmentChangeDialogs";
+import { EnrollmentSuspensionDialog } from "./EnrollmentSuspensionDialog";
 import type { EnrollmentView } from "./enrollmentShared";
 import { STATUS_LABEL } from "./enrollmentShared";
 import type { components } from "../../shared/generated/api";
@@ -71,6 +72,7 @@ export function EnrollmentChangeWorkspace({
   const [correcting, setCorrecting] = useState<EnrollmentView>();
   const [withdrawing, setWithdrawing] = useState<EnrollmentView>();
   const [deferring, setDeferring] = useState<EnrollmentView>();
+  const [suspending, setSuspending] = useState<EnrollmentView>();
   const [quoting, setQuoting] = useState(false);
   const [confirming, setConfirming] = useState<string>();
   const [enrolling, setEnrolling] = useState<string>();
@@ -391,6 +393,17 @@ export function EnrollmentChangeWorkspace({
                     >
                       延期
                     </Button>
+                    <Button
+                      size="small"
+                      disabled={!isActive(row.status)}
+                      onClick={() => {
+                        setError("");
+                        setNotice("");
+                        setSuspending(row);
+                      }}
+                    >
+                      停课
+                    </Button>
                   </span>
                 ),
               },
@@ -522,6 +535,16 @@ export function EnrollmentChangeWorkspace({
         <EnrollmentDeferralDialog
           enrollment={deferring}
           onCancel={() => setDeferring(undefined)}
+          onSaved={() => {
+            void enrollments.refetch();
+          }}
+          onUnauthorized={onUnauthorized}
+        />
+      ) : null}
+      {suspending ? (
+        <EnrollmentSuspensionDialog
+          enrollment={suspending}
+          onCancel={() => setSuspending(undefined)}
           onSaved={() => {
             void enrollments.refetch();
           }}

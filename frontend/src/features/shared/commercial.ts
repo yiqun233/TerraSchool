@@ -147,6 +147,23 @@ const problems: Record<string, string> = {
     "同校同课程没有可用的产品快照，请先启用该课程的产品。",
   STUDENT_SCHOOL_MISMATCH: "学员不属于这所学校，请核对学员档案。",
   CURRICULUM_INACTIVE: "该课程已停用，不能报价或报名。",
+  ENROLLMENT_SUSPENDED:
+    "该报名处于停课区间，课次出勤与课消已冻结，复课后恢复。",
+  ENROLLMENT_TERM_EXPIRED: "该报名已超过有效期，请先办理延期或更正。",
+  SUSPENSION_ALREADY_OPEN: "该报名已有待审批的停课申请，请先处理。",
+  SUSPENSION_ALREADY_ACTIVE: "该报名已在停课中，不能重复登记。",
+  SUSPENSION_APPROVAL_REQUIRED:
+    "停课生效需要填写已通过的 ENROLLMENT_SUSPEND 审批单。",
+  SUSPENSION_NOT_PENDING: "该停课申请已生效或已取消，请刷新后操作。",
+  SUSPENSION_NOT_ACTIVE: "只有停课中的报名才能登记复课。",
+  SUSPENSION_ENROLLMENT_CHANGED:
+    "报名有效期在停课申请后已变化，请刷新并重新提交。",
+  SUSPENSION_RESUME_MUST_FOLLOW_START: "复课日期必须晚于停课开始日。",
+  SUSPENSION_RESUME_AFTER_PLAN:
+    "复课日期不能晚于计划复课日；到期未复课按计划日顺延。",
+  SUSPENSION_REASON_REQUIRED: "请填写停课原因。",
+  LESSON_REMINDER_SETTING_EXISTS:
+    "该学员或家长已有提醒配置，请直接修改提前量或开关。",
 };
 
 export function businessError(problem: unknown, fallback: string) {

@@ -18,16 +18,19 @@ class EnrollmentChangeHttp {
   private final ClassWithdrawals withdrawals;
   private final DeferralRequests deferrals;
   private final CustomQuotes customQuotes;
+  private final SuspensionRequests suspensions;
 
   EnrollmentChangeHttp(
       EnrollmentCorrections corrections,
       ClassWithdrawals withdrawals,
       DeferralRequests deferrals,
-      CustomQuotes customQuotes) {
+      CustomQuotes customQuotes,
+      SuspensionRequests suspensions) {
     this.corrections = corrections;
     this.withdrawals = withdrawals;
     this.deferrals = deferrals;
     this.customQuotes = customQuotes;
+    this.suspensions = suspensions;
   }
 
   /** 报名更正：日期、顾问、校区、备注与未产生事实前的课程课时。 */
@@ -82,6 +85,39 @@ class EnrollmentChangeHttp {
   DeferralRequests.DeferralView applyDeferral(
       @PathVariable UUID id, @RequestBody DeferralRequests.ApplyDeferral command) {
     return deferrals.apply(id, command);
+  }
+
+  /** 停课登记：按报名登记停课窗口，审批通过后生效并顺延有效期。 */
+  @PostMapping(
+      value = "/api/enrollment/enrollments/{id}/suspensions",
+      consumes = "application/json")
+  @ResponseStatus(org.springframework.http.HttpStatus.CREATED)
+  SuspensionRequests.SuspensionView requestSuspension(
+      @PathVariable UUID id, @RequestBody SuspensionRequests.RequestSuspension command) {
+    return suspensions.request(id, command);
+  }
+
+  @GetMapping("/api/enrollment/enrollments/{id}/suspensions")
+  List<SuspensionRequests.SuspensionView> suspensions(@PathVariable UUID id) {
+    return suspensions.suspensions(id);
+  }
+
+  @PostMapping(value = "/api/enrollment/suspensions/{id}/apply", consumes = "application/json")
+  SuspensionRequests.SuspensionView applySuspension(
+      @PathVariable UUID id, @RequestBody SuspensionRequests.ApplySuspension command) {
+    return suspensions.apply(id, command);
+  }
+
+  @PostMapping(value = "/api/enrollment/suspensions/{id}/resume", consumes = "application/json")
+  SuspensionRequests.SuspensionView resumeSuspension(
+      @PathVariable UUID id, @RequestBody SuspensionRequests.ResumeSuspension command) {
+    return suspensions.resume(id, command);
+  }
+
+  @PostMapping(value = "/api/enrollment/suspensions/{id}/cancel", consumes = "application/json")
+  SuspensionRequests.SuspensionView cancelSuspension(
+      @PathVariable UUID id, @RequestBody SuspensionRequests.CancelSuspension command) {
+    return suspensions.cancel(id, command);
   }
 
   /** 自选课一次性报价：先建草稿，确认后才可用于报名。 */

@@ -3,6 +3,8 @@ import { Alert, Input, Modal, Radio, Select, Switch } from "antd";
 import { newRequestId } from "../../shared/ids";
 import { errorMessage } from "../shared/commercial";
 import { defaultOpenWindow, fromLocalInput, publishSurvey } from "./surveyApi";
+import type { PublishStudentOption } from "./surveyApi";
+import { searchPublishStudents } from "./surveyApi";
 import type {
   Survey,
   SurveyPublishView,
@@ -11,7 +13,7 @@ import type {
 } from "./surveyTypes";
 import styles from "./surveys.module.css";
 
-/** 下发问卷：选目标（全校/班级）、开放窗口与是否匿名。 */
+/** 下发问卷：选目标（全校/班级/指定学员名单）、开放窗口与是否匿名。 */
 export function SurveyPublishModal({
   open,
   survey,
@@ -29,6 +31,10 @@ export function SurveyPublishModal({
 }) {
   const [targetType, setTargetType] = useState<TargetType>("SCHOOL");
   const [classId, setClassId] = useState<string | undefined>();
+  const [studentIds, setStudentIds] = useState<string[]>([]);
+  const [studentOptions, setStudentOptions] = useState<PublishStudentOption[]>(
+    [],
+  );
   const [opensAt, setOpensAt] = useState("");
   const [closesAt, setClosesAt] = useState("");
   const [anonymous, setAnonymous] = useState(false);
@@ -44,12 +50,23 @@ export function SurveyPublishModal({
     const range = defaultOpenWindow();
     setTargetType("SCHOOL");
     setClassId(undefined);
+    setStudentIds([]);
+    setStudentOptions([]);
     setOpensAt(range.opensAt);
     setClosesAt(range.closesAt);
     setAnonymous(false);
     setError("");
     pending.current = null;
   }, [open, survey?.id]);
+
+  async function loadStudents(search: string) {
+    if (!school) return;
+    try {
+      setStudentOptions(await searchPublishStudents(school.id, search));
+    } catch (failure) {
+      setError(errorMessage(failure, onUnauthorized));
+    }
+  }
 
   async function submit() {
     if (!survey) return;
@@ -71,9 +88,14 @@ export function SurveyPublishModal({
       setError("下发到班级时必须选择班级。");
       return;
     }
+    if (targetType === "STUDENTS" && studentIds.length === 0) {
+      setError("按学员名单下发时至少要选择一名学员。");
+      return;
+    }
     const body = {
       targetType,
       classId: targetType === "CLASS" ? classId! : null,
+      studentIds: targetType === "STUDENTS" ? studentIds : [],
       opensAt: fromLocalInput(opensAt),
       closesAt: fromLocalInput(closesAt),
       anonymous,
@@ -125,6 +147,7 @@ export function SurveyPublishModal({
             options={[
               { value: "SCHOOL", label: "全校" },
               { value: "CLASS", label: "指定班级" },
+              { value: "STUDENTS", label: "指定学员" },
             ]}
           />
         </div>
@@ -150,6 +173,28 @@ export function SurveyPublishModal({
                 }))}
               />
             )}
+          </div>
+        ) : null}
+        {targetType === "STUDENTS" ? (
+          <div>
+            <p className={styles.hint}>学员名单（最多 500 人）</p>
+            <Select
+              mode="multiple"
+              style={{ width: "100%" }}
+              value={studentIds}
+              disabled={busy}
+              placeholder="按学号或姓名搜索学员"
+              filterOption={false}
+              onSearch={(value: string) => void loadStudents(value)}
+              onChange={(values: string[]) => setStudentIds(values)}
+              options={studentOptions.map((item) => ({
+                value: item.id,
+                label: `${item.studentNo} ${item.name}`,
+              }))}
+            />
+            <p className={styles.hint}>
+              名单内学员与其家长可填写；匿名问卷不记录作答人，只统计份数。
+            </p>
           </div>
         ) : null}
         <div className={styles.fieldGrid}>

@@ -188,3 +188,27 @@
   font-weight: 600;
   color: var(--ts-ink);
 }
+
+.recipientList {
+  display: flex;
+  flex-direction: column;
+  gap: var(--ts-space-1);
+  max-height: 320px;
+  overflow: auto;
+}
+
+.recipientRow {
+  display: grid;
+  grid-template-columns: minmax(80px, 120px) 1fr auto;
+  gap: var(--ts-space-2);
+  align-items: center;
+  font-size: 13px;
+  color: var(--ts-ink-2);
+  padding: 6px 0;
+  border-bottom: 1px solid var(--ts-line-2);
+}
+
+.recipientNo {
+  font-variant-numeric: tabular-nums;
+  color: var(--ts-ink-3);
+}

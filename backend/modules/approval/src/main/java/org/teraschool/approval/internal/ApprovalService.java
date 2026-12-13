@@ -55,7 +55,8 @@ public class ApprovalService
           "ENROLLMENT_REDUCTION",
           "SERVICE_FEE_REDUCTION",
           "PROMOTION_REDEMPTION",
-          "TRIAL_REQUEST");
+          "TRIAL_REQUEST",
+          "ENROLLMENT_SUSPEND");
   private static final Set<String> DECISIONS = Set.of("APPROVED", "REJECTED");
   private static final Set<String> BOXES = Set.of("MINE", "PENDING", "DECIDED", "ALL");
   private static final Set<String> REQUEST_STATUSES =
@@ -276,8 +277,8 @@ public class ApprovalService
     if (command == null || command.schoolId() == null) throw new IllegalArgumentException("需要学校");
     var action = action(command.action());
     var freeBelow = amount(command.freeBelow(), "免批阈值", true);
-    if ("ENROLLMENT_DEFER".equals(action) && freeBelow.signum() != 0)
-      throw new IllegalArgumentException("延期审批不使用金额免批额度");
+    if (("ENROLLMENT_DEFER".equals(action) || "ENROLLMENT_SUSPEND".equals(action))
+        && freeBelow.signum() != 0) throw new IllegalArgumentException("延期与停课审批不使用金额免批额度");
     validateStageShape(command.stages());
     var manage = actors.requireAction("APPROVAL_MANAGE");
     return tx.execute(
@@ -373,16 +374,31 @@ public class ApprovalService
           amount(
               command.amount(),
               "申请金额",
-              Set.of("ENROLLMENT_TRANSFER", "ENROLLMENT_WITHDRAWAL", "ENROLLMENT_DEFER")
+              Set.of(
+                      "ENROLLMENT_TRANSFER",
+                      "ENROLLMENT_WITHDRAWAL",
+                      "ENROLLMENT_DEFER",
+                      "ENROLLMENT_SUSPEND")
                   .contains(action));
     }
     var reason = text(command.reason(), 200, "申请原因");
     var requestedUntil = command.requestedUntil();
-    if (trial && requestedUntil != null) throw new IllegalArgumentException("试听申请审批不得携带截止日");
-    if ("ENROLLMENT_DEFER".equals(action) != (requestedUntil != null))
-      throw new IllegalArgumentException("延期申请必须明确新有效截止日，其他审批动作不得携带截止日");
+    var requestedFrom = command.requestedFrom();
+    var suspend = "ENROLLMENT_SUSPEND".equals(action);
+    if (suspend) {
+      if (requestedFrom == null || requestedUntil == null)
+        throw new IllegalArgumentException("停课申请必须明确停课开始日与计划复课日");
+      if (!requestedUntil.isAfter(requestedFrom))
+        throw new IllegalArgumentException("停课计划复课日必须晚于停课开始日");
+    } else {
+      if (requestedFrom != null) throw new IllegalArgumentException("仅停课审批可以携带停课开始日");
+      if (trial && requestedUntil != null) throw new IllegalArgumentException("试听申请审批不得携带截止日");
+      if ("ENROLLMENT_DEFER".equals(action) != (requestedUntil != null))
+        throw new IllegalArgumentException("延期申请必须明确新有效截止日，其他审批动作不得携带截止日");
+    }
     if ("ENROLLMENT_DEFER".equals(action) && amount.signum() != 0)
       throw new IllegalArgumentException("延期属于非金额审批，金额必须为零");
+    if (suspend && amount.signum() != 0) throw new IllegalArgumentException("停课属于非金额审批，金额必须为零");
     var promotionId = command.promotionId();
     var couponCode = couponCode(command.couponCode());
     if ("PROMOTION_REDEMPTION".equals(action)) {
@@ -400,7 +416,8 @@ public class ApprovalService
             Objects.toString(reason, ""),
             Objects.toString(requestedUntil, ""),
             Objects.toString(promotionId, ""),
-            Objects.toString(couponCode, ""));
+            Objects.toString(couponCode, ""),
+            Objects.toString(requestedFrom, ""));
     var permission = requestPermission(action);
     var apply = actors.requireAction(permission);
     return tx.execute(
@@ -470,7 +487,8 @@ public class ApprovalService
           sql.execute(
               "insert into approval.request(id,tenant_id,school_id,action,enrollment_id,amount,reason,"
                   + "requested_by,requested_until,policy_id,policy_version,stage_count,promotion_id,"
-                  + "coupon_code,trial_request_id) values (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
+                  + "coupon_code,trial_request_id,requested_from)"
+                  + " values (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
               id,
               apply.tenantId(),
               schoolId,
@@ -485,7 +503,8 @@ public class ApprovalService
               workflow.stages().size(),
               promotionId,
               couponCode,
-              resolvedTrialRequestId);
+              resolvedTrialRequestId,
+              requestedFrom);
           var stages = workflow.stages();
           for (int index = 0; index < stages.size(); index++) {
             var stage = stages.get(index);
@@ -985,6 +1004,50 @@ public class ApprovalService
         schoolId,
         BigDecimal.ZERO,
         "ENROLLMENT_WITHDRAWAL");
+    return false;
+  }
+
+  @Override
+  public boolean consumeSuspend(
+      UUID schoolId,
+      UUID enrollmentId,
+      LocalDate suspendFrom,
+      LocalDate plannedResumeOn,
+      UUID approvalId) {
+    if (schoolId == null
+        || enrollmentId == null
+        || suspendFrom == null
+        || plannedResumeOn == null
+        || approvalId == null) throw new IllegalArgumentException("停课审批校验缺少参数");
+    var row = requireRequestForUpdate(approvalId);
+    if (!"APPROVED".equals(row.get("status", String.class)))
+      throw new ApprovalConflict("APPROVAL_NOT_APPROVED");
+    if (!"ENROLLMENT_SUSPEND".equals(row.get("action", String.class))
+        || !enrollmentId.equals(row.get("enrollment_id", UUID.class))
+        || !schoolId.equals(row.get("school_id", UUID.class))
+        || !suspendFrom.equals(row.get("requested_from", LocalDate.class))
+        || !plannedResumeOn.equals(row.get("requested_until", LocalDate.class))
+        || row.get("amount", BigDecimal.class).signum() != 0)
+      throw new ApprovalConflict("APPROVAL_MISMATCH");
+    if (row.get("used_at", java.time.OffsetDateTime.class) != null) return true;
+    var policy =
+        sql.fetchOne(
+            "select active from approval.policy where school_id=? and action='ENROLLMENT_SUSPEND'",
+            schoolId);
+    if (policy == null || !policy.get("active", Boolean.class))
+      throw new ApprovalConflict("APPROVAL_POLICY_NOT_CONFIGURED");
+    int updated =
+        sql.execute(
+            "update approval.request set used_at=CURRENT_TIMESTAMP where id=? and used_at is null",
+            approvalId);
+    if (updated != 1) throw new ApprovalConflict("APPROVAL_ALREADY_USED");
+    audit(
+        actors.requireIdentityInTransaction(),
+        "CONSUMED",
+        approvalId,
+        schoolId,
+        BigDecimal.ZERO,
+        "ENROLLMENT_SUSPEND:" + suspendFrom + "~" + plannedResumeOn);
     return false;
   }
 
@@ -1699,7 +1762,7 @@ public class ApprovalService
     var row =
         sql.fetchOne(
             "select id,tenant_id,school_id,action,enrollment_id,amount,reason,status,requested_by,"
-                + "decided_by,decision_note,used_at,version,created_at,requested_until,current_stage,stage_count,policy_version,promotion_id,coupon_code,trial_request_id from approval.request where id=?",
+                + "decided_by,decision_note,used_at,version,created_at,requested_until,requested_from,current_stage,stage_count,policy_version,promotion_id,coupon_code,trial_request_id from approval.request where id=?",
             id);
     if (row == null) throw new AccessDeniedException("审批单不存在或不可访问");
     return row;
@@ -1709,7 +1772,7 @@ public class ApprovalService
     var row =
         sql.fetchOne(
             "select id,tenant_id,school_id,action,enrollment_id,amount,reason,status,requested_by,"
-                + "decided_by,decision_note,used_at,version,created_at,requested_until,current_stage,stage_count,policy_version,promotion_id,coupon_code,trial_request_id from approval.request"
+                + "decided_by,decision_note,used_at,version,created_at,requested_until,requested_from,current_stage,stage_count,policy_version,promotion_id,coupon_code,trial_request_id from approval.request"
                 + " where id=? for update",
             id);
     if (row == null) throw new AccessDeniedException("审批单不存在或不可访问");
@@ -1850,7 +1913,8 @@ public class ApprovalService
         row.get("policy_version", Long.class),
         row.get("promotion_id", UUID.class),
         row.get("coupon_code", String.class),
-        row.get("trial_request_id", UUID.class));
+        row.get("trial_request_id", UUID.class),
+        row.get("requested_from", LocalDate.class));
   }
 
   private void publishStageNotice(
@@ -1960,6 +2024,7 @@ public class ApprovalService
       case "SERVICE_FEE_REDUCTION" -> "服务费减免";
       case "PROMOTION_REDEMPTION" -> "优惠核销";
       case "TRIAL_REQUEST" -> "试听申请";
+      case "ENROLLMENT_SUSPEND" -> "停课";
       default -> action;
     };
   }
@@ -1974,6 +2039,7 @@ public class ApprovalService
     return switch (action) {
       case "ENROLLMENT_TRANSFER", "ENROLLMENT_WITHDRAWAL", "ENROLLMENT_DEFER" ->
           "ENROLLMENT_MAINTAIN";
+      case "ENROLLMENT_SUSPEND" -> "ENROLLMENT_SUSPEND";
       case "ENROLLMENT_DISCOUNT", "ENROLLMENT_REDUCTION" -> "ENROLLMENT_DISCOUNT";
       case "PROMOTION_REDEMPTION" -> "PROMOTION_MAINTAIN";
       case "TRIAL_REQUEST" -> "TRIAL_MAINTAIN";

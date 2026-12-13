@@ -14,4 +14,12 @@ public interface DiscountApproval {
 
   /** 退班审批（ENROLLMENT_WITHDRAWAL）：不退费的退班一律需要审批，返回 true 表示该审批此前已被消费。 */
   boolean consumeWithdrawal(UUID schoolId, UUID enrollmentId, UUID approvalId);
+
+  /** 停课审批（ENROLLMENT_SUSPEND）：返回 true 表示该审批此前已被消费。 */
+  boolean consumeSuspend(
+      UUID schoolId,
+      UUID enrollmentId,
+      LocalDate suspendFrom,
+      LocalDate plannedResumeOn,
+      UUID approvalId);
 }

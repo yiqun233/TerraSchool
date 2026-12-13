@@ -27,7 +27,7 @@ public interface SurveyCommands {
   /** 新建版本：复制当前版本题目为新草稿并 version+1，已发布版本保持不变。 */
   record SurveyVersionCreate(UUID requestId, UUID surveyId) {}
 
-  /** 下发：targetType=SCHOOL 时 classId 必须为空，CLASS 时必须给班级。 */
+  /** 下发：SCHOOL 时 classId 与 studentIds 必须为空，CLASS 时必须给班级，STUDENTS 时必须给非空学员名单。 */
   record SurveyPublishCreate(
       UUID requestId,
       UUID surveyId,
@@ -35,7 +35,8 @@ public interface SurveyCommands {
       UUID classId,
       OffsetDateTime opensAt,
       OffsetDateTime closesAt,
-      boolean anonymous) {}
+      boolean anonymous,
+      List<UUID> studentIds) {}
 
   record SurveyPublishClose(UUID requestId, UUID publishId) {}
 

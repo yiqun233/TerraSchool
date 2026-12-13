@@ -647,7 +647,7 @@ class RoleTemplateManagementTest {
             "START_HR");
     assertThat(templates)
         .extracting(StartingTemplate::actionCount)
-        .containsExactly(121, 24, 39, 16, 26, 37, 16, 43, 5, 8);
+        .containsExactly(124, 25, 39, 16, 27, 38, 17, 46, 5, 8);
     var byCode =
         templates.stream()
             .collect(java.util.stream.Collectors.toMap(StartingTemplate::code, item -> item));
@@ -678,6 +678,16 @@ class RoleTemplateManagementTest {
     assertThat(byCode.get("START_ACADEMIC").actions())
         .contains("TEACHING_MAINTAIN", "ATTENDANCE_RECORD", "ENROLLMENT_APPROVE")
         .doesNotContain("LESSON_CLOSE");
+    // 停课按报名变更口径下发（与延期同岗位），提醒配置给管理员/教务/学习顾问，问卷按学员下发给管理员与教务。
+    assertThat(byCode.get("START_ORG_ADMIN").actions())
+        .contains("ENROLLMENT_SUSPEND", "LESSON_REMINDER_MAINTAIN", "SURVEY_STUDENT_TARGET");
+    assertThat(byCode.get("START_FRONT_DESK").actions()).contains("ENROLLMENT_SUSPEND");
+    assertThat(byCode.get("START_CONSULTANT").actions()).contains("ENROLLMENT_SUSPEND");
+    assertThat(byCode.get("START_LEARNING_ADVISOR").actions())
+        .contains("LESSON_REMINDER_MAINTAIN")
+        .doesNotContain("SURVEY_STUDENT_TARGET", "ENROLLMENT_SUSPEND");
+    assertThat(byCode.get("START_TEACHER").actions())
+        .doesNotContain("LESSON_REMINDER_MAINTAIN", "SURVEY_STUDENT_TARGET");
     for (var template : templates) {
       assertThat(template.actions())
           .as(template.code())
