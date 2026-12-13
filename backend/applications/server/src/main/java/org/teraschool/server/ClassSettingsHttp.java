@@ -3,6 +3,7 @@ package org.teraschool.server;
 import java.util.List;
 import java.util.UUID;
 import org.springframework.web.bind.annotation.*;
+import org.teraschool.teaching.api.ClassAdvisorOperations;
 import org.teraschool.teaching.api.ClassSettingsOperations;
 
 /** 班级设置的 HTTP 适配：基本信息、续期、名册统计、成员历史、课程计划、教师候选与重新开班。 */
@@ -10,9 +11,17 @@ import org.teraschool.teaching.api.ClassSettingsOperations;
 @RequestMapping(produces = "application/json")
 class ClassSettingsHttp {
   private final ClassSettingsOperations settings;
+  private final ClassAdvisorOperations advisors;
 
-  ClassSettingsHttp(ClassSettingsOperations settings) {
+  ClassSettingsHttp(ClassSettingsOperations settings, ClassAdvisorOperations advisors) {
     this.settings = settings;
+    this.advisors = advisors;
+  }
+
+  @PostMapping(value = "/api/teaching/classes/{id}/advisor", consumes = "application/json")
+  ClassAdvisorOperations.ClassAdvisorView assignAdvisor(
+      @PathVariable UUID id, @RequestBody ClassAdvisorOperations.AssignClassAdvisor command) {
+    return advisors.assignAdvisor(id, command);
   }
 
   @GetMapping("/api/teaching/classes/{id}/settings")
