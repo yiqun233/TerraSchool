@@ -288,11 +288,20 @@ class DepartmentHierarchyTest {
                     null,
                     null,
                     null,
-                    "OFFICIAL")));
+                    "OFFICIAL",
+                    java.time.LocalDate.now(java.time.ZoneId.of("Asia/Shanghai")))));
   }
 
   ResourceManagement.ResourceView updateEmployee(
       ResourceManagement.ResourceView current, UUID department, boolean active) {
+    // 员工启停必须随状态变更提交任职日期：停用给离职日期，恢复给新的入职日期（晚于上次离职）。
+    var today = java.time.LocalDate.now(java.time.ZoneId.of("Asia/Shanghai"));
+    boolean changing = current.active() != active;
+    java.time.LocalDate hireDate =
+        changing && active
+            ? (current.terminationDate() == null ? today : current.terminationDate().plusDays(1))
+            : null;
+    java.time.LocalDate terminationDate = changing && !active ? today : null;
     return asMaintainer(
         () ->
             resources.update(
@@ -308,7 +317,11 @@ class DepartmentHierarchyTest {
                     active,
                     current.code(),
                     current.jobNumber(),
-                    current.type())));
+                    current.type(),
+                    null,
+                    null,
+                    hireDate,
+                    terminationDate)));
   }
 
   Object adminScalar(String sql, Object... args) throws Exception {

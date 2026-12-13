@@ -3,6 +3,8 @@ package org.teraschool.server.audit;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
+import java.time.LocalDate;
+import java.time.ZoneId;
 import java.util.UUID;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.Test;
@@ -113,8 +115,11 @@ class ExportAuditTest extends AuditFixture {
 
   @Test
   void csvExportRecordsItselfAndAppearsInLaterQueries() throws Exception {
-    var export =
-        as(ACCOUNT, () -> audit.exportTasksCsv(null, null, null, "2026-12-01", "2026-12-12"));
+    // 导出动作自身会写一条当天的审计事件，查询窗口必须覆盖当天，不能写死历史日期。
+    var today = LocalDate.now(ZoneId.of("Asia/Shanghai"));
+    var from = today.minusDays(7).toString();
+    var to = today.plusDays(1).toString();
+    var export = as(ACCOUNT, () -> audit.exportTasksCsv(null, null, null, from, to));
     assertThat(export.csv()).startsWith(String.valueOf((char) 0xFEFF)).contains("发起人", "类型", "来源");
     assertThat(export.fileName()).endsWith(".csv");
     try (var c = admin();
@@ -127,8 +132,7 @@ class ExportAuditTest extends AuditFixture {
         assertThat(r.getInt("total")).isGreaterThanOrEqualTo(1);
       }
     }
-    var after =
-        as(ACCOUNT, () -> audit.exportTasks(null, null, null, "2026-12-01", "2026-12-12", 0, 20));
+    var after = as(ACCOUNT, () -> audit.exportTasks(null, null, null, from, to, 0, 20));
     assertThat(after.items()).anyMatch(row -> "AUDIT".equals(row.source()));
     assertThatThrownBy(
             () ->

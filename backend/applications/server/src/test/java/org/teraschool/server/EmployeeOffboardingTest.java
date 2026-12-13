@@ -510,17 +510,25 @@ class EmployeeOffboardingTest {
             teacher.type()));
     assertThat(teacherRow(teacher.id()).get("active", Boolean.class)).isFalse();
 
-    UUID room = UUID.randomUUID();
+    // 实体教室必须归属校区：没有 campus_id 的教室在更新时会被判为「校区资源不可访问」。
+    UUID campus = UUID.randomUUID();
     update(
-        "insert into organization.room(id,tenant_id,school_id,name) values (?,?,?,'待停用教室')",
-        room,
+        "insert into organization.unit(id,tenant_id,school_id,kind,name) values (?,?,?,'CAMPUS','待停用教室校区')",
+        campus,
         f.tenant,
         f.a);
+    UUID room = UUID.randomUUID();
+    update(
+        "insert into organization.room(id,tenant_id,school_id,campus_id,name) values (?,?,?,?,'待停用教室')",
+        room,
+        f.tenant,
+        f.a,
+        campus);
     var roomView =
         resources.update(
             Kind.ROOM,
             room,
-            new UpdateResource(0L, "待停用教室", null, null, null, null, false, null, null, null));
+            new UpdateResource(0L, "待停用教室", campus, null, null, null, false, null, null, null));
     assertThat(roomView.active()).isFalse();
     assertThat(employeeRow(employee.id()).get("active", Boolean.class)).isTrue();
   }

@@ -2,6 +2,7 @@ package org.teraschool.organization.internal;
 
 import java.util.Collection;
 import java.util.HashMap;
+import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import java.util.UUID;
@@ -49,6 +50,22 @@ public class SchoolAccessView implements SchoolAccess {
             campusId,
             schoolId);
     if (row == null) throw new AccessDeniedException("校区不属于该学校或已停用");
+  }
+
+  @Override
+  public List<Campus> campuses(UUID schoolId) {
+    if (schoolId == null) throw new IllegalArgumentException("需要学校");
+    // 与 require() 同样排除已删除单元；停用校区仍返回，展示层据此决定是否可选。
+    return sql.fetch(
+            "select id,name,active from organization.unit "
+                + "where school_id=? and kind='CAMPUS' and deleted_at is null order by name,id",
+            schoolId)
+        .map(
+            row ->
+                new Campus(
+                    row.get("id", UUID.class),
+                    row.get("name", String.class),
+                    row.get("active", Boolean.class)));
   }
 
   @Override

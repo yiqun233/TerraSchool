@@ -1,7 +1,5 @@
 package org.teraschool.product.internal;
 
-import static org.teraschool.organization.internal.generated.Tables.UNIT;
-
 import java.math.BigDecimal;
 import java.math.RoundingMode;
 import java.nio.charset.StandardCharsets;
@@ -77,14 +75,10 @@ public class CampusPriceService implements CampusPriceCommands, CampusPriceQueri
         () -> {
           var school = schools.require(schoolId);
           requireReadable(scope, school.id());
-          return sql.select(UNIT.ID, UNIT.NAME, UNIT.ACTIVE)
-              .from(UNIT)
-              .where(UNIT.SCHOOL_ID.eq(school.id()))
-              .and(UNIT.KIND.eq("CAMPUS"))
-              .orderBy(UNIT.NAME)
-              .fetch(
-                  row ->
-                      new CampusOption(row.get(UNIT.ID), row.get(UNIT.NAME), row.get(UNIT.ACTIVE)));
+          // 校区事实走 organization 的只读端口，product 不直接读 organization.internal 的表。
+          return schools.campuses(school.id()).stream()
+              .map(campus -> new CampusOption(campus.id(), campus.name(), campus.active()))
+              .toList();
         });
   }
 

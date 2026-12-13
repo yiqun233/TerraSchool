@@ -21,19 +21,24 @@ def capture(args):
  p=subprocess.run(args,env=env,capture_output=True,text=True,encoding='utf-8',errors='replace',timeout=60)
  if p.returncode:raise RuntimeError(safe(p.stderr[-2000:]))
  return p.stdout.strip()
+# 单步硬超时：前端 test 在 2 worker 下实测 934 秒（72 文件 354 例），固定 900 秒会按超时杀掉进程，
+# 日志里只剩半截用例、看不出是超时而非用例失败。这里按步骤给预算，并把超时与失败分开报。
+STEP_TIMEOUTS={'frontend-test':2400,'frontend-build':1200,'frontend-install':1200,'verify':1800}
 def step(label,args,cwd=ROOT/'backend'):
  print('['+label+']',flush=True)
  import threading
  with (OUT/(label+'.log')).open('w',encoding='utf-8') as log:
   p=subprocess.Popen(args,cwd=cwd,env=env,stdout=subprocess.PIPE,stderr=subprocess.STDOUT,text=True,encoding='utf-8',errors='replace',start_new_session=os.name!='nt')
-  timer=threading.Timer(900,stop_tree,args=(p,));timer.start()
+  timeout=STEP_TIMEOUTS.get(label,900);timed_out=threading.Event()
+  def kill():timed_out.set();stop_tree(p)
+  timer=threading.Timer(timeout,kill);timer.start()
   try:
    for line in p.stdout:
     line=safe(line);log.write(line)
     if any(x in line for x in ['BUILD SUCCESS','BUILD FAILURE','[ERROR]','Tests run:','built in']):print(line.strip(),flush=True)
    code=p.wait()
   finally:timer.cancel();stop_tree(p)
- if code:raise RuntimeError(label+' failed; log: '+str(OUT/(label+'.log')))
+ if code:raise RuntimeError(label+(' 超过 %d 秒被终止'%timeout if timed_out.is_set() else ' failed')+'; log: '+str(OUT/(label+'.log')))
 mvn=[str(ROOT/'backend'/('mvnw.cmd' if os.name=='nt' else 'mvnw')),'-B','-ntp','-s',str(ROOT/'backend/.mvn/settings.xml'),'-gs',str(ROOT/'backend/.mvn/settings.xml'),'-Dmaven.repo.local='+str(ROOT/'.local/maven/repository')]
 container=None;report={'run_id':RUN,'status':'running','task':f'targeted-backend:{targeted_backend}' if targeted_backend else 'CORE-001/CORE-002/ORG-001/ORG-002'}
 try:

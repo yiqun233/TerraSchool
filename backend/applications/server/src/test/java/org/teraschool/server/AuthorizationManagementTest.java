@@ -473,7 +473,7 @@ class AuthorizationManagementTest {
   }
 
   @Test
-  void runtimeSqlHasTenantRlsAndCannotReadPasswordsOrChangeLogin() {
+  void runtimeSqlHasTenantRlsAndCannotReadPasswordsButLoginRenameIsGuarded() throws Exception {
     assertThat(sql.fetch("select id from identity.account")).isEmpty();
     tx.execute(
         tenant,
@@ -486,14 +486,33 @@ class AuthorizationManagementTest {
     assertThatThrownBy(
             () -> tx.execute(tenant, () -> sql.fetch("select password_hash from identity.account")))
         .isInstanceOf(RuntimeException.class);
-    assertThatThrownBy(
+    // 登录名改名对 ts_app 开放（A10-04 改名功能需要），安全由触发器兜底：
+    // 旧名进入 identity.account_login_history，且 login 变更会推高 credential_version 使旧会话失效。
+    var before =
+        tx.execute(
+            tenant,
             () ->
-                tx.execute(
-                    tenant,
-                    () ->
-                        sql.execute(
-                            "update identity.account set login='forbidden' where id=?", root)))
-        .isInstanceOf(RuntimeException.class);
+                sql.fetchOne(
+                    "select login,credential_version from identity.account where id=?", target));
+    var renamed = "renamed-" + tenant.toString().substring(0, 8);
+    tx.execute(
+        tenant,
+        () -> sql.execute("update identity.account set login=? where id=?", renamed, target));
+    var after =
+        tx.execute(
+            tenant,
+            () ->
+                sql.fetchOne(
+                    "select login,credential_version from identity.account where id=?", target));
+    assertThat(after.get("login", String.class)).isEqualTo(renamed);
+    assertThat(after.get("credential_version", Long.class))
+        .isEqualTo(before.get("credential_version", Long.class) + 1);
+    assertThat(
+            count(
+                "select count(*) from identity.account_login_history where login=? and account_id=?",
+                before.get("login", String.class),
+                target))
+        .isEqualTo(1);
     assertThatThrownBy(
             () ->
                 tx.execute(

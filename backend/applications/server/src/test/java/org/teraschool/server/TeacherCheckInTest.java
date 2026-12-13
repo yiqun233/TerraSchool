@@ -215,7 +215,8 @@ class TeacherCheckInTest {
 
   @Test
   void ledgerListsAbsentLessonsAndSummarisesResults() throws Exception {
-    var lesson = newLesson(TEACHER2, "08:00", "09:00");
+    // 台账只为「已开始」的课次自动补未签到行，课次时段不能写死在将来时间，否则凌晨跑测试会查不到。
+    var lesson = newLesson(TEACHER2, "00:00", "01:00");
     var ledger =
         asActor(
             OPS,

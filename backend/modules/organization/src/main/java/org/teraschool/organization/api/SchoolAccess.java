@@ -1,6 +1,7 @@
 package org.teraschool.organization.api;
 
 import java.util.Collection;
+import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import java.util.UUID;
@@ -14,6 +15,9 @@ import java.util.UUID;
 public interface SchoolAccess {
   record School(UUID id, String name, boolean active) {}
 
+  /** 校区的只读事实：标识、名称、是否启用。 */
+  record Campus(UUID id, String name, boolean active) {}
+
   /** 与学校停用、授权写入共用的机构级事务锁；必须在已设置租户、READ COMMITTED 的业务事务内调用。 */
   void lockTenant(UUID tenantId);
 
@@ -22,6 +26,13 @@ public interface SchoolAccess {
 
   /** 校验校区确实属于该学校；校区不存在、已停用或不属于该校时拒绝。 */
   void requireCampus(UUID schoolId, UUID campusId);
+
+  /**
+   * 学校直属校区事实（含停用），按名称排序，供他域在校验了自己的动作权限后展示。
+   *
+   * <p>它不判断调用方能否维护校区差异价一类的业务配置，调用方必须自行完成功能授权与数据范围校验。
+   */
+  List<Campus> campuses(UUID schoolId);
 
   /** 列表展示用的学校名称，只返回当前租户可见的学校。 */
   Map<UUID, String> names(Collection<UUID> schoolIds);

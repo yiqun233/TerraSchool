@@ -455,6 +455,11 @@ class SettlementModePricingTest {
   @Test
   void lessonCrossingRemainingHoursIsRejected() throws Exception {
     var enrollment = multiCourse(1);
+    // 放开班级计划课时：本用例验证的是关课计价阶段按报名剩余课时拒绝，
+    // 而不是在建课时先撞上「班级计划课时上限」（那是 CURRICULUM_HOURS_EXCEEDED 的职责）。
+    update(
+        "update teaching.class_curriculum set hours=10.00 where class_id=?",
+        classFor(enrollment, CHINESE));
     assertThatThrownBy(() -> consume(enrollment, CHINESE, "4.50"))
         .isInstanceOf(TeachingConflict.class)
         .hasMessage("LESSON_HOURS_EXCEED_REMAINING");

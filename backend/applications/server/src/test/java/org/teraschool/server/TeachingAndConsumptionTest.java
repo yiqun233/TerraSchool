@@ -430,7 +430,7 @@ class TeachingAndConsumptionTest {
     update(
         "insert into identity.account_permission(tenant_id,account_id,school_id,action,effect)"
             + " values (?,?,?,'LESSON_CLOSE','ALLOW'),(?,?,?,'PERIOD_LOCK','ALLOW'),"
-            + " (?,?,?,'PERIOD_UNLOCK','ALLOW')",
+            + " (?,?,?,'PERIOD_UNLOCK','ALLOW'),(?,?,?,'TEACHING_MAINTAIN','ALLOW')",
         TENANT,
         ASSISTANT,
         SCHOOL,
@@ -439,6 +439,10 @@ class TeachingAndConsumptionTest {
         SCHOOL,
         TENANT,
         TEACHER,
+        SCHOOL,
+        // 课次的教室名是自由文本、未关联实体教室，关课时需要教务维护权。
+        TENANT,
+        ASSISTANT,
         SCHOOL);
     var classView = classWithMember("更正课次班");
     var enrollment = membershipOf(classView.id());
