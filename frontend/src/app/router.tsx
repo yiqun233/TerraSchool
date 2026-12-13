@@ -553,7 +553,11 @@ const DisplayOptionsPage = lazy(async () => {
   return { default: withUnauthorized(DisplayOptionsSettings) };
 });
 
-
+const ExportColumnRulesPage = lazy(async () => {
+  const { ExportColumnRulesSettings } =
+    await import("../features/settings/ExportColumnRulesSettings");
+  return { default: withUnauthorized(ExportColumnRulesSettings) };
+});
 const SurveyFillPage = lazy(async () => {
   const { SurveyFillPage } = await import("../features/surveys/SurveyFillPage");
   return { default: withUnauthorized(SurveyFillPage) };
@@ -739,6 +743,7 @@ export const router = createBrowserRouter([
       { path: "settings/branding", element: <BrandingPage /> },
       { path: "settings/bank-accounts", element: <BankAccountsPage /> },
       { path: "settings/display-options", element: <DisplayOptionsPage /> },
+      { path: "settings/export-columns", element: <ExportColumnRulesPage /> },
       { path: "surveys", element: <SurveysPage /> },
       { path: "surveys/:publishId", element: <SurveyFillPage /> },
       { path: "login", element: <Navigate to="/" replace /> },
