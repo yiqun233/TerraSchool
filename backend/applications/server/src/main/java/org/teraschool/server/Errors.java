@@ -49,7 +49,7 @@ class Errors {
 
   @ExceptionHandler(RuntimeException.class)
   ResponseEntity<ProblemDetail> unexpected(RuntimeException error) {
-
+ 
     if (error instanceof org.springframework.web.ErrorResponse response)
       return problem(response.getStatusCode().value(), "REQUEST_REJECTED");
     return problem(500, "OPERATION_FAILED");
@@ -133,6 +133,12 @@ class Errors {
   ResponseEntity<ProblemDetail> teachingConflict(
       org.teraschool.teaching.api.TeachingConflict error) {
     if ("SWAP_SEARCH_TIMEOUT".equals(error.code())) return problem(503, error.code());
+    return problem(409, error.code());
+  }
+
+  @ExceptionHandler(org.teraschool.servicerecords.api.ServiceRecordsConflict.class)
+  ResponseEntity<ProblemDetail> serviceRecordsConflict(
+      org.teraschool.servicerecords.api.ServiceRecordsConflict error) {
     return problem(409, error.code());
   }
 

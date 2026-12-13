@@ -224,6 +224,71 @@ public final class PermissionCatalog {
               List.of("学员档案"),
               Scope.SCHOOL,
               Risk.NORMAL),
+          // 学员服务
+          new Action(
+              "SERVICE_INTERVIEW_READ",
+              "学员服务",
+              "访谈记录查看",
+              "查看学员与班级访谈记录及修订痕迹",
+              List.of("服务记录"),
+              Scope.SCHOOL,
+              Risk.NORMAL),
+          new Action(
+              "SERVICE_INTERVIEW_WRITE",
+              "学员服务",
+              "访谈登记",
+              "登记、修改并提交访谈记录",
+              List.of("服务记录"),
+              Scope.SCHOOL,
+              Risk.NORMAL),
+          new Action(
+              "SERVICE_INTERVIEW_REVIEW",
+              "学员服务",
+              "访谈修订复核",
+              "对已提交访谈执行带留痕的修订",
+              List.of("服务记录"),
+              Scope.SCHOOL,
+              Risk.SENSITIVE),
+          new Action(
+              "EXAM_READ",
+              "学员服务",
+              "考试与成绩查看",
+              "查看考试安排；成绩发布后可查看名单与统计",
+              List.of("考试与成绩"),
+              Scope.SCHOOL,
+              Risk.NORMAL),
+          new Action(
+              "EXAM_MAINTAIN",
+              "学员服务",
+              "考试组织与成绩录入",
+              "创建、修改、发布考试并逐条录入成绩",
+              List.of("考试与成绩"),
+              Scope.SCHOOL,
+              Risk.NORMAL),
+          new Action(
+              "EXAM_RESULT_PUBLISH",
+              "学员服务",
+              "考试成绩发布",
+              "发布考试成绩，发布后对查看者开放",
+              List.of("考试与成绩"),
+              Scope.SCHOOL,
+              Risk.SENSITIVE),
+          new Action(
+              "RENEWAL_INTENT_READ",
+              "学员服务",
+              "续费意愿查看",
+              "查看学员续费意愿与到期提醒",
+              List.of("续费意愿"),
+              Scope.SCHOOL,
+              Risk.NORMAL),
+          new Action(
+              "RENEWAL_INTENT_WRITE",
+              "学员服务",
+              "续费意愿登记",
+              "登记、修改续费意愿并一键转招生回访",
+              List.of("续费意愿"),
+              Scope.SCHOOL,
+              Risk.NORMAL),
           // 课程与产品
           new Action(
               "PRODUCT_READ",
@@ -1257,7 +1322,15 @@ public final class PermissionCatalog {
           "FINANCE_SETTLEMENT_MAINTAIN",
           "FINANCE_SETTLEMENT_REOPEN",
           "EXPENSE_READ",
-          "EXPENSE_MAINTAIN");
+          "EXPENSE_MAINTAIN",
+          "SERVICE_INTERVIEW_READ",
+          "SERVICE_INTERVIEW_WRITE",
+          "SERVICE_INTERVIEW_REVIEW",
+          "EXAM_READ",
+          "EXAM_MAINTAIN",
+          "EXAM_RESULT_PUBLISH",
+          "RENEWAL_INTENT_READ",
+          "RENEWAL_INTENT_WRITE");
 
   /** 明确不随建校铺开的按学校动作；租户级动作不随学校生效，不在此列。 */
   public static final Set<String> SCHOOL_PROVISION_EXCLUDED =

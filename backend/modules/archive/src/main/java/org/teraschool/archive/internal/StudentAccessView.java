@@ -52,6 +52,17 @@ public class StudentAccessView implements StudentAccess {
   }
 
   @Override
+  public java.util.Optional<UUID> ownerAccount(UUID studentId) {
+    if (studentId == null) return java.util.Optional.empty();
+    var row =
+        sql.fetchOne(
+            "select owner_id from archive.student where id=? and merged_into_id is null",
+            studentId);
+    if (row == null) return java.util.Optional.empty();
+    return java.util.Optional.ofNullable(row.get("owner_id", UUID.class));
+  }
+
+  @Override
   public Set<String> existingNumbers(UUID schoolId, Collection<String> studentNumbers) {
     if (schoolId == null) throw new IllegalArgumentException("需要学校");
     if (studentNumbers == null || studentNumbers.isEmpty()) return Set.of();

@@ -17,6 +17,9 @@ public interface StudentAccess {
 
   Map<UUID, String> names(Collection<UUID> studentIds);
 
+  /** 学员档案负责人账号；未设置时为空。 */
+  java.util.Optional<UUID> ownerAccount(UUID studentId);
+
   /** 调用方须在当前租户事务中验证学校档案读取权限；仅返回已存在的学员号。 */
   Set<String> existingNumbers(UUID schoolId, Collection<String> studentNumbers);
 }
