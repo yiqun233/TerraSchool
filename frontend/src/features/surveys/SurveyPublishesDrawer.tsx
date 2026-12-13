@@ -75,7 +75,11 @@ export function SurveyPublishesDrawer({
       dataIndex: "targetType",
       width: 160,
       render: (_value, row) =>
-        row.targetType === "CLASS" ? `班级：${row.className ?? "—"}` : "全校",
+        row.targetType === "CLASS"
+          ? `班级：${row.className ?? "—"}`
+          : row.targetType === "STUDENTS"
+            ? `学员名单：${row.studentCount} 人`
+            : "全校",
     },
     {
       title: "开放窗口",

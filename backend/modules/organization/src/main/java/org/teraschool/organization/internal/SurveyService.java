@@ -32,6 +32,7 @@ import org.teraschool.organization.api.SurveyCommands;
 import org.teraschool.organization.api.SurveyForm;
 import org.teraschool.organization.api.SurveyOption;
 import org.teraschool.organization.api.SurveyPage;
+import org.teraschool.organization.api.SurveyPublishRecipient;
 import org.teraschool.organization.api.SurveyPublishView;
 import org.teraschool.organization.api.SurveyQueries;
 import org.teraschool.organization.api.SurveyQuestion;
@@ -66,7 +67,7 @@ class SurveyService implements SurveyQueries, SurveyCommands {
 
   private static final Set<String> STATUSES = Set.of("DRAFT", "PUBLISHED", "ARCHIVED");
 
-  private static final Set<String> TARGETS = Set.of("SCHOOL", "CLASS");
+  private static final Set<String> TARGETS = Set.of("SCHOOL", "CLASS", "STUDENTS");
 
   private static final int MAX_QUESTIONS = 50;
 
@@ -87,6 +88,8 @@ class SurveyService implements SurveyQueries, SurveyCommands {
           + "p.link_token,p.closed_at,p.created_at,"
           + "(select count(*)::integer from organization.survey_response r"
           + " where r.tenant_id=p.tenant_id and r.publish_id=p.id) as response_count"
+          + ",(select count(*)::integer from organization.survey_publish_student ps"
+          + " where ps.tenant_id=p.tenant_id and ps.publish_id=p.id) as student_count"
           + " from organization.survey_publish p"
           + " left join teaching.class class_entity on class_entity.tenant_id=p.tenant_id"
           + " and class_entity.id=p.class_id";
@@ -258,8 +261,7 @@ class SurveyService implements SurveyQueries, SurveyCommands {
                       tenantId,
                       schoolId)
                   .get("name", String.class);
-          if (!visible(actor, permissions, schoolId, schoolName))
-            throw new AccessDeniedException("该问卷只对" + schoolName + "学校的在校人员开放，请确认账号所属学校后重试");
+          requireVisible(tenantId, publishId, actor, permissions, schoolId, schoolName, publish);
           var surveyId = publish.get("survey_id", UUID.class);
           var version = publish.get("version", Integer.class);
           var survey =
@@ -407,6 +409,7 @@ class SurveyService implements SurveyQueries, SurveyCommands {
   @Override
   public SurveyCsv export(UUID publishId) {
     if (publishId == null) throw new IllegalArgumentException("问卷下发无效");
+
     try (var trace = RequestTrace.open(RequestTrace.Source.APPLICATION)) {
       var action = actors.requireAction("SURVEY_READ");
       return tx.execute(
@@ -475,6 +478,84 @@ class SurveyService implements SurveyQueries, SurveyCommands {
                 csv.toString());
           });
     }
+  }
+
+  @Override
+  public SurveyPublishRecipient recipients(UUID publishId) {
+    if (publishId == null) throw new IllegalArgumentException("问卷下发无效");
+    var action = actors.requireAction("SURVEY_READ");
+    return tx.execute(
+        action.tenantId(),
+        () -> {
+          schools.lockTenant(action.tenantId());
+          var verified = actors.requireActionInTransaction("SURVEY_READ");
+          var publish = requirePublish(verified, publishId);
+          if (!"STUDENTS".equals(publish.get("target_type", String.class)))
+            throw new IllegalArgumentException("只有按学员名单下发的问卷才有回收名单");
+          var tenantId = verified.tenantId();
+          var surveyId = publish.get("survey_id", UUID.class);
+          var survey =
+              sql.fetchOne(
+                  "select name from organization.survey_template where tenant_id=? and id=?",
+                  tenantId,
+                  surveyId);
+          boolean anonymous = publish.get("anonymous", Boolean.class);
+          var answered = new HashMap<UUID, OffsetDateTime>();
+          if (!anonymous)
+            sql.fetch(
+                    "select ps.student_id,r.submitted_at from organization.survey_response r"
+                        + " join organization.survey_publish_student ps on ps.tenant_id=r.tenant_id"
+                        + " and ps.publish_id=r.publish_id"
+                        + " where r.tenant_id=? and r.publish_id=? and (exists ("
+                        + "select 1 from archive.student_account b where b.tenant_id=ps.tenant_id"
+                        + " and b.student_id=ps.student_id and b.account_id=r.respondent_id"
+                        + " and b.status='ACTIVE') or exists (select 1 from archive.guardian_student gs"
+                        + " join archive.guardian g on g.tenant_id=gs.tenant_id and g.id=gs.guardian_id"
+                        + " where gs.tenant_id=ps.tenant_id and gs.student_id=ps.student_id"
+                        + " and gs.unbound_at is null and g.account_id=r.respondent_id"
+                        + " and g.status='ACTIVE'))",
+                    tenantId,
+                    publishId)
+                .forEach(
+                    row ->
+                        answered.put(
+                            row.get("student_id", UUID.class),
+                            row.get("submitted_at", OffsetDateTime.class)));
+          var students = new ArrayList<SurveyPublishRecipient.StudentState>();
+          for (var row :
+              sql.fetch(
+                  "select s.id,s.student_no,s.name from organization.survey_publish_student ps"
+                      + " join archive.student s on s.tenant_id=ps.tenant_id"
+                      + " and s.id=ps.student_id"
+                      + " where ps.tenant_id=? and ps.publish_id=? order by s.student_no,s.id",
+                  tenantId,
+                  publishId)) {
+            var studentId = row.get("id", UUID.class);
+            var answeredAt = answered.get(studentId);
+            students.add(
+                new SurveyPublishRecipient.StudentState(
+                    studentId,
+                    row.get("student_no", String.class),
+                    row.get("name", String.class),
+                    anonymous
+                        ? "ANONYMOUS_UNTRACKED"
+                        : answeredAt == null ? "UNANSWERED" : "ANSWERED",
+                    answeredAt));
+          }
+          var answeredCount =
+              (int) students.stream().filter(s -> "ANSWERED".equals(s.answerState())).count();
+          return new SurveyPublishRecipient(
+              publishId,
+              surveyId,
+              survey.get("name", String.class),
+              publish.get("status", String.class),
+              publish.get("target_type", String.class),
+              anonymous,
+              publish.get("response_count", Integer.class),
+              students.size(),
+              answeredCount,
+              List.copyOf(students));
+        });
   }
 
   @Override
@@ -714,6 +795,9 @@ class SurveyService implements SurveyQueries, SurveyCommands {
     var classId = "CLASS".equals(target) ? command.classId() : null;
     if ("CLASS".equals(target) && classId == null)
       throw new IllegalArgumentException("下发到班级时必须选择班级");
+    if (classId != null && !"CLASS".equals(target))
+      throw new IllegalArgumentException("只有下发到班级时才能选择班级");
+    var studentIds = "STUDENTS".equals(target) ? students(command.studentIds()) : List.<UUID>of();
     var fingerprint =
         fingerprint(
             "PUBLISH",
@@ -722,7 +806,8 @@ class SurveyService implements SurveyQueries, SurveyCommands {
             classId == null ? "" : classId.toString(),
             opensAt.toInstant().toString(),
             closesAt.toInstant().toString(),
-            Boolean.toString(command.anonymous()));
+            Boolean.toString(command.anonymous()),
+            studentIds.isEmpty() ? "" : studentKey(studentIds));
     try (var trace = RequestTrace.open(RequestTrace.Source.APPLICATION)) {
       var action = actors.requireAction("SURVEY_MAINTAIN");
       return tx.execute(
@@ -756,6 +841,19 @@ class SurveyService implements SurveyQueries, SurveyCommands {
                       schoolId,
                       classId);
               if (classRow == null) throw new IllegalArgumentException("班级不属于该学校，请重新选择");
+            }
+            if ("STUDENTS".equals(target)) {
+              actors.requireActionInTransaction("SURVEY_STUDENT_TARGET");
+              var matched =
+                  count(
+                      "select count(*)::integer from archive.student s"
+                          + " where s.tenant_id=? and s.school_id=? and s.status='ACTIVE'"
+                          + " and s.merged_into_id is null and s.id = any(cast(? as uuid[]))",
+                      verified.tenantId(),
+                      schoolId,
+                      (Object) studentIds.toArray(UUID[]::new));
+              if (matched != studentIds.size())
+                throw new IllegalArgumentException("名单中有学员不属于该学校或已停用，请重新选择");
             }
             if (questions(verified.tenantId(), command.surveyId(), version).isEmpty())
               throw new IllegalArgumentException("问卷没有题目，不能下发");
@@ -797,6 +895,13 @@ class SurveyService implements SurveyQueries, SurveyCommands {
                 command.anonymous(),
                 token(),
                 verified.accountId());
+            for (var studentId : studentIds)
+              sql.execute(
+                  "insert into organization.survey_publish_student"
+                      + "(tenant_id,publish_id,student_id) values (?,?,?)",
+                  verified.tenantId(),
+                  publishId,
+                  studentId);
             remember(
                 verified,
                 command.requestId(),
@@ -815,7 +920,7 @@ class SurveyService implements SurveyQueries, SurveyCommands {
                 null,
                 command.requestId(),
                 "SURVEY_PUBLISH_OPENED",
-                "下发问卷 v" + version + "到" + ("CLASS".equals(target) ? "班级" : "全校"));
+                "下发问卷 v" + version + "到" + targetLabel(target, studentIds.size()));
             return publishView(verified.tenantId(), publishId);
           });
     }
@@ -960,8 +1065,14 @@ class SurveyService implements SurveyQueries, SurveyCommands {
                         tenantId,
                         schoolId)
                     .get("name", String.class);
-            if (!visible(actor, permissions, schoolId, schoolName))
-              throw new AccessDeniedException("该问卷只对" + schoolName + "学校的在校人员开放，请确认账号所属学校后重试");
+            requireVisible(
+                tenantId,
+                publish.get("id", UUID.class),
+                actor,
+                permissions,
+                schoolId,
+                schoolName,
+                publish);
             var status = publish.get("status", String.class);
             if ("CLOSED".equals(status)) throw new OrganizationConflict("SURVEY_PUBLISH_CLOSED");
             var now = OffsetDateTime.now(LOCAL_ZONE);
@@ -1171,6 +1282,7 @@ class SurveyService implements SurveyQueries, SurveyCommands {
         row.get("status", String.class),
         row.get("link_token", String.class),
         row.get("response_count", Integer.class),
+        row.get("student_count", Integer.class),
         row.get("closed_at", OffsetDateTime.class),
         row.get("created_at", OffsetDateTime.class));
   }
@@ -1465,8 +1577,35 @@ class SurveyService implements SurveyQueries, SurveyCommands {
 
   private static String target(String value) {
     var result = value == null ? "" : value.strip().toUpperCase(Locale.ROOT);
-    if (!TARGETS.contains(result)) throw new IllegalArgumentException("下发目标只能是全校或班级");
+    if (!TARGETS.contains(result)) throw new IllegalArgumentException("下发目标只能是全校、班级或学员名单");
     return result;
+  }
+
+  /** 名单去重并限定 500 人：一次下发超过 500 人应拆分为多次，避免单个事务过大。 */
+  private static List<UUID> students(List<UUID> values) {
+    var result = new ArrayList<UUID>();
+    if (values != null)
+      for (var value : values) if (value != null && !result.contains(value)) result.add(value);
+    if (result.isEmpty()) throw new IllegalArgumentException("按学员名单下发时必须至少选择一名学员");
+    if (result.size() > 500) throw new IllegalArgumentException("单次下发名单不能超过 500 名学员");
+    return List.copyOf(result);
+  }
+
+  /** 名单指纹与顺序无关：同一批学员换个顺序重放仍命中同一请求结果。 */
+  private static String studentKey(List<UUID> studentIds) {
+    var sorted = new ArrayList<>(studentIds);
+    sorted.sort(UUID::compareTo);
+    var text = new StringBuilder();
+    for (var id : sorted) {
+      if (text.length() > 0) text.append(',');
+      text.append(id);
+    }
+    return text.toString();
+  }
+
+  private static String targetLabel(String target, int students) {
+    if ("STUDENTS".equals(target)) return students + " 名指定学员";
+    return "CLASS".equals(target) ? "指定班级" : "全校";
   }
 
   private static String escapeLike(String value) {
@@ -1559,6 +1698,45 @@ class SurveyService implements SurveyQueries, SurveyCommands {
                 actor.accountId())
             .get(0, Integer.class)
         > 0;
+  }
+
+  /** 填写入口的可见性：全校/班级下发对可读该校的账号开放；按名单下发只对名单内学员本人或其家长账号开放， 避免名单外的人拿到链接就能填。 */
+  private void requireVisible(
+      UUID tenantId,
+      UUID publishId,
+      Actor actor,
+      org.teraschool.identity.api.CurrentPermissions permissions,
+      UUID schoolId,
+      String schoolName,
+      Record publish) {
+    if ("STUDENTS".equals(publish.get("target_type", String.class))) {
+      requireStudentAudience(tenantId, publishId, actor, publish);
+      return;
+    }
+    if (visible(actor, permissions, schoolId, schoolName)) return;
+    throw new AccessDeniedException("该问卷只对" + schoolName + "学校的在校人员开放，请确认账号所属学校后重试");
+  }
+
+  /** 按学员名单下发的问卷只对名单内学员本人或其家长账号开放，避免名单外的人拿到链接就能填。 */
+  private void requireStudentAudience(UUID tenantId, UUID publishId, Actor actor, Record publish) {
+    if (!"STUDENTS".equals(publish.get("target_type", String.class))) return;
+    boolean allowed =
+        sql.fetchOne(
+                    "select count(*)::integer from organization.survey_publish_student ps"
+                        + " where ps.tenant_id=? and ps.publish_id=? and (exists ("
+                        + "select 1 from archive.student_account b where b.tenant_id=ps.tenant_id"
+                        + " and b.student_id=ps.student_id and b.account_id=? and b.status='ACTIVE')"
+                        + " or exists (select 1 from archive.guardian_student gs"
+                        + " join archive.guardian g on g.tenant_id=gs.tenant_id and g.id=gs.guardian_id"
+                        + " where gs.tenant_id=ps.tenant_id and gs.student_id=ps.student_id"
+                        + " and gs.unbound_at is null and g.account_id=? and g.status='ACTIVE'))",
+                    tenantId,
+                    publishId,
+                    actor.accountId(),
+                    actor.accountId())
+                .get(0, Integer.class)
+            > 0;
+    if (!allowed) throw new AccessDeniedException("该问卷只对名单内的学员或家长开放");
   }
 
   private int count(String query, Object... bindings) {

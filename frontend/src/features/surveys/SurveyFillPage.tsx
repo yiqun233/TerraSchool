@@ -39,7 +39,9 @@ function emptyAnswer(): AnswerDraft {
 function scopeText(form: SurveyForm) {
   return form.targetType === "CLASS"
     ? `班级：${form.className ?? "—"}`
-    : "全校";
+    : form.targetType === "STUDENTS"
+      ? "指定学员名单"
+      : "全校";
 }
 
 /** 答卷填写页：/surveys/:publishId。登录用户可填，按发布目标校验可见性。 */

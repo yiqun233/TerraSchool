@@ -18,5 +18,6 @@ public record SurveyPublishView(
     String status,
     String linkToken,
     int responseCount,
+    int studentCount,
     OffsetDateTime closedAt,
     OffsetDateTime createdAt) {}

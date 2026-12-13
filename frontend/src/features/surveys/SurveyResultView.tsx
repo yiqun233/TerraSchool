@@ -12,6 +12,7 @@ import {
   exportFilename,
   exportSummary,
   formatTime,
+  getRecipients,
   getSummary,
 } from "./surveyApi";
 import styles from "./surveys.module.css";
@@ -94,6 +95,9 @@ export function SurveyResultView({
           导出为带 BOM 的 CSV，可用 Excel 直接打开；上限 5000 份。
         </span>
       </div>
+      {result.targetType === "STUDENTS" ? (
+        <RecipientList publishId={publishId} onUnauthorized={onUnauthorized} />
+      ) : null}
       {result.responseCount === 0 ? (
         <StateBlock
           title="还没有答卷"
@@ -150,6 +154,64 @@ export function SurveyResultView({
           })}
         </div>
       )}
+    </div>
+  );
+}
+
+/**
+ * 按学员名单下发时的回收名单：谁已答、谁未答。
+ * 匿名问卷服务端不记录作答人，全部标为 ANONYMOUS_UNTRACKED，只报回收份数。
+ */
+function RecipientList({
+  publishId,
+  onUnauthorized,
+}: {
+  publishId: string;
+  onUnauthorized: () => void;
+}) {
+  const query = useQuery({
+    queryKey: ["survey-recipients", publishId],
+    queryFn: () => getRecipients(publishId),
+    retry: false,
+  });
+  if (query.isPending) return <LoadingBlock />;
+  if (query.isError)
+    return (
+      <Alert
+        type="error"
+        showIcon
+        title={errorMessage(query.error, onUnauthorized)}
+      />
+    );
+  const data = query.data;
+  return (
+    <div>
+      <p className={styles.sectionTitle}>回收名单</p>
+      <p className={styles.sectionHint}>
+        {data.anonymous
+          ? `名单 ${data.studentCount} 人，已回收 ${data.responseCount} 份；匿名问卷不记录作答人，无法逐人对应。`
+          : `名单 ${data.studentCount} 人，已答 ${data.answeredCount} 人，未答 ${data.studentCount - data.answeredCount} 人。家长代答计入对应学员。`}
+      </p>
+      <div className={styles.recipientList}>
+        {data.students.map((student) => (
+          <div className={styles.recipientRow} key={student.studentId}>
+            <span className={styles.recipientNo}>{student.studentNo}</span>
+            <span>{student.studentName}</span>
+            {student.answerState === "ANSWERED" ? (
+              <StatusTag tone="ok">
+                已答
+                {student.answeredAt
+                  ? ` · ${formatTime(student.answeredAt)}`
+                  : ""}
+              </StatusTag>
+            ) : student.answerState === "ANONYMOUS_UNTRACKED" ? (
+              <StatusTag tone="neutral">匿名不追踪</StatusTag>
+            ) : (
+              <StatusTag tone="warn">未答</StatusTag>
+            )}
+          </div>
+        ))}
+      </div>
     </div>
   );
 }

@@ -99,7 +99,8 @@ class SurveyHttp {
         command.classId(),
         command.opensAt(),
         command.closesAt(),
-        command.anonymous());
+        command.anonymous(),
+        command.studentIds());
   }
 
   private static <T> ResponseEntity<T> noStore(T body) {

@@ -33,6 +33,11 @@ class SurveyPublishHttp {
     return noStore(queries.summary(id));
   }
 
+  @GetMapping("/{id}/recipients")
+  ResponseEntity<SurveyPublishRecipient> recipients(@PathVariable UUID id) {
+    return noStore(queries.recipients(id));
+  }
+
   @GetMapping(value = "/{id}/summary/export", produces = "text/csv; charset=UTF-8")
   ResponseEntity<String> export(@PathVariable UUID id) {
     var export = queries.export(id);

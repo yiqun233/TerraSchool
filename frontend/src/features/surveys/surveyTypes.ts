@@ -6,7 +6,7 @@
 export type SurveyStatus = "DRAFT" | "PUBLISHED" | "ARCHIVED";
 export type QuestionType = "SINGLE" | "MULTI" | "TEXT" | "RATING";
 export type PublishStatus = "OPEN" | "CLOSED";
-export type TargetType = "SCHOOL" | "CLASS";
+export type TargetType = "SCHOOL" | "CLASS" | "STUDENTS";
 
 export interface SurveyOption {
   code: string;
@@ -62,6 +62,30 @@ export interface Survey {
   updatedAt: string | null;
 }
 
+/** 按学员名单下发时每名学员的回收状态：匿名问卷不记录作答人，统一为 ANONYMOUS_UNTRACKED。 */
+export type AnswerState = "ANSWERED" | "UNANSWERED" | "ANONYMOUS_UNTRACKED";
+
+export interface SurveyPublishStudentState {
+  studentId: string;
+  studentNo: string;
+  studentName: string;
+  answerState: AnswerState;
+  answeredAt: string | null;
+}
+
+export interface SurveyPublishRecipient {
+  publishId: string;
+  surveyId: string;
+  surveyName: string;
+  status: PublishStatus;
+  targetType: TargetType;
+  anonymous: boolean;
+  responseCount: number;
+  studentCount: number;
+  answeredCount: number;
+  students: SurveyPublishStudentState[];
+}
+
 export interface SurveyPublishView {
   id: string;
   surveyId: string;
@@ -76,6 +100,7 @@ export interface SurveyPublishView {
   status: PublishStatus;
   linkToken: string;
   responseCount: number;
+  studentCount: number;
   closedAt: string | null;
   createdAt: string;
 }

@@ -19,6 +19,9 @@ public interface SurveyQueries {
 
   SurveyResult summary(UUID publishId);
 
+  /** 按学员名单回收：名单内每名学员的作答状态；匿名问卷不记录作答人，只给已答份数。 */
+  SurveyPublishRecipient recipients(UUID publishId);
+
   /** 结果导出：CSV 带 BOM，导出成功写审计。 */
   SurveyCsv export(UUID publishId);
 

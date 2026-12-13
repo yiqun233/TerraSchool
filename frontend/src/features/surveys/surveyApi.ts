@@ -6,6 +6,7 @@ import type {
   SurveyCapabilities,
   SurveyForm,
   SurveyPage,
+  SurveyPublishRecipient,
   SurveyPublishView,
   SurveyResponseView,
   SurveyResult,
@@ -14,6 +15,33 @@ import type {
 } from "./surveyTypes";
 
 const BASE = "/api/organization";
+
+/** 按学员名单下发时的选人数据：复用学员档案列表接口，只取需要的字段。 */
+export interface PublishStudentOption {
+  id: string;
+  studentNo: string;
+  name: string;
+  schoolId: string;
+}
+
+export async function searchPublishStudents(
+  schoolId: string,
+  search: string,
+): Promise<PublishStudentOption[]> {
+  const params = new URLSearchParams({ schoolId, search, size: "20" });
+  const response = await fetch(`/api/archive/students?${params.toString()}`, {
+    credentials: "same-origin",
+  });
+  if (response.status === 401) throw new SessionExpired();
+  if (!response.ok)
+    throw new SurveyProblem(
+      response.status,
+      "SEARCH",
+      "无法读取学员名单，请核对权限后重试。",
+    );
+  const page = (await response.json()) as { items?: PublishStudentOption[] };
+  return page.items ?? [];
+}
 
 /** 业务错误体（RFC 9457）。Errors.java 只在少数场景带 detail，因此以 code 为准。 */
 interface ProblemBody {
@@ -190,6 +218,7 @@ export async function publishSurvey(
     requestId: string;
     targetType: TargetType;
     classId: string | null;
+    studentIds: string[];
     opensAt: string;
     closesAt: string;
     anonymous: boolean;
@@ -257,6 +286,17 @@ export async function closePublish(
 export async function getSummary(publishId: string): Promise<SurveyResult> {
   const response = await send(`/survey-publishes/${publishId}/summary`);
   return read<SurveyResult>(response, "无法读取答卷结果，请核对权限后重试。");
+}
+
+/** 按学员名单下发时的回收名单：谁已答、谁未答；匿名问卷只给总数。 */
+export async function getRecipients(
+  publishId: string,
+): Promise<SurveyPublishRecipient> {
+  const response = await send(`/survey-publishes/${publishId}/recipients`);
+  return read<SurveyPublishRecipient>(
+    response,
+    "无法读取回收名单，请核对权限后重试。",
+  );
 }
 
 /** 导出 CSV：文件名由服务端定（含问卷名与版本），这里只负责浏览器下载。 */
