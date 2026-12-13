@@ -43,12 +43,19 @@ interface BatchEntry {
   requiredAction: string;
 }
 
+interface MobileEntry {
+  enabled: boolean;
+  portalPath: string;
+  reason?: string;
+}
+
 interface WorkbenchView {
   schoolId: string;
   generatedAt: string;
   businessDate: string;
   sections: TodoSection[];
   batchEntries: BatchEntry[];
+  mobileEntry?: MobileEntry;
 }
 
 const SECTION_HINT: Record<string, string> = {
@@ -262,6 +269,25 @@ export function WorkbenchPage({
           ))}
         </Space>
       )}
+      <Panel
+        ariaLabel="移动端入口"
+        head={<Typography.Text strong>移动端入口</Typography.Text>}
+      >
+        {result.data?.mobileEntry?.enabled ? (
+          <Space wrap>
+            <Typography.Text type="secondary">
+              学员与家长可在移动端查看课表与通知。
+            </Typography.Text>
+            <Button size="small" href={result.data.mobileEntry.portalPath}>
+              打开移动端
+            </Button>
+          </Space>
+        ) : (
+          <Typography.Text type="secondary">
+            {result.data?.mobileEntry?.reason ?? "管理员已关闭移动端入口"}
+          </Typography.Text>
+        )}
+      </Panel>
       <Panel
         ariaLabel="批量办理"
         head={<Typography.Text strong>批量办理</Typography.Text>}

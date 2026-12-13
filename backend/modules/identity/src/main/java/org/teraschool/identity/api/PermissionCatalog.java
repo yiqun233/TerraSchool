@@ -997,6 +997,30 @@ public final class PermissionCatalog {
               Scope.SCHOOL,
               Risk.SENSITIVE),
           new Action(
+              "SETTING_READ",
+              "设置",
+              "设置查看",
+              "查看管理员级界面显示、业务选项与导出列配置",
+              List.of("设置"),
+              Scope.SCHOOL,
+              Risk.NORMAL),
+          new Action(
+              "SETTING_MAINTAIN",
+              "设置",
+              "设置维护",
+              "修改界面显示与业务开关，并维护角色级覆盖",
+              List.of("设置"),
+              Scope.SCHOOL,
+              Risk.SENSITIVE),
+          new Action(
+              "EXPORT_COLUMN_MAINTAIN",
+              "设置",
+              "导出列配置维护",
+              "按导出类型与角色维护导出可用列，并查看导出裁剪记录",
+              List.of("设置"),
+              Scope.SCHOOL,
+              Risk.SENSITIVE),
+          new Action(
               "AUDIT_READ",
               "审计",
               "审计日志查看",
@@ -1257,7 +1281,10 @@ public final class PermissionCatalog {
           "FINANCE_SETTLEMENT_MAINTAIN",
           "FINANCE_SETTLEMENT_REOPEN",
           "EXPENSE_READ",
-          "EXPENSE_MAINTAIN");
+          "EXPENSE_MAINTAIN",
+          "SETTING_READ",
+          "SETTING_MAINTAIN",
+          "EXPORT_COLUMN_MAINTAIN");
 
   /** 明确不随建校铺开的按学校动作；租户级动作不随学校生效，不在此列。 */
   public static final Set<String> SCHOOL_PROVISION_EXCLUDED =

@@ -93,6 +93,8 @@ type ListPreferenceView = {
 };
 type StudentMergeHistory = components["schemas"]["StudentMergeHistory"];
 type CreateStudent = components["schemas"]["CreateStudent"];
+// 学员编号是否手填由管理员开关决定；后端字段尚未进入生成契约，用本地交叉类型补齐。
+type CreateStudentBody = CreateStudent & { studentNo?: string };
 type DuplicateHint = components["schemas"]["DuplicateHint"];
 type EmployeeAssignmentOption =
   components["schemas"]["EmployeeAssignmentOption"];
@@ -1433,7 +1435,7 @@ export function StudentCreator({
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const [form] = Form.useForm();
-  const pending = useRef<CreateStudent | null>(null);
+  const pending = useRef<CreateStudentBody | null>(null);
   const selectedSchool = Form.useWatch("schoolId", form) as string | undefined;
   const formPolicy = useQuery({
     queryKey: ["student-profile-form-policy", selectedSchool],
@@ -1449,6 +1451,23 @@ export function StudentCreator({
       return data as StudentFormPolicyView;
     },
   });
+  const effective = useQuery({
+    queryKey: ["effective-display-options", selectedSchool],
+    enabled: Boolean(selectedSchool),
+    retry: false,
+    queryFn: async ({ signal }) => {
+      const response = await fetch(
+        `/api/settings/effective?schoolId=${encodeURIComponent(selectedSchool!)}`,
+        { credentials: "same-origin", signal },
+      );
+      if (!response.ok) throw new Error("无法读取本校界面与业务选项");
+      return (await response.json()) as {
+        choice: { studentNoAuto: boolean };
+      };
+    },
+  });
+  // 读不到生效值时按自动编号处理，避免把必填编号误当成关闭状态。
+  const studentNoAuto = effective.data?.choice.studentNoAuto ?? true;
   const field = (key: string) =>
     formPolicy.data?.fields.find((item) => item.key === key);
 
@@ -1460,9 +1479,10 @@ export function StudentCreator({
     // 校验失败时 antd 以 reject 返回错误详情；接住它，避免变成未处理的 Promise 拒绝。
     const values = await form.validateFields().catch(() => null);
     if (!values) return;
-    const body: CreateStudent = {
+    const body: CreateStudentBody = {
       requestId: pending.current?.requestId ?? newRequestId(),
       schoolId: values.schoolId,
+      studentNo: values.studentNo?.trim() || undefined,
       name: values.name,
       nameEnglish: values.nameEnglish || undefined,
       sex: values.sex,
@@ -1568,6 +1588,21 @@ export function StudentCreator({
         >
           <Input maxLength={50} disabled={busy} />
         </Form.Item>
+        {!studentNoAuto ? (
+          <Form.Item
+            label="学员编号"
+            name="studentNo"
+            rules={[
+              { required: true, whitespace: true, message: "请输入学员编号" },
+            ]}
+          >
+            <Input
+              maxLength={160}
+              disabled={busy}
+              placeholder="本校唯一；管理员已关闭自动编号"
+            />
+          </Form.Item>
+        ) : null}
         {field("nameEnglish")?.visible !== false ? (
           <Form.Item
             label="英文名"

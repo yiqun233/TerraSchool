@@ -781,7 +781,8 @@ class CustomerTest {
                           null,
                           null,
                           List.of(),
-                          false)));
+                          false,
+                          null)));
       assertThat(manuallyCreated.profile().ownerAccountId()).isNull();
       update(
           "update organization.employee set active=false where tenant_id=? and account_id=? and school_id=?",
@@ -851,7 +852,8 @@ class CustomerTest {
                     null,
                     null,
                     List.of(),
-                    false)));
+                    false,
+                    null)));
     var customer = created(A, input("待转家长", "13900004568"));
     var command =
         new ConvertCustomerToStudent(

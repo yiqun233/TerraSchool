@@ -47,6 +47,7 @@ public class StudentDirectory implements StudentQueries, StudentCommands {
   private final org.teraschool.organization.api.OrganizationQueries organizationQueries;
 
   private final org.teraschool.identity.api.FieldAccess fieldAccess;
+  private final org.teraschool.identity.api.DisplayOptions displayOptions;
   private final StudentProfileFormPolicyService formPolicies;
   private final List<StudentMergeGuard> mergeGuards;
   private final List<StudentReviewGuard> reviewGuards;
@@ -59,6 +60,7 @@ public class StudentDirectory implements StudentQueries, StudentCommands {
       BusinessNumbering businessNumbering,
       org.teraschool.organization.api.OrganizationQueries organizationQueries,
       org.teraschool.identity.api.FieldAccess fieldAccess,
+      org.teraschool.identity.api.DisplayOptions displayOptions,
       StudentProfileFormPolicyService formPolicies,
       List<StudentMergeGuard> mergeGuards,
       List<StudentReviewGuard> reviewGuards) {
@@ -69,6 +71,7 @@ public class StudentDirectory implements StudentQueries, StudentCommands {
     this.businessNumbering = businessNumbering;
     this.organizationQueries = organizationQueries;
     this.fieldAccess = fieldAccess;
+    this.displayOptions = displayOptions;
     this.formPolicies = formPolicies;
     this.mergeGuards = List.copyOf(mergeGuards);
     this.reviewGuards = List.copyOf(reviewGuards);
@@ -485,9 +488,10 @@ public class StudentDirectory implements StudentQueries, StudentCommands {
     if (command == null || command.requestId() == null || command.schoolId() == null)
       throw new IllegalArgumentException("需要请求身份和学校");
     var input = normalise(command);
+    var requestedNo = text(command.studentNo(), 160, "学员编号");
     var scope = actors.requireResourceScope("STUDENT");
     requireMaintainable(scope, command.schoolId());
-    var creationFingerprint = fingerprint(input);
+    var creationFingerprint = fingerprint(input, requestedNo);
     var baseFingerprint =
         inheritCustomerOwner
             ? fingerprint(creationFingerprint, "INHERIT_CUSTOMER_OWNER")
@@ -531,9 +535,15 @@ public class StudentDirectory implements StudentQueries, StudentCommands {
           }
           formPolicies.validateNewStudent(scope.tenantId(), command);
           var studentId = UUID.randomUUID();
+          // 学员编号是否自动生成由学校级设置决定，角色级覆盖优先；手填时校验必填与租户内唯一。
+          var options =
+              displayOptions
+                  .effective(scope.tenantId(), scope.accountId(), command.schoolId())
+                  .choice();
           var studentNo =
-              businessNumbering.next(
-                  studentId, "STUDENT", command.schoolId(), input.campusId(), LocalDate.now());
+              options.studentNoAuto()
+                  ? autoStudentNo(studentId, command.schoolId(), input, requestedNo)
+                  : manualStudentNo(scope.tenantId(), requestedNo);
           insertStudent(
               scope,
               studentId,
@@ -1890,12 +1900,19 @@ public class StudentDirectory implements StudentQueries, StudentCommands {
     var emailOk = (full || granted.contains("STUDENT_EMAIL")) && !denied.contains("STUDENT_EMAIL");
     var contactPhoneOk =
         (full || granted.contains("CONTACT_PHONE")) && !denied.contains("CONTACT_PHONE");
+    // 家长手机号开关在字段权限之后生效：无字段权限时始终脱敏，有权限时才由管理员决定完整或脱敏。
+    var contactPhoneFull =
+        contactPhoneOk
+            && displayOptions
+                .effective(scope.tenantId(), scope.accountId(), schoolId)
+                .choice()
+                .guardianPhoneVisible();
     var maskedFields = new java.util.ArrayList<String>();
     if (!phoneOk) maskedFields.add("STUDENT_PHONE");
     if (!certOk) maskedFields.add("STUDENT_CERT");
     if (!birthdayOk) maskedFields.add("STUDENT_BIRTHDAY");
     if (!emailOk) maskedFields.add("STUDENT_EMAIL");
-    if (!contactPhoneOk) maskedFields.add("CONTACT_PHONE");
+    if (!contactPhoneFull) maskedFields.add("CONTACT_PHONE");
     var contacts =
         sql.fetch(
                 "select c.id,c.name,sc.relation,sc.is_primary,c.phone,c.phone_alt,c.email,c.wechat"
@@ -1910,8 +1927,9 @@ public class StudentDirectory implements StudentQueries, StudentCommands {
                         row2.get("name", String.class),
                         row2.get("relation", String.class),
                         row2.get("is_primary", Boolean.class),
-                        masked(contactPhoneOk, Masking::phone, row2.get("phone", String.class)),
-                        masked(contactPhoneOk, Masking::phone, row2.get("phone_alt", String.class)),
+                        masked(contactPhoneFull, Masking::phone, row2.get("phone", String.class)),
+                        masked(
+                            contactPhoneFull, Masking::phone, row2.get("phone_alt", String.class)),
                         masked(emailOk, Masking::email, row2.get("email", String.class)),
                         row2.get("wechat", String.class)));
     var names = schools.names(List.of(schoolId));
@@ -2019,6 +2037,7 @@ public class StudentDirectory implements StudentQueries, StudentCommands {
       // Spring 的 jOOQ 异常翻译会包装成 DataIntegrityViolationException，因此按原因链判断 SQLState。
       if (uniqueViolation(error, "student_cert"))
         throw new StudentConflict("DUPLICATE_CERTIFICATE");
+      if (uniqueViolation(error, "student_no")) throw new StudentConflict("DUPLICATE_STUDENT_NO");
       throw error;
     }
   }
@@ -2133,7 +2152,27 @@ public class StudentDirectory implements StudentQueries, StudentCommands {
             });
   }
 
-  private String fingerprint(Normalised input) {
+  /** 自动生成模式下不接受手填编号，避免两个来源同时决定同一字段。 */
+  private String autoStudentNo(
+      UUID studentId, UUID schoolId, Normalised input, String requestedNo) {
+    if (requestedNo != null) throw new IllegalArgumentException("学员编号由系统自动生成，不能手填");
+    return businessNumbering.next(
+        studentId, "STUDENT", schoolId, input.campusId(), LocalDate.now());
+  }
+
+  /** 手填编号必须非空且租户内唯一；并发写入由唯一索引在 insertStudent 兜底。 */
+  private String manualStudentNo(UUID tenantId, String requestedNo) {
+    if (requestedNo == null) throw new IllegalArgumentException("学员编号必填");
+    var exists =
+        sql.fetchOne(
+            "select 1 from archive.student where tenant_id=? and student_no=?",
+            tenantId,
+            requestedNo);
+    if (exists != null) throw new StudentConflict("DUPLICATE_STUDENT_NO");
+    return requestedNo;
+  }
+
+  private String fingerprint(Normalised input, String studentNo) {
     return fingerprint(
         String.valueOf(input.name()),
         String.valueOf(input.nameEnglish()),
@@ -2144,6 +2183,7 @@ public class StudentDirectory implements StudentQueries, StudentCommands {
         String.valueOf(input.phone()),
         String.valueOf(input.email()),
         String.valueOf(input.campusId()),
+        String.valueOf(studentNo),
         input.contacts().toString());
   }
 

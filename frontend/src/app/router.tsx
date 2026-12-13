@@ -547,6 +547,13 @@ const SurveysPage = lazy(async () => {
   return { default: withUnauthorized(SurveyTemplatesPage) };
 });
 
+const DisplayOptionsPage = lazy(async () => {
+  const { DisplayOptionsSettings } =
+    await import("../features/settings/DisplayOptionsSettings");
+  return { default: withUnauthorized(DisplayOptionsSettings) };
+});
+
+
 const SurveyFillPage = lazy(async () => {
   const { SurveyFillPage } = await import("../features/surveys/SurveyFillPage");
   return { default: withUnauthorized(SurveyFillPage) };
@@ -731,6 +738,7 @@ export const router = createBrowserRouter([
       { path: "permissions", element: <PermissionsPage /> },
       { path: "settings/branding", element: <BrandingPage /> },
       { path: "settings/bank-accounts", element: <BankAccountsPage /> },
+      { path: "settings/display-options", element: <DisplayOptionsPage /> },
       { path: "surveys", element: <SurveysPage /> },
       { path: "surveys/:publishId", element: <SurveyFillPage /> },
       { path: "login", element: <Navigate to="/" replace /> },
