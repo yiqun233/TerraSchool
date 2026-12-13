@@ -24,6 +24,7 @@ class DurableSchedulerConfiguration {
       CustomerShareExpiryJob shareExpiry,
       StudentExportTaskService exports,
       TeacherDailyDigestJob dailyDigest,
+      LessonReminderJob lessonReminders,
       Environment environment) {
     var delay =
         Duration.ofMillis(
@@ -54,6 +55,16 @@ class DurableSchedulerConfiguration {
     RecurringTask<Void> digestTask =
         Tasks.recurring("teacher-daily-digest-v1", FixedDelay.of(digestDelay))
             .execute((instance, context) -> dailyDigest.scheduledSweep());
+    var reminderDelay =
+        Duration.ofMillis(
+            environment.getProperty(
+                "teraschool.teaching.lesson-reminder.interval-ms", Long.class, 60_000L));
+    if (reminderDelay.compareTo(Duration.ofSeconds(30)) < 0
+        || reminderDelay.compareTo(Duration.ofHours(1)) > 0)
+      throw new IllegalArgumentException("上课提醒任务间隔须在 30 秒到 1 小时之间");
+    RecurringTask<Void> reminderTask =
+        Tasks.recurring("lesson-reminder-v1", FixedDelay.of(reminderDelay))
+            .execute((instance, context) -> lessonReminders.scheduledSweep());
     RecurringTask<Void> exportTask =
         Tasks.recurring("student-export-dispatch-v1", FixedDelay.of(Duration.ofSeconds(15)))
             .execute((instance, context) -> exports.dispatchPending());
@@ -66,7 +77,7 @@ class DurableSchedulerConfiguration {
             .missedHeartbeatsLimit(4)
             .enableImmediateExecution();
     if (autoRecycle.isEnabled()) builder.startTasks(recycleTask);
-    builder.startTasks(expiryTask, exportTask, digestTask);
+    builder.startTasks(expiryTask, exportTask, digestTask, reminderTask);
     return builder.build();
   }
 }

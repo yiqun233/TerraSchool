@@ -151,6 +151,12 @@ const TeacherReportsPage = lazy(async () => {
   return { default: withUnauthorized(TeacherReportWorkspace) };
 });
 
+const LessonRemindersPage = lazy(async () => {
+  const { LessonRemindersPage } =
+    await import("../features/teaching/LessonRemindersPage");
+  return { default: withUnauthorized(LessonRemindersPage) };
+});
+
 const PayrollPage = lazy(async () => {
   const { PayrollWorkspace } =
     await import("../features/payroll/PayrollWorkspace");
@@ -674,6 +680,10 @@ export const router = createBrowserRouter([
       { path: "free-slots", element: <FreeSlotPage /> },
       { path: "progress", element: <StudentProgressPage /> },
       { path: "teaching/reports", element: <TeacherReportsPage /> },
+      {
+        path: "teaching/lesson-reminders",
+        element: <LessonRemindersPage />,
+      },
       { path: "teaching/payroll", element: <PayrollPage /> },
       { path: "teaching/my-payroll", element: <MyPayrollPage /> },
       { path: "conflicts", element: <ConflictsPage /> },
