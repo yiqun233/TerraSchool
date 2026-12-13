@@ -17,6 +17,7 @@ import org.teraschool.archive.api.StudentQueries;
 import org.teraschool.enrollment.api.EnrollmentQueries;
 import org.teraschool.funds.api.FundsQueries;
 import org.teraschool.identity.api.CurrentActor;
+import org.teraschool.identity.api.ExportColumns;
 import org.teraschool.identity.api.ListViewPreferences;
 import org.teraschool.identity.api.ResourceScope;
 import org.teraschool.platform.api.TenantTransactions;
@@ -37,6 +38,7 @@ class StudentExportTaskService {
   private final FundsQueries funds;
   private final TeachingQueries teaching;
   private final ListViewPreferences preferences;
+  private final ExportColumns exportColumns;
   private final ReportService reports;
   private final int retentionHours;
   private final String pdfChromiumPath;
@@ -51,6 +53,7 @@ class StudentExportTaskService {
       FundsQueries funds,
       TeachingQueries teaching,
       ListViewPreferences preferences,
+      ExportColumns exportColumns,
       ReportService reports,
       Environment environment) {
     this.actors = actors;
@@ -62,6 +65,7 @@ class StudentExportTaskService {
     this.funds = funds;
     this.teaching = teaching;
     this.preferences = preferences;
+    this.exportColumns = exportColumns;
     this.reports = reports;
     pdfChromiumPath = environment.getProperty("teraschool.export.pdf.chromium-path");
     retentionHours =
@@ -100,13 +104,34 @@ class StudentExportTaskService {
           var verified = actors.requireResourceScopeInTransaction(resource(type));
           requireSchool(verified, command.schoolId());
           authorize(type, command.schoolId(), true);
-          var columns = normalizeColumns(type, command.schoolId(), command.columns());
-          requireColumnsAvailable(type, command.schoolId(), columns);
+          var requestedColumns = normalizeColumns(type, command.schoolId(), command.columns());
+          requireColumnsAvailable(type, command.schoolId(), requestedColumns);
           boolean legacyParameters =
               command.columns() == null
                   && search.isEmpty()
                   && status.isEmpty()
                   && studentIds.isEmpty();
+          var id = UUID.randomUUID();
+          // 同一 request_id 重放时沿用首次裁剪结果：不再按当前角色配置重新裁剪，也不重复写审计。
+          var replay =
+              app.queryForList(
+                  "select export_columns from infra.export_task"
+                      + " where tenant_id=? and owner_account_id=? and request_id=?",
+                  scope.tenantId(),
+                  scope.accountId(),
+                  command.requestId());
+          var columns =
+              replay.isEmpty()
+                  ? exportColumns
+                      .apply(
+                          scope.tenantId(),
+                          scope.accountId(),
+                          command.schoolId(),
+                          type,
+                          requestedColumns,
+                          id)
+                      .columns()
+                  : storedColumns(type, (String) replay.getFirst().get("export_columns"));
           var requestHash =
               legacyParameters
                   ? legacyRequestHash(type, format, command.schoolId(), dates)
@@ -125,7 +150,6 @@ class StudentExportTaskService {
                               .map(UUID::toString)
                               .collect(java.util.stream.Collectors.joining(",")),
                           reportParams));
-          var id = UUID.randomUUID();
           app.update(
               "insert into infra.export_task(id,tenant_id,owner_account_id,school_id,principal_name,request_id,request_hash,status,expires_at,export_type,date_from,date_to,export_format,export_columns,student_search,student_status,selected_student_ids,report_params)"
                   + " values (?,?,?,?,?,?,?,'PENDING',now()+(? * interval '1 hour'),?,?,?,?,?,?,?,?,?) on conflict (tenant_id,owner_account_id,request_id) do nothing",
@@ -194,8 +218,19 @@ class StudentExportTaskService {
           var verified = actors.requireResourceScopeInTransaction(resource(type));
           requireSchool(verified, input.schoolId());
           authorize(type, input.schoolId(), true);
-          var columns = normalizeColumns(type, input.schoolId(), input.columns());
-          requireColumnsAvailable(type, input.schoolId(), columns);
+          var requestedColumns = normalizeColumns(type, input.schoolId(), input.columns());
+          requireColumnsAvailable(type, input.schoolId(), requestedColumns);
+          // 预览只做裁剪，未创建导出任务故不写裁剪审计。
+          var columns =
+              exportColumns
+                  .apply(
+                      scope.tenantId(),
+                      scope.accountId(),
+                      input.schoolId(),
+                      type,
+                      requestedColumns,
+                      null)
+                  .columns();
           long count =
               switch (type) {
                 case "STUDENT" ->
@@ -519,6 +554,14 @@ class StudentExportTaskService {
         instant(row.get("created_at")),
         instant(row.get("started_at")),
         instant(row.get("finished_at")));
+  }
+
+  private static List<String> storedColumns(String type, String raw) {
+    if (raw == null || raw.isBlank())
+      return ExportColumnCatalog.columns(type).stream()
+          .map(ExportColumnCatalog.Column::key)
+          .toList();
+    return List.of(raw.split(","));
   }
 
   private static int columnCount(String type, String raw) {

@@ -43,6 +43,7 @@ public class EnrollmentService implements EnrollmentQueries, EnrollmentCommands,
   private final SchoolAccess schools;
   private final BusinessNumbering businessNumbering;
   private final StudentAccess students;
+  private final org.teraschool.identity.api.DisplayOptions displayOptions;
   private final PriceAccess prices;
   private final AdmissionGate admission;
   private final org.teraschool.finance.api.PeriodGate periods;
@@ -59,6 +60,7 @@ public class EnrollmentService implements EnrollmentQueries, EnrollmentCommands,
       SchoolAccess schools,
       BusinessNumbering businessNumbering,
       StudentAccess students,
+      org.teraschool.identity.api.DisplayOptions displayOptions,
       PriceAccess prices,
       @Lazy AdmissionGate admission,
       org.teraschool.finance.api.PeriodGate periods,
@@ -73,6 +75,7 @@ public class EnrollmentService implements EnrollmentQueries, EnrollmentCommands,
     this.schools = schools;
     this.businessNumbering = businessNumbering;
     this.students = students;
+    this.displayOptions = displayOptions;
     this.prices = prices;
     this.admission = admission;
     this.periods = periods;
@@ -426,16 +429,18 @@ public class EnrollmentService implements EnrollmentQueries, EnrollmentCommands,
           if (!schoolId.equals(student.schoolId())) throw new AccessDeniedException("学员档案不属于该校");
           if (!schools.require(schoolId).active()) throw new AccessDeniedException("学校已停用，不能登记报名");
           var campusId = command.campusId();
-          if (campusId == null) {
-            var studentCampus =
-                sql.fetchOne(
-                    "select campus_id from archive.student where tenant_id=? and id=?",
-                    scope.tenantId(),
-                    command.studentId());
-            campusId = studentCampus == null ? null : studentCampus.get("campus_id", UUID.class);
-          }
+          var studentCampusRow =
+              sql.fetchOne(
+                  "select campus_id from archive.student where tenant_id=? and id=?",
+                  scope.tenantId(),
+                  command.studentId());
+          var studentCampusId =
+              studentCampusRow == null ? null : studentCampusRow.get("campus_id", UUID.class);
+          if (campusId == null) campusId = studentCampusId;
           // 新报名必须落在启用校区；历史报名仍可读，停用校区的旧记录不因本检查消失。
           if (campusId != null) schools.requireCampus(schoolId, campusId);
+          requireCrossCampusAllowed(
+              scope.tenantId(), scope.accountId(), schoolId, studentCampusId, campusId);
           // 校区差异价随价格版本发布冻结：报名取本校快照，无差异价时沿用版本基准价。
           snapshot = prices.require(command.priceVersionId(), campusId);
           var consultantId = command.consultantId();
@@ -567,15 +572,17 @@ public class EnrollmentService implements EnrollmentQueries, EnrollmentCommands,
           if (!Boolean.TRUE.equals(quote.get("curriculum_active", Boolean.class)))
             throw new EnrollmentConflict("CURRICULUM_INACTIVE");
           var campusId = command.campusId();
-          if (campusId == null) {
-            var studentCampus =
-                sql.fetchOne(
-                    "select campus_id from archive.student where tenant_id=? and id=?",
-                    scope.tenantId(),
-                    command.studentId());
-            campusId = studentCampus == null ? null : studentCampus.get("campus_id", UUID.class);
-          }
+          var studentCampusRow =
+              sql.fetchOne(
+                  "select campus_id from archive.student where tenant_id=? and id=?",
+                  scope.tenantId(),
+                  command.studentId());
+          var studentCampusId =
+              studentCampusRow == null ? null : studentCampusRow.get("campus_id", UUID.class);
+          if (campusId == null) campusId = studentCampusId;
           if (campusId != null) schools.requireCampus(schoolId, campusId);
+          requireCrossCampusAllowed(
+              scope.tenantId(), scope.accountId(), schoolId, studentCampusId, campusId);
           var consultantId = command.consultantId();
           if (consultantId != null
               && sql.fetchOne(
@@ -1929,6 +1936,19 @@ public class EnrollmentService implements EnrollmentQueries, EnrollmentCommands,
         kind,
         resource,
         fingerprint);
+  }
+
+  /**
+   * 跨校区报名开关：目标校区与学员所属校区不同且学校（含角色覆盖）关闭该开关时拒绝。
+   *
+   * <p>学员未归属校区时不受限制，避免历史无校区档案无法报名。
+   */
+  private void requireCrossCampusAllowed(
+      UUID tenantId, UUID accountId, UUID schoolId, UUID studentCampusId, UUID targetCampusId) {
+    if (targetCampusId == null || studentCampusId == null || studentCampusId.equals(targetCampusId))
+      return;
+    if (!displayOptions.effective(tenantId, accountId, schoolId).choice().crossCampusEnrollment())
+      throw new EnrollmentConflict("CROSS_CAMPUS_ENROLLMENT_DISABLED");
   }
 
   private String fingerprint(String... parts) {

@@ -941,7 +941,8 @@ class StudentProfileTest {
         "13800005678",
         "student@example.test",
         List.of(contacts),
-        false);
+        false,
+        null);
   }
 
   CreateStudent commandWithPhone(String name, String phone) {
@@ -959,7 +960,8 @@ class StudentProfileTest {
         phone,
         defaults.email(),
         defaults.contacts(),
-        defaults.confirmDuplicate());
+        defaults.confirmDuplicate(),
+        defaults.studentNo());
   }
 
   CreateStudent commandWithCampus(String name, String phone, UUID campusId) {
@@ -977,7 +979,8 @@ class StudentProfileTest {
         defaults.phone(),
         defaults.email(),
         defaults.contacts(),
-        defaults.confirmDuplicate());
+        defaults.confirmDuplicate(),
+        defaults.studentNo());
   }
 
   static StudentContactInput guardian(String name, String phone, boolean primary) {
@@ -1135,7 +1138,8 @@ class StudentProfileTest {
             "13800005678",
             "student@example.test",
             List.of(),
-            false);
+            false,
+            null);
     assertThatThrownBy(() -> asActor(MAINTAINER, () -> commands.create(changed)))
         .isInstanceOf(StudentConflict.class)
         .hasMessage("IDEMPOTENCY_MISMATCH");
@@ -1221,7 +1225,8 @@ class StudentProfileTest {
             null,
             null,
             List.of(),
-            false);
+            false,
+            null);
     assertThatThrownBy(() -> asActor(MAINTAINER, () -> commands.create(unauthorized)))
         .isInstanceOf(org.springframework.security.access.AccessDeniedException.class);
     assertThatThrownBy(
@@ -1367,7 +1372,8 @@ class StudentProfileTest {
             null,
             "student@example.test",
             List.of(),
-            false);
+            false,
+            null);
     var legacy = asActor(FIELD_ADMIN, () -> commands.create(legacyCommand));
     var current = asActor(FIELD_ADMIN, () -> formPolicy.effective(SCHOOL));
     var changed =
@@ -1405,7 +1411,8 @@ class StudentProfileTest {
             null,
             "student@example.test",
             List.of(),
-            false);
+            false,
+            null);
     assertThatThrownBy(() -> asActor(FIELD_ADMIN, () -> commands.create(missingPhone)))
         .isInstanceOf(IllegalArgumentException.class)
         .hasMessage("学员电话为当前建档规则的必填项");
@@ -1631,7 +1638,8 @@ class StudentProfileTest {
             "13800005678",
             "student@example.test",
             List.of(),
-            false);
+            false,
+            null);
     var mismatch = post(client, "/api/archive/students", json.writeValueAsString(changed), token);
     assertThat(mismatch.statusCode()).isEqualTo(409);
     assertThat(json.readTree(mismatch.body()).get("code").asText())

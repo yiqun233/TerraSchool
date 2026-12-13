@@ -145,7 +145,10 @@ public final class StartingRoleTemplates {
                   "FINANCE_SETTLEMENT_MAINTAIN",
                   "FINANCE_SETTLEMENT_REOPEN",
                   "EXPENSE_READ",
-                  "EXPENSE_MAINTAIN")),
+                  "EXPENSE_MAINTAIN",
+                  "SETTING_READ",
+                  "SETTING_MAINTAIN",
+                  "EXPORT_COLUMN_MAINTAIN")),
           new Template(
               "START_FRONT_DESK",
               "前台",

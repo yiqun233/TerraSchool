@@ -43,6 +43,9 @@ class WorkbenchService {
     }
   }
 
+  /** 移动端入口开关：关闭时前端不渲染入口，服务端同时给出关闭原因。 */
+  record MobileEntry(boolean enabled, String portalPath, String reason) {}
+
   record BatchEntry(
       String kind,
       String label,
@@ -56,7 +59,8 @@ class WorkbenchService {
       String generatedAt,
       String businessDate,
       List<TodoSection> sections,
-      List<BatchEntry> batchEntries) {
+      List<BatchEntry> batchEntries,
+      MobileEntry mobileEntry) {
     public WorkbenchView {
       sections = List.copyOf(sections);
       batchEntries = List.copyOf(batchEntries);
@@ -68,18 +72,21 @@ class WorkbenchService {
   private final CurrentActor actors;
   private final TeachingQueries teaching;
   private final CustomerFollowupQueries followups;
+  private final org.teraschool.identity.api.DisplayOptions displayOptions;
 
   WorkbenchService(
       DSLContext sql,
       TenantTransactions tx,
       CurrentActor actors,
       TeachingQueries teaching,
-      CustomerFollowupQueries followups) {
+      CustomerFollowupQueries followups,
+      org.teraschool.identity.api.DisplayOptions displayOptions) {
     this.sql = sql;
     this.tx = tx;
     this.actors = actors;
     this.teaching = teaching;
     this.followups = followups;
+    this.displayOptions = displayOptions;
   }
 
   WorkbenchView view(UUID schoolId) {
@@ -90,11 +97,16 @@ class WorkbenchService {
     if (!permissions.tenantAdmin() && !workbenchSchoolIds().contains(schoolId))
       throw new AccessDeniedException("无该学校的工作台读取权限");
     var today = LocalDate.now(BUSINESS_ZONE);
+    // 首页模块显隐由管理员设置决定（角色级覆盖优先）：隐藏的模块保留分区但标记不可见。
+    var options =
+        displayOptions
+            .effective(permissions.tenantId(), permissions.accountId(), schoolId)
+            .choice();
     var sections = new ArrayList<TodoSection>();
-    sections.add(pendingAudit(schoolId));
-    sections.add(pendingCollection(schoolId));
-    sections.add(pendingAssignment(schoolId));
-    sections.add(pendingFollowUp(schoolId, today));
+    sections.add(applyModule(options, pendingAudit(schoolId)));
+    sections.add(applyModule(options, pendingCollection(schoolId)));
+    sections.add(applyModule(options, pendingAssignment(schoolId)));
+    sections.add(applyModule(options, pendingFollowUp(schoolId, today)));
     var granted = permissions.grantedActions();
     var batches = new ArrayList<BatchEntry>();
     batches.add(
@@ -121,12 +133,24 @@ class WorkbenchService {
             "/api/enrollment/class-batches/{batchId}/collections",
             granted.contains("FUNDS_RECEIPT") && granted.contains("FUNDS_ALLOCATE"),
             "FUNDS_RECEIPT"));
+    // 批量办理入口属于可隐藏模块：关闭时不展示任何批量入口。
+    if (!options.shows(org.teraschool.identity.api.DisplayOptions.BATCH_ENTRIES)) batches.clear();
     return new WorkbenchView(
         schoolId,
         java.time.OffsetDateTime.now(BUSINESS_ZONE).toString(),
         today.toString(),
         sections,
-        batches);
+        batches,
+        new MobileEntry(
+            options.mobileEntryEnabled(),
+            "/portal/timetable",
+            options.mobileEntryEnabled() ? null : "管理员已关闭移动端入口"));
+  }
+
+  private static TodoSection applyModule(
+      org.teraschool.identity.api.DisplayOptions.Choice options, TodoSection section) {
+    if (options.shows(section.kind())) return section;
+    return new TodoSection(section.kind(), section.label(), 0, List.of(), false, "管理员已隐藏该模块");
   }
 
   private java.util.Set<UUID> workbenchSchoolIds() {

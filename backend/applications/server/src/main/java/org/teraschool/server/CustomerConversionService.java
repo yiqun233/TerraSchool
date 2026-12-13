@@ -170,7 +170,8 @@ class CustomerConversionService {
                     command.studentPhone(),
                     command.email(),
                     List.of(contact),
-                    command.confirmDuplicate());
+                    command.confirmDuplicate(),
+                    null);
             var created =
                 students.createApprovedForCustomerConversion(
                     student, customers.studentConversionPolicy(schoolId).inheritOwner());

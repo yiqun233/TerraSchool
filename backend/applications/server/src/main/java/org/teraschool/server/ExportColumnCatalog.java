@@ -14,6 +14,21 @@ public final class ExportColumnCatalog {
 
   public record Column(String key, String label, Kind kind, String sensitiveField) {}
 
+  /** 导出类型与界面显示名，用于「导出类型 × 角色」列配置页的类型列表。 */
+  public record TypeOption(String type, String label) {}
+
+  private static final List<TypeOption> TYPES =
+      List.of(
+          new TypeOption("STUDENT", "学员档案"),
+          new TypeOption("ENROLLMENT", "报名"),
+          new TypeOption("RECEIPTS", "收款"),
+          new TypeOption("LESSONS", "课消"),
+          new TypeOption("REPORT_DAILY", "日报统计"),
+          new TypeOption("REPORT_SUMMARY", "汇总统计"),
+          new TypeOption("REPORT_ACADEMIC", "教务统计"),
+          new TypeOption("REPORT_ATTENDANCE", "考勤统计"),
+          new TypeOption("REPORT_ROOM", "教室排课"));
+
   private static final Map<String, List<Column>> COLUMNS =
       Map.of(
           "STUDENT",
@@ -134,6 +149,11 @@ public final class ExportColumnCatalog {
               new Column("status", "状态", Kind.TEXT, null)));
 
   private ExportColumnCatalog() {}
+
+  /** 全部可配置的导出类型，顺序即界面顺序。 */
+  public static List<TypeOption> types() {
+    return TYPES;
+  }
 
   public static List<Column> columns(String exportType) {
     var columns = COLUMNS.get(exportType);

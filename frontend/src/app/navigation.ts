@@ -580,6 +580,22 @@ export const TENANT_NAV: NavItem[] = [
     visible: (permissions) => granted(permissions, "SURVEY_READ"),
   },
   {
+    path: "/settings/display-options",
+    label: "界面与业务选项",
+    group: "设置",
+    enabled: true,
+    title: "界面与业务选项",
+    visible: (permissions) => granted(permissions, "SETTING_READ"),
+  },
+  {
+    path: "/settings/export-columns",
+    label: "导出列配置",
+    group: "设置",
+    enabled: true,
+    title: "导出列配置",
+    visible: (permissions) => granted(permissions, "EXPORT_COLUMN_MAINTAIN"),
+  },
+  {
     path: "/audit/login-events",
     label: "登录日志",
     group: "审计",
