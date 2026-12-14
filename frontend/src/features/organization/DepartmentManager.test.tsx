@@ -453,7 +453,8 @@ describe("部门维护", () => {
     expect(post.mock.calls[1][1].body.requestId).toBe(
       post.mock.calls[0][1].body.requestId,
     );
-  });
+    // 整页部门表格在 jsdom 中单次渲染约 1 秒，两次批量确认叠加重试轮询实测 27–38 秒。
+  }, 90000);
 
   it("部分失败后保留逐项结果，并用最新版本和新的请求身份重试失败项", async () => {
     let currentDepartments = departments;
@@ -530,7 +531,7 @@ describe("部门维护", () => {
     expect(post.mock.calls[1][1].body.members).toEqual([
       { departmentId: "dept-b", expectedVersion: 1 },
     ]);
-  });
+  }, 90000);
 
   it("批量调整上级结果未知时重试同一请求身份", async () => {
     mockGet();

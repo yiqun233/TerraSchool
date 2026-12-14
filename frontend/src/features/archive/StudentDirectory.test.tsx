@@ -301,7 +301,8 @@ it("无敏感字段权限时隐藏电话列，详情提示当前为脱敏值", a
   );
 });
 
-it("预览导出范围、创建持久任务并下载", { timeout: 20000 }, async () => {
+// 导出流程要连续走预览、建任务与下载三轮请求；jsdom 下整套并行时单轮渲染约 1 秒，实测会超过 20 秒，故按实测放宽。
+it("预览导出范围、创建持久任务并下载", { timeout: 90_000 }, async () => {
   get.mockImplementation(async (path: string) => {
     if (path === "/api/archive/capabilities")
       return {
