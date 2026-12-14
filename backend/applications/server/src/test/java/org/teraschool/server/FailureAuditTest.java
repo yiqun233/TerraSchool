@@ -24,6 +24,7 @@ import org.teraschool.platform.api.*;
 import tools.jackson.databind.json.JsonMapper;
 
 /** 真实PG验证失败审计独立提交、身份归属、最小权限及HTTP前置拒绝。 */
+@Tag("global-privilege")
 @SpringBootTest(webEnvironment = SpringBootTest.WebEnvironment.RANDOM_PORT)
 class FailureAuditTest {
   static final UUID TENANT = UUID.randomUUID(),
