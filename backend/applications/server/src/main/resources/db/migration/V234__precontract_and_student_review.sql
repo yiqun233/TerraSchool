@@ -37,7 +37,13 @@ ALTER TABLE archive.student
       OR (review_status <> 'INVALID' AND invalid_reason IS NULL));
 
 -- 存量学员一律视为已审核通过：他们已有的报名事实不能被新规则推翻。
+-- archive.student 是 FORCE ROW LEVEL SECURITY：迁移连接没有 app.tenant_id，策略对表 owner
+-- 同样过滤，回填写入会命中 0 行。回填期间临时关闭 FORCE，结束后立即恢复（同 V113/V114/V115）。
+ALTER TABLE archive.student NO FORCE ROW LEVEL SECURITY;
+
 UPDATE archive.student SET review_status = 'APPROVED' WHERE review_status <> 'APPROVED';
+
+ALTER TABLE archive.student FORCE ROW LEVEL SECURITY;
 
 -- 三、审核请求幂等表：POST 以 (tenant_id, request_id) 唯一约束保证重放只落一次。
 CREATE TABLE archive.student_review_request (

@@ -3,7 +3,13 @@
 -- 存量语义不变：ACTIVE 视为已审核的新班、CLOSED 视为已结班，历史时间戳不回填。
 
 -- 旧空班取消写入的是双写 'CANCELLED'，本次统一成 'CANCELED' 后再改约束。
+-- teaching.class 是 FORCE ROW LEVEL SECURITY：迁移连接没有 app.tenant_id，策略对表 owner
+-- 同样过滤，回填写入会命中 0 行。回填期间临时关闭 FORCE，结束后立即恢复（同 V113/V114/V115）。
+ALTER TABLE teaching.class NO FORCE ROW LEVEL SECURITY;
+
 UPDATE teaching.class SET status = 'CANCELED' WHERE status = 'CANCELLED';
+
+ALTER TABLE teaching.class FORCE ROW LEVEL SECURITY;
 
 ALTER TABLE teaching.class DROP CONSTRAINT class_status_check;
 ALTER TABLE teaching.class ALTER COLUMN status SET DEFAULT 'DRAFT';

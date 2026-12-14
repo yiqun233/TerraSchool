@@ -7,9 +7,14 @@ ALTER TABLE enrollment.enrollment ADD COLUMN remark varchar(500);
 ALTER TABLE enrollment.enrollment ADD COLUMN custom_quote_id uuid;
 ALTER TABLE enrollment.enrollment ALTER COLUMN price_version_id DROP NOT NULL;
 -- 历史报名回填：以建单时间换算业务时区日期，作为当时的报名日期。
+-- enrollment 是 ENABLE + FORCE ROW LEVEL SECURITY，迁移连接没有 app.tenant_id 时
+-- 策略对 owner 同样过滤，回填会命中 0 行并让下面的 SET NOT NULL 报 23502。
+-- 与 V113/V114/V115 一致：回填期间临时关掉 FORCE，立即恢复。
+ALTER TABLE enrollment.enrollment NO FORCE ROW LEVEL SECURITY;
 UPDATE enrollment.enrollment
    SET enrolled_on=(created_at AT TIME ZONE 'Asia/Shanghai')::date
  WHERE enrolled_on IS NULL;
+ALTER TABLE enrollment.enrollment FORCE ROW LEVEL SECURITY;
 ALTER TABLE enrollment.enrollment ALTER COLUMN enrolled_on SET NOT NULL;
 -- 报表与历史导入等未显式给报名日期的写入按业务时区当天兜底，正式报名路径始终显式传入。
 ALTER TABLE enrollment.enrollment

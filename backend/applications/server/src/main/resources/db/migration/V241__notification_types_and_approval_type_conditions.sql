@@ -76,10 +76,16 @@ CREATE POLICY tenant_scope ON teaching.notification_config_command
 GRANT SELECT,INSERT ON teaching.notification_config_command TO ts_app;
 
 -- 模板占位符统一为“美元符号 + 花括号”变量：把既有的 {{变量}} 存量行一次性改写，之后只认一种语法。
+-- teaching.notification_template 是 FORCE ROW LEVEL SECURITY：迁移连接没有 app.tenant_id，策略对表 owner
+-- 同样过滤，回填写入会命中 0 行。回填期间临时关闭 FORCE，结束后立即恢复（同 V113/V114/V115）。
+ALTER TABLE teaching.notification_template NO FORCE ROW LEVEL SECURITY;
+
 UPDATE teaching.notification_template
    SET title_template = regexp_replace(title_template, '\{\{([a-z0-9_]+)\}\}', chr(36)||'{'||'\1'||'}', 'g'),
        body_template  = regexp_replace(body_template,  '\{\{([a-z0-9_]+)\}\}', chr(36)||'{'||'\1'||'}', 'g')
  WHERE title_template LIKE '%{{%' OR body_template LIKE '%{{%';
+
+ALTER TABLE teaching.notification_template FORCE ROW LEVEL SECURITY;
 
 -- ------------------------------------------------------------------
 -- 二、接收人“相关人”规则

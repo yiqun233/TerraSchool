@@ -7,10 +7,16 @@
 ALTER TABLE admissions.customer_share ADD COLUMN expires_at date;
 COMMENT ON COLUMN admissions.customer_share.expires_at IS
   '共享失效日（含当日仍可见）；为空表示长期有效，由每日任务按此字段撤销过期共享。';
+-- admissions.customer_share 是 FORCE ROW LEVEL SECURITY：迁移连接没有 app.tenant_id，策略对表 owner
+-- 同样过滤，回填写入会命中 0 行。回填期间临时关闭 FORCE，结束后立即恢复（同 V113/V114/V115）。
+ALTER TABLE admissions.customer_share NO FORCE ROW LEVEL SECURITY;
+
 UPDATE admissions.customer_share s
 SET expires_at=r.requested_until
 FROM admissions.customer_share_request r
 WHERE r.tenant_id=s.tenant_id AND r.id=s.request_id AND s.expires_at IS NULL;
+
+ALTER TABLE admissions.customer_share FORCE ROW LEVEL SECURITY;
 CREATE INDEX customer_share_expiry
   ON admissions.customer_share(tenant_id,expires_at)
   WHERE revoked_at IS NULL AND expires_at IS NOT NULL;

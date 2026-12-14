@@ -54,18 +54,23 @@ else
   PULL_IMAGES=0
 fi
 
-echo "== 1/4 启动数据库与对象存储 =="
+echo "== 1/5 启动数据库与对象存储 =="
 dc up -d db objectstore
 
-echo "== 2/4 初始化角色与桶（幂等） =="
+echo "== 2/5 初始化角色与桶（幂等） =="
 dc up -d db-init objectstore-init
 sleep 10
 docker logs "$(dc ps -q objectstore-init)" 2>&1 | tail -3 || true
 
-echo "== 3/4 迁移（显式步骤，不隐含在启动里） =="
+echo "== 3/5 停止旧应用 =="
+# 迁移可能新增 NOT NULL 列：旧版本进程 INSERT 时不带新列，迁移完成到新版本就位之间
+# 若照常服务，写入会撞 23502。先停应用再迁移，把窗口变成「短暂停机 + 无脏写」。
+dc stop backend web
+
+echo "== 4/5 迁移（显式步骤，不隐含在启动里） =="
 dc --profile migrate run --rm migrate
 
-echo "== 4/4 启动应用 =="
+echo "== 5/5 启动应用 =="
 if [ "$PULL_IMAGES" = 1 ]; then
   dc pull backend web
 fi

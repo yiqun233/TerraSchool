@@ -81,9 +81,15 @@ COMMENT ON TABLE funds.receipt_review_request IS '收款审核写入的请求身
 
 -- 审核日期可更正（DEC-036）：只改审核日期，不重建审核记录；前值/后值与原因写审计。
 ALTER TABLE funds.receipt_review ADD COLUMN reviewed_on date;
+-- funds.receipt_review 是 FORCE ROW LEVEL SECURITY：迁移连接没有 app.tenant_id，策略对表 owner
+-- 同样过滤，回填写入会命中 0 行。回填期间临时关闭 FORCE，结束后立即恢复（同 V113/V114/V115）。
+ALTER TABLE funds.receipt_review NO FORCE ROW LEVEL SECURITY;
+
 UPDATE funds.receipt_review
   SET reviewed_on = (reviewed_at AT TIME ZONE 'Asia/Shanghai')::date
   WHERE reviewed_on IS NULL;
+
+ALTER TABLE funds.receipt_review FORCE ROW LEVEL SECURITY;
 ALTER TABLE funds.receipt_review
   ALTER COLUMN reviewed_on SET DEFAULT ((CURRENT_TIMESTAMP AT TIME ZONE 'Asia/Shanghai')::date);
 ALTER TABLE funds.receipt_review ALTER COLUMN reviewed_on SET NOT NULL;
