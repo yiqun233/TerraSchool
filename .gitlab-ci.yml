@@ -19,7 +19,10 @@ variables:
 backend:
   stage: verify
   tags: [docker-ci]
-  image: maven:3.9-eclipse-temurin-25
+  # 预装镜像（见 deploy/ci-backend.Dockerfile）：JDK 25、Maven、psql、python3 与
+  # Playwright 浏览器系统库都在镜像里，job 内不再 apt-get（job 646 实测耗时 642s）。
+  # 镜像只在这台 Runner 宿主机本地构建，pull_policy=if-not-present 直接使用本地版本。
+  image: teraschool-ci-backend:1
   services:
     - name: $TS_POSTGRES_IMAGE
       alias: postgres
@@ -34,14 +37,6 @@ backend:
     paths:
       - .m2/repository
   before_script:
-    - |
-      # maven 镜像基于 Ubuntu：换阿里云源后再装 psql（建角色用）、python3（抽取自检用）
-      # 与 unzip。缺 unzip 时 Maven Wrapper 会降级去下 .tar.gz，却仍用 zip 的
-      # distributionSha256Sum 校验，必然报 "Failed to validate Maven distribution SHA-256"。
-      if [ -f /etc/apt/sources.list.d/ubuntu.sources ]; then
-        sed -i 's|http://archive.ubuntu.com|https://mirrors.aliyun.com|g; s|http://security.ubuntu.com|https://mirrors.aliyun.com|g' /etc/apt/sources.list.d/ubuntu.sources
-      fi
-    - apt-get update && apt-get install -y --no-install-recommends postgresql-client python3 unzip
     - mkdir -p .m2/repository
     - |
       for i in $(seq 1 40); do
@@ -74,13 +69,12 @@ backend:
     - cd backend
     # flyway 必须加 -N 只作用于根工程：不加的话 Maven 会对 14 个模块逐个执行该 goal，
     # 而 goal 不产出 jar，identity 解析 platform 依赖时就会 "Could not find artifact"。
-    - ./mvnw -B -ntp -s .mvn/settings.xml -gs .mvn/settings.xml -N flyway:migrate
-    - ./mvnw -B -ntp -s .mvn/settings.xml -gs .mvn/settings.xml -N jooq-codegen:generate
-    - ./mvnw -B -ntp -s .mvn/settings.xml -gs .mvn/settings.xml spotless:check
+    # 迁移与 jOOQ 生成、格式检查与 verify 各合并成一次 Maven 调用，省掉每次 20 秒左右的 JVM 启动。
+    - ./mvnw -B -ntp -s .mvn/settings.xml -gs .mvn/settings.xml -N flyway:migrate jooq-codegen:generate
     # ContainerRuntimeTest / PermissionMigrationTest 依赖 Testcontainers，验证的是
     # 「开发机 Docker 引擎与端口映射链路」；容器化 job 内映射端口不可达，必然失败。
     # 这两项由 tools/engineering/verify.py 在具备 Docker 的开发机上覆盖，CI 显式排除。
-    - ./mvnw -B -ntp -s .mvn/settings.xml -gs .mvn/settings.xml verify -Dtest='!ContainerRuntimeTest,!PermissionMigrationTest' -Dsurefire.failIfNoSpecifiedTests=false
+    - ./mvnw -B -ntp -s .mvn/settings.xml -gs .mvn/settings.xml spotless:check verify -Dtest='!ContainerRuntimeTest,!PermissionMigrationTest' -Dsurefire.failIfNoSpecifiedTests=false
   artifacts:
     when: always
     expire_in: 1 week

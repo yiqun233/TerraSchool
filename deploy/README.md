@@ -107,6 +107,21 @@ python -X utf8 tools/ops/deploy_smoke.py
 与连接池建立记录；结束后 `down -v`、删除本次构建的镜像并清理。结果写入
 `.local/deploy-smoke/<run>/result.json`。
 
+## CI 后端验证镜像
+
+`.gitlab-ci.yml` 的 `backend` job 用 Runner 宿主机本地构建的 `teraschool-ci-backend:1`
+（docker executor，`pull_policy=if-not-present`）。它基于 Playwright 官方 Java 镜像：JDK 25、
+Maven 3.9、Chromium 与系统库齐备，只补了 `psql` 与 `python3`。job 里不再 `apt-get`
+（此前每次约 10 分钟），PDF 相关测试也不再因缺 `libglib-2.0.so.0` 等系统库失败。
+
+```bash
+# 在 Runner 宿主机（仓库根目录）执行；构建上下文只需这一个 Dockerfile
+docker build -f deploy/ci-backend.Dockerfile -t teraschool-ci-backend:1 .
+```
+
+升级镜像时同时改 `deploy/ci-backend.Dockerfile` 的 `PLAYWRIGHT_IMAGE` 与
+`.gitlab-ci.yml` 中 `backend.image` 的标签，再在宿主机重建。
+
 ## 已知限制
 
 | 项 | 现状 |
