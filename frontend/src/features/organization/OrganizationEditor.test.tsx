@@ -176,47 +176,31 @@ describe("组织维护提交保护", () => {
       await user.click(
         await screen.findByRole("button", { name: /编辑校区资料/ }),
       );
-      await user.clear(screen.getByRole("textbox", { name: "地址" }));
-      await user.type(screen.getByRole("textbox", { name: "地址" }), "新地址");
-      await user.clear(
-        screen.getByRole("textbox", { name: "负责人原姓名（未匹配时保留）" }),
-      );
-      await user.type(
-        screen.getByRole("textbox", { name: "负责人原姓名（未匹配时保留）" }),
-        "新负责人",
-      );
+      // 表单字段多，逐字符输入会被 antd 每键重渲染拖到分钟级，这里直接派发变更事件。
+      // getByRole 要在大量表单节点上算可访问名，单次可达秒级；标签查询足够且快得多。
+      const fill = (name: string, value: string) =>
+        fireEvent.change(screen.getByLabelText(name), {
+          target: { value },
+        });
+      fill("地址", "新地址");
+      fill("负责人原姓名（未匹配时保留）", "新负责人");
       // 旧库补齐的证照字段：纳税人主体、电话、区县、许可证起始日期。
-      await user.type(
-        screen.getByRole("textbox", { name: "纳税人主体" }),
-        "新主体",
-      );
-      await user.type(
-        screen.getByRole("textbox", { name: "电话" }),
-        "021-1234",
-      );
-      await user.type(
-        screen.getByRole("textbox", { name: "区/县" }),
-        "浦东新区",
-      );
-      await user.type(
-        screen.getByRole("textbox", { name: "办学许可证有效期（起）" }),
-        "2025-01-01",
-      );
+      fill("纳税人主体", "新主体");
+      fill("电话", "021-1234");
+      fill("区/县", "浦东新区");
+      fill("办学许可证有效期（起）", "2025-01-01");
       // origin 侧的校区联系电话。
-      await user.type(
-        screen.getByRole("textbox", { name: "联系电话" }),
-        "13800000000",
-      );
+      fill("联系电话", "13800000000");
       // HEAD 侧的合同模板类型。
       await user.click(screen.getByRole("combobox", { name: "合同模板类型" }));
       await user.click(await screen.findByText("4 班课"));
-      await user.clear(screen.getByRole("textbox", { name: "经度" }));
+      fill("经度", "");
       await user.click(screen.getByRole("button", { name: /保\s*存/ }));
       expect(
         await screen.findByText("请同时填写或清空经度和纬度"),
       ).toBeTruthy();
       expect(post).not.toHaveBeenCalled();
-      await user.type(screen.getByRole("textbox", { name: "经度" }), "120.25");
+      fill("经度", "120.25");
       await user.click(screen.getByRole("button", { name: /保\s*存/ }));
       await waitFor(() => expect(saved).toHaveBeenCalledTimes(1));
       expect(post.mock.calls[0][1]).toMatchObject({
