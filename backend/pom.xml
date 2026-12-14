@@ -137,6 +137,16 @@
                     </execution>
                 </executions>
             </plugin>
+            <!-- 2026-12-14：server 模块的 153 个测试类在单 JVM 里串行要 13 分钟以上，
+                 测试数据用随机租户 UUID 隔离，共享 CI 的 PostgreSQL 服务，可安全并行。
+                 surefire 默认 reuseForks=true：2 个 fork 复用到底，不引入额外兼容分支。 -->
+            <plugin>
+                <groupId>org.apache.maven.plugins</groupId>
+                <artifactId>maven-surefire-plugin</artifactId>
+                <configuration>
+                    <forkCount>2</forkCount>
+                </configuration>
+            </plugin>
         </plugins>
     </build>
 </project>

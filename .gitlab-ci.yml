@@ -16,9 +16,24 @@ variables:
   # JDK 25 是工程硬要求；镜像已自带 Maven 3.9。
   TS_JDBC_URL: "jdbc:postgresql://postgres:5432/teraschool_test"
 
+# ===== 变更分层：只改文档等不影响代码的路径时，不创建 backend / frontend =====
+# rules:changes 正向列出会影响的路径，未命中则两个 job 都不创建（纯文档提交只剩 documentation
+# 与两个手动 job，耗时从约 18 分钟降到 15 秒）。改 .gitlab-ci.yml 也会触发全量，便于验证规则。
+# package:images / deploy:test 不设 rules，任何流水线里都能手动点。
+# 非 push/合并请求触发的流水线（如网页手动 Run pipeline）按 GitLab 约定视为 changes=true。
 backend:
   stage: verify
   tags: [docker-ci]
+  rules:
+    - changes: &code-changes
+        - "backend/**"
+        - "frontend/**"
+        - "tools/migration/**"
+        - "contracts/**"
+        - "deploy/ci-backend.Dockerfile"
+        - ".gitlab-ci.yml"
+      when: on_success
+    - when: never
   # 预装镜像（见 deploy/ci-backend.Dockerfile）：JDK 25、Maven、psql、python3 与
   # Playwright 浏览器系统库都在镜像里，job 内不再 apt-get（job 646 实测耗时 642s）。
   # 镜像只在这台 Runner 宿主机本地构建，pull_policy=if-not-present 直接使用本地版本。
@@ -95,6 +110,10 @@ frontend:
   stage: frontend
   tags: [docker-ci]
   image: node:24
+  rules:
+    - changes: *code-changes
+      when: on_success
+    - when: never
   needs:
     - job: backend
       artifacts: true
