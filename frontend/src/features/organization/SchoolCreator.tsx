@@ -1,6 +1,8 @@
 import { useRef, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { Alert, Button, Form, Input, Modal } from "antd";
+import type { InputRef } from "antd";
+import type { InputRef } from "antd";
 import { api, csrf } from "../../shared/http";
 import type { components } from "../../shared/generated/api";
 import { newRequestId } from "../../shared/ids";
@@ -13,7 +15,8 @@ export function SchoolCreator({ onClosed }: { onClosed: () => void }) {
     [error, setError] = useState("");
   const [form] = Form.useForm<{ name: string; code?: string }>();
   const inFlight = useRef(false),
-    pending = useRef<CreateSchool | null>(null);
+    pending = useRef<CreateSchool | null>(null),
+    codeInput = useRef<InputRef>(null);
   const capability = useQuery({
     queryKey: ["school-create-capability"],
     queryFn: async ({ signal }) => {
@@ -73,12 +76,16 @@ export function SchoolCreator({ onClosed }: { onClosed: () => void }) {
         } else {
           pending.current = null;
           setLocked(false);
-          setError(
+          const codeTaken =
             (failure as { code?: string } | undefined)?.code ===
-              "SCHOOL_CODE_EXISTS"
+            "SCHOOL_CODE_EXISTS";
+          setError(
+            codeTaken
               ? "学校编码在租户内已被占用，请换一个编码，或留空后在建校后补录。"
               : "学校创建失败，请核对权限和名称。",
           );
+          // 编码冲突时把焦点送回编码框，便于直接改写后重试。
+          if (codeTaken) codeInput.current?.focus();
         }
         return;
       }
@@ -136,7 +143,11 @@ export function SchoolCreator({ onClosed }: { onClosed: () => void }) {
             name="code"
             extra="可留空，之后在学校档案里补录；填写时租户内唯一。"
           >
-            <Input maxLength={50} disabled={busy || locked || blocked} />
+            <Input
+              ref={codeInput}
+              maxLength={50}
+              disabled={busy || locked || blocked}
+            />
           </Form.Item>
           <Button
             type="primary"

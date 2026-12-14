@@ -1,6 +1,7 @@
 package org.teraschool.server;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.teraschool.server.EngineeringTest.update;
 
 import java.util.List;
@@ -294,24 +295,27 @@ class LessonActionPermissionTest {
         .satisfies(row -> assertThat(row.status()).isEqualTo("PRESENT"));
   }
 
+  /** 暂存是业务动作，确认仍属教务：顾问不能替教务确认考勤。 */
   @Test
-  void advisorConfirmsAttendanceWithActualRoomWithoutTeachingMaintain() throws Exception {
-    var enrollment = enrolled("顾问考勤学员");
-    var klass = classWith("顾问考勤班", enrollment);
+  void advisorCannotConfirmAttendanceWithoutTeachingMaintain() throws Exception {
+    var enrollment = enrolled("顾问确认拦截学员");
+    var klass = classWith("顾问确认拦截班", enrollment);
     var lesson = lessonInRoom(klass.id(), "2026-03-04", "1.00");
-    var confirmed =
-        asActor(
-            ADVISOR,
+    var records = List.of(new AttendanceInput(enrollment, "PRESENT"));
+    assertThatThrownBy(
             () ->
-                commands.confirmAttendance(
-                    lesson.id(),
-                    new ConfirmAttendance(
-                        lesson.version(),
-                        List.of(new AttendanceInput(enrollment, "PRESENT")),
-                        null,
-                        ROOM)));
-    var rows = asActor(ADVISOR, () -> queries.attendance(confirmed.id()));
-    assertThat(rows)
+                asActor(
+                    ADVISOR,
+                    () ->
+                        commands.confirmAttendance(
+                            lesson.id(), new ConfirmAttendance(lesson.version(), records))))
+        .isInstanceOf(org.springframework.security.access.AccessDeniedException.class);
+    asActor(
+        OPERATOR,
+        () ->
+            commands.confirmAttendance(
+                lesson.id(), new ConfirmAttendance(lesson.version(), records)));
+    assertThat(asActor(ADVISOR, () -> queries.attendance(lesson.id())))
         .singleElement()
         .satisfies(row -> assertThat(row.status()).isEqualTo("PRESENT"));
   }

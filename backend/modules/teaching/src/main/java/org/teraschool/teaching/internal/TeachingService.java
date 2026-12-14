@@ -6075,9 +6075,11 @@ public class TeachingService implements TeachingQueries, TeachingCommands, Consu
         () -> {
           schools.lockTenant(record.tenantId());
           var verified = actors.requireActionInTransaction("ATTENDANCE_RECORD");
-          var row = requireLessonForUpdate(id, "ATTENDANCE_RECORD", false);
+          var teaching = actors.requireResourceScopeInTransaction("TEACHING");
+          var row = requireLessonForUpdate(id, "ATTENDANCE_RECORD");
           var schoolId = classSchool(row.get("class_id", UUID.class));
-          if (!verified.schools().contains(schoolId))
+          if (!verified.schools().contains(schoolId)
+              || !teaching.maintainableSchoolIds().contains(schoolId))
             throw new AccessDeniedException("无该学校的授课确认权限");
           if (!schools.require(schoolId).active()) throw new AccessDeniedException("学校已停用，不能登记考勤");
           if (!"PUBLISHED".equals(row.get("status", String.class)))
@@ -6128,7 +6130,7 @@ public class TeachingService implements TeachingQueries, TeachingCommands, Consu
           var actualRoom =
               command.actualRoomId() == null
                   ? null
-                  : resource(command.actualRoomId(), "ROOM", schoolId, null, false);
+                  : resource(command.actualRoomId(), "ROOM", schoolId, null);
           var sources = lookups.makeupSources(id);
           for (var entry : provided.entrySet()) {
             requireNotSuspended(entry.getKey(), row.get("lesson_date", LocalDate.class));
@@ -6194,7 +6196,7 @@ public class TeachingService implements TeachingQueries, TeachingCommands, Consu
                   + " source="
                   + attendanceSourceSummary(provided.values()));
           writebacks.recordNotConfigured(record.tenantId(), record.accountId(), id, "ATTENDANCE");
-          return lessonView(requireLessonForUpdate(id, "ATTENDANCE_RECORD", false));
+          return lessonView(requireLessonForUpdate(id, "ATTENDANCE_RECORD"));
         });
   }
 
@@ -6916,15 +6918,8 @@ public class TeachingService implements TeachingQueries, TeachingCommands, Consu
 
   /** 课次的教师/教室：给了实体就校验并取名称快照，否则退回自由文本。 */
   private ResourceRef resource(UUID id, String kind, UUID schoolId, String fallbackName) {
-    return resource(id, kind, schoolId, fallbackName, true);
-  }
-
-  /** 选择实际教室时也走这里；checkRoomScope=false 只校验同校与启用，不按校区范围复核。 */
-  private ResourceRef resource(
-      UUID id, String kind, UUID schoolId, String fallbackName, boolean checkRoomScope) {
     if (id == null) {
-      if ("ROOM".equals(kind) && checkRoomScope)
-        roomAccess.requireUnlinkedNameAllowed(schoolId, fallbackName);
+      if ("ROOM".equals(kind)) roomAccess.requireUnlinkedNameAllowed(schoolId, fallbackName);
       return new ResourceRef(null, text(fallbackName, 50, "教师"));
     }
     var row =
@@ -6942,7 +6937,7 @@ public class TeachingService implements TeachingQueries, TeachingCommands, Consu
                 schoolId);
     if (row == null) throw new TeachingConflict("RESOURCE_NOT_IN_SCHOOL");
     if (!row.get("active", Boolean.class)) throw new TeachingConflict("RESOURCE_INACTIVE");
-    if ("ROOM".equals(kind) && checkRoomScope) roomAccess.requireRoom(schoolId, id);
+    if ("ROOM".equals(kind)) roomAccess.requireRoom(schoolId, id);
     return new ResourceRef(row.get("id", UUID.class), row.get("name", String.class));
   }
 

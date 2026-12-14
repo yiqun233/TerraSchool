@@ -89,4 +89,6 @@ it("建校时提交学校编码，编码被占用时提示留空后补录", asyn
   await user.click(screen.getByRole("button", { name: "创建学校" }));
   await screen.findByText(/学校编码在租户内已被占用/);
   expect(post.mock.calls[0][1].body.code).toBe("ACC-B");
+  // 清单 A03-01：编码重复被拒后焦点回到编码框，可就地改写。
+  expect(document.activeElement).toBe(screen.getByLabelText("学校编码"));
 });
