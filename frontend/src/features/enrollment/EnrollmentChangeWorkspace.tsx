@@ -1,3 +1,4 @@
+import { useSchoolId } from "../../app/school";
 import { useRef, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { Alert, Button, Select, Table } from "antd";
@@ -65,7 +66,7 @@ export function EnrollmentChangeWorkspace({
 }: {
   onUnauthorized: () => void;
 }) {
-  const [schoolId, setSchoolId] = useState<string>();
+  const [schoolId, setSchoolId, globalSchool] = useSchoolId();
   const [page, setPage] = useState(0);
   const [error, setError] = useState("");
   const [notice, setNotice] = useState("");
@@ -262,21 +263,23 @@ export function EnrollmentChangeWorkspace({
       <Panel
         ariaLabel="报名变更列表"
         head={
-          <Toolbar>
-            <Select
-              aria-label="归属学校"
-              style={{ width: 220 }}
-              value={current}
-              options={schools.map((item) => ({
-                value: item.id,
-                label: item.name,
-              }))}
-              onChange={(value) => {
-                setSchoolId(value);
-                setPage(0);
-              }}
-            />
-          </Toolbar>
+          !globalSchool && (
+            <Toolbar>
+              <Select
+                aria-label="归属学校"
+                style={{ width: 220 }}
+                value={current}
+                options={schools.map((item) => ({
+                  value: item.id,
+                  label: item.name,
+                }))}
+                onChange={(value) => {
+                  setSchoolId(value);
+                  setPage(0);
+                }}
+              />
+            </Toolbar>
+          )
         }
         headEnd={
           <Button

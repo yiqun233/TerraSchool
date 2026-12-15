@@ -1,3 +1,4 @@
+import { useSchoolId } from "../../app/school";
 import { useState } from "react";
 import type { ColumnsType } from "antd/es/table";
 import { useQuery } from "@tanstack/react-query";
@@ -31,7 +32,7 @@ export function RevenuePage({
 }: {
   onUnauthorized: () => void;
 }) {
-  const [schoolId, setSchoolId] = useState<string>();
+  const [schoolId, setSchoolId, globalSchool] = useSchoolId();
   const [from, setFrom] = useState(monthStart);
   const [to, setTo] = useState(() => isoDate(new Date()));
   const [selected, setSelected] = useState<{
@@ -202,16 +203,18 @@ export function RevenuePage({
       />
       <Toolbar>
         <Space wrap>
-          <Select
-            style={{ width: 220 }}
-            value={effectiveSchool}
-            onChange={setSchoolId}
-            options={schools.map((school) => ({
-              value: school.id!,
-              label: school.name,
-            }))}
-            placeholder="选择学校"
-          />
+          {!globalSchool && (
+            <Select
+              style={{ width: 220 }}
+              value={effectiveSchool}
+              onChange={setSchoolId}
+              options={schools.map((school) => ({
+                value: school.id!,
+                label: school.name,
+              }))}
+              placeholder="选择学校"
+            />
+          )}
           <Input
             style={{ width: 140 }}
             value={from}

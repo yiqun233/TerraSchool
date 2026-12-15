@@ -1,3 +1,4 @@
+import { useSchoolId } from "../../app/school";
 import { useCallback, useEffect, useId, useRef, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import {
@@ -123,13 +124,14 @@ const moduleLabels: Record<string, string> = {
  */
 export function ResourceWorkspace({
   kind,
-  schoolId,
+  schoolId: fixedSchoolId,
   embedded = false,
 }: {
   kind: Kind;
   schoolId?: string;
   embedded?: boolean;
 }) {
+  const [schoolId] = useSchoolId(fixedSchoolId);
   const [page, setPage] = useState(0),
     [selected, setSelected] = useState<Resource>();
   const [roomFilters, setRoomFilters] = useState<RoomFilters>({}),

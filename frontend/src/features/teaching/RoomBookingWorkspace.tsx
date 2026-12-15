@@ -1,3 +1,4 @@
+import { useSchoolId } from "../../app/school";
 import { useMemo, useState } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import type { ColumnsType } from "antd/es/table";
@@ -81,7 +82,7 @@ export function RoomBookingWorkspace({
   const canMaintain = !!permissions?.grantedActions?.includes(
     "ROOM_BOOKING_MAINTAIN",
   );
-  const [schoolId, setSchoolId] = useState<string>();
+  const [schoolId, setSchoolId, globalSchool] = useSchoolId();
   const [from, setFrom] = useState(() => todayIso());
   const [to, setTo] = useState(() => addDaysIso(todayIso(), 30));
   const [roomId, setRoomId] = useState<string>();
@@ -374,19 +375,21 @@ export function RoomBookingWorkspace({
       />
       <Toolbar>
         <Space wrap>
-          <Select
-            style={{ width: 220 }}
-            value={current}
-            onChange={(value) => {
-              setSchoolId(value);
-              setRoomId(undefined);
-            }}
-            options={schools.map((school) => ({
-              value: school.id!,
-              label: school.name,
-            }))}
-            placeholder="选择学校"
-          />
+          {!globalSchool && (
+            <Select
+              style={{ width: 220 }}
+              value={current}
+              onChange={(value) => {
+                setSchoolId(value);
+                setRoomId(undefined);
+              }}
+              options={schools.map((school) => ({
+                value: school.id!,
+                label: school.name,
+              }))}
+              placeholder="选择学校"
+            />
+          )}
           <Input
             style={{ width: 140 }}
             value={from}

@@ -72,7 +72,7 @@ def private_directory():
     LOCAL.mkdir(parents=True, exist_ok=True)
     if os.name == 'nt':
         import csv
-        identity = subprocess.check_output(['whoami', '/user', '/fo', 'csv', '/nh'], text=True).strip()
+        identity = subprocess.check_output(['whoami', '/user', '/fo', 'csv', '/nh'], encoding='ascii', errors='replace').strip()
         sid = next(csv.reader([identity]))[1]
         # 仅保护本工具新建的本地目录，不改变用户缓存或全局权限。
         subprocess.run(['icacls', str(LOCAL), '/inheritance:r', '/grant:r',

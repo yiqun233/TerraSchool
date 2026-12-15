@@ -1,3 +1,4 @@
+import { useSchoolId } from "../../app/school";
 import { useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import {
@@ -48,7 +49,7 @@ export function PeriodManager({
 }: {
   onUnauthorized: () => void;
 }) {
-  const [schoolId, setSchoolId] = useState<string>();
+  const [schoolId, setSchoolId, globalSchool] = useSchoolId();
   const [year, setYear] = useState(String(YEAR));
   const [target, setTarget] = useState<{
     period: PeriodView;
@@ -268,16 +269,18 @@ export function PeriodManager({
         }
       />
       <Toolbar>
-        <Select
-          aria-label="归属学校"
-          style={{ width: 200 }}
-          value={current}
-          options={schools.map((item) => ({
-            value: item.id,
-            label: item.name,
-          }))}
-          onChange={(value) => setSchoolId(value)}
-        />
+        {!globalSchool && (
+          <Select
+            aria-label="归属学校"
+            style={{ width: 200 }}
+            value={current}
+            options={schools.map((item) => ({
+              value: item.id,
+              label: item.name,
+            }))}
+            onChange={(value) => setSchoolId(value)}
+          />
+        )}
         <Select
           aria-label="年份"
           style={{ width: 120 }}

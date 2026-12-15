@@ -5,9 +5,6 @@ import static org.teraschool.server.EngineeringTest.update;
 
 import java.net.*;
 import java.net.http.*;
-import java.nio.charset.StandardCharsets;
-import java.nio.file.Files;
-import java.nio.file.Path;
 import java.util.*;
 import java.util.concurrent.*;
 import org.junit.jupiter.api.*;
@@ -715,8 +712,6 @@ class AccountLifecycleTest {
                 .at("/paths/~1api~1authorization~1account-lifecycle~1{id}~1rename-login/post")
                 .isObject())
         .isTrue();
-    Files.createDirectories(Path.of("target"));
-    Files.writeString(Path.of("target/openapi.json"), openApi.body(), StandardCharsets.UTF_8);
   }
 
   @Test
@@ -761,6 +756,5 @@ class AccountLifecycleTest {
                 .at("/paths/~1api~1authorization~1account-lifecycle~1status~1batch/post")
                 .isObject())
         .isTrue();
-    Files.writeString(Path.of("target/openapi.json"), openApi.body(), StandardCharsets.UTF_8);
   }
 }

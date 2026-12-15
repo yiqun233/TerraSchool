@@ -1,3 +1,4 @@
+import { useSchoolId } from "../../app/school";
 import { useState } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import {
@@ -71,7 +72,7 @@ export function TrialWorkspace({
   const canRead = !!permissions?.grantedActions?.includes("TRIAL_READ");
   const canMaintain = !!permissions?.grantedActions?.includes("TRIAL_MAINTAIN");
   const schools = useCustomerSchools(onUnauthorized);
-  const [schoolId, setSchoolId] = useState<string>();
+  const [schoolId, setSchoolId, globalSchool] = useSchoolId();
   const current = schoolId ?? schools.schools[0]?.id;
   const [tab, setTab] = useState("courses");
   const [error, setError] = useState("");
@@ -247,15 +248,17 @@ export function TrialWorkspace({
       ) : null}
       <Panel ariaLabel="试听设置">
         <Space wrap>
-          <CustomerSchoolSelect
-            schools={schools.schools}
-            value={current}
-            onChange={(value) => {
-              setSchoolId(value);
-              setError("");
-              setNotice("");
-            }}
-          />
+          {!globalSchool && (
+            <CustomerSchoolSelect
+              schools={schools.schools}
+              value={current}
+              onChange={(value) => {
+                setSchoolId(value);
+                setError("");
+                setNotice("");
+              }}
+            />
+          )}
           <span style={{ color: "var(--ts-muted, #666)" }}>
             课程与预约只在本校区内可见，不能跨校区操作。
           </span>

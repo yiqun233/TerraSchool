@@ -15,3 +15,5 @@ def stop_tree(process):
             pass
     if process.poll() is None:
         process.kill()
+    # kill 只发送信号；显式回收本次子进程，避免超时分支残留僵尸进程。
+    process.wait(timeout=10)

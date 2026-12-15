@@ -1,3 +1,4 @@
+import { useSchoolId } from "../../app/school";
 import {
   Alert,
   Button,
@@ -42,7 +43,7 @@ export function CustomerAccessRequestsWorkspace({
 }) {
   const { session } = useSession();
   const schools = useCustomerSchools(onUnauthorized);
-  const [schoolId, setSchoolId] = useState<string>();
+  const [schoolId, setSchoolId, globalSchool] = useSchoolId();
   const current = schoolId ?? schools.schools[0]?.id;
   const [kind, setKind] = useState<Kind>("transfer");
   const [status, setStatus] = useState<string | undefined>("PENDING");
@@ -169,14 +170,16 @@ export function CustomerAccessRequestsWorkspace({
       ) : null}
       <Panel ariaLabel="申请筛选">
         <Space wrap>
-          <CustomerSchoolSelect
-            schools={schools.schools}
-            value={current}
-            onChange={(value) => {
-              setSchoolId(value);
-              setPage(0);
-            }}
-          />
+          {!globalSchool && (
+            <CustomerSchoolSelect
+              schools={schools.schools}
+              value={current}
+              onChange={(value) => {
+                setSchoolId(value);
+                setPage(0);
+              }}
+            />
+          )}
           <Radio.Group
             value={kind}
             onChange={(event) => {

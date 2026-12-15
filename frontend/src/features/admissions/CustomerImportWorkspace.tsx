@@ -1,3 +1,4 @@
+import { useSchoolId } from "../../app/school";
 import {
   Alert,
   Button,
@@ -63,7 +64,7 @@ export function CustomerImportWorkspace({
     "CUSTOMER_DUPLICATE_OVERRIDE",
   );
   const schools = useCustomerSchools(onUnauthorized);
-  const [schoolId, setSchoolId] = useState<string>();
+  const [schoolId, setSchoolId, globalSchool] = useSchoolId();
   const current = schoolId ?? schools.schools[0]?.id;
   const [rows, setRows] = useState<ImportRow[]>([]);
   const [fileName, setFileName] = useState("");
@@ -207,15 +208,17 @@ export function CustomerImportWorkspace({
       ) : null}
       <Panel ariaLabel="导入设置">
         <Space wrap>
-          <CustomerSchoolSelect
-            schools={schools.schools}
-            value={current}
-            onChange={(value) => {
-              setSchoolId(value);
-              setPreview(null);
-              setBatch(null);
-            }}
-          />
+          {!globalSchool && (
+            <CustomerSchoolSelect
+              schools={schools.schools}
+              value={current}
+              onChange={(value) => {
+                setSchoolId(value);
+                setPreview(null);
+                setBatch(null);
+              }}
+            />
+          )}
           <input
             aria-label="选择客户 CSV 文件"
             type="file"

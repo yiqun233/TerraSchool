@@ -1,3 +1,4 @@
+import { useSchoolId } from "../../app/school";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import {
   Button,
@@ -66,7 +67,7 @@ export function RenewalPanel({
     "RENEWAL_INTENT_WRITE",
   );
   const queryClient = useQueryClient();
-  const [schoolId, setSchoolId] = useState<string | undefined>(fixedSchoolId);
+  const [schoolId, setSchoolId, globalSchool] = useSchoolId(fixedSchoolId);
   const [statusFilter, setStatusFilter] = useState<string | undefined>("OPEN");
   const [levelFilter, setLevelFilter] = useState<string | undefined>();
   const [page, setPage] = useState(0);
@@ -279,15 +280,17 @@ export function RenewalPanel({
       head={compact ? undefined : "续费意愿"}
       headEnd={
         <Space wrap>
-          {!fixedSchoolId ? (
-            <SchoolSelect
-              value={schoolId}
-              onChange={(value) => {
-                setSchoolId(value);
-                setPage(0);
-              }}
-            />
-          ) : null}
+          {!fixedSchoolId
+            ? !globalSchool && (
+                <SchoolSelect
+                  value={schoolId}
+                  onChange={(value) => {
+                    setSchoolId(value);
+                    setPage(0);
+                  }}
+                />
+              )
+            : null}
           <Button
             type="primary"
             onClick={openCreate}

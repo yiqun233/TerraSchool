@@ -9,8 +9,6 @@ import java.net.http.HttpClient;
 import java.net.http.HttpRequest;
 import java.net.http.HttpResponse;
 import java.nio.charset.StandardCharsets;
-import java.nio.file.Files;
-import java.nio.file.Path;
 import java.time.LocalDate;
 import java.util.List;
 import java.util.UUID;
@@ -562,8 +560,6 @@ class MonthSettlementTest {
     assertThat(schemas.has("ExpenseView")).isTrue();
     assertThat(schemas.has("ExpenseSummary")).isTrue();
     assertThat(schemas.has("ExpenseReport")).isTrue();
-    Files.createDirectories(Path.of("target"));
-    Files.writeString(Path.of("target/openapi.json"), openapi.body());
   }
 
   private static final JsonMapper mapper = JsonMapper.builder().build();

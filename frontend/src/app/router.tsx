@@ -180,12 +180,6 @@ const MyPayrollPage = lazy(async () => {
   return { default: withUnauthorized(MyPayrollPage) };
 });
 
-const PortalPage = lazy(async () => {
-  const { PortalPlaceholder } =
-    await import("../features/portal/PortalPlaceholder");
-  return { default: withUnauthorized(PortalPlaceholder) };
-});
-
 const PerformancePage = lazy(async () => {
   const { PerformancePage } =
     await import("../features/enrollment/PerformancePage");
@@ -717,7 +711,6 @@ export const router = createBrowserRouter([
       { path: "enrollment/changes", element: <EnrollmentChangesRoute /> },
       { path: "promotions", element: <PromotionsPage /> },
       { path: "teaching", element: <TeachingPage /> },
-      { path: "portal", element: <PortalPage /> },
       {
         path: "teaching/unassigned",
         element: <UnassignedPage />,

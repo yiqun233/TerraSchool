@@ -1,3 +1,4 @@
+import { useSchoolId } from "../../app/school";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import {
   Button,
@@ -68,7 +69,7 @@ export function InterviewPanel({
     "SERVICE_INTERVIEW_REVIEW",
   );
   const queryClient = useQueryClient();
-  const [schoolId, setSchoolId] = useState<string | undefined>(fixedSchoolId);
+  const [schoolId, setSchoolId, globalSchool] = useSchoolId(fixedSchoolId);
   const [studentFilter, setStudentFilter] = useState<string | undefined>(
     fixedStudentId,
   );
@@ -346,17 +347,19 @@ export function InterviewPanel({
       head={compact ? undefined : "访谈登记"}
       headEnd={
         <Space wrap>
-          {!fixedSchoolId ? (
-            <SchoolSelect
-              value={schoolId}
-              onChange={(value) => {
-                setSchoolId(value);
-                setStudentFilter(fixedStudentId);
-                setClassFilter(undefined);
-                setPage(0);
-              }}
-            />
-          ) : null}
+          {!fixedSchoolId
+            ? !globalSchool && (
+                <SchoolSelect
+                  value={schoolId}
+                  onChange={(value) => {
+                    setSchoolId(value);
+                    setStudentFilter(fixedStudentId);
+                    setClassFilter(undefined);
+                    setPage(0);
+                  }}
+                />
+              )
+            : null}
           <Button
             type="primary"
             onClick={openCreate}

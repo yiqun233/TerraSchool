@@ -1,3 +1,4 @@
+import { useSchoolId } from "../../app/school";
 import { useState } from "react";
 import type { ColumnsType } from "antd/es/table";
 import { useQuery } from "@tanstack/react-query";
@@ -26,7 +27,7 @@ export function StudentProgressPage({
 }: {
   onUnauthorized: () => void;
 }) {
-  const [schoolId, setSchoolId] = useState<string>();
+  const [schoolId, setSchoolId, globalSchool] = useSchoolId();
   const [keyword, setKeyword] = useState("");
   const [search, setSearch] = useState("");
 
@@ -183,16 +184,18 @@ export function StudentProgressPage({
         }
       />
       <Toolbar>
-        <Select
-          aria-label="归属学校"
-          style={{ width: 220 }}
-          value={effectiveSchool}
-          options={schools.map((item) => ({
-            value: item.id,
-            label: item.name,
-          }))}
-          onChange={(value) => setSchoolId(value)}
-        />
+        {!globalSchool && (
+          <Select
+            aria-label="归属学校"
+            style={{ width: 220 }}
+            value={effectiveSchool}
+            options={schools.map((item) => ({
+              value: item.id,
+              label: item.name,
+            }))}
+            onChange={(value) => setSchoolId(value)}
+          />
+        )}
         <Input.Search
           aria-label="学员姓名或学号"
           style={{ width: 260 }}

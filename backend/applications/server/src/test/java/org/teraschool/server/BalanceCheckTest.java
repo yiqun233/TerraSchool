@@ -530,6 +530,53 @@ class BalanceCheckTest {
     assertThat(exported.body()).startsWith("\ufeff");
   }
 
+  @Test
+  @Order(10)
+  void refundAndReallocationDoNotDuplicateReceiptsOrCancelledHours() throws Exception {
+    var id = UUID.randomUUID();
+    var payment = UUID.randomUUID();
+    var refund = UUID.randomUUID();
+    var reservation = UUID.randomUUID();
+    enrollment(id, STUDENT_B, SCHOOL_B, CAMPUS_B, "9600", "120", 1);
+    course(id, "120", "9600");
+    receipt(payment, STUDENT_B, SCHOOL_B, "9600");
+    releasedAllocation(payment, id, "9600");
+    allocation(payment, id, "9520");
+    opening(id, "2", "160", 1);
+    update(
+        "insert into enrollment.hours_cancellation(tenant_id,enrollment_id,hours,amount)"
+            + " values (?,?,1,80)",
+        TENANT,
+        id);
+    update(
+        "insert into funds.reservation(id,tenant_id,student_id,amount,status,refund_id)"
+            + " values (?,?,?,80,'SETTLED',?)",
+        reservation,
+        TENANT,
+        STUDENT_B,
+        refund);
+    update(
+        "insert into funds.cash_refund(id,tenant_id,school_id,student_id,enrollment_id,"
+            + "reservation_id,amount,status,paid_at,source_receipt_id)"
+            + " values (?,?,?,?,?,?,80,'PAID',now(),?)",
+        refund,
+        TENANT,
+        SCHOOL_B,
+        STUDENT_B,
+        id,
+        reservation,
+        payment);
+    var row =
+        report(SCHOOL_B, "all", 0, 50).rows().stream()
+            .filter(item -> item.enrollmentId().equals(id))
+            .findFirst()
+            .orElseThrow();
+    assertThat(row.receivedAmount()).isEqualTo("9520.00");
+    assertThat(row.accountBalanceAmount()).isEqualTo("9360.00");
+    assertThat(row.remainingHours()).isEqualTo("117.0");
+    assertThat(report(SCHOOL_B, "mismatch", 0, 50).rows()).isEmpty();
+  }
+
   HttpClient client() {
     return HttpClient.newBuilder()
         .cookieHandler(new CookieManager(null, CookiePolicy.ACCEPT_ALL))

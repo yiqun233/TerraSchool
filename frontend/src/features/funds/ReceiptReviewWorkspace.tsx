@@ -1,3 +1,4 @@
+import { useSchoolId } from "../../app/school";
 import { useState } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import {
@@ -90,7 +91,7 @@ export function ReceiptReviewWorkspace({
   const client = useQueryClient();
   const { message } = AntApp.useApp();
   const { permissions } = useSession();
-  const [schoolId, setSchoolId] = useState<string>();
+  const [schoolId, setSchoolId, globalSchool] = useSchoolId();
   const [range, setRange] = useState(monthRange);
   const [mode, setMode] = useState<"SUMMARY" | "DETAIL">("SUMMARY");
   const [selected, setSelected] = useState<string[]>([]);
@@ -242,16 +243,18 @@ export function ReceiptReviewWorkspace({
         }
       />
       <Toolbar>
-        <Select
-          aria-label="归属学校"
-          style={{ width: 200 }}
-          value={current}
-          options={schools.map((item) => ({
-            value: item.id,
-            label: item.name,
-          }))}
-          onChange={(value) => setSchoolId(value)}
-        />
+        {!globalSchool && (
+          <Select
+            aria-label="归属学校"
+            style={{ width: 200 }}
+            value={current}
+            options={schools.map((item) => ({
+              value: item.id,
+              label: item.name,
+            }))}
+            onChange={(value) => setSchoolId(value)}
+          />
+        )}
         <Input
           aria-label="开始日期"
           type="date"

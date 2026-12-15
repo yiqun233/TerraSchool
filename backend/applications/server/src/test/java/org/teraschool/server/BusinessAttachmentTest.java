@@ -10,8 +10,6 @@ import java.net.URI;
 import java.net.http.HttpClient;
 import java.net.http.HttpRequest;
 import java.net.http.HttpResponse;
-import java.nio.file.Files;
-import java.nio.file.Path;
 import java.time.LocalDate;
 import java.util.List;
 import java.util.Map;
@@ -568,7 +566,6 @@ class BusinessAttachmentTest {
     assertThat(schemas.has("BusinessAttachmentView")).isTrue();
     assertThat(schemas.path("BusinessAttachmentView").path("properties").has("fileId")).isTrue();
     assertThat(schemas.path("BusinessAttachmentView").path("properties").has("slotId")).isTrue();
-    Files.writeString(Path.of("target/openapi.json"), response.body());
   }
 
   private String csrfToken(HttpClient client, JsonMapper json) throws Exception {

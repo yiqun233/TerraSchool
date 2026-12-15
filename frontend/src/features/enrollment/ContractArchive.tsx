@@ -1,3 +1,4 @@
+import { useSchoolId } from "../../app/school";
 import { useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { Alert, Button, Input, Select, Space, Table } from "antd";
@@ -48,7 +49,7 @@ export function ContractArchive({
 }: {
   onUnauthorized: () => void;
 }) {
-  const [schoolId, setSchoolId] = useState<string>();
+  const [schoolId, setSchoolId, globalSchool] = useSchoolId();
   const [kind, setKind] = useState<string>();
   const [status, setStatus] = useState<string>();
   const [keyword, setKeyword] = useState("");
@@ -231,21 +232,23 @@ export function ContractArchive({
         description="预合同不占正式号段；转正式后生成正式合同与正式编号，一份预合同只能转换一次。"
       />
       <Toolbar>
-        <Select
-          aria-label="归属学校"
-          style={{ width: 220 }}
-          allowClear
-          placeholder="全部可读学校"
-          value={schoolId}
-          options={schools.map((item) => ({
-            value: item.id,
-            label: item.name,
-          }))}
-          onChange={(value) => {
-            setSchoolId(value);
-            setPage(0);
-          }}
-        />
+        {!globalSchool && (
+          <Select
+            aria-label="归属学校"
+            style={{ width: 220 }}
+            allowClear
+            placeholder="全部可读学校"
+            value={schoolId}
+            options={schools.map((item) => ({
+              value: item.id,
+              label: item.name,
+            }))}
+            onChange={(value) => {
+              setSchoolId(value);
+              setPage(0);
+            }}
+          />
+        )}
         <Select
           aria-label="合同类型"
           style={{ width: 140 }}

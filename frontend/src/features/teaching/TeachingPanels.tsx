@@ -1,3 +1,4 @@
+import type { StatusTone } from "../../shared/ui/Page";
 import {
   Alert,
   Button,
@@ -10,6 +11,14 @@ import {
 } from "antd";
 import type { TeacherWorkbench, TeacherWorkbenchClass } from "./teachingTypes";
 
+export const CLASS_STATUS: Record<string, { label: string; tone: StatusTone }> =
+  {
+    DRAFT: { label: "待定班", tone: "neutral" },
+    ACTIVE: { label: "新班", tone: "info" },
+    STARTED: { label: "已开班", tone: "ok" },
+    CLOSED: { label: "已结班", tone: "neutral" },
+    CANCELED: { label: "取消班", tone: "danger" },
+  };
 /** 课次状态的中文文案；工作台主列表与教师课表面板共用。 */
 export const LESSON_STATUS: Record<string, string> = {
   DRAFT: "草稿",
@@ -113,12 +122,17 @@ export function TeacherWorkbenchPanel({
         rowKey="id"
         size="small"
         style={{ marginTop: 8 }}
+        scroll={{ x: 560 }}
         dataSource={data?.classes ?? []}
         pagination={false}
         columns={[
           { title: "本人任教班级", dataIndex: "name" },
           { title: "课程", dataIndex: "curriculumName" },
-          { title: "班级状态", dataIndex: "status" },
+          {
+            title: "班级状态",
+            dataIndex: "status",
+            render: (status: string) => CLASS_STATUS[status]?.label ?? status,
+          },
           {
             title: "工作台",
             render: (_: unknown, row: TeacherWorkbenchClass) => (

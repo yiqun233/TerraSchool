@@ -1,3 +1,4 @@
+import { useSchoolId } from "../../app/school";
 import { useState } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import {
@@ -80,7 +81,7 @@ export function MonthlyReportPage({
 }: {
   onUnauthorized: () => void;
 }) {
-  const [schoolId, setSchoolId] = useState<string>();
+  const [schoolId, setSchoolId, globalSchool] = useSchoolId();
   const [period, setPeriod] = useState(currentMonth);
   const [busy, setBusy] = useState(false);
   const queryClient = useQueryClient();
@@ -269,16 +270,18 @@ export function MonthlyReportPage({
         }
       />
       <Toolbar>
-        <Select
-          aria-label="归属学校"
-          style={{ width: 200 }}
-          value={current}
-          options={schools.map((item) => ({
-            value: item.id,
-            label: item.name,
-          }))}
-          onChange={(value) => setSchoolId(value)}
-        />
+        {!globalSchool && (
+          <Select
+            aria-label="归属学校"
+            style={{ width: 200 }}
+            value={current}
+            options={schools.map((item) => ({
+              value: item.id,
+              label: item.name,
+            }))}
+            onChange={(value) => setSchoolId(value)}
+          />
+        )}
         <Input
           aria-label="报告月份"
           type="month"

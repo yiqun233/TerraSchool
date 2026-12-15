@@ -1,3 +1,4 @@
+import { useSchoolId } from "../../app/school";
 import { useState } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import {
@@ -61,7 +62,7 @@ export function CampaignWorkspace({
   grantedActions?: string[];
 }) {
   const client = useQueryClient();
-  const [schoolId, setSchoolId] = useState<string>();
+  const [schoolId, setSchoolId, globalSchool] = useSchoolId();
   const [statusFilter, setStatusFilter] = useState<string>("ALL");
   const [createOpen, setCreateOpen] = useState(false);
   const [editTarget, setEditTarget] = useState<Campaign | null>(null);
@@ -235,11 +236,13 @@ export function CampaignWorkspace({
       />
       <Panel ariaLabel="筛选条件">
         <Space wrap>
-          <CustomerSchoolSelect
-            schools={schools.schools}
-            value={current}
-            onChange={setSchoolId}
-          />
+          {!globalSchool && (
+            <CustomerSchoolSelect
+              schools={schools.schools}
+              value={current}
+              onChange={setSchoolId}
+            />
+          )}
           <Select
             aria-label="活动状态"
             style={{ minWidth: 160 }}

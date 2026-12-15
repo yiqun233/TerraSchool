@@ -1,3 +1,4 @@
+import { useSchoolId } from "../../app/school";
 import { useEffect, useMemo, useState } from "react";
 import type { ColumnsType } from "antd/es/table";
 import { useQueries, useQuery } from "@tanstack/react-query";
@@ -1217,7 +1218,7 @@ export function TimetablePage({
 }: {
   onUnauthorized: () => void;
 }) {
-  const [schoolId, setSchoolId] = useState<string>();
+  const [schoolId, setSchoolId, globalSchool] = useSchoolId();
   const [weekOffset, setWeekOffset] = useState(0);
   const [classFilter, setClassFilter] = useState<{
     schoolId?: string;
@@ -1986,143 +1987,147 @@ export function TimetablePage({
     <Page>
       <PageHeader
         title="排课"
-        description="按班级、教师、学员、整月或列表查看课表；点击课次可设置课程、教师、教室与备注，拖动已发布课次到绿格调课、落到其他课次上交换。"
+        description="点击课次编辑安排。拖到绿色空位可调课，拖到另一课次可交换。"
         actions={
           capabilities.data?.schools && capabilities.data.schools.length > 1 ? (
-            <Select
-              aria-label="选择学校"
-              style={{ minWidth: 180 }}
-              value={current}
-              onChange={(id) => {
-                setSchoolId(id);
-                setClassFilter(undefined);
-                setWeekOffset(0);
-              }}
-              options={capabilities.data.schools.map((item) => ({
-                value: item.id,
-                label: item.name,
-              }))}
-            />
+            !globalSchool && (
+              <Select
+                aria-label="选择学校"
+                style={{ minWidth: 180 }}
+                value={current}
+                onChange={(id) => {
+                  setSchoolId(id);
+                  setClassFilter(undefined);
+                  setWeekOffset(0);
+                }}
+                options={capabilities.data.schools.map((item) => ({
+                  value: item.id,
+                  label: item.name,
+                }))}
+              />
+            )
           ) : (
             <Typography.Text type="secondary">{school?.name}</Typography.Text>
           )
         }
       />
 
-      <Toolbar>
-        <Space wrap>
-          {view === "month" ? (
-            <>
-              <Button onClick={() => setMonthOffset((value) => value - 1)}>
-                上一月
-              </Button>
-              <Button
-                onClick={() => setMonthOffset(0)}
-                disabled={monthOffset === 0}
-              >
-                本月
-              </Button>
-              <Button onClick={() => setMonthOffset((value) => value + 1)}>
-                下一月
-              </Button>
-              <Typography.Text>
-                {monthFirst.getFullYear()} 年 {monthFirst.getMonth() + 1} 月
-              </Typography.Text>
-            </>
-          ) : (
-            <>
-              <Button
-                disabled={!!periodStart && weekOffset === 0}
-                onClick={() => setWeekOffset((value) => value - 1)}
-              >
-                上一周
-              </Button>
-              <Button
-                onClick={() => setWeekOffset(0)}
-                disabled={weekOffset === 0}
-              >
-                {periodStart ? "计划首周" : "本周"}
-              </Button>
-              <Button
-                disabled={!!periodEnd && isoDate(days[6]) >= periodEnd}
-                onClick={() => setWeekOffset((value) => value + 1)}
-              >
-                下一周
-              </Button>
-              <Typography.Text>
-                {isoDate(days[0])} 至 {isoDate(days[6])}
-              </Typography.Text>
-              {periodStart && periodEnd ? (
-                <Typography.Text type="secondary">
-                  班级计划 {periodStart} 至 {periodEnd}
+      <div className="schedule-controls">
+        <Toolbar>
+          <Space wrap>
+            {view === "month" ? (
+              <>
+                <Button onClick={() => setMonthOffset((value) => value - 1)}>
+                  上一月
+                </Button>
+                <Button
+                  onClick={() => setMonthOffset(0)}
+                  disabled={monthOffset === 0}
+                >
+                  本月
+                </Button>
+                <Button onClick={() => setMonthOffset((value) => value + 1)}>
+                  下一月
+                </Button>
+                <Typography.Text>
+                  {monthFirst.getFullYear()} 年 {monthFirst.getMonth() + 1} 月
                 </Typography.Text>
-              ) : null}
-            </>
-          )}
-          <Checkbox
-            checked={onlyWithLessons}
-            onChange={(event) => setOnlyWithLessons(event.target.checked)}
-          >
-            只看有课
-          </Checkbox>
-          <Select
-            value={view}
-            onChange={(value) => {
-              setView(value);
-              setWeekOffset(0);
-            }}
-            style={{ width: 130 }}
-            options={[
-              { value: "class", label: "按班级" },
-              { value: "teacher", label: "按教师" },
-              { value: "student", label: "按学员" },
-              { value: "month", label: "按月" },
-              { value: "list", label: "列表" },
-            ]}
-          />
-          {view === "class" ? (
+              </>
+            ) : (
+              <>
+                <Button
+                  disabled={!!periodStart && weekOffset === 0}
+                  onClick={() => setWeekOffset((value) => value - 1)}
+                >
+                  上一周
+                </Button>
+                <Button
+                  onClick={() => setWeekOffset(0)}
+                  disabled={weekOffset === 0}
+                >
+                  {periodStart ? "计划首周" : "本周"}
+                </Button>
+                <Button
+                  disabled={!!periodEnd && isoDate(days[6]) >= periodEnd}
+                  onClick={() => setWeekOffset((value) => value + 1)}
+                >
+                  下一周
+                </Button>
+                <Typography.Text>
+                  {isoDate(days[0])} 至 {isoDate(days[6])}
+                </Typography.Text>
+                {periodStart && periodEnd ? (
+                  <Typography.Text type="secondary">
+                    班级计划 {periodStart} 至 {periodEnd}
+                  </Typography.Text>
+                ) : null}
+              </>
+            )}
+            <Checkbox
+              checked={onlyWithLessons}
+              onChange={(event) => setOnlyWithLessons(event.target.checked)}
+            >
+              只看有课
+            </Checkbox>
             <Select
-              aria-label="按班级筛选"
-              placeholder="全部班级"
-              allowClear
-              style={{ minWidth: 160 }}
-              value={selectedClass?.id}
-              options={classRows.map((row) => ({
-                value: row.id,
-                label: row.name,
-              }))}
-              onChange={(id) => {
-                setClassFilter(
-                  id ? { schoolId: current, classId: id } : undefined,
-                );
+              value={view}
+              onChange={(value) => {
+                setView(value);
                 setWeekOffset(0);
               }}
+              style={{ width: 130 }}
+              options={[
+                { value: "class", label: "按班级" },
+                { value: "teacher", label: "按教师" },
+                { value: "student", label: "按学员" },
+                { value: "month", label: "按月" },
+                { value: "list", label: "列表" },
+              ]}
             />
-          ) : null}
-          <Button onClick={refresh} loading={loading}>
-            刷新
-          </Button>
-          <Button onClick={() => setBatchOpen(true)} disabled={!classCount}>
-            添加课次
-          </Button>
-          <Button onClick={() => setBulkOpen(true)} disabled={!classCount}>
-            批量操作
-          </Button>
-          <Button
-            onClick={() => setAttendanceOpen(true)}
-            disabled={!classCount}
-          >
-            录考勤
-          </Button>
-          <Button
-            onClick={() => void scanConflicts()}
-            loading={scanning}
-            disabled={!slots.length}
-          >
-            冲突检测
-          </Button>
-        </Space>
-      </Toolbar>
+            {view === "class" ? (
+              <Select
+                aria-label="按班级筛选"
+                placeholder="全部班级"
+                allowClear
+                style={{ minWidth: 160 }}
+                value={selectedClass?.id}
+                options={classRows.map((row) => ({
+                  value: row.id,
+                  label: row.name,
+                }))}
+                onChange={(id) => {
+                  setClassFilter(
+                    id ? { schoolId: current, classId: id } : undefined,
+                  );
+                  setWeekOffset(0);
+                }}
+              />
+            ) : null}
+            <Button onClick={refresh} loading={loading}>
+              刷新
+            </Button>
+            <Button onClick={() => setBatchOpen(true)} disabled={!classCount}>
+              添加课次
+            </Button>
+            <Button onClick={() => setBulkOpen(true)} disabled={!classCount}>
+              批量操作
+            </Button>
+            <Button
+              onClick={() => setAttendanceOpen(true)}
+              disabled={!classCount}
+            >
+              录考勤
+            </Button>
+            <Button
+              onClick={() => void scanConflicts()}
+              loading={scanning}
+              disabled={!slots.length}
+            >
+              冲突检测
+            </Button>
+          </Space>
+        </Toolbar>
+      </div>
 
       <StatStrip
         items={[

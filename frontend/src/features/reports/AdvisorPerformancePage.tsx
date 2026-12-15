@@ -1,3 +1,4 @@
+import { useSchoolId } from "../../app/school";
 import { useState } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import type { ColumnsType } from "antd/es/table";
@@ -27,6 +28,7 @@ import {
   Toolbar,
 } from "../../shared/ui/Page";
 import {
+  AdvisorProblem,
   advisorExportUrl,
   advisorReport,
   advisorSchools,
@@ -64,7 +66,7 @@ export function AdvisorPerformancePage({
   const canRead = granted("REPORT_READ") || granted("ENROLLMENT_READ");
   const canExport = granted("REPORT_EXPORT");
   const canMaintainRule = granted("COMMISSION_RULE_MAINTAIN");
-  const [schoolId, setSchoolId] = useState<string>();
+  const [schoolId, setSchoolId, globalSchool] = useSchoolId();
   const [range, setRange] = useState(monthRange);
   const [groupBy, setGroupBy] = useState("CONSULTANT");
   const [notice, setNotice] = useState("");
@@ -205,13 +207,17 @@ export function AdvisorPerformancePage({
     }
   }
 
-  if (!canRead)
+  if (
+    !canRead ||
+    (report.error instanceof AdvisorProblem && report.error.status === 403)
+  )
     return (
       <PageState
         title="顾问业绩对账"
         description="按顾问或校区核对报名、实收、退费、净实收与提成。"
         stateTitle="当前账号没有顾问业绩查看权限"
-        stateHint="对账需要 REPORT_READ；顾问本人可以只用 ENROLLMENT_READ 查看自己的业绩。"
+        stateHint="请确认当前学校的报表查看权限，或核对本人顾问档案的账号绑定。"
+        action={<Button href="/permissions">查看我的权限</Button>}
       />
     );
 
@@ -327,16 +333,18 @@ export function AdvisorPerformancePage({
         }
       />
       <Toolbar>
-        <Select
-          aria-label="归属学校"
-          style={{ width: 200 }}
-          value={current}
-          options={options.map((item) => ({
-            value: item.id,
-            label: item.name,
-          }))}
-          onChange={(value) => setSchoolId(value)}
-        />
+        {!globalSchool && (
+          <Select
+            aria-label="归属学校"
+            style={{ width: 200 }}
+            value={current}
+            options={options.map((item) => ({
+              value: item.id,
+              label: item.name,
+            }))}
+            onChange={(value) => setSchoolId(value)}
+          />
+        )}
         <Input
           aria-label="开始日期"
           type="date"
@@ -371,42 +379,47 @@ export function AdvisorPerformancePage({
       {report.error ? (
         <Alert type="error" showIcon title={problemMessage(report.error)} />
       ) : null}
-      <StatStrip
-        items={[
-          { label: "报名金额", value: data?.totalEnrollAmount ?? "0.00" },
-          { label: "实收", value: data?.totalCollected ?? "0.00" },
-          { label: "退费", value: data?.totalRefunded ?? "0.00" },
-          {
-            label: "净实收 / 提成",
-            value: `${data?.totalNetCollected ?? "0.00"} / ${data?.totalCommission ?? "0.00"}`,
-            detail: data ? basisLabel(data.basis) : "提成口径",
-          },
-        ]}
-      />
-      <Panel
-        head={`业绩明细 · ${groupByLabel(groupBy)}`}
-        ariaLabel="顾问业绩明细"
-        headEnd={
-          data?.noRule ? (
-            <Typography.Text type="warning">
-              部分顾问未配置提成规则，提成按 0 显示。
-            </Typography.Text>
-          ) : null
-        }
-      >
-        <Table
-          rowKey={(row) =>
-            `${row.consultantId ?? ""}-${row.campusId ?? ""}-${row.consultantName ?? ""}`
-          }
-          size="small"
-          loading={report.isFetching}
-          dataSource={data?.rows ?? []}
-          pagination={false}
-          scroll={{ x: 1080 }}
-          columns={columns}
-          locale={{ emptyText: "该日期段内没有报名或收款记录。" }}
-        />
-      </Panel>
+      {data && !report.error ? (
+        <>
+          {" "}
+          <StatStrip
+            items={[
+              { label: "报名金额", value: data?.totalEnrollAmount ?? "0.00" },
+              { label: "实收", value: data?.totalCollected ?? "0.00" },
+              { label: "退费", value: data?.totalRefunded ?? "0.00" },
+              {
+                label: "净实收 / 提成",
+                value: `${data?.totalNetCollected ?? "0.00"} / ${data?.totalCommission ?? "0.00"}`,
+                detail: data ? basisLabel(data.basis) : "提成口径",
+              },
+            ]}
+          />
+          <Panel
+            head={`业绩明细 · ${groupByLabel(groupBy)}`}
+            ariaLabel="顾问业绩明细"
+            headEnd={
+              data?.noRule ? (
+                <Typography.Text type="warning">
+                  部分顾问未配置提成规则，提成按 0 显示。
+                </Typography.Text>
+              ) : null
+            }
+          >
+            <Table
+              rowKey={(row) =>
+                `${row.consultantId ?? ""}-${row.campusId ?? ""}-${row.consultantName ?? ""}`
+              }
+              size="small"
+              loading={report.isFetching}
+              dataSource={data?.rows ?? []}
+              pagination={false}
+              scroll={{ x: 1080 }}
+              columns={columns}
+              locale={{ emptyText: "该日期段内没有报名或收款记录。" }}
+            />
+          </Panel>
+        </>
+      ) : null}
       {canMaintainRule ? (
         <Panel
           head="提成规则"

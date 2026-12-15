@@ -1,3 +1,4 @@
+import { useSchoolId } from "../../app/school";
 import { useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { Alert, Button, Input, Select, Space, Table, Typography } from "antd";
@@ -101,7 +102,7 @@ export function ExternalWritebacksPage({
 }: {
   onUnauthorized: () => void;
 }) {
-  const [schoolId, setSchoolId] = useState<string>();
+  const [schoolId, setSchoolId, globalSchool] = useSchoolId();
   const [status, setStatus] = useState<string>();
   const [lessonInput, setLessonInput] = useState("");
   const [lessonId, setLessonId] = useState("");
@@ -309,21 +310,25 @@ export function ExternalWritebacksPage({
         }
       />
       <Toolbar>
-        <Select
-          aria-label="归属学校"
-          allowClear
-          placeholder={schools.length === 0 ? "当前租户还没有学校" : "全部学校"}
-          style={{ width: 220 }}
-          value={schoolId}
-          options={schools.map((item) => ({
-            value: item.id,
-            label: item.name,
-          }))}
-          onChange={(value) => {
-            setSchoolId(value);
-            setPage(0);
-          }}
-        />
+        {!globalSchool && (
+          <Select
+            aria-label="归属学校"
+            allowClear
+            placeholder={
+              schools.length === 0 ? "当前租户还没有学校" : "全部学校"
+            }
+            style={{ width: 220 }}
+            value={schoolId}
+            options={schools.map((item) => ({
+              value: item.id,
+              label: item.name,
+            }))}
+            onChange={(value) => {
+              setSchoolId(value);
+              setPage(0);
+            }}
+          />
+        )}
         <Select
           aria-label="回写状态"
           allowClear

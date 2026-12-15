@@ -1,3 +1,4 @@
+import { useSchoolId } from "../../app/school";
 import { useCallback, useEffect, useRef, useState } from "react";
 import {
   Alert,
@@ -187,7 +188,7 @@ export function SharedDocumentLibrary({
   const readableSchoolIds = permissions?.readableSchoolIds ?? [];
   const readableKey = readableSchoolIds.join(",");
 
-  const [schoolId, setSchoolId] = useState("");
+  const [schoolId, setSchoolId, globalSchool] = useSchoolId();
   const [categoryFilter, setCategoryFilter] = useState<string>();
   const [statusFilter, setStatusFilter] = useState<string>();
   const [categories, setCategories] = useState<CategoryView[]>([]);
@@ -695,16 +696,18 @@ export function SharedDocumentLibrary({
       />
       <Toolbar>
         <Space wrap>
-          <Select
-            aria-label="选择学校"
-            value={activeSchoolId}
-            onChange={(value) => {
-              setSchoolId(value);
-              setCategoryFilter(undefined);
-            }}
-            style={{ minWidth: 220 }}
-            options={schoolOptions}
-          />
+          {!globalSchool && (
+            <Select
+              aria-label="选择学校"
+              value={activeSchoolId}
+              onChange={(value) => {
+                setSchoolId(value);
+                setCategoryFilter(undefined);
+              }}
+              style={{ minWidth: 220 }}
+              options={schoolOptions}
+            />
+          )}
           <Select
             aria-label="文档状态"
             allowClear

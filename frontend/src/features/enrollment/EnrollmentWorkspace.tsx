@@ -1,6 +1,7 @@
+import { useSchoolId } from "../../app/school";
 import { useState } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { Alert, Button, Select, Table } from "antd";
+import { Alert, Button, Select, Space, Table } from "antd";
 import { api } from "../../shared/http";
 import {
   LoadingBlock,
@@ -73,7 +74,7 @@ export function EnrollmentWorkspace({
 }: {
   onUnauthorized: () => void;
 }) {
-  const [schoolId, setSchoolId] = useState<string>();
+  const [schoolId, setSchoolId, globalSchool] = useSchoolId();
   const [page, setPage] = useState(0);
   const [creating, setCreating] = useState(false);
   const [creatingBatch, setCreatingBatch] = useState(false);
@@ -237,21 +238,23 @@ export function EnrollmentWorkspace({
       <Panel
         ariaLabel="报名列表"
         head={
-          <Toolbar>
-            <Select
-              aria-label="归属学校"
-              style={{ width: 220 }}
-              value={current}
-              options={schools.map((item) => ({
-                value: item.id,
-                label: item.name,
-              }))}
-              onChange={(value) => {
-                setSchoolId(value);
-                setPage(0);
-              }}
-            />
-          </Toolbar>
+          !globalSchool && (
+            <Toolbar>
+              <Select
+                aria-label="归属学校"
+                style={{ width: 220 }}
+                value={current}
+                options={schools.map((item) => ({
+                  value: item.id,
+                  label: item.name,
+                }))}
+                onChange={(value) => {
+                  setSchoolId(value);
+                  setPage(0);
+                }}
+              />
+            </Toolbar>
+          )
         }
         headEnd={
           <>
@@ -298,7 +301,7 @@ export function EnrollmentWorkspace({
           <Table
             rowKey="id"
             loading={enrollments.isFetching}
-            scroll={{ x: 760 }}
+            scroll={{ x: 1050 }}
             dataSource={enrollments.data?.items ?? []}
             onRow={(row) => ({
               onClick: () => setDetailId(row.id ?? null),
@@ -352,23 +355,35 @@ export function EnrollmentWorkspace({
               {
                 title: "操作",
                 key: "actions",
-                render: (_: unknown, row: EnrollmentView) =>
-                  row.status === "PENDING_AUDIT" &&
-                  capabilities.data?.canApprove ? (
-                    <ApproveButton
-                      enrollment={row}
-                      onDone={() => void enrollments.refetch()}
-                      onError={setError}
-                    />
-                  ) : row.status === "ACTIVE" &&
-                    row.oneOnOne &&
-                    canCreateOneOnOne ? (
-                    <OneOnOneClassButton
-                      enrollment={row}
-                      onDone={() => void enrollments.refetch()}
-                      onError={setError}
-                    />
-                  ) : null,
+                fixed: "right",
+                width: 150,
+                render: (_: unknown, row: EnrollmentView) => (
+                  <Space wrap onClick={(event) => event.stopPropagation()}>
+                    <Button
+                      size="small"
+                      type="link"
+                      onClick={() => setDetailId(row.id ?? null)}
+                    >
+                      详情
+                    </Button>
+                    {row.status === "PENDING_AUDIT" &&
+                    capabilities.data?.canApprove ? (
+                      <ApproveButton
+                        enrollment={row}
+                        onDone={() => void enrollments.refetch()}
+                        onError={setError}
+                      />
+                    ) : row.status === "ACTIVE" &&
+                      row.oneOnOne &&
+                      canCreateOneOnOne ? (
+                      <OneOnOneClassButton
+                        enrollment={row}
+                        onDone={() => void enrollments.refetch()}
+                        onError={setError}
+                      />
+                    ) : null}
+                  </Space>
+                ),
               },
             ]}
             locale={{ emptyText: "该学校还没有报名记录" }}

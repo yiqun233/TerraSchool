@@ -1,3 +1,4 @@
+import { useSchoolId } from "../../app/school";
 import { useRef, useState } from "react";
 import {
   Alert,
@@ -44,7 +45,7 @@ const dictionaryCatalog = [
 export function DictionaryWorkspace({ identityKey }: { identityKey: string }) {
   const cache = useQueryClient();
   const [scope, setScope] = useState<Scope>("SCHOOL");
-  const [schoolId, setSchoolId] = useState("");
+  const [schoolId, setSchoolId, globalSchool] = useSchoolId();
   const [dictionaryCode, setDictionaryCode] = useState("CUSTOMER_STATUS");
   const [searchText, setSearchText] = useState("");
   const [includeInactive, setIncludeInactive] = useState(false);
@@ -456,20 +457,22 @@ export function DictionaryWorkspace({ identityKey }: { identityKey: string }) {
             onChange={(value: Scope) => setScope(value)}
           />
         ) : null}
-        {scope === "SCHOOL" ? (
-          <Select
-            aria-label="学校"
-            style={{ width: 240 }}
-            value={effectiveSchoolId || undefined}
-            loading={schools.isFetching}
-            placeholder="选择学校"
-            options={availableSchools.map((school) => ({
-              value: school.id,
-              label: school.name,
-            }))}
-            onChange={(value) => setSchoolId(value)}
-          />
-        ) : null}
+        {scope === "SCHOOL"
+          ? !globalSchool && (
+              <Select
+                aria-label="学校"
+                style={{ width: 240 }}
+                value={effectiveSchoolId || undefined}
+                loading={schools.isFetching}
+                placeholder="选择学校"
+                options={availableSchools.map((school) => ({
+                  value: school.id,
+                  label: school.name,
+                }))}
+                onChange={(value) => setSchoolId(value)}
+              />
+            )
+          : null}
         <Input
           aria-label="字典代码"
           style={{ width: 220 }}

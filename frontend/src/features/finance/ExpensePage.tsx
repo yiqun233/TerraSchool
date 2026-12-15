@@ -1,3 +1,4 @@
+import { useSchoolId } from "../../app/school";
 import { useState } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import {
@@ -139,7 +140,7 @@ export function ExpensePage({
 }) {
   const { permissions } = useSession();
   const queryClient = useQueryClient();
-  const [schoolId, setSchoolId] = useState<string>();
+  const [schoolId, setSchoolId, globalSchool] = useSchoolId();
   const [range, setRange] = useState(monthRange);
   const [status, setStatus] = useState("");
   const [category, setCategory] = useState("");
@@ -535,20 +536,22 @@ export function ExpensePage({
         }
       />
       <Toolbar>
-        <Select
-          aria-label="归属学校"
-          style={{ width: 200 }}
-          value={current}
-          options={schools.map((item) => ({
-            value: item.id,
-            label: item.name,
-          }))}
-          onChange={(value) => {
-            setSchoolId(value);
-            setCampusId("");
-            setPage(0);
-          }}
-        />
+        {!globalSchool && (
+          <Select
+            aria-label="归属学校"
+            style={{ width: 200 }}
+            value={current}
+            options={schools.map((item) => ({
+              value: item.id,
+              label: item.name,
+            }))}
+            onChange={(value) => {
+              setSchoolId(value);
+              setCampusId("");
+              setPage(0);
+            }}
+          />
+        )}
         <Input
           aria-label="开始日期"
           type="date"

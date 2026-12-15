@@ -1,3 +1,4 @@
+import { useSchoolId } from "../../app/school";
 import { useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import {
@@ -102,7 +103,7 @@ export function LoginEventsPage({
   onUnauthorized: () => void;
 }) {
   const [subject, setSubject] = useState<Subject>("EMPLOYEE");
-  const [schoolId, setSchoolId] = useState<string>();
+  const [schoolId, setSchoolId, globalSchool] = useSchoolId();
   const [loginInput, setLoginInput] = useState("");
   const [login, setLogin] = useState("");
   const [succeeded, setSucceeded] = useState<string>();
@@ -290,21 +291,25 @@ export function LoginEventsPage({
             setPage(0);
           }}
         />
-        <Select
-          aria-label="归属学校"
-          allowClear
-          placeholder={schools.length === 0 ? "当前租户还没有学校" : "全部学校"}
-          style={{ width: 220 }}
-          value={schoolId}
-          options={schools.map((item) => ({
-            value: item.id,
-            label: item.name,
-          }))}
-          onChange={(value) => {
-            setSchoolId(value);
-            setPage(0);
-          }}
-        />
+        {!globalSchool && (
+          <Select
+            aria-label="归属学校"
+            allowClear
+            placeholder={
+              schools.length === 0 ? "当前租户还没有学校" : "全部学校"
+            }
+            style={{ width: 220 }}
+            value={schoolId}
+            options={schools.map((item) => ({
+              value: item.id,
+              label: item.name,
+            }))}
+            onChange={(value) => {
+              setSchoolId(value);
+              setPage(0);
+            }}
+          />
+        )}
         <Input.Search
           aria-label="登录名"
           placeholder="登录名包含"

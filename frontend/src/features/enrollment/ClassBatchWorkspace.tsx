@@ -1,3 +1,6 @@
+import { EnrollmentSnapshot } from "./EnrollmentForms";
+import { usePageActions } from "../../app/session";
+import { useSchoolId } from "../../app/school";
 import { useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import {
@@ -5,7 +8,7 @@ import {
   Button,
   Input,
   InputNumber,
-  Modal,
+  Popconfirm,
   Select,
   Space,
   Table,
@@ -112,7 +115,9 @@ export function ClassBatchWorkspace({
 }: {
   onUnauthorized: () => void;
 }) {
-  const [schoolId, setSchoolId] = useState<string>();
+  const collectMode =
+    new URLSearchParams(window.location.search).get("intent") === "collect";
+  const [schoolId, setSchoolId, globalSchool] = useSchoolId();
   const [studentId, setStudentId] = useState("");
   const [campusId, setCampusId] = useState("");
   const [consultantId, setConsultantId] = useState("");
@@ -127,6 +132,9 @@ export function ClassBatchWorkspace({
   const [created, setCreated] = useState<BatchView>();
   const [collecting, setCollecting] = useState<BatchView>();
   const [amounts, setAmounts] = useState<Record<string, string>>({});
+  const [detailId, setDetailId] = useState<string>();
+  const actions = usePageActions();
+  const canCollect = !actions || actions.includes("FUNDS_RECEIPT");
   const [message, setMessage] = useState("");
   const queryClient = useQueryClient();
 
@@ -236,25 +244,33 @@ export function ClassBatchWorkspace({
   });
 
   const openCollect = async (batchId: string) => {
-    setMessage("");
-    const response = await fetch(`/api/enrollment/class-batches/${batchId}`, {
-      credentials: "same-origin",
-    });
-    if (response.status === 401) {
-      onUnauthorized();
-      return;
+    try {
+      setMessage("");
+      const response = await fetch(`/api/enrollment/class-batches/${batchId}`, {
+        credentials: "same-origin",
+      });
+      if (response.status === 401) {
+        onUnauthorized();
+        return;
+      }
+      if (!response.ok) {
+        setMessage("无法读取批次明细");
+        return;
+      }
+      const view = (await response.json()) as BatchView;
+      if (view.schoolId !== current) {
+        setMessage("批次与当前学校不一致，已停止办理");
+        return;
+      }
+      setCollecting(view);
+      setAmounts(
+        Object.fromEntries(
+          view.items.map((item) => [item.enrollmentId, item.amount ?? "0"]),
+        ),
+      );
+    } catch {
+      setMessage("批次明细加载失败，请重试");
     }
-    if (!response.ok) {
-      setMessage("无法读取批次明细");
-      return;
-    }
-    const view = (await response.json()) as BatchView;
-    setCollecting(view);
-    setAmounts(
-      Object.fromEntries(
-        view.items.map((item) => [item.enrollmentId, item.amount ?? "0"]),
-      ),
-    );
   };
 
   if (capabilities.isPending)
@@ -298,6 +314,122 @@ export function ClassBatchWorkspace({
       </Page>
     );
 
+  if (collecting && detailId)
+    return (
+      <Page>
+        <PageHeader title="报名详情" description={collecting.studentName} />
+        <BatchEnrollment
+          school={collecting.schoolId}
+          id={detailId}
+          onUnauthorized={onUnauthorized}
+          back={() => setDetailId(undefined)}
+        />
+      </Page>
+    );
+  if (collecting) {
+    const total = (
+      collecting.items.reduce(
+        (sum, item) =>
+          sum + Math.round(Number(amounts[item.enrollmentId] ?? 0) * 100),
+        0,
+      ) / 100
+    ).toFixed(2);
+    const schoolName = schools.find((s) => s.id === current)?.name;
+    return (
+      <Page>
+        <PageHeader
+          title="批次明细"
+          description={[
+            schoolName,
+            collecting.studentName,
+            collecting.enrolledOn,
+          ]
+            .filter(Boolean)
+            .join(" · ")}
+          actions={
+            <Button
+              disabled={collect.isPending}
+              onClick={() => {
+                setCollecting(undefined);
+                setMessage("");
+              }}
+            >
+              返回批次列表
+            </Button>
+          }
+        />
+        {message && <Alert type="warning" showIcon title={message} />}
+        <Panel
+          head={<strong>逐班核对 · {collecting.items.length} 条报名</strong>}
+        >
+          <Space
+            direction="vertical"
+            size={16}
+            style={{ width: "100%", padding: 16 }}
+          >
+            {(collecting?.items ?? []).map((item) => (
+              <Space key={item.enrollmentId} wrap>
+                <Typography.Text style={{ width: 260 }}>
+                  {item.className} · {item.enrollmentNo}
+                </Typography.Text>
+                <InputNumber
+                  aria-label={`${item.className} 收款金额`}
+                  disabled={!canCollect || collect.isPending}
+                  min={0}
+                  precision={2}
+                  value={Number(amounts[item.enrollmentId] ?? item.amount ?? 0)}
+                  onChange={(value) =>
+                    setAmounts({
+                      ...amounts,
+                      [item.enrollmentId]: String(value ?? 0),
+                    })
+                  }
+                />
+                <Typography.Text type="secondary">
+                  报名金额 ¥{item.amount ?? "—"}
+                </Typography.Text>
+                <Button
+                  disabled={collect.isPending}
+                  onClick={() => setDetailId(item.enrollmentId)}
+                >
+                  报名详情
+                </Button>
+              </Space>
+            ))}
+          </Space>
+        </Panel>
+        {canCollect && (
+          <Panel
+            head={<strong>现金收款 · ¥{total}</strong>}
+            headEnd={
+              <Popconfirm
+                title="确认登记现金收款？"
+                description={[
+                  schoolName,
+                  collecting.studentName,
+                  collecting.enrolledOn,
+                  "¥" + total,
+                ].join(" · ")}
+                onConfirm={() => collect.mutate(collecting)}
+              >
+                <Button
+                  type="primary"
+                  disabled={!Number(total)}
+                  loading={collect.isPending}
+                >
+                  确认收款
+                </Button>
+              </Popconfirm>
+            }
+          >
+            <p style={{ paddingInline: 16 }}>
+              每条报名单独登记。未审核的报名先挂收款单，审核通过后再分配。
+            </p>
+          </Panel>
+        )}
+      </Page>
+    );
+  }
   const columns: ColumnsType<BatchSummary> = [
     {
       title: "学员",
@@ -307,7 +439,8 @@ export function ClassBatchWorkspace({
     { title: "报名日期", dataIndex: "enrolledOn" },
     { title: "班数", dataIndex: "classCount" },
     {
-      title: "合计金额",
+      title: "合计金额（元）",
+      align: "right",
       dataIndex: "totalAmount",
       render: (v?: string) => v || "—",
     },
@@ -316,7 +449,7 @@ export function ClassBatchWorkspace({
       title: "操作",
       render: (_: unknown, row) => (
         <Button size="small" onClick={() => void openCollect(row.id)}>
-          逐班收款
+          查看批次
         </Button>
       ),
     },
@@ -325,8 +458,12 @@ export function ClassBatchWorkspace({
   return (
     <Page>
       <PageHeader
-        title="按班报名"
-        description="一次选择多个班：每个班各自建一条报名并单独收费，金额与课时互不合并；审核与进班沿用原流程。"
+        title={collectMode ? "按班逐条收费" : "按班报名"}
+        description={
+          collectMode
+            ? "选择批次，核对每条报名后再确认收款。"
+            : "每个班独立报名，分别计算金额和课时。"
+        }
         actions={
           <Button
             onClick={() => void batches.refetch()}
@@ -336,148 +473,159 @@ export function ClassBatchWorkspace({
           </Button>
         }
       />
-      <Toolbar>
-        <Select
-          aria-label="归属学校"
-          style={{ width: 220 }}
-          value={current}
-          options={schools.map((item) => ({
-            value: item.id,
-            label: item.name,
-          }))}
-          onChange={(value) => {
-            setSchoolId(value);
-            setPage(0);
-            setCreated(undefined);
-          }}
-        />
-      </Toolbar>
-      <Panel head={<Typography.Text strong>新建按班报名批次</Typography.Text>}>
-        <Space direction="vertical" size={12} style={{ width: "100%" }}>
-          <Space wrap>
-            <Input
-              aria-label="学员编号"
-              placeholder="学员编号（UUID）"
-              style={{ width: 300 }}
-              value={studentId}
-              onChange={(event) => setStudentId(event.target.value)}
-            />
-            <Input
-              aria-label="校区编号"
-              placeholder="校区编号（可空，默认学员校区）"
-              style={{ width: 260 }}
-              value={campusId}
-              onChange={(event) => setCampusId(event.target.value)}
-            />
-            <Input
-              aria-label="顾问编号"
-              placeholder="顾问账号编号（可空）"
-              style={{ width: 220 }}
-              value={consultantId}
-              onChange={(event) => setConsultantId(event.target.value)}
-            />
-            <Input
-              aria-label="报名日期"
-              type="date"
-              value={enrolledOn}
-              onChange={(event) => setEnrolledOn(event.target.value)}
-            />
-          </Space>
-          {rows.map((row, index) => (
-            <Space key={index} wrap>
+      {!globalSchool && (
+        <Toolbar>
+          <Select
+            aria-label="归属学校"
+            style={{ width: 220 }}
+            value={current}
+            options={schools.map((item) => ({
+              value: item.id,
+              label: item.name,
+            }))}
+            onChange={(value) => {
+              setSchoolId(value);
+              setPage(0);
+              setCreated(undefined);
+            }}
+          />
+        </Toolbar>
+      )}
+      {message && <Alert type="info" showIcon title={message} />}
+      {!collectMode && (
+        <Panel
+          head={<Typography.Text strong>新建按班报名批次</Typography.Text>}
+        >
+          <Space direction="vertical" size={12} style={{ width: "100%" }}>
+            <Space wrap>
               <Input
-                aria-label={`第 ${index + 1} 个班编号`}
-                placeholder="班级编号（UUID）"
+                aria-label="学员编号"
+                placeholder="学员编号（UUID）"
                 style={{ width: 300 }}
-                value={row.classId}
-                onChange={(event) =>
-                  setRows(
-                    rows.map((item, position) =>
-                      position === index
-                        ? { ...item, classId: event.target.value }
-                        : item,
-                    ),
-                  )
-                }
+                value={studentId}
+                onChange={(event) => setStudentId(event.target.value)}
               />
               <Input
-                aria-label={`第 ${index + 1} 个价格版本`}
-                placeholder="价格版本编号（UUID）"
-                style={{ width: 300 }}
-                value={row.priceVersionId}
-                onChange={(event) =>
-                  setRows(
-                    rows.map((item, position) =>
-                      position === index
-                        ? { ...item, priceVersionId: event.target.value }
-                        : item,
-                    ),
-                  )
-                }
+                aria-label="校区编号"
+                placeholder="校区编号（可空，默认学员校区）"
+                style={{ width: 260 }}
+                value={campusId}
+                onChange={(event) => setCampusId(event.target.value)}
               />
-              {rows.length > 2 ? (
-                <Button
-                  danger
-                  size="small"
-                  onClick={() =>
-                    setRows(rows.filter((_, position) => position !== index))
-                  }
-                >
-                  删除
-                </Button>
-              ) : null}
+              <Input
+                aria-label="顾问编号"
+                placeholder="顾问账号编号（可空）"
+                style={{ width: 220 }}
+                value={consultantId}
+                onChange={(event) => setConsultantId(event.target.value)}
+              />
+              <Input
+                aria-label="报名日期"
+                type="date"
+                value={enrolledOn}
+                onChange={(event) => setEnrolledOn(event.target.value)}
+              />
             </Space>
-          ))}
-          <Space>
-            <Button
-              size="small"
-              disabled={rows.length >= 10}
-              onClick={() =>
-                setRows([...rows, { classId: "", priceVersionId: "" }])
-              }
-            >
-              增加一个班
-            </Button>
-            <Button
-              type="primary"
-              loading={create.isPending}
-              onClick={() => {
-                setMessage("");
-                create.mutate();
-              }}
-            >
-              生成逐班报名
-            </Button>
+            {rows.map((row, index) => (
+              <Space key={index} wrap>
+                <Input
+                  aria-label={`第 ${index + 1} 个班编号`}
+                  placeholder="班级编号（UUID）"
+                  style={{ width: 300 }}
+                  value={row.classId}
+                  onChange={(event) =>
+                    setRows(
+                      rows.map((item, position) =>
+                        position === index
+                          ? { ...item, classId: event.target.value }
+                          : item,
+                      ),
+                    )
+                  }
+                />
+                <Input
+                  aria-label={`第 ${index + 1} 个价格版本`}
+                  placeholder="价格版本编号（UUID）"
+                  style={{ width: 300 }}
+                  value={row.priceVersionId}
+                  onChange={(event) =>
+                    setRows(
+                      rows.map((item, position) =>
+                        position === index
+                          ? { ...item, priceVersionId: event.target.value }
+                          : item,
+                      ),
+                    )
+                  }
+                />
+                {rows.length > 2 ? (
+                  <Button
+                    danger
+                    size="small"
+                    onClick={() =>
+                      setRows(rows.filter((_, position) => position !== index))
+                    }
+                  >
+                    删除
+                  </Button>
+                ) : null}
+              </Space>
+            ))}
+            <Space>
+              <Button
+                size="small"
+                disabled={rows.length >= 10}
+                onClick={() =>
+                  setRows([...rows, { classId: "", priceVersionId: "" }])
+                }
+              >
+                增加一个班
+              </Button>
+              <Button
+                type="primary"
+                loading={create.isPending}
+                onClick={() => {
+                  setMessage("");
+                  create.mutate();
+                }}
+              >
+                生成逐班报名
+              </Button>
+            </Space>
+
+            {created ? (
+              <Table
+                rowKey={(row) => row.enrollmentId}
+                dataSource={created.items}
+                pagination={false}
+                size="small"
+                columns={[
+                  { title: "班级", dataIndex: "className" },
+                  { title: "课程", dataIndex: "curriculumName" },
+                  { title: "报名编号", dataIndex: "enrollmentNo" },
+                  { title: "金额", dataIndex: "amount" },
+                  {
+                    title: "状态",
+                    dataIndex: "status",
+                    render: (value?: string) => (
+                      <StatusTag tone={value === "ACTIVE" ? "ok" : "warn"}>
+                        {STATUS_LABEL[value ?? ""] ?? value ?? "—"}
+                      </StatusTag>
+                    ),
+                  },
+                ]}
+              />
+            ) : null}
           </Space>
-          {message ? <Alert type="info" showIcon title={message} /> : null}
-          {created ? (
-            <Table
-              rowKey={(row) => row.enrollmentId}
-              dataSource={created.items}
-              pagination={false}
-              size="small"
-              columns={[
-                { title: "班级", dataIndex: "className" },
-                { title: "课程", dataIndex: "curriculumName" },
-                { title: "报名编号", dataIndex: "enrollmentNo" },
-                { title: "金额", dataIndex: "amount" },
-                {
-                  title: "状态",
-                  dataIndex: "status",
-                  render: (value?: string) => (
-                    <StatusTag tone={value === "ACTIVE" ? "ok" : "warn"}>
-                      {STATUS_LABEL[value ?? ""] ?? value ?? "—"}
-                    </StatusTag>
-                  ),
-                },
-              ]}
-            />
-          ) : null}
-        </Space>
-      </Panel>
+        </Panel>
+      )}
       <Panel
         ariaLabel="按班报名批次"
-        head={<Typography.Text strong>最近批次</Typography.Text>}
+        head={
+          <Typography.Text strong>
+            {collectMode ? "按班逐条收费 · 选择最近批次" : "最近批次"}
+          </Typography.Text>
+        }
       >
         {batches.error ? (
           <StateBlock
@@ -492,12 +640,14 @@ export function ClassBatchWorkspace({
             rowKey={(row) => row.id}
             loading={batches.isPending}
             dataSource={batches.data?.items ?? []}
+            scroll={{ x: 780 }}
             columns={columns}
             locale={{ emptyText: "还没有按班报名批次" }}
             pagination={{
               current: page + 1,
               pageSize: PAGE_SIZE,
               total:
+                page * PAGE_SIZE +
                 (batches.data?.items.length ?? 0) +
                 (batches.data?.hasMore ? 1 : 0),
               showSizeChanger: false,
@@ -507,44 +657,68 @@ export function ClassBatchWorkspace({
           />
         )}
       </Panel>
-      <Modal
-        open={Boolean(collecting)}
-        title="逐班收款"
-        onCancel={() => setCollecting(undefined)}
-        onOk={() => collecting && collect.mutate(collecting)}
-        confirmLoading={collect.isPending}
-        okText="确认收款"
-        cancelText="取消"
-        width={760}
-      >
-        <Space direction="vertical" size={8} style={{ width: "100%" }}>
-          <Typography.Text type="secondary">
-            每条报名单独一笔收款；报名未审核时只挂收款单，审核通过后再分配。
-          </Typography.Text>
-          {(collecting?.items ?? []).map((item) => (
-            <Space key={item.enrollmentId} wrap>
-              <Typography.Text style={{ width: 260 }}>
-                {item.className} · {item.enrollmentNo}
-              </Typography.Text>
-              <InputNumber
-                aria-label={`${item.className} 收款金额`}
-                min={0}
-                precision={2}
-                value={Number(amounts[item.enrollmentId] ?? item.amount ?? 0)}
-                onChange={(value) =>
-                  setAmounts({
-                    ...amounts,
-                    [item.enrollmentId]: String(value ?? 0),
-                  })
-                }
-              />
-              <Typography.Text type="secondary">
-                应缴 {item.amount ?? "—"}
-              </Typography.Text>
-            </Space>
-          ))}
-        </Space>
-      </Modal>
     </Page>
+  );
+}
+
+// 收费前仅供核对，避免在同一批次中再发起单笔收款。
+function BatchEnrollment({
+  school,
+  id,
+  onUnauthorized,
+  back,
+}: {
+  school: string;
+  id: string;
+  onUnauthorized: () => void;
+  back: () => void;
+}) {
+  const detail = useQuery({
+    queryKey: ["batch-enrollment", school, id],
+    retry: false,
+    queryFn: async ({ signal }) => {
+      const { data, response } = await api.GET(
+        "/api/enrollment/enrollments/{id}",
+        { params: { path: { id } }, signal },
+      );
+      if (response.status === 401) onUnauthorized();
+      if (!response.ok || !data)
+        throw new Error("无法读取报名详情，请核对权限。");
+      if (data.schoolId !== school)
+        throw new Error("报名与当前学校不一致，已停止办理。");
+      return data;
+    },
+  });
+  const actions = usePageActions();
+  const unpaid = useQuery({
+    queryKey: ["batch-outstanding", school, id],
+    enabled: detail.isSuccess && !!actions?.includes("FUNDS_READ"),
+    queryFn: async ({ signal }) => {
+      const { data, response } = await api.GET("/api/funds/outstanding", {
+        params: { query: { enrollmentId: id } },
+        signal,
+      });
+      if (response.status === 401) onUnauthorized();
+      if (!response.ok) throw new Error("无法读取未收金额");
+      return data;
+    },
+  });
+  return (
+    <Panel
+      head={<strong>报名信息</strong>}
+      headEnd={<Button onClick={back}>返回批次</Button>}
+    >
+      {detail.error ? (
+        <Alert type="error" title={detail.error.message} />
+      ) : detail.data ? (
+        <EnrollmentSnapshot
+          record={detail.data}
+          unpaid={unpaid.isSuccess ? unpaid.data : null}
+        />
+      ) : (
+        <LoadingBlock>正在读取报名详情…</LoadingBlock>
+      )}
+      {unpaid.error && <Alert type="warning" title={unpaid.error.message} />}
+    </Panel>
   );
 }

@@ -54,7 +54,9 @@ const stageLabels: Record<string, string> = {
 export function EnrollmentAdmission({
   id,
   onUnauthorized,
+  showCards = true,
 }: {
+  showCards?: boolean;
   id: string;
   onUnauthorized: () => void;
 }) {
@@ -321,7 +323,9 @@ export function EnrollmentAdmission({
           />
         ) : null}
       </Card>
-      <AttendanceCardPanel id={id} onUnauthorized={onUnauthorized} />
+      {showCards && (
+        <AttendanceCardPanel id={id} onUnauthorized={onUnauthorized} />
+      )}
     </>
   );
 }

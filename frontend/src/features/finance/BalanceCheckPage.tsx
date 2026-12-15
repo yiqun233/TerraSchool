@@ -1,3 +1,4 @@
+import { useSchoolId } from "../../app/school";
 import { useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import {
@@ -16,6 +17,7 @@ import {
   Page,
   PageHeader,
   PageState,
+  LoadingBlock,
   StatStrip,
   Toolbar,
 } from "../../shared/ui/Page";
@@ -140,7 +142,7 @@ export function BalanceCheckPage({
   onUnauthorized: () => void;
 }) {
   const { permissions } = useSession();
-  const [schoolId, setSchoolId] = useState<string>();
+  const [schoolId, setSchoolId, globalSchool] = useSchoolId();
   const [range, setRange] = useState(monthRange);
   const [filter, setFilter] = useState<Filter>("mismatch");
   const [page, setPage] = useState(0);
@@ -260,7 +262,7 @@ export function BalanceCheckPage({
     <Page>
       <PageHeader
         title="资金课时对账"
-        description="从原始凭证重算资金与课时平衡：账面差异 = 实收 − 现金退款 − 已消费 − 账户余额；资金差异 = 已收 − 已分配，课时差异 = 已购课时 − 已取消课时 − 已排课程课时。"
+        description="从原始凭证重算资金与课时平衡：账面差异 = 实收 − 现金退款 − 已消费 − 账户余额；逐笔资金差异 = 扣除原单已付退款后的净已收 − 有效分配。课时按结算方式核对报名与课程课时。"
         actions={
           <Space>
             <Button
@@ -269,24 +271,30 @@ export function BalanceCheckPage({
             >
               刷新
             </Button>
-            {canExport ? <Button onClick={exportCsv}>导出 CSV</Button> : null}
+            {canExport ? (
+              <Button disabled={!report.isSuccess} onClick={exportCsv}>
+                导出 CSV
+              </Button>
+            ) : null}
           </Space>
         }
       />
       <Toolbar>
-        <Select
-          aria-label="归属学校"
-          style={{ width: 200 }}
-          value={current}
-          options={schools.map((item) => ({
-            value: item.id,
-            label: item.name,
-          }))}
-          onChange={(value) => {
-            setSchoolId(value);
-            setPage(0);
-          }}
-        />
+        {!globalSchool && (
+          <Select
+            aria-label="归属学校"
+            style={{ width: 200 }}
+            value={current}
+            options={schools.map((item) => ({
+              value: item.id,
+              label: item.name,
+            }))}
+            onChange={(value) => {
+              setSchoolId(value);
+              setPage(0);
+            }}
+          />
+        )}
         <Input
           aria-label="开始日期"
           type="date"
@@ -320,162 +328,187 @@ export function BalanceCheckPage({
       {report.error ? (
         <Alert type="error" showIcon title={report.error.message} />
       ) : null}
-      <StatStrip
-        items={[
-          { label: "期初", value: summary?.openingAmount ?? "0.00" },
-          { label: "实收", value: summary?.receiptAmount ?? "0.00" },
-          { label: "现金退款", value: summary?.cashRefundAmount ?? "0.00" },
-          { label: "有效分配", value: summary?.allocatedAmount ?? "0.00" },
-          { label: "账户余额", value: summary?.accountBalanceAmount ?? "0.00" },
-          { label: "应收总额", value: summary?.receivableAmount ?? "0.00" },
-          { label: "已消费", value: summary?.consumedAmount ?? "0.00" },
-          { label: "已退总额", value: summary?.refundedAmount ?? "0.00" },
-          { label: "账面差异", value: summary?.bookDifferenceAmount ?? "0.00" },
-          { label: "已购课时", value: summary?.purchasedHours ?? "0.0" },
-          { label: "已消费课时", value: summary?.consumedHours ?? "0.0" },
-          { label: "已取消课时", value: summary?.cancelledHours ?? "0.0" },
-          { label: "剩余课时", value: summary?.remainingHours ?? "0.0" },
-        ]}
-      />
-      <Table<BalanceCheckRow>
-        rowKey={(row) => row.enrollmentId}
-        size="small"
-        loading={report.isFetching}
-        dataSource={rows}
-        pagination={{
-          current: page + 1,
-          pageSize: size,
-          total: report.data?.total ?? 0,
-          showSizeChanger: false,
-          onChange: (next, nextSize) => {
-            setPage(next - 1);
-            setSize(nextSize);
-          },
-        }}
-        scroll={{ x: 1560 }}
-        columns={[
-          {
-            title: "学员",
-            dataIndex: "studentName",
-            fixed: "left",
-            width: 120,
-          },
-          {
-            title: "模式",
-            dataIndex: "settlementMode",
-            width: 150,
-            render: (value: number) => MODE_TEXT[value] ?? "模式" + value,
-          },
-          {
-            title: "校区",
-            dataIndex: "campusName",
-            width: 120,
-            render: (value: string) => value || "未分配校区",
-          },
-          {
-            title: "应收",
-            dataIndex: "receivableAmount",
-            align: "right",
-            className: "ts-numeric",
-          },
-          {
-            title: "已收",
-            dataIndex: "receivedAmount",
-            align: "right",
-            className: "ts-numeric",
-          },
-          {
-            title: "已分配",
-            dataIndex: "allocatedAmount",
-            align: "right",
-            className: "ts-numeric",
-          },
-          {
-            title: "已消费",
-            dataIndex: "consumedAmount",
-            align: "right",
-            className: "ts-numeric",
-          },
-          {
-            title: "已退",
-            dataIndex: "refundedAmount",
-            align: "right",
-            className: "ts-numeric",
-          },
-          {
-            title: "账户余额",
-            dataIndex: "accountBalanceAmount",
-            align: "right",
-            className: "ts-numeric",
-          },
-          {
-            title: "资金差异",
-            dataIndex: "fundDifferenceAmount",
-            align: "right",
-            className: "ts-numeric",
-          },
-          {
-            title: "已购课时",
-            dataIndex: "purchasedHours",
-            align: "right",
-            className: "ts-numeric",
-          },
-          {
-            title: "已消费课时",
-            dataIndex: "consumedHours",
-            align: "right",
-            className: "ts-numeric",
-          },
-          {
-            title: "剩余课时",
-            dataIndex: "remainingHours",
-            align: "right",
-            className: "ts-numeric",
-          },
-          {
-            title: "课时差异",
-            dataIndex: "hoursDifference",
-            align: "right",
-            className: "ts-numeric",
-          },
-        ]}
-        footer={() =>
-          rows.length === 0 ? (
-            <Typography.Text type="secondary">
-              {filter === "mismatch"
-                ? "该区间没有资金或课时差异。"
-                : "没有报名数据。"}
-            </Typography.Text>
-          ) : (
-            <Typography.Text type="secondary">
-              {"共 " +
-                (report.data?.total ?? 0) +
-                " 条差异；账面差异 " +
-                (summary?.bookDifferenceAmount ?? "0.00")}
-            </Typography.Text>
-          )
-        }
-      />
-      <Table<BalanceCheckGroup>
-        rowKey={(row) => row.dimension + "-" + row.key + "-mode"}
-        size="small"
-        loading={report.isFetching}
-        title={() => (
-          <Typography.Text strong>按结算方式的差异小计</Typography.Text>
-        )}
-        dataSource={report.data?.settlementModeGroups ?? []}
-        pagination={false}
-        columns={groupColumns}
-      />
-      <Table<BalanceCheckGroup>
-        rowKey={(row) => row.dimension + "-" + row.key + "-campus"}
-        size="small"
-        loading={report.isFetching}
-        title={() => <Typography.Text strong>按校区的差异小计</Typography.Text>}
-        dataSource={report.data?.campusGroups ?? []}
-        pagination={false}
-        columns={groupColumns}
-      />
+      {!range.from || !range.to || range.from > range.to ? (
+        <Alert type="warning" showIcon title="请选择有效的起止日期" />
+      ) : null}
+      {report.isLoading && <LoadingBlock>正在加载报表…</LoadingBlock>}
+      {report.isSuccess && (
+        <>
+          {Number(summary?.bookDifferenceAmount) !== 0 &&
+            summary?.bookDifferenceAmount && (
+              <Alert
+                type="info"
+                showIcon
+                title="账面差异与逐笔资金差异的计算口径不同"
+                description="已分配但尚未消课的金额仍计入账面差异。逐笔核对只比较净已收和已分配，核查时请同时查看消费记录。"
+              />
+            )}
+          <StatStrip
+            items={[
+              { label: "期初", value: summary?.openingAmount ?? "0.00" },
+              { label: "实收", value: summary?.receiptAmount ?? "0.00" },
+              { label: "现金退款", value: summary?.cashRefundAmount ?? "0.00" },
+              { label: "有效分配", value: summary?.allocatedAmount ?? "0.00" },
+              {
+                label: "账户余额",
+                value: summary?.accountBalanceAmount ?? "0.00",
+              },
+              { label: "应收总额", value: summary?.receivableAmount ?? "0.00" },
+              { label: "已消费", value: summary?.consumedAmount ?? "0.00" },
+              { label: "已退总额", value: summary?.refundedAmount ?? "0.00" },
+              {
+                label: "账面差异（含已分配未消费）",
+                value: summary?.bookDifferenceAmount ?? "0.00",
+              },
+              { label: "已购课时", value: summary?.purchasedHours ?? "0.0" },
+              { label: "已消费课时", value: summary?.consumedHours ?? "0.0" },
+              { label: "已取消课时", value: summary?.cancelledHours ?? "0.0" },
+              { label: "剩余课时", value: summary?.remainingHours ?? "0.0" },
+            ]}
+          />
+          <Table<BalanceCheckRow>
+            rowKey={(row) => row.enrollmentId}
+            size="small"
+            loading={report.isFetching}
+            dataSource={rows}
+            pagination={{
+              current: page + 1,
+              pageSize: size,
+              total: report.data?.total ?? 0,
+              showSizeChanger: false,
+              onChange: (next, nextSize) => {
+                setPage(next - 1);
+                setSize(nextSize);
+              },
+            }}
+            scroll={{ x: 1560 }}
+            columns={[
+              {
+                title: "学员",
+                dataIndex: "studentName",
+                fixed: "left",
+                width: 120,
+              },
+              {
+                title: "模式",
+                dataIndex: "settlementMode",
+                width: 150,
+                render: (value: number) => MODE_TEXT[value] ?? "模式" + value,
+              },
+              {
+                title: "校区",
+                dataIndex: "campusName",
+                width: 120,
+                render: (value: string) => value || "未分配校区",
+              },
+              {
+                title: "应收",
+                dataIndex: "receivableAmount",
+                align: "right",
+                className: "ts-numeric",
+              },
+              {
+                title: "净已收",
+                dataIndex: "receivedAmount",
+                align: "right",
+                className: "ts-numeric",
+              },
+              {
+                title: "已分配",
+                dataIndex: "allocatedAmount",
+                align: "right",
+                className: "ts-numeric",
+              },
+              {
+                title: "已消费",
+                dataIndex: "consumedAmount",
+                align: "right",
+                className: "ts-numeric",
+              },
+              {
+                title: "已退",
+                dataIndex: "refundedAmount",
+                align: "right",
+                className: "ts-numeric",
+              },
+              {
+                title: "已分配减期间消费",
+                dataIndex: "accountBalanceAmount",
+                align: "right",
+                className: "ts-numeric",
+              },
+              {
+                title: "资金差异",
+                dataIndex: "fundDifferenceAmount",
+                align: "right",
+                className: "ts-numeric",
+              },
+              {
+                title: "已购课时",
+                dataIndex: "purchasedHours",
+                align: "right",
+                className: "ts-numeric",
+              },
+              {
+                title: "已消费课时",
+                dataIndex: "consumedHours",
+                align: "right",
+                className: "ts-numeric",
+              },
+              {
+                title: "剩余课时",
+                dataIndex: "remainingHours",
+                align: "right",
+                className: "ts-numeric",
+              },
+              {
+                title: "课时差异",
+                dataIndex: "hoursDifference",
+                align: "right",
+                className: "ts-numeric",
+              },
+            ]}
+            footer={() =>
+              rows.length === 0 ? (
+                <Typography.Text type="secondary">
+                  {filter === "mismatch"
+                    ? "逐笔核对未发现已收与分配不符或课程课时不符。"
+                    : "没有报名数据。"}
+                </Typography.Text>
+              ) : (
+                <Typography.Text type="secondary">
+                  {"共 " +
+                    (report.data?.total ?? 0) +
+                    " 条差异；账面差异 " +
+                    (summary?.bookDifferenceAmount ?? "0.00")}
+                </Typography.Text>
+              )
+            }
+          />
+          <Table<BalanceCheckGroup>
+            rowKey={(row) => row.dimension + "-" + row.key + "-mode"}
+            size="small"
+            loading={report.isFetching}
+            title={() => (
+              <Typography.Text strong>按结算方式的差异小计</Typography.Text>
+            )}
+            dataSource={report.data?.settlementModeGroups ?? []}
+            pagination={false}
+            columns={groupColumns}
+          />
+          <Table<BalanceCheckGroup>
+            rowKey={(row) => row.dimension + "-" + row.key + "-campus"}
+            size="small"
+            loading={report.isFetching}
+            title={() => (
+              <Typography.Text strong>按校区的差异小计</Typography.Text>
+            )}
+            dataSource={report.data?.campusGroups ?? []}
+            pagination={false}
+            columns={groupColumns}
+          />
+        </>
+      )}
     </Page>
   );
 }

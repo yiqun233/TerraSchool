@@ -1,3 +1,5 @@
+import { usePageActions } from "../../app/session";
+import { useSchoolId } from "../../app/school";
 import { useRef, useState } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import {
@@ -55,7 +57,11 @@ import {
   RescheduleLessonModal,
   SwapLessonModal,
 } from "./TeachingDialogs";
-import { LESSON_STATUS, TeacherWorkbenchPanel } from "./TeachingPanels";
+import {
+  CLASS_STATUS,
+  LESSON_STATUS,
+  TeacherWorkbenchPanel,
+} from "./TeachingPanels";
 import { storedClashNotes } from "./clashNotes";
 import { ClassRestDayTab } from "./ClassRestDayTab";
 import { ClassSettingsPanel } from "./ClassSettingsPanel";
@@ -89,15 +95,6 @@ import type {
 } from "./teachingTypes";
 import { newRequestId } from "../../shared/ids";
 import { useSchoolDictionaryLabels } from "../shared/schoolDictionaryLabels";
-
-/** 班级状态展示：待定班 → 新班 → 已开班 → 已结班；取消班独立。 */
-const CLASS_STATUS: Record<string, { label: string; tone: StatusTone }> = {
-  DRAFT: { label: "待定班", tone: "neutral" },
-  ACTIVE: { label: "新班", tone: "info" },
-  STARTED: { label: "已开班", tone: "ok" },
-  CLOSED: { label: "已结班", tone: "neutral" },
-  CANCELED: { label: "取消班", tone: "danger" },
-};
 
 /** 生命周期动作的确认文案与错误提示。 */
 const LIFECYCLE_ACTIONS = {
@@ -153,7 +150,7 @@ export function TeachingWorkspace({
 }: {
   onUnauthorized: () => void;
 }) {
-  const [schoolId, setSchoolId] = useState<string>();
+  const [schoolId, setSchoolId, globalSchool] = useSchoolId();
   const [classId, setClassId] = useState<string>();
   const [transferTargetClassId, setTransferTargetClassId] = useState<string>();
   const [transferApprovalId, setTransferApprovalId] = useState("");
@@ -253,13 +250,13 @@ export function TeachingWorkspace({
     (item) => item.id === current,
   );
   const withdrawalReasons = useSchoolDictionaryLabels(
-    current ?? "",
+    school ? (current ?? "") : "",
     "ENROLLMENT_REASON",
     [],
   );
   const classes = useQuery({
     queryKey: ["teaching-classes", current],
-    enabled: !!current,
+    enabled: !!current && !!school && !!capabilities.data?.canRead,
     queryFn: async ({ signal }) => {
       const { data, response } = await api.GET("/api/teaching/classes", {
         params: { query: { schoolId: current! } },
@@ -438,9 +435,13 @@ export function TeachingWorkspace({
       return data;
     },
   });
+  const actions = usePageActions();
+  const canReadConsumption =
+    actions === undefined ||
+    (actions.includes("FUNDS_READ") && actions.includes("FINANCE_REPORT_READ"));
   const studentConsumption = useQuery<StudentConsumptionPage | null>({
     queryKey: ["teaching-student-consumption", current, consumptionPage],
-    enabled: !!current && !!capabilities.data?.canRead,
+    enabled: canReadConsumption && !!current && !!capabilities.data?.canRead,
     queryFn: async ({ signal }) => {
       const { data, response } = await api.GET(
         "/api/teaching/reports/student-consumption",
@@ -1094,7 +1095,9 @@ export function TeachingWorkspace({
     return (
       <Page>
         <PageHeader title="我的课表" />
-        {error ? <Alert title={error} type="error" showIcon /> : null}
+        {error && !addingMembersOpen ? (
+          <Alert title={error} type="error" showIcon />
+        ) : null}
         {teacherPanels}
         <TeacherCheckInPanel
           schoolId={current ?? ""}
@@ -1172,19 +1175,21 @@ export function TeachingWorkspace({
         }
       />
       <Toolbar>
-        <Select
-          aria-label="归属学校"
-          style={{ width: 200 }}
-          value={current}
-          options={schools.map((item) => ({
-            value: item.id,
-            label: item.name,
-          }))}
-          onChange={(value) => {
-            setSchoolId(value);
-            setClassId(undefined);
-          }}
-        />
+        {!globalSchool && (
+          <Select
+            aria-label="归属学校"
+            style={{ width: 200 }}
+            value={current}
+            options={schools.map((item) => ({
+              value: item.id,
+              label: item.name,
+            }))}
+            onChange={(value) => {
+              setSchoolId(value);
+              setClassId(undefined);
+            }}
+          />
+        )}
         <Typography.Text type="secondary">
           关闭课次才固化消费；草稿与发布不产生课时消耗
         </Typography.Text>
@@ -1198,7 +1203,7 @@ export function TeachingWorkspace({
         style={{ marginBottom: 12 }}
       >
         <Typography.Text type="secondary">
-          按报名列示累计购买、已消费、已退与剩余课时；金额为实际已固化消费金额。需要同时具备教务、报名与资金读取权限。
+          按报名列示累计购买、已消费、已退与剩余课时；金额为实际已固化消费金额。需要同时具备教务、资金与财务报表读取权限。
         </Typography.Text>
         {studentConsumption.error ? (
           <Alert
@@ -1207,7 +1212,7 @@ export function TeachingWorkspace({
             showIcon
             style={{ marginTop: 12 }}
           />
-        ) : studentConsumption.data === null ? (
+        ) : !canReadConsumption || studentConsumption.data === null ? (
           <Typography.Paragraph type="secondary" style={{ marginTop: 12 }}>
             当前账号没有该校学员消费对账权限
           </Typography.Paragraph>
@@ -1469,16 +1474,27 @@ export function TeachingWorkspace({
                       </Typography.Text>
                       {school?.maintainable ? (
                         <>
-                          <Button
-                            onClick={() => {
-                              setEnrollmentPage(0);
-                              setMemberEnrollmentId(undefined);
-                              setMemberClassIds(classId ? [classId] : []);
-                              setAddingMembersOpen(true);
-                            }}
-                          >
-                            加入已有报名
-                          </Button>
+                          {SCHEDULABLE_CLASS_STATUS.has(
+                            selectedClass?.status ?? "",
+                          ) ? (
+                            <Button
+                              onClick={() => {
+                                setError("");
+                                setEnrollmentPage(0);
+                                setMemberEnrollmentId(undefined);
+                                setMemberClassIds(classId ? [classId] : []);
+                                setAddingMembersOpen(true);
+                              }}
+                            >
+                              加入已有报名
+                            </Button>
+                          ) : (
+                            <Typography.Text type="secondary">
+                              {selectedClass?.status === "DRAFT"
+                                ? "待定班需先通过审核才能加入学员。"
+                                : "当前班级状态不允许加入学员。"}
+                            </Typography.Text>
+                          )}
                           {selectedClass?.classType !== "ONE_ON_ONE" ? (
                             <Button onClick={() => setSeatHoldsOpen(true)}>
                               班级留位
@@ -1649,7 +1665,17 @@ export function TeachingWorkspace({
                               school?.canCloseLesson ? (
                                 <CloseLessonButton
                                   lesson={row}
-                                  onDone={() => void lessons.refetch()}
+                                  onDone={() => {
+                                    void lessons.refetch();
+                                    for (const key of [
+                                      "teaching-student-consumption",
+                                      "reconciliation",
+                                      "enrollment-reconciliation",
+                                    ])
+                                      void queryClient.invalidateQueries({
+                                        queryKey: [key],
+                                      });
+                                  }}
                                   onError={setError}
                                 />
                               ) : null}
@@ -1903,6 +1929,7 @@ export function TeachingWorkspace({
         <Typography.Paragraph type="secondary">
           选择本校有效报名加入当前班级。现有规则与审批要求仍以服务端校验为准。
         </Typography.Paragraph>
+        {error && <Alert type="error" showIcon title={error} />}
         {enrollments.error ? (
           <Alert
             type="error"
@@ -2209,7 +2236,8 @@ export function TeachingWorkspace({
           onChanged={() => {
             void lessons.refetch();
             if (attendanceReport.isFetched) void attendanceReport.refetch();
-            if (studentConsumption.isFetched) void studentConsumption.refetch();
+            if (canReadConsumption && studentConsumption.isFetched)
+              void studentConsumption.refetch();
           }}
         />
       ) : null}

@@ -1,3 +1,4 @@
+import { useSchoolId } from "../../app/school";
 import { useEffect, useRef, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import {
@@ -58,7 +59,7 @@ export function BankAccountsSettings({
     !!permissions?.grantedActions?.includes(action);
   const canRead = granted("BANK_ACCOUNT_READ");
   const canMaintain = granted("BANK_ACCOUNT_MAINTAIN");
-  const [schoolId, setSchoolId] = useState<string>();
+  const [schoolId, setSchoolId, globalSchool] = useSchoolId();
   const [creating, setCreating] = useState(false);
   const [editing, setEditing] = useState<BankAccount>();
   const [deactivating, setDeactivating] = useState<BankAccount>();
@@ -160,18 +161,20 @@ export function BankAccountsSettings({
         description="只维护本校账号：账号同校唯一，默认账号同校唯一；停用账号会同时取消默认，已停用账号不能再用于银行收款。"
         actions={
           <div className={styles.actions}>
-            <Select
-              aria-label="学校"
-              style={{ minWidth: 180 }}
-              value={schoolId}
-              onChange={setSchoolId}
-              loading={schools.isFetching}
-              placeholder="选择学校"
-              options={(schools.data ?? []).map((school) => ({
-                value: school.id!,
-                label: school.name ?? school.id!,
-              }))}
-            />
+            {!globalSchool && (
+              <Select
+                aria-label="学校"
+                style={{ minWidth: 180 }}
+                value={schoolId}
+                onChange={setSchoolId}
+                loading={schools.isFetching}
+                placeholder="选择学校"
+                options={(schools.data ?? []).map((school) => ({
+                  value: school.id!,
+                  label: school.name ?? school.id!,
+                }))}
+              />
+            )}
             <Button
               type="primary"
               disabled={!canMaintain || !schoolId}

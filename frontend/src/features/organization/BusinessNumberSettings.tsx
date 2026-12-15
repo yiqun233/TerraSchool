@@ -1,3 +1,4 @@
+import { useSchoolId } from "../../app/school";
 import { useState } from "react";
 import {
   Alert,
@@ -90,7 +91,7 @@ export function BusinessNumberSettings({
 }) {
   const cache = useQueryClient();
   const [scope, setScope] = useState<Scope>(tenantAdmin ? "TENANT" : "SCHOOL");
-  const [schoolId, setSchoolId] = useState("");
+  const [schoolId, setSchoolId, globalSchool] = useSchoolId();
   const [editing, setEditing] = useState<NumberRule>();
   const [pendingChange, setPendingChange] = useState<RuleForm>();
   const [impact, setImpact] = useState<RuleImpact>();
@@ -368,19 +369,21 @@ export function BusinessNumberSettings({
                 { value: "SCHOOL" as const, label: "学校规则" },
               ]}
             />
-            {activeScope === "SCHOOL" ? (
-              <Select
-                aria-label="选择学校"
-                value={activeSchoolId || undefined}
-                onChange={setSchoolId}
-                placeholder="选择学校"
-                style={{ minWidth: 220 }}
-                options={availableSchools.map((school) => ({
-                  value: school.id!,
-                  label: school.name!,
-                }))}
-              />
-            ) : null}
+            {activeScope === "SCHOOL"
+              ? !globalSchool && (
+                  <Select
+                    aria-label="选择学校"
+                    value={activeSchoolId || undefined}
+                    onChange={setSchoolId}
+                    placeholder="选择学校"
+                    style={{ minWidth: 220 }}
+                    options={availableSchools.map((school) => ({
+                      value: school.id!,
+                      label: school.name!,
+                    }))}
+                  />
+                )
+              : null}
           </Space>
         </Toolbar>
         {activeScope === "SCHOOL" ? (

@@ -1,6 +1,7 @@
-import { useState } from "react";
+import { useSchoolId } from "../../app/school";
+
 import { useQuery } from "@tanstack/react-query";
-import { Alert, Button, Select, Space, Table, Tag, Typography } from "antd";
+import { message, Alert, Button, Select, Space, Table, Typography } from "antd";
 import type { ColumnsType } from "antd/es/table";
 import { api } from "../../shared/http";
 import {
@@ -68,7 +69,7 @@ const SECTION_HINT: Record<string, string> = {
 const BATCH_ROUTE: Record<string, string> = {
   BATCH_ENROLL: "/enrollment/class-batches",
   BATCH_COLLECT: "/finance/receipt-reviews",
-  BATCH_COLLECT_CLASS: "/enrollment/class-batches",
+  BATCH_COLLECT_CLASS: "/enrollment/class-batches?intent=collect",
 };
 
 /**
@@ -81,10 +82,11 @@ export function WorkbenchPage({
 }: {
   onUnauthorized: () => void;
 }) {
-  const [schoolId, setSchoolId] = useState<string>();
+  const [schoolId, setSchoolId, globalSchool] = useSchoolId();
 
   const capabilities = useQuery({
     queryKey: ["enrollment-capabilities"],
+    enabled: !globalSchool,
     queryFn: async ({ signal }) => {
       const { data, response } = await api.GET("/api/enrollment/capabilities", {
         signal,
@@ -117,14 +119,14 @@ export function WorkbenchPage({
     },
   });
 
-  if (capabilities.isPending)
+  if (!globalSchool && capabilities.isPending)
     return (
       <Page>
         <PageHeader title="工作台" description="正在确认可查看的学校…" />
         <LoadingBlock>正在确认可查看的学校…</LoadingBlock>
       </Page>
     );
-  if (capabilities.error)
+  if (!globalSchool && capabilities.error)
     return (
       <Page>
         <PageHeader title="工作台" description="岗位待办与批量办理入口。" />
@@ -139,7 +141,7 @@ export function WorkbenchPage({
         </Panel>
       </Page>
     );
-  if (schools.length === 0)
+  if (!globalSchool && schools.length === 0)
     return (
       <Page>
         <PageHeader title="工作台" description="岗位待办与批量办理入口。" />
@@ -152,7 +154,11 @@ export function WorkbenchPage({
       </Page>
     );
 
-  const sections = result.data?.sections ?? [];
+  const sections = result.error
+    ? []
+    : (result.data?.sections ?? [])
+        .filter((s) => s.visible)
+        .sort((a, b) => b.total - a.total);
   const total = sections.reduce((sum, item) => sum + item.total, 0);
 
   const columns = (): ColumnsType<TodoItem> => [
@@ -188,7 +194,7 @@ export function WorkbenchPage({
     <Page>
       <PageHeader
         title="工作台"
-        description={`岗位待办与批量办理入口。业务日期 ${result.data?.businessDate ?? "—"}`}
+        description={`业务日期 ${result.data?.businessDate ?? "—"}`}
         actions={
           <Button
             onClick={() => void result.refetch()}
@@ -198,26 +204,62 @@ export function WorkbenchPage({
           </Button>
         }
       />
-      <Toolbar>
-        <Select
-          aria-label="归属学校"
-          style={{ width: 220 }}
-          value={current}
-          options={schools.map((item) => ({
-            value: item.id,
-            label: item.name,
-          }))}
-          onChange={(value) => setSchoolId(value)}
+      {!globalSchool && (
+        <Toolbar>
+          <Select
+            aria-label="归属学校"
+            style={{ width: 220 }}
+            value={current}
+            options={schools.map((item) => ({
+              value: item.id,
+              label: item.name,
+            }))}
+            onChange={(value) => setSchoolId(value)}
+          />
+        </Toolbar>
+      )}
+      {result.isPending && <LoadingBlock>正在加载待办…</LoadingBlock>}
+      {result.data && !result.error && (
+        <StatStrip
+          items={[
+            { label: "待办条目", value: total },
+            ...sections
+              .filter((item) => item.visible)
+              .map((item) => ({ label: item.label, value: item.total })),
+          ]}
         />
-      </Toolbar>
-      <StatStrip
-        items={[
-          { label: "待办条目", value: total },
-          ...sections
-            .filter((item) => item.visible)
-            .map((item) => ({ label: item.label, value: item.total })),
-        ]}
-      />
+      )}
+      {result.isSuccess &&
+        result.data.batchEntries?.some(
+          (e) => e.allowed && BATCH_ROUTE[e.kind],
+        ) && (
+          <Panel head={<strong>快捷办理</strong>}>
+            <div
+              style={{
+                display: "flex",
+                gap: 12,
+                flexWrap: "wrap",
+                padding: 16,
+              }}
+            >
+              {result.data.batchEntries
+                .filter((e) => e.allowed && BATCH_ROUTE[e.kind])
+                .map((entry) => (
+                  <Button
+                    key={entry.kind}
+                    type={
+                      entry.kind === "BATCH_COLLECT_CLASS"
+                        ? "primary"
+                        : "default"
+                    }
+                    href={BATCH_ROUTE[entry.kind]}
+                  >
+                    {entry.label}
+                  </Button>
+                ))}
+            </div>
+          </Panel>
+        )}
       {result.error ? (
         <Panel>
           <StateBlock
@@ -228,45 +270,62 @@ export function WorkbenchPage({
         </Panel>
       ) : (
         <Space direction="vertical" size={16} style={{ width: "100%" }}>
-          {sections.map((section) => (
-            <Panel
-              key={section.kind}
-              ariaLabel={section.label}
-              head={
-                <Typography.Text strong>
-                  {section.label}（{section.total}）
-                </Typography.Text>
-              }
-            >
-              {!section.visible ? (
-                <Typography.Text type="secondary">
-                  {section.reason || "当前账号无该分区的读取权限"}
-                </Typography.Text>
-              ) : (
-                <>
-                  <Typography.Paragraph type="secondary">
-                    {SECTION_HINT[section.kind] ?? ""}
-                  </Typography.Paragraph>
-                  <Table
-                    rowKey={(row) =>
-                      `${row.kind}-${row.enrollmentId ?? row.studentId ?? row.reference}`
-                    }
-                    loading={result.isPending}
-                    dataSource={section.items}
-                    columns={columns()}
-                    pagination={false}
-                    size="small"
-                    locale={{
-                      emptyText:
-                        section.kind === "TO_FOLLOW_UP"
-                          ? "今天没有需要跟进的客户"
-                          : "当前没有待办",
-                    }}
-                  />
-                </>
-              )}
+          {result.isSuccess && !total && (
+            <Panel>
+              <StateBlock
+                title={
+                  sections.length ? "当前没有待办" : "暂无可查看的待办分区"
+                }
+                hint={
+                  sections.length
+                    ? "可使用快捷办理，或刷新查看最新任务。"
+                    : "请核对当前学校的业务权限。"
+                }
+              />
             </Panel>
-          ))}
+          )}
+          {sections
+            .filter((s) => s.total > 0)
+            .map((section) => (
+              <Panel
+                key={section.kind}
+                ariaLabel={section.label}
+                head={
+                  <Typography.Text strong>
+                    {section.label}（{section.total}）
+                  </Typography.Text>
+                }
+              >
+                {!section.visible ? (
+                  <Typography.Text type="secondary">
+                    {section.reason || "当前账号无该分区的读取权限"}
+                  </Typography.Text>
+                ) : (
+                  <>
+                    <Typography.Paragraph type="secondary">
+                      {SECTION_HINT[section.kind] ?? ""}
+                    </Typography.Paragraph>
+                    <Table
+                      rowKey={(row) =>
+                        `${row.kind}-${row.enrollmentId ?? row.studentId ?? row.reference}`
+                      }
+                      loading={result.isPending}
+                      dataSource={section.items}
+                      scroll={{ x: 640 }}
+                      columns={columns()}
+                      pagination={false}
+                      size="small"
+                      locale={{
+                        emptyText:
+                          section.kind === "TO_FOLLOW_UP"
+                            ? "今天没有需要跟进的客户"
+                            : "当前没有待办",
+                      }}
+                    />
+                  </>
+                )}
+              </Panel>
+            ))}
         </Space>
       )}
       <Panel
@@ -278,8 +337,27 @@ export function WorkbenchPage({
             <Typography.Text type="secondary">
               学员与家长可在移动端查看课表与通知。
             </Typography.Text>
-            <Button size="small" href={result.data.mobileEntry.portalPath}>
-              打开移动端
+            <Button
+              size="small"
+              onClick={() => {
+                if (!navigator.clipboard) {
+                  message.error("当前浏览器不支持复制，请使用安全连接");
+                  return;
+                }
+                void navigator.clipboard
+                  .writeText(
+                    new URL(
+                      result.data!.mobileEntry!.portalPath,
+                      window.location.origin,
+                    ).href,
+                  )
+                  .then(
+                    () => message.success("已复制门户地址"),
+                    () => message.error("复制失败，请检查剪贴板权限"),
+                  );
+              }}
+            >
+              复制门户地址
             </Button>
           </Space>
         ) : (
@@ -287,33 +365,6 @@ export function WorkbenchPage({
             {result.data?.mobileEntry?.reason ?? "管理员已关闭移动端入口"}
           </Typography.Text>
         )}
-      </Panel>
-      <Panel
-        ariaLabel="批量办理"
-        head={<Typography.Text strong>批量办理</Typography.Text>}
-      >
-        <Space direction="vertical" size={12} style={{ width: "100%" }}>
-          {(result.data?.batchEntries ?? []).map((entry) => (
-            <Space key={entry.kind} wrap>
-              <Tag color={entry.allowed ? "blue" : "default"}>
-                {entry.label}
-              </Tag>
-              <Typography.Text type="secondary">
-                {entry.description}（需 {entry.requiredAction}）
-              </Typography.Text>
-              {entry.allowed ? (
-                <Button
-                  size="small"
-                  href={BATCH_ROUTE[entry.kind] ?? entry.endpoint}
-                >
-                  去办理
-                </Button>
-              ) : (
-                <Typography.Text type="secondary">无权限</Typography.Text>
-              )}
-            </Space>
-          ))}
-        </Space>
       </Panel>
       <Alert
         type="info"

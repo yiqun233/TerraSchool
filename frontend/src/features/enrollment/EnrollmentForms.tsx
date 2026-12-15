@@ -1095,6 +1095,8 @@ export function EnrollmentDetail({
   const [discounting, setDiscounting] = useState(false);
   const [reducing, setReducing] = useState(false);
   const [applyingPromotion, setApplyingPromotion] = useState(false);
+  const allowed = (action: string) =>
+    !!permissions?.grantedActions?.includes(action);
   const canPromotion =
     permissions?.grantedActions?.includes("PROMOTION_MAINTAIN") ?? false;
   const detail = useQuery({
@@ -1205,46 +1207,21 @@ export function EnrollmentDetail({
       ) : null}
       {detail.data ? (
         <>
-          <Descriptions column={2} size="small" bordered>
-            <Descriptions.Item label="报名号">
-              {detail.data.enrollmentNo ?? "历史记录未分配"}
-            </Descriptions.Item>
-            <Descriptions.Item label="学员">
-              {detail.data.studentName}
-            </Descriptions.Item>
-            <Descriptions.Item label="状态">
-              {STATUS_LABEL[detail.data.status ?? ""] ?? detail.data.status}
-            </Descriptions.Item>
-            <Descriptions.Item label="产品">
-              {detail.data.productName}
-            </Descriptions.Item>
-            <Descriptions.Item label="课程">
-              {detail.data.curriculumName}
-            </Descriptions.Item>
-            <Descriptions.Item label="冻结价格">
-              {detail.data.price}
-            </Descriptions.Item>
-            <Descriptions.Item label="冻结课时">
-              {detail.data.hours}
-            </Descriptions.Item>
-            <Descriptions.Item label="有效截止日">
-              {detail.data.validUntil ?? "未配置（历史报名）"}
-            </Descriptions.Item>
-            <Descriptions.Item label="净应收">
-              {detail.data.netAmount}
-            </Descriptions.Item>
-            <Descriptions.Item label="未收金额">
-              {outstanding.data ?? "—"}
-            </Descriptions.Item>
-          </Descriptions>
-          <EnrollmentAdmission id={id} onUnauthorized={onUnauthorized} />
+          <EnrollmentSnapshot record={detail.data} unpaid={outstanding.data} />
+          <EnrollmentAdmission
+            showCards={allowed("ATTENDANCE_CARD_READ")}
+            id={id}
+            onUnauthorized={onUnauthorized}
+          />
           <Card
             size="small"
             title={`账户余额：${balance.data?.total ?? "—"}（已分配 ${balance.data?.allocated ?? "—"}）`}
             style={{ marginTop: 16 }}
           >
             <Space wrap>
-              <Button onClick={() => setReceipting(true)}>确认收款</Button>
+              {allowed("FUNDS_RECEIPT") && (
+                <Button onClick={() => setReceipting(true)}>确认收款</Button>
+              )}
               {canPromotion ? (
                 <Button onClick={() => setApplyingPromotion(true)}>
                   使用活动或券
@@ -1256,30 +1233,34 @@ export function EnrollmentDetail({
                   <Button onClick={() => setReducing(true)}>批准减款</Button>
                 </>
               ) : null}
-              <AllocateAction
-                enrollmentId={id}
-                outstanding={outstanding.data ?? null}
-                receipts={available}
-                onDone={() => {
-                  void outstanding.refetch();
-                  void receipts.refetch();
-                  void balance.refetch();
-                  void allocations.refetch();
-                }}
-                onError={setError}
-              />
-              <UnapproveButton
-                enrollment={detail.data}
-                onDone={() => {
-                  void detail.refetch();
-                  void outstanding.refetch();
-                  void receipts.refetch();
-                  void balance.refetch();
-                  void allocations.refetch();
-                }}
-                onError={setError}
-                onUnauthorized={onUnauthorized}
-              />
+              {allowed("FUNDS_ALLOCATE") && (
+                <AllocateAction
+                  enrollmentId={id}
+                  outstanding={outstanding.data ?? null}
+                  receipts={available}
+                  onDone={() => {
+                    void outstanding.refetch();
+                    void receipts.refetch();
+                    void balance.refetch();
+                    void allocations.refetch();
+                  }}
+                  onError={setError}
+                />
+              )}
+              {allowed("ENROLLMENT_UNAPPROVE") && (
+                <UnapproveButton
+                  enrollment={detail.data}
+                  onDone={() => {
+                    void detail.refetch();
+                    void outstanding.refetch();
+                    void receipts.refetch();
+                    void balance.refetch();
+                    void allocations.refetch();
+                  }}
+                  onError={setError}
+                  onUnauthorized={onUnauthorized}
+                />
+              )}
             </Space>
             <Table
               rowKey="id"
@@ -1357,15 +1338,17 @@ export function EnrollmentDetail({
                           />
                         </>
                       ) : null}
-                      <VoidReceiptButton
-                        receipt={receipt}
-                        onDone={() => {
-                          void receipts.refetch();
-                          void balance.refetch();
-                          void outstanding.refetch();
-                        }}
-                        onError={setError}
-                      />
+                      {allowed("FUNDS_RECEIPT") && (
+                        <VoidReceiptButton
+                          receipt={receipt}
+                          onDone={() => {
+                            void receipts.refetch();
+                            void balance.refetch();
+                            void outstanding.refetch();
+                          }}
+                          onError={setError}
+                        />
+                      )}
                       {receipt.method === "BANK" &&
                       receipt.status === "CONFIRMED" &&
                       !receipt.clearedOn ? (
@@ -1376,16 +1359,18 @@ export function EnrollmentDetail({
                           清账
                         </Button>
                       ) : null}
-                      <ReverseReceiptButton
-                        receipt={receipt}
-                        onDone={() => {
-                          void receipts.refetch();
-                          void balance.refetch();
-                          void outstanding.refetch();
-                        }}
-                        onError={setError}
-                        onUnauthorized={onUnauthorized}
-                      />
+                      {allowed("RECEIPT_REVERSE") && (
+                        <ReverseReceiptButton
+                          receipt={receipt}
+                          onDone={() => {
+                            void receipts.refetch();
+                            void balance.refetch();
+                            void outstanding.refetch();
+                          }}
+                          onError={setError}
+                          onUnauthorized={onUnauthorized}
+                        />
+                      )}
                     </Space>
                   ),
                 },
@@ -1423,6 +1408,9 @@ export function EnrollmentDetail({
           ) : null}
           <Card size="small" title="退款与现金退出" style={{ marginTop: 16 }}>
             <RefundPanel
+              canReconcile={allowed("TEACHING_READ")}
+              canApplyRefund={allowed("REFUND_APPLY")}
+              canPayRefund={allowed("REFUND_PAY")}
               enrollmentId={id}
               studentId={studentId!}
               schoolId={detail.data.schoolId!}
@@ -1431,8 +1419,7 @@ export function EnrollmentDetail({
               netAmount={detail.data.netAmount}
               version={detail.data.version}
               canMaintainGoods={
-                permissions?.grantedActions?.includes("ENROLLMENT_MAINTAIN") ??
-                false
+                allowed("ENROLLMENT_MAINTAIN") && allowed("PRODUCT_READ")
               }
               canRefundGoods={
                 permissions?.grantedActions?.includes("REFUND_APPLY") ?? false
@@ -1503,7 +1490,8 @@ export function EnrollmentDetail({
                   title: "操作",
                   key: "actions",
                   render: (_: unknown, allocation: Allocation) =>
-                    allocation.status === "ACTIVE" ? (
+                    allocation.status === "ACTIVE" &&
+                    allowed("FUNDS_ALLOCATE") ? (
                       <ReleaseButton
                         allocation={allocation}
                         onDone={() => {
@@ -2516,5 +2504,36 @@ export function DiscountModal({
         </div>
       </Form>
     </Modal>
+  );
+}
+
+export function EnrollmentSnapshot({
+  record,
+  unpaid,
+}: {
+  record: EnrollmentView;
+  unpaid?: string | null;
+}) {
+  return (
+    <Descriptions column={{ xs: 1, sm: 2 }} size="small" bordered>
+      <Descriptions.Item label="报名号">
+        {record.enrollmentNo ?? "历史记录未分配"}
+      </Descriptions.Item>
+      <Descriptions.Item label="学员">{record.studentName}</Descriptions.Item>
+      <Descriptions.Item label="状态">
+        {STATUS_LABEL[record.status ?? ""] ?? record.status}
+      </Descriptions.Item>
+      <Descriptions.Item label="产品">{record.productName}</Descriptions.Item>
+      <Descriptions.Item label="课程">
+        {record.curriculumName}
+      </Descriptions.Item>
+      <Descriptions.Item label="冻结价格">{record.price}</Descriptions.Item>
+      <Descriptions.Item label="冻结课时">{record.hours}</Descriptions.Item>
+      <Descriptions.Item label="有效截止日">
+        {record.validUntil ?? "未配置（历史报名）"}
+      </Descriptions.Item>
+      <Descriptions.Item label="净应收">{record.netAmount}</Descriptions.Item>
+      <Descriptions.Item label="未收金额">{unpaid ?? "—"}</Descriptions.Item>
+    </Descriptions>
   );
 }

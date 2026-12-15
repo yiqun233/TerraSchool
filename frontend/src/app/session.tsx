@@ -1,3 +1,4 @@
+import { rememberSchool } from "./school";
 import {
   createContext,
   useCallback,
@@ -57,6 +58,22 @@ interface SessionValue {
 
 const Context = createContext<SessionValue | null>(null);
 
+// 业务页面只消费当前学校的动作，导航和机构管理仍使用完整会话。
+export function SchoolPermissions({
+  permissions,
+  children,
+}: {
+  permissions: CurrentPermissions;
+  children: ReactNode;
+}) {
+  const session = useSession();
+  return (
+    <Context.Provider value={{ ...session, permissions }}>
+      {children}
+    </Context.Provider>
+  );
+}
+
 export function SessionProvider({
   session,
   children,
@@ -70,6 +87,7 @@ export function SessionProvider({
     queryFn: fetchPermissions,
     retry: false,
     staleTime: 30_000,
+    refetchOnWindowFocus: true,
   });
 
   const onUnauthorized = useCallback(() => {
@@ -79,20 +97,34 @@ export function SessionProvider({
   const reload = useCallback(() => {
     void client.invalidateQueries({ queryKey: ["session-context"] });
     void client.invalidateQueries({ queryKey: ["session-permissions"] });
+    void client.invalidateQueries({ queryKey: ["my-permissions"] });
     void client.invalidateQueries({ queryKey: ["tenant-branding"] });
   }, [client]);
 
   const value = useMemo<SessionValue>(
     () => ({
       session,
-      permissions: permissions.data ?? null,
+      permissions: permissions.isError ? null : (permissions.data ?? null),
       permissionsLoading: permissions.isPending,
       onUnauthorized,
       reload,
     }),
-    [session, permissions.data, permissions.isPending, onUnauthorized, reload],
+    [
+      session,
+      permissions.data,
+      permissions.isError,
+      permissions.isPending,
+      onUnauthorized,
+      reload,
+    ],
   );
   return <Context.Provider value={value}>{children}</Context.Provider>;
+}
+
+// 独立挂载时不提供会话，由原有接口校验。应用内始终使用当前页面的授权范围。
+export function usePageActions() {
+  const session = useContext(Context);
+  return session ? (session.permissions?.grantedActions ?? []) : undefined;
 }
 
 export function useSession() {
@@ -113,6 +145,7 @@ export function useSession() {
  * 敏感清理，避免上一个账号的数据回灌到下一个会话。
  */
 export function endSession(client: QueryClient, tenantId: string) {
+  rememberSchool("");
   clearBrandingCache(tenantId);
   void client.cancelQueries();
   client.setQueryData(["session-context"], null);
@@ -124,6 +157,7 @@ export function endSession(client: QueryClient, tenantId: string) {
 /** 登录：成功后清空旧缓存与旧品牌，避免上一个身份的请求或颜色回灌。 */
 export async function signIn(values: { username: string; password: string }) {
   await login(values);
+  rememberSchool("");
   clearBrandingCache();
 }
 

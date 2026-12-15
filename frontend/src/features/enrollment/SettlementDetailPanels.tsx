@@ -230,7 +230,7 @@ export function SettlementDetailPanels({
         "/api/product/goods?schoolId=" + (schoolId ?? ""),
         onUnauthorized,
       ),
-    enabled: !!schoolId,
+    enabled: !!schoolId && canMaintainGoods,
     retry: false,
   });
   const goods = useQuery({

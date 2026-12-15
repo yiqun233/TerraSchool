@@ -1,3 +1,4 @@
+import { useSchoolId } from "../../app/school";
 import { useEffect, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import {
@@ -63,7 +64,7 @@ export function ApprovalConfigSettings({
   const canManage =
     granted("APPROVAL_CONFIG_MANAGE") || granted("APPROVAL_MANAGE");
   const canPreview = granted("APPROVAL_CONFIG_PREVIEW");
-  const [schoolId, setSchoolId] = useState<string>();
+  const [schoolId, setSchoolId, globalSchool] = useSchoolId();
   const [editing, setEditing] = useState<TypeView>();
   const [savingType, setSavingType] = useState(false);
   const [busyAction, setBusyAction] = useState<string>();
@@ -355,18 +356,20 @@ export function ApprovalConfigSettings({
         description="顺序节点按配置执行；金额阈值与部门范围不命中的节点会被跳过。直属主管节点依赖组织监督能力，本批未开放。"
         actions={
           <div className={styles.actions}>
-            <Select
-              aria-label="学校"
-              style={{ minWidth: 180 }}
-              value={schoolId}
-              onChange={setSchoolId}
-              loading={capabilities.isFetching}
-              placeholder="选择学校"
-              options={schoolOptions.map((school) => ({
-                value: school.id!,
-                label: school.name ?? school.id!,
-              }))}
-            />
+            {!globalSchool && (
+              <Select
+                aria-label="学校"
+                style={{ minWidth: 180 }}
+                value={schoolId}
+                onChange={setSchoolId}
+                loading={capabilities.isFetching}
+                placeholder="选择学校"
+                options={schoolOptions.map((school) => ({
+                  value: school.id!,
+                  label: school.name ?? school.id!,
+                }))}
+              />
+            )}
           </div>
         }
       />

@@ -1,3 +1,4 @@
+import { useSchoolId } from "../../app/school";
 import { useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { Alert, Button, Input, Select, Space, Table, Typography } from "antd";
@@ -7,6 +8,7 @@ import {
   Page,
   PageHeader,
   PageState,
+  LoadingBlock,
   StatStrip,
   Toolbar,
 } from "../../shared/ui/Page";
@@ -47,7 +49,7 @@ export function ClassRevenuePage({
 }: {
   onUnauthorized: () => void;
 }) {
-  const [schoolId, setSchoolId] = useState<string>();
+  const [schoolId, setSchoolId, globalSchool] = useSchoolId();
   const [classId, setClassId] = useState<string>();
   const [range, setRange] = useState(monthRange);
 
@@ -88,7 +90,12 @@ export function ClassRevenuePage({
   });
 
   const selectedClass = classId ?? classes.data?.[0]?.id;
-  const ready = !!current && !!selectedClass && range.from <= range.to;
+  const ready =
+    !!current &&
+    !!selectedClass &&
+    !!range.from &&
+    !!range.to &&
+    range.from <= range.to;
 
   const report = useQuery({
     queryKey: ["class-revenue", current, selectedClass, range.from, range.to],
@@ -208,26 +215,28 @@ export function ClassRevenuePage({
             >
               刷新
             </Button>
-            <Button onClick={exportCsv} disabled={!ready}>
+            <Button disabled={!report.isSuccess} onClick={exportCsv}>
               导出 CSV
             </Button>
           </Space>
         }
       />
       <Toolbar>
-        <Select
-          aria-label="归属学校"
-          style={{ width: 200 }}
-          value={current}
-          options={schools.map((item) => ({
-            value: item.id,
-            label: item.name,
-          }))}
-          onChange={(value) => {
-            setSchoolId(value);
-            setClassId(undefined);
-          }}
-        />
+        {!globalSchool && (
+          <Select
+            aria-label="归属学校"
+            style={{ width: 200 }}
+            value={current}
+            options={schools.map((item) => ({
+              value: item.id,
+              label: item.name,
+            }))}
+            onChange={(value) => {
+              setSchoolId(value);
+              setClassId(undefined);
+            }}
+          />
+        )}
         <Select
           aria-label="班级"
           style={{ width: 240 }}
@@ -265,62 +274,70 @@ export function ClassRevenuePage({
       {report.error ? (
         <Alert type="error" showIcon title={report.error.message} />
       ) : null}
-      <StatStrip
-        items={[
-          { label: "收入合计", value: report.data?.total ?? "0.00" },
-          {
-            label: "学费",
-            value: categoryAmount(report.data, "TUITION"),
-          },
-          {
-            label: "服务费",
-            value: categoryAmount(report.data, "SERVICE_FEE"),
-          },
-          {
-            label: "团培分摊 / 更正差额",
-            value:
-              categoryAmount(report.data, "GROUP_TRAINING") +
-              " / " +
-              categoryAmount(report.data, "CORRECTION"),
-          },
-        ]}
-      />
-      <Table<RevenueCategory>
-        rowKey={(row) => row.code}
-        size="small"
-        loading={report.isFetching}
-        dataSource={report.data?.categories ?? []}
-        pagination={false}
-        scroll={{ x: 480 }}
-        columns={categoryColumns}
-      />
-      <Table<RevenueDetailRow>
-        rowKey={(row) =>
-          row.sourceType +
-          "-" +
-          (row.sourceId ?? "") +
-          "-" +
-          row.category +
-          "-" +
-          (row.enrollmentId ?? "")
-        }
-        size="small"
-        loading={report.isFetching}
-        dataSource={report.data?.details ?? []}
-        pagination={{ pageSize: 50, showSizeChanger: false }}
-        scroll={{ x: 1100 }}
-        columns={detailColumns}
-        footer={() =>
-          (report.data?.details?.length ?? 0) === 0 ? null : (
-            <Typography.Text type="secondary">
-              {"共 " +
-                (report.data?.details?.length ?? 0) +
-                " 行；合计 " +
-                (report.data?.total ?? "0.00")}
-            </Typography.Text>
-          )
-        }
-      />
+      {!range.from || !range.to || range.from > range.to ? (
+        <Alert type="warning" showIcon title="请选择有效的起止日期" />
+      ) : null}
+      {report.isLoading && <LoadingBlock>正在加载报表…</LoadingBlock>}
+      {report.isSuccess && (
+        <>
+          <StatStrip
+            items={[
+              { label: "收入合计", value: report.data?.total ?? "0.00" },
+              {
+                label: "学费",
+                value: categoryAmount(report.data, "TUITION"),
+              },
+              {
+                label: "服务费",
+                value: categoryAmount(report.data, "SERVICE_FEE"),
+              },
+              {
+                label: "团培分摊 / 更正差额",
+                value:
+                  categoryAmount(report.data, "GROUP_TRAINING") +
+                  " / " +
+                  categoryAmount(report.data, "CORRECTION"),
+              },
+            ]}
+          />
+          <Table<RevenueCategory>
+            rowKey={(row) => row.code}
+            size="small"
+            loading={report.isFetching}
+            dataSource={report.data?.categories ?? []}
+            pagination={false}
+            scroll={{ x: 480 }}
+            columns={categoryColumns}
+          />
+          <Table<RevenueDetailRow>
+            rowKey={(row) =>
+              row.sourceType +
+              "-" +
+              (row.sourceId ?? "") +
+              "-" +
+              row.category +
+              "-" +
+              (row.enrollmentId ?? "")
+            }
+            size="small"
+            loading={report.isFetching}
+            dataSource={report.data?.details ?? []}
+            pagination={{ pageSize: 50, showSizeChanger: false }}
+            scroll={{ x: 1100 }}
+            columns={detailColumns}
+            footer={() =>
+              (report.data?.details?.length ?? 0) === 0 ? null : (
+                <Typography.Text type="secondary">
+                  {"共 " +
+                    (report.data?.details?.length ?? 0) +
+                    " 行；合计 " +
+                    (report.data?.total ?? "0.00")}
+                </Typography.Text>
+              )
+            }
+          />
+        </>
+      )}
     </Page>
   );
 }

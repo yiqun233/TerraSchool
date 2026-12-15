@@ -1,3 +1,4 @@
+import { useSchoolId } from "../../app/school";
 import { useEffect, useRef, useState } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import {
@@ -313,7 +314,7 @@ export function StudentDirectory({
   const [keyword, setKeyword] = useState("");
   const [status, setStatus] = useState("");
   const [reviewStatus, setReviewStatus] = useState("");
-  const [schoolId, setSchoolId] = useState<string>();
+  const [schoolId, setSchoolId, globalSchool] = useSchoolId();
   const [reviewTarget, setReviewTarget] = useState<StudentSummary | null>(null);
   useEffect(() => setSelectedStudentIds([]), [schoolId]);
   const [detailId, setDetailId] = useState<string | null>(null);
@@ -360,7 +361,9 @@ export function StudentDirectory({
   const exportSchool =
     schoolId && exportableSchools.some((item) => item.id === schoolId)
       ? schoolId
-      : exportableSchools[0]?.id;
+      : schoolId
+        ? undefined
+        : exportableSchools[0]?.id;
   const students = useQuery({
     queryKey: [
       "archive-students",
@@ -433,14 +436,15 @@ export function StudentDirectory({
     const filters = view.effective.filters ?? {};
     const preferredSchool = filters.schoolId;
     setStatus(filters.status ?? "");
-    setSchoolId(
-      preferredSchool &&
-        (capabilities.data?.readableSchools ?? []).some(
-          (school) => school.id === preferredSchool,
-        )
-        ? preferredSchool
-        : undefined,
-    );
+    if (!schoolId)
+      setSchoolId(
+        preferredSchool &&
+          (capabilities.data?.readableSchools ?? []).some(
+            (school) => school.id === preferredSchool,
+          )
+          ? preferredSchool
+          : undefined,
+      );
     setSortField(view.effective.sort.field);
     setSortDirection(view.effective.sort.direction);
     setSelectedRoleId(view.selectedRoleId ?? undefined);
@@ -487,12 +491,13 @@ export function StudentDirectory({
     setSortDirection(view.effective.sort.direction);
     setStatus(view.effective.filters.status ?? "");
     const preferredSchool = view.effective.filters.schoolId;
-    setSchoolId(
-      preferredSchool &&
-        readableSchools.some((school) => school.id === preferredSchool)
-        ? preferredSchool
-        : undefined,
-    );
+    if (!schoolId)
+      setSchoolId(
+        preferredSchool &&
+          readableSchools.some((school) => school.id === preferredSchool)
+          ? preferredSchool
+          : undefined,
+      );
     setPage(0);
   };
 
@@ -652,8 +657,8 @@ export function StudentDirectory({
         title="学员档案"
         description={
           summary
-            ? `共 ${summary.total} 名学员，本月新增 ${summary.thisMonth}。敏感字段按当前权限脱敏显示。`
-            : "按姓名、学员号或有权限的电话检索；敏感字段按当前权限脱敏显示。"
+            ? `共 ${summary.total} 名学员，本月新增 ${summary.thisMonth}。敏感信息按权限显示。`
+            : "按姓名、学员号或有权限的电话检索；敏感信息按权限显示。"
         }
         actions={
           <>
@@ -789,28 +794,32 @@ export function StudentDirectory({
               placeholder="按姓名、学员号或有权限的电话检索"
               allowClear
               value={search}
-              style={{ width: 240 }}
+              enterButton="搜索"
+              aria-label="搜索学员"
+              style={{ width: 300, maxWidth: "100%" }}
               onChange={(event) => setSearch(event.target.value)}
               onSearch={(value) => {
                 setPage(0);
                 setKeyword(value.trim());
               }}
             />
-            <Select
-              aria-label="归属学校"
-              allowClear
-              placeholder="全部学校"
-              style={{ width: 160 }}
-              value={schoolId}
-              options={readableSchools.map((school) => ({
-                value: school.id,
-                label: school.name,
-              }))}
-              onChange={(value) => {
-                setSchoolId(value);
-                setPage(0);
-              }}
-            />
+            {!globalSchool && (
+              <Select
+                aria-label="归属学校"
+                allowClear
+                placeholder="全部学校"
+                style={{ width: 160 }}
+                value={schoolId}
+                options={readableSchools.map((school) => ({
+                  value: school.id,
+                  label: school.name,
+                }))}
+                onChange={(value) => {
+                  setSchoolId(value);
+                  setPage(0);
+                }}
+              />
+            )}
             <Select
               aria-label="审核状态"
               allowClear
@@ -1114,7 +1123,9 @@ export function StudentDirectory({
       </Modal>
       {creating ? (
         <StudentCreator
-          schools={capabilities.data.maintainableSchools ?? []}
+          schools={(capabilities.data.maintainableSchools ?? []).filter(
+            (s) => !schoolId || s.id === schoolId,
+          )}
           onCancel={() => setCreating(false)}
           onUnauthorized={onUnauthorized}
           onCreated={(profile, duplicates) => {

@@ -1,3 +1,4 @@
+import { useSchoolId } from "../../app/school";
 import { useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import {
@@ -32,7 +33,7 @@ export function MigrationConsole({
 }: {
   onUnauthorized: () => void;
 }) {
-  const [schoolId, setSchoolId] = useState<string>();
+  const [schoolId, setSchoolId, globalSchool] = useSchoolId();
   const schools = useQuery({
     queryKey: ["migration-schools"],
     queryFn: async ({ signal }) => {
@@ -260,17 +261,19 @@ export function MigrationConsole({
         description="旧库数据先暂存与干跑，核对差异后再确认导入。确认导入在受控样本验证完成前保持关闭，不会因页面操作绕过。"
       />
       <Toolbar>
-        <Select
-          aria-label="迁移学校"
-          style={{ width: 220 }}
-          value={current}
-          options={options.map((item) => ({
-            value: item.id!,
-            label: item.name!,
-          }))}
-          onChange={(value) => setSchoolId(value)}
-          placeholder="选择学校"
-        />
+        {!globalSchool && (
+          <Select
+            aria-label="迁移学校"
+            style={{ width: 220 }}
+            value={current}
+            options={options.map((item) => ({
+              value: item.id!,
+              label: item.name!,
+            }))}
+            onChange={(value) => setSchoolId(value)}
+            placeholder="选择学校"
+          />
+        )}
         <Typography.Text type="secondary">
           暂存与干跑可用；确认导入待受控导入验证完成后开放
         </Typography.Text>

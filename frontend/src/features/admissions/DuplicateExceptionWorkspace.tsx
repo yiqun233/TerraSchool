@@ -1,3 +1,4 @@
+import { useSchoolId } from "../../app/school";
 import { Alert, Button, Input, Select, Space, Table, Typography } from "antd";
 import { useQuery } from "@tanstack/react-query";
 import { useState } from "react";
@@ -34,7 +35,7 @@ export function DuplicateExceptionWorkspace({
   onUnauthorized: () => void;
 }) {
   const schools = useCustomerSchools(onUnauthorized);
-  const [schoolId, setSchoolId] = useState<string>();
+  const [schoolId, setSchoolId, globalSchool] = useSchoolId();
   const current = schoolId ?? schools.schools[0]?.id;
   const today = new Date();
   const [from, setFrom] = useState(() =>
@@ -123,14 +124,16 @@ export function DuplicateExceptionWorkspace({
       ) : null}
       <Panel ariaLabel="例外筛选">
         <Space wrap>
-          <CustomerSchoolSelect
-            schools={schools.schools}
-            value={current}
-            onChange={(value) => {
-              setSchoolId(value);
-              setPage(0);
-            }}
-          />
+          {!globalSchool && (
+            <CustomerSchoolSelect
+              schools={schools.schools}
+              value={current}
+              onChange={(value) => {
+                setSchoolId(value);
+                setPage(0);
+              }}
+            />
+          )}
           <Input
             aria-label="开始日期"
             type="date"

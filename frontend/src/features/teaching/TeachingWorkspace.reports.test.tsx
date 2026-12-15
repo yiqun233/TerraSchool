@@ -168,7 +168,7 @@ it("展示逐报名累计消费与剩余课时对账", async () => {
   expect(await screen.findByText("学员甲")).toBeTruthy();
   expect(screen.getByText("200.00")).toBeTruthy();
   expect(screen.getByText("7.00")).toBeTruthy();
-  expect(screen.getByText(/教务、报名与资金读取权限/)).toBeTruthy();
+  expect(screen.getByText(/教务、资金与财务报表读取权限/)).toBeTruthy();
 });
 
 it("按课次展示考勤状态统计", async () => {

@@ -12,8 +12,6 @@ import java.net.http.HttpClient;
 import java.net.http.HttpRequest;
 import java.net.http.HttpResponse;
 import java.nio.charset.StandardCharsets;
-import java.nio.file.Files;
-import java.nio.file.Path;
 import java.util.List;
 import java.util.Map;
 import java.util.UUID;
@@ -684,7 +682,7 @@ class ContractAndStudentReviewTest {
   /**
    * HTTP 层契约：新端点必须出现在 OpenAPI 里，预合同/转正式/审核走真实会话 + CSRF。
    *
-   * <p>这里同时导出 target/openapi.json，前端 pnpm generate 依赖该产物。
+   * <p>全量契约仅由 EngineeringTest 导出，避免并行覆盖。
    */
   @Test
   void httpEndpointsServeOpenApiPrecontractArchiveAndReview() throws Exception {
@@ -712,8 +710,6 @@ class ContractAndStudentReviewTest {
 
     var schema = get(client, "/v3/api-docs");
     assertThat(schema.statusCode()).isEqualTo(200);
-    Files.createDirectories(Path.of("target"));
-    Files.writeString(Path.of("target/openapi.json"), schema.body());
     var paths = mapper.readTree(schema.body()).get("paths");
     assertThat(paths.has("/api/enrollment/enrollments/{id}/precontracts")).isTrue();
     assertThat(paths.has("/api/enrollment/contracts/{id}/convert")).isTrue();

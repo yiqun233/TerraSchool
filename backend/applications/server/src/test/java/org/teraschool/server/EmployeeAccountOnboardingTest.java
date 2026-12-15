@@ -152,8 +152,6 @@ class EmployeeAccountOnboardingTest {
     var spec = get(client, "/v3/api-docs");
     assertThat(spec.statusCode()).isEqualTo(200);
     assertThat(spec.body()).contains("/api/organization/employees/{id}/account-onboarding");
-    Files.createDirectories(Path.of("target"));
-    Files.writeString(Path.of("target/openapi.json"), spec.body(), StandardCharsets.UTF_8);
   }
 
   @Test

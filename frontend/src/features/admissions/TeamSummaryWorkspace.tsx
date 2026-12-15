@@ -1,3 +1,4 @@
+import { useSchoolId } from "../../app/school";
 import { Alert, Button, Input, Space, Table, Typography } from "antd";
 import { useQuery } from "@tanstack/react-query";
 import { useState } from "react";
@@ -35,7 +36,7 @@ export function TeamSummaryWorkspace({
   onUnauthorized: () => void;
 }) {
   const schools = useCustomerSchools(onUnauthorized);
-  const [schoolId, setSchoolId] = useState<string>();
+  const [schoolId, setSchoolId, globalSchool] = useSchoolId();
   const current = schoolId ?? schools.schools[0]?.id;
   const today = new Date();
   const [from, setFrom] = useState(() =>
@@ -102,11 +103,13 @@ export function TeamSummaryWorkspace({
       ) : null}
       <Panel ariaLabel="看板条件">
         <Space wrap>
-          <CustomerSchoolSelect
-            schools={schools.schools}
-            value={current}
-            onChange={setSchoolId}
-          />
+          {!globalSchool && (
+            <CustomerSchoolSelect
+              schools={schools.schools}
+              value={current}
+              onChange={setSchoolId}
+            />
+          )}
           <Input
             aria-label="开始日期"
             type="date"

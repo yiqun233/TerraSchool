@@ -1,3 +1,4 @@
+import { useSchoolId } from "../../app/school";
 import { useState } from "react";
 import type { ColumnsType } from "antd/es/table";
 import { useQuery } from "@tanstack/react-query";
@@ -70,7 +71,7 @@ export function TeacherReportWorkspace({
   const canExport =
     permissions?.grantedActions?.includes("TEACHER_REPORT_EXPORT") ?? false;
   const [tab, setTab] = useState<TabKey>("achievement");
-  const [schoolId, setSchoolId] = useState<string>();
+  const [schoolId, setSchoolId, globalSchool] = useSchoolId();
   const [teacherId, setTeacherId] = useState<string>();
   const [from, setFrom] = useState(dayText(-29));
   const [to, setTo] = useState(dayText());
@@ -410,20 +411,22 @@ export function TeacherReportWorkspace({
         }
       />
       <Toolbar>
-        <Select
-          aria-label="归属学校"
-          style={{ width: 220 }}
-          value={effectiveSchool}
-          options={schools.map((item) => ({
-            value: item.id!,
-            label: item.name!,
-          }))}
-          onChange={(value) => {
-            setSchoolId(value);
-            setTeacherId(undefined);
-            setExported("");
-          }}
-        />
+        {!globalSchool && (
+          <Select
+            aria-label="归属学校"
+            style={{ width: 220 }}
+            value={effectiveSchool}
+            options={schools.map((item) => ({
+              value: item.id!,
+              label: item.name!,
+            }))}
+            onChange={(value) => {
+              setSchoolId(value);
+              setTeacherId(undefined);
+              setExported("");
+            }}
+          />
+        )}
         <Select
           aria-label="教师"
           style={{ width: 200 }}

@@ -1,3 +1,4 @@
+import { useSchoolId } from "../../app/school";
 import { useState, type ReactNode } from "react";
 import { useQuery } from "@tanstack/react-query";
 import {
@@ -63,7 +64,7 @@ export function ApprovalInbox({
 }: {
   onUnauthorized: () => void;
 }) {
-  const [schoolId, setSchoolId] = useState<string>();
+  const [schoolId, setSchoolId, globalSchool] = useSchoolId();
   const [editing, setEditing] = useState<ApprovalPolicyView | null>(null);
   const [requesting, setRequesting] = useState(false);
   const [expiring, setExpiring] = useState<ApprovalRequestView | null>(null);
@@ -294,16 +295,18 @@ export function ApprovalInbox({
         }
       />
       <Toolbar>
-        <Select
-          aria-label="归属学校"
-          style={{ width: 200 }}
-          value={current}
-          options={schools.map((item) => ({
-            value: item.id,
-            label: item.name,
-          }))}
-          onChange={(value) => setSchoolId(value)}
-        />
+        {!globalSchool && (
+          <Select
+            aria-label="归属学校"
+            style={{ width: 200 }}
+            value={current}
+            options={schools.map((item) => ({
+              value: item.id,
+              label: item.name,
+            }))}
+            onChange={(value) => setSchoolId(value)}
+          />
+        )}
         <Typography.Text type="secondary">
           金额低于免批额度时无需审批
         </Typography.Text>

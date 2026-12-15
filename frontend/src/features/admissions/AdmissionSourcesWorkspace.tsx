@@ -1,3 +1,4 @@
+import { useSchoolId } from "../../app/school";
 import { useEffect, useRef, useState } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import {
@@ -63,7 +64,7 @@ export function AdmissionSourcesWorkspace({
   const client = useQueryClient();
   const guard = useRef(false);
   const importFile = useRef<HTMLInputElement>(null);
-  const [schoolId, setSchoolId] = useState<string>();
+  const [schoolId, setSchoolId, globalSchool] = useSchoolId();
   const [selectedIds, setSelectedIds] = useState<Set<string>>(new Set());
   const [configurationVersion, setConfigurationVersion] = useState(0);
   const [createParentId, setCreateParentId] = useState<string>();
@@ -657,20 +658,22 @@ export function AdmissionSourcesWorkspace({
         <Panel
           ariaLabel="客户来源分类管理"
           head={
-            <Select
-              aria-label="来源分类学校"
-              style={{ minWidth: 220 }}
-              value={current}
-              disabled={busy}
-              options={schools.map((item) => ({
-                value: item.id,
-                label: item.name,
-              }))}
-              onChange={(value) => {
-                setSchoolId(value);
-                setNotice("");
-              }}
-            />
+            !globalSchool && (
+              <Select
+                aria-label="来源分类学校"
+                style={{ minWidth: 220 }}
+                value={current}
+                disabled={busy}
+                options={schools.map((item) => ({
+                  value: item.id,
+                  label: item.name,
+                }))}
+                onChange={(value) => {
+                  setSchoolId(value);
+                  setNotice("");
+                }}
+              />
+            )
           }
           headEnd={
             canEditSchool ? (

@@ -1,3 +1,4 @@
+import { useSchoolId } from "../../app/school";
 import { useState } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import {
@@ -52,7 +53,7 @@ export function PromotionWorkspace({
   grantedActions?: string[];
 }) {
   const client = useQueryClient();
-  const [schoolId, setSchoolId] = useState<string>();
+  const [schoolId, setSchoolId, globalSchool] = useSchoolId();
   const [statusFilter, setStatusFilter] = useState("ALL");
   const [createOpen, setCreateOpen] = useState(false);
   const [editTarget, setEditTarget] = useState<PromotionView | null>(null);
@@ -214,20 +215,22 @@ export function PromotionWorkspace({
       />
       <Panel ariaLabel="筛选条件">
         <Space wrap>
-          <Select
-            aria-label="学校"
-            style={{ minWidth: 220 }}
-            value={current}
-            placeholder="选择学校"
-            options={(schools.data ?? []).map((school) => ({
-              value: school.id!,
-              label: school.name ?? "未命名学校",
-            }))}
-            onChange={(value) => {
-              setSchoolId(value);
-              setCouponTarget(null);
-            }}
-          />
+          {!globalSchool && (
+            <Select
+              aria-label="学校"
+              style={{ minWidth: 220 }}
+              value={current}
+              placeholder="选择学校"
+              options={(schools.data ?? []).map((school) => ({
+                value: school.id!,
+                label: school.name ?? "未命名学校",
+              }))}
+              onChange={(value) => {
+                setSchoolId(value);
+                setCouponTarget(null);
+              }}
+            />
+          )}
           <Select
             aria-label="活动状态"
             style={{ minWidth: 160 }}

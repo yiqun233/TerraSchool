@@ -1,5 +1,13 @@
+import { permissionsAtSchool, savedSchool, rememberSchool } from "./school";
 import { expect, it } from "vitest";
-import { startPath, visibleNavigation } from "./navigation";
+import {
+  findNav,
+  navigationTree,
+  TENANT_NAV,
+  PORTAL_NAV,
+  startPath,
+  visibleNavigation,
+} from "./navigation";
 import type { CurrentPermissions } from "./session";
 
 function permissions(grantedActions: string[]): CurrentPermissions {
@@ -172,4 +180,57 @@ it("月结与成本入口按新动作显隐，不复用其它财务动作", () =
     false,
   ).map((item) => item.path);
   expect(expenseMaintainOnly).not.toContain("/finance/expenses");
+});
+
+it("后台 76 项与门户各自唯一匹配，详情只归属登记的页面", () => {
+  const groups = navigationTree(TENANT_NAV);
+  expect(groups).toHaveLength(9);
+  expect(groups.flatMap((g) => g.sections)).toHaveLength(36);
+  expect(TENANT_NAV).toHaveLength(76);
+  for (const item of [...TENANT_NAV, ...PORTAL_NAV]) {
+    expect(findNav(item.path + "/")).toBe(item);
+    expect(
+      navigationTree([...TENANT_NAV, ...PORTAL_NAV])
+        .flatMap((g) => g.sections)
+        .filter((s) => s.pages.includes(item)),
+    ).toHaveLength(1);
+  }
+  expect(findNav("/surveys/abc")?.path).toBe("/surveys");
+  expect(findNav("/finance/unknown")).toBeUndefined();
+});
+it("仅资金查看不显示结算工作台，只有客户权限也能登录", () => {
+  expect(
+    visibleNavigation(permissions(["FUNDS_READ"]), false).some(
+      (i) => i.path === "/finance/settlement",
+    ),
+  ).toBe(false);
+  expect(
+    startPath({
+      ...permissions(["CUSTOMER_READ"]),
+      canReadOrganizations: false,
+    }),
+  ).toBe("/workbench");
+  expect(startPath(permissions(["ADVISOR_WORKBENCH_READ"]))).toBe(
+    "/advisor-workbench",
+  );
+});
+
+it("学校范围排除其他校和纯功能授权，切换账号不继承学校", () => {
+  const mine = permissions(["FUNDS_READ", "CUSTOMER_READ", "REPORT_READ"]);
+  const scoped = permissionsAtSchool(
+    mine,
+    [
+      { action: "FUNDS_READ", schoolIds: ["school"] },
+      { action: "CUSTOMER_READ", schoolIds: ["other"] },
+      { action: "REPORT_READ", functionalOnly: true, schoolIds: [] },
+    ],
+    "school",
+  );
+  expect(scoped.grantedActions).toEqual(["FUNDS_READ"]);
+  expect(findNav("/STUDENTS/")?.path).toBe("/students");
+  rememberSchool("tenant/account", "school");
+  expect(savedSchool("tenant/account")).toBe("school");
+  expect(savedSchool("tenant/other")).toBeUndefined();
+  rememberSchool("tenant/account");
+  expect(savedSchool("tenant/account")).toBeUndefined();
 });

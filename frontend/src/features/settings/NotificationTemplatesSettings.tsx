@@ -1,3 +1,4 @@
+import { useSchoolId } from "../../app/school";
 import { useEffect, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import {
@@ -57,7 +58,7 @@ export function NotificationTemplatesSettings({
     !!permissions?.grantedActions?.includes(action);
   const canRead = granted("NOTIFICATION_TEMPLATE_READ");
   const canManage = granted("NOTIFICATION_TEMPLATE_MANAGE");
-  const [schoolId, setSchoolId] = useState<string>();
+  const [schoolId, setSchoolId, globalSchool] = useSchoolId();
   const [editing, setEditing] = useState<TypeView>();
   const [title, setTitle] = useState("");
   const [body, setBody] = useState("");
@@ -358,18 +359,20 @@ export function NotificationTemplatesSettings({
         description="内置消息类型可启停；模板变量只允许本类型白名单（如 ${studentName}），未知变量保存会被拒绝。模板每次保存都会留审计记录。"
         actions={
           <div className={styles.actions}>
-            <Select
-              aria-label="学校"
-              style={{ minWidth: 180 }}
-              value={schoolId}
-              onChange={setSchoolId}
-              loading={capabilities.isFetching}
-              placeholder="选择学校"
-              options={schoolOptions.map((school) => ({
-                value: school.id!,
-                label: school.name ?? school.id!,
-              }))}
-            />
+            {!globalSchool && (
+              <Select
+                aria-label="学校"
+                style={{ minWidth: 180 }}
+                value={schoolId}
+                onChange={setSchoolId}
+                loading={capabilities.isFetching}
+                placeholder="选择学校"
+                options={schoolOptions.map((school) => ({
+                  value: school.id!,
+                  label: school.name ?? school.id!,
+                }))}
+              />
+            )}
           </div>
         }
       />

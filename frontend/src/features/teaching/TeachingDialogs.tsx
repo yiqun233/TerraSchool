@@ -9,6 +9,7 @@ import {
   Input,
   InputNumber,
   Modal,
+  Popconfirm,
   Radio,
   Select,
   Space,
@@ -134,9 +135,29 @@ export function CloseLessonButton({
   }
 
   return (
-    <Button size="small" danger disabled={busy} onClick={() => void close()}>
-      {lesson.cancellationSettlementPending ? "确认取消扣课" : "关闭课次"}
-    </Button>
+    <Popconfirm
+      title={
+        lesson.cancellationSettlementPending
+          ? "确认取消扣课？"
+          : "确认关闭并固化课消？"
+      }
+      description={
+        <div style={{ maxWidth: 300 }}>
+          {lesson.lessonDate} · {lesson.topic ?? "当前课次"}
+          <br />
+          授课 {lesson.hours ?? "—"} 课时，考勤 {lesson.attendanceCount ?? "—"}{" "}
+          人。请核对考勤和扣课规则，提交后将记入学员消费。
+        </div>
+      }
+      okText="确认固化"
+      cancelText="返回核对"
+      disabled={busy}
+      onConfirm={close}
+    >
+      <Button size="small" danger disabled={busy}>
+        {lesson.cancellationSettlementPending ? "确认取消扣课" : "关闭课次"}
+      </Button>
+    </Popconfirm>
   );
 }
 
@@ -693,7 +714,9 @@ export function AttendanceModal({
         </Typography.Paragraph>
       ) : null}
       <Space wrap style={{ marginBottom: 8 }}>
-        <Typography.Text type="secondary">考勤来源</Typography.Text>
+        <Typography.Text type="secondary">
+          应登记 {members.length} 人 · 考勤来源
+        </Typography.Text>
         <Select
           aria-label="考勤来源"
           value={source}
@@ -1464,7 +1487,7 @@ export function ReconciliationDrawer({
               },
               { title: "课时", dataIndex: "hours" },
               { title: "金额", dataIndex: "amount" },
-              { title: "单价快照", dataIndex: "priceSnapshot" },
+              { title: "计价金额快照", dataIndex: "priceSnapshot" },
             ]}
             locale={{ emptyText: "还没有消费记录" }}
           />

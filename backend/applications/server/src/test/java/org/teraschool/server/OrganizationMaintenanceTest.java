@@ -5,8 +5,6 @@ import static org.teraschool.server.EngineeringTest.update;
 
 import java.net.*;
 import java.net.http.*;
-import java.nio.file.Files;
-import java.nio.file.Path;
 import java.util.*;
 import java.util.concurrent.*;
 import java.util.function.Supplier;
@@ -996,7 +994,6 @@ class OrganizationMaintenanceTest {
         .isEqualTo(204);
     var openApi = get(c, "/v3/api-docs");
     assertThat(openApi.statusCode()).isEqualTo(200);
-    Files.writeString(Path.of("target/openapi.json"), openApi.body());
     var schema = json.readTree(openApi.body()).path("components").path("schemas");
     for (var field :
         List.of(

@@ -1,12 +1,13 @@
+import { useSchoolScope } from "./useSchoolScope";
 import { Suspense, useEffect, useRef, useState } from "react";
-import { App as AntApp, Avatar, Button, Dropdown, Modal, Tooltip } from "antd";
-import { NavLink, Outlet, useLocation, useNavigate } from "react-router-dom";
+import { App as AntApp, Avatar, Button, Dropdown, Modal } from "antd";
+import { Link, Outlet, useLocation, useNavigate } from "react-router-dom";
 import { useQueryClient } from "@tanstack/react-query";
 import { ChangePasswordGate } from "../features/identity/ChangePasswordGate";
 import { NotificationCenter } from "../features/notifications/NotificationCenter";
 import { useTenantBranding } from "../shared/theme/TenantBrandingProvider";
 import { LoadingBlock } from "../shared/ui/Page";
-import { findNav, TENANT_GROUPS, visibleNavigation } from "./navigation";
+import { findNav, navigationTree, visibleNavigation } from "./navigation";
 import { endSession, signOut, useSession } from "./session";
 import { currentEnvironment } from "../shared/env";
 import styles from "./app.module.css";
@@ -122,11 +123,21 @@ export function AppShell() {
     session.tenantAdmin,
     session.accountKind,
   );
-  const groups = TENANT_GROUPS.map((group) => ({
-    group,
-    items: items.filter((item) => item.group === group),
-  })).filter((section) => section.items.length > 0);
-
+  const scope = useSchoolScope(current);
+  const groups = navigationTree(items);
+  const active = groups
+    .find((g) => g.group === current?.group)
+    ?.sections.find((section) => section.name === current?.section);
+  const denied =
+    !!current &&
+    !items.includes(current) &&
+    location.pathname.toLowerCase().replace(/\/+$/, "") === current.path;
+  const [expanded, setExpanded] = useState<string[]>([]);
+  const [lastPath, setLastPath] = useState("");
+  if (location.pathname !== lastPath) {
+    setLastPath(location.pathname);
+    setExpanded(current ? [current.group] : []);
+  }
   return (
     <div
       className={styles.shell}
@@ -186,7 +197,7 @@ export function AppShell() {
               </span>
               <span className={styles.brandText}>
                 <b title={displayName}>{displayName}</b>
-                <em>教务管理端</em>
+                <em>{scope.portal ? "学员门户" : "教务管理端"}</em>
               </span>
             </>
           )}
@@ -201,44 +212,60 @@ export function AppShell() {
           </Button>
         </div>
         <div className={styles.navScroll}>
-          {groups.map((section) => (
-            <div key={section.group}>
-              <div className={styles.navGroup}>{section.group}</div>
-              <nav className={styles.nav} aria-label={`${section.group}导航`}>
-                {section.items.map((item) =>
-                  item.enabled ? (
-                    <NavLink
-                      key={item.path}
-                      to={item.path}
-                      onClick={() => {
-                        if (navOpen) closeNavigation();
-                      }}
-                      className={({ isActive }) =>
-                        `${styles.navItem} ${isActive ? styles.navItemActive : ""}`
-                      }
-                    >
-                      <span>{item.label}</span>
-                    </NavLink>
-                  ) : (
-                    <span
-                      key={item.path}
-                      className={`${styles.navItem} ${styles.navDisabled}`}
-                      aria-disabled="true"
-                      title="即将开放"
-                    >
-                      <span>{item.label}</span>
-                      <span className={styles.soon}>即将开放</span>
-                    </span>
-                  ),
+          {groups.map(({ group, sections }) => {
+            const open = expanded.includes(group);
+            return (
+              <div key={group}>
+                <button
+                  className={styles.groupButton}
+                  type="button"
+                  aria-expanded={open}
+                  onClick={() =>
+                    setExpanded((old) =>
+                      open ? old.filter((g) => g !== group) : [...old, group],
+                    )
+                  }
+                >
+                  <span>{group}</span>
+                  <span aria-hidden>{open ? "−" : "＋"}</span>
+                </button>
+                {open && (
+                  <nav className={styles.nav} aria-label={group + "导航"}>
+                    {sections.map((section) => {
+                      const selected = section === active;
+                      return (
+                        <Link
+                          key={section.name}
+                          aria-current={selected ? "page" : undefined}
+                          className={
+                            styles.navItem +
+                            " " +
+                            (selected ? styles.navItemActive : "")
+                          }
+                          to={
+                            selected && current
+                              ? current.path
+                              : section.pages[0].path
+                          }
+                          onClick={() => {
+                            if (navOpen) closeNavigation();
+                          }}
+                        >
+                          <span>{section.name}</span>
+                          {section.pages.length > 1 && (
+                            <small>{section.pages.length}</small>
+                          )}
+                        </Link>
+                      );
+                    })}
+                  </nav>
                 )}
-              </nav>
-            </div>
-          ))}
+              </div>
+            );
+          })}
         </div>
         <div className={styles.sideFoot}>
-          TeraSchool · 教务管理端
-          <br />
-          品牌由机构自行设置
+          TeraSchool · {scope.portal ? "学员门户" : "教务管理端"}
         </div>
       </aside>
 
@@ -261,6 +288,13 @@ export function AppShell() {
               <>
                 <span className={styles.crumbPart}>{current.group}</span>
                 <i className={styles.crumbPart}>/</i>
+                {current.section !== current.title &&
+                  current.group !== current.title &&
+                  !current.title.includes(current.section) && (
+                    <span className={styles.crumbPart}>
+                      {current.section} /
+                    </span>
+                  )}
                 <b className={styles.crumbPart}>{current.title}</b>
               </>
             ) : (
@@ -271,38 +305,25 @@ export function AppShell() {
             <span className={`${styles.env} ${envClass}`} title="当前运行环境">
               {env.label}
             </span>
-            <Tooltip title="帮助将在后续版本开放">
-              <Button
-                className={styles.futureAction}
-                type="text"
-                size="small"
-                disabled
-              >
-                帮助
-              </Button>
-            </Tooltip>
+            {scope.picker}
             <NotificationCenter permissions={permissions} />
-            <Tooltip title="AI 助手将在后续版本开放">
+            {!scope.portal && (
               <Button
-                className={styles.futureAction}
+                className={styles.permissionButton}
                 type="text"
                 size="small"
-                disabled
+                onClick={() => navigate("/permissions")}
               >
-                AI 助手
+                我的权限
               </Button>
-            </Tooltip>
-            <Button
-              type="text"
-              size="small"
-              onClick={() => navigate("/permissions")}
-            >
-              我的权限
-            </Button>
+            )}
             <Dropdown
               trigger={["click"]}
               menu={{
                 items: [
+                  ...(!scope.portal
+                    ? [{ key: "permissions", label: "我的权限" }]
+                    : []),
                   { key: "password", label: "修改密码" },
                   { type: "divider" },
                   {
@@ -312,6 +333,7 @@ export function AppShell() {
                   },
                 ],
                 onClick: ({ key }) => {
+                  if (key === "permissions") navigate("/permissions");
                   if (key === "password") setPasswordOpen(true);
                   if (key === "logout") void leave();
                 },
@@ -338,9 +360,22 @@ export function AppShell() {
             </Dropdown>
           </div>
         </header>
+        {active && active.pages.length > 1 && (
+          <div className={styles.tabs} aria-label="同组功能">
+            {active.pages.map((page) => (
+              <Link
+                key={page.path}
+                aria-current={current === page ? "location" : undefined}
+                to={page.path}
+              >
+                {page.label}
+              </Link>
+            ))}
+          </div>
+        )}
         <div className={styles.content}>
           <Suspense fallback={<LoadingBlock>正在加载页面…</LoadingBlock>}>
-            <Outlet />
+            {scope.render(<Outlet />, denied)}
           </Suspense>
         </div>
       </main>

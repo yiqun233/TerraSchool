@@ -685,8 +685,6 @@ class EmployeeOffboardingTest {
 
     var openApi = httpGet(client, "/v3/api-docs");
     assertThat(openApi.statusCode()).isEqualTo(200);
-    java.nio.file.Files.writeString(
-        java.nio.file.Path.of("target/openapi.json"), openApi.body(), StandardCharsets.UTF_8);
   }
 
   @Test

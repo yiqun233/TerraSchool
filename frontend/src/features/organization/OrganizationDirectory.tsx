@@ -866,7 +866,11 @@ export function OrganizationDirectory() {
     <Page>
       <PageHeader
         title="组织目录"
-        description="左侧选学校，右侧显示这所学校的校区、部门与人员。停用后不可用于新业务，历史资料仍可查看；误建的学校可以在“管理学校”里删除，到“已删除（回收站）”筛选里恢复。"
+        description={
+          canManageProfile
+            ? "左侧选择学校，右侧查看校区、部门与人员。误建的学校可以在“管理学校”里删除，在回收站恢复。"
+            : "左侧选择学校，右侧查看这所学校的校区、部门与人员。"
+        }
         actions={
           <>
             <SchoolCreator onClosed={refreshAfterProvision} />

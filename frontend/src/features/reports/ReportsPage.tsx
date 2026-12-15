@@ -1,3 +1,4 @@
+import { useSchoolId } from "../../app/school";
 import { useMemo, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import {
@@ -18,6 +19,7 @@ import {
   Page,
   PageHeader,
   PageState,
+  LoadingBlock,
   Panel,
   StatStrip,
   Toolbar,
@@ -316,7 +318,7 @@ export function ReportsPage({
 }) {
   const { permissions } = useSession();
   const [tab, setTab] = useState<TabKey>("daily");
-  const [schoolId, setSchoolId] = useState<string>();
+  const [schoolId, setSchoolId, globalSchool] = useSchoolId();
   const [range, setRange] = useState(monthRange);
   const [campusId, setCampusId] = useState<string>();
   const [groupBy, setGroupBy] = useState("SCHOOL");
@@ -340,7 +342,9 @@ export function ReportsPage({
   });
 
   const schools = capabilities.data?.schools ?? [];
-  const school = schools.find((item) => item.id === schoolId) ?? schools[0];
+  const school = schoolId
+    ? schools.find((item) => item.id === schoolId)
+    : schools[0];
   const current = school?.id;
   const campusOptions = school?.campuses ?? [];
   const validRange = !!range.from && !!range.to && range.from <= range.to;
@@ -497,7 +501,16 @@ export function ReportsPage({
   );
 
   function exportButton(exportType: string) {
-    if (!canExport || !current) return null;
+    if (!canExport || !current || !validRange) return null;
+    const active = {
+      daily,
+      summary,
+      academic,
+      attendance,
+      room,
+      templates: template,
+    }[tab];
+    if (!active.isSuccess) return null;
     return (
       <PersistentCsvExportButton
         exportType={exportType as never}
@@ -598,20 +611,22 @@ export function ReportsPage({
         }
       />
       <Toolbar>
-        <Select
-          aria-label="归属学校"
-          style={{ width: 200 }}
-          value={current}
-          options={schools.map((item) => ({
-            value: item.id,
-            label: item.name,
-          }))}
-          onChange={(value) => {
-            setSchoolId(value);
-            setCampusId(undefined);
-            setRoomCampuses([]);
-          }}
-        />
+        {!globalSchool && (
+          <Select
+            aria-label="归属学校"
+            style={{ width: 200 }}
+            value={current}
+            options={schools.map((item) => ({
+              value: item.id,
+              label: item.name,
+            }))}
+            onChange={(value) => {
+              setSchoolId(value);
+              setCampusId(undefined);
+              setRoomCampuses([]);
+            }}
+          />
+        )}
         <Input
           aria-label="开始日期"
           type="date"
@@ -638,7 +653,7 @@ export function ReportsPage({
         />
       </Toolbar>
       {!validRange ? (
-        <Alert type="warning" showIcon title="结束日期不能早于开始日期" />
+        <Alert type="warning" showIcon title="请选择有效的起止日期" />
       ) : null}
 
       {tab === "daily" ? (
@@ -655,59 +670,74 @@ export function ReportsPage({
           {daily.error ? (
             <Alert type="error" showIcon title={daily.error.message} />
           ) : null}
-          <StatStrip
-            items={[
-              { label: "报名", value: daily.data?.totals.enrolledCount ?? 0 },
-              {
-                label: "收款金额",
-                value: daily.data?.totals.receiptAmount ?? "0.00",
-              },
-              {
-                label: "退费金额",
-                value: daily.data?.totals.refundAmount ?? "0.00",
-              },
-              { label: "课次", value: daily.data?.totals.lessonCount ?? 0 },
-              {
-                label: "耗课课时",
-                value: daily.data?.totals.consumptionHours ?? "0.0",
-              },
-              {
-                label: "在读学员",
-                value: daily.data?.totals.activeStudentCount ?? 0,
-              },
-            ]}
-          />
-          <Table<{ day: string; metrics: Metrics }>
-            rowKey={(row) => row.day}
-            size="small"
-            loading={daily.isFetching}
-            dataSource={daily.data?.rows ?? []}
-            pagination={false}
-            scroll={{ x: 1200 }}
-            columns={[
-              { title: "日期", dataIndex: "day", fixed: "left", width: 120 },
-              ...metricColumns<{ day: string; metrics: Metrics }>(METRIC_ORDER),
-            ]}
-          />
-          <Typography.Title level={5}>区间内各校区合计</Typography.Title>
-          <Table<{ campusName: string; metrics: Metrics }>
-            rowKey={(row) => row.campusName}
-            size="small"
-            dataSource={daily.data?.campuses ?? []}
-            pagination={false}
-            scroll={{ x: 1200 }}
-            columns={[
-              {
-                title: "校区",
-                dataIndex: "campusName",
-                fixed: "left",
-                width: 160,
-              },
-              ...metricColumns<{ campusName: string; metrics: Metrics }>(
-                METRIC_ORDER,
-              ),
-            ]}
-          />
+          {daily.isLoading && <LoadingBlock>正在加载报表…</LoadingBlock>}
+          {daily.isSuccess && (
+            <>
+              <StatStrip
+                items={[
+                  {
+                    label: "报名",
+                    value: daily.data?.totals.enrolledCount ?? 0,
+                  },
+                  {
+                    label: "收款金额",
+                    value: daily.data?.totals.receiptAmount ?? "0.00",
+                  },
+                  {
+                    label: "退费金额",
+                    value: daily.data?.totals.refundAmount ?? "0.00",
+                  },
+                  { label: "课次", value: daily.data?.totals.lessonCount ?? 0 },
+                  {
+                    label: "耗课课时",
+                    value: daily.data?.totals.consumptionHours ?? "0.0",
+                  },
+                  {
+                    label: "在读学员",
+                    value: daily.data?.totals.activeStudentCount ?? 0,
+                  },
+                ]}
+              />
+              <Table<{ day: string; metrics: Metrics }>
+                rowKey={(row) => row.day}
+                size="small"
+                loading={daily.isFetching}
+                dataSource={daily.data?.rows ?? []}
+                pagination={false}
+                scroll={{ x: 1200 }}
+                columns={[
+                  {
+                    title: "日期",
+                    dataIndex: "day",
+                    fixed: "left",
+                    width: 120,
+                  },
+                  ...metricColumns<{ day: string; metrics: Metrics }>(
+                    METRIC_ORDER,
+                  ),
+                ]}
+              />
+              <Typography.Title level={5}>区间内各校区合计</Typography.Title>
+              <Table<{ campusName: string; metrics: Metrics }>
+                rowKey={(row) => row.campusName}
+                size="small"
+                dataSource={daily.data?.campuses ?? []}
+                pagination={false}
+                scroll={{ x: 1200 }}
+                columns={[
+                  {
+                    title: "校区",
+                    dataIndex: "campusName",
+                    fixed: "left",
+                    width: 160,
+                  },
+                  ...metricColumns<{ campusName: string; metrics: Metrics }>(
+                    METRIC_ORDER,
+                  ),
+                ]}
+              />
+            </>
+          )}
         </Panel>
       ) : null}
 
@@ -741,59 +771,74 @@ export function ReportsPage({
           {summary.error ? (
             <Alert type="error" showIcon title={summary.error.message} />
           ) : null}
-          <StatStrip
-            items={[
-              { label: "分组数", value: summary.data?.rows.length ?? 0 },
-              { label: "报名", value: summary.data?.totals.enrolledCount ?? 0 },
-              {
-                label: "收款金额",
-                value: summary.data?.totals.receiptAmount ?? "0.00",
-              },
-              { label: "课次", value: summary.data?.totals.lessonCount ?? 0 },
-            ]}
-          />
-          <Table<{ groupKey: string; groupLabel: string; metrics: Metrics }>
-            rowKey={(row) => row.groupKey || "全部"}
-            size="small"
-            loading={summary.isFetching}
-            dataSource={summary.data?.rows ?? []}
-            pagination={false}
-            scroll={{ x: 1400 }}
-            columns={[
-              {
-                title: "分组",
-                dataIndex: "groupLabel",
-                fixed: "left",
-                width: 180,
-              },
-              ...metricColumns<SummaryRowView>(
-                summary.data?.metrics ?? METRIC_ORDER,
-              ),
-              {
-                title: "下钻",
-                key: "drill",
-                width: 160,
-                render: (_: unknown, row: { groupKey: string }) => (
-                  <Space>
-                    <Select
-                      size="small"
-                      placeholder="选择指标"
-                      style={{ width: 110 }}
-                      options={(summary.data?.metrics ?? METRIC_ORDER)
-                        .filter((key) => METRIC_LABEL[key])
-                        .map((key) => ({
-                          value: key,
-                          label: METRIC_LABEL[key],
-                        }))}
-                      onChange={(metric) =>
-                        setDrill({ metric, groupKey: row.groupKey, page: 1 })
-                      }
-                    />
-                  </Space>
-                ),
-              },
-            ]}
-          />
+          {summary.isLoading && <LoadingBlock>正在加载报表…</LoadingBlock>}
+          {summary.isSuccess && (
+            <>
+              <StatStrip
+                items={[
+                  { label: "分组数", value: summary.data?.rows.length ?? 0 },
+                  {
+                    label: "报名",
+                    value: summary.data?.totals.enrolledCount ?? 0,
+                  },
+                  {
+                    label: "收款金额",
+                    value: summary.data?.totals.receiptAmount ?? "0.00",
+                  },
+                  {
+                    label: "课次",
+                    value: summary.data?.totals.lessonCount ?? 0,
+                  },
+                ]}
+              />
+              <Table<{ groupKey: string; groupLabel: string; metrics: Metrics }>
+                rowKey={(row) => row.groupKey || "全部"}
+                size="small"
+                loading={summary.isFetching}
+                dataSource={summary.data?.rows ?? []}
+                pagination={false}
+                scroll={{ x: 1400 }}
+                columns={[
+                  {
+                    title: "分组",
+                    dataIndex: "groupLabel",
+                    fixed: "left",
+                    width: 180,
+                  },
+                  ...metricColumns<SummaryRowView>(
+                    summary.data?.metrics ?? METRIC_ORDER,
+                  ),
+                  {
+                    title: "下钻",
+                    key: "drill",
+                    width: 160,
+                    render: (_: unknown, row: { groupKey: string }) => (
+                      <Space>
+                        <Select
+                          size="small"
+                          placeholder="选择指标"
+                          style={{ width: 110 }}
+                          options={(summary.data?.metrics ?? METRIC_ORDER)
+                            .filter((key) => METRIC_LABEL[key])
+                            .map((key) => ({
+                              value: key,
+                              label: METRIC_LABEL[key],
+                            }))}
+                          onChange={(metric) =>
+                            setDrill({
+                              metric,
+                              groupKey: row.groupKey,
+                              page: 1,
+                            })
+                          }
+                        />
+                      </Space>
+                    ),
+                  },
+                ]}
+              />
+            </>
+          )}
         </Panel>
       ) : null}
 
@@ -811,115 +856,123 @@ export function ReportsPage({
           {academic.error ? (
             <Alert type="error" showIcon title={academic.error.message} />
           ) : null}
-          <StatStrip
-            items={[
-              { label: "班级", value: academic.data?.classCount ?? 0 },
-              { label: "课次", value: academic.data?.lessonCount ?? 0 },
-              {
-                label: "出勤率",
-                value: academic.data?.attendanceRate ?? "0.0%",
-              },
-              { label: "退班", value: academic.data?.withdrawnCount ?? 0 },
-              { label: "转班", value: academic.data?.transferredCount ?? 0 },
-              {
-                label: "课时余量",
-                value: academic.data?.hoursBalance ?? "0.0",
-              },
-              {
-                label: "金额余量",
-                value: academic.data?.amountBalance ?? "0.00",
-              },
-            ]}
-          />
-          <Typography.Title level={5}>班级状态分布</Typography.Title>
-          <Table<{ status: string; label: string; count: number }>
-            rowKey={(row) => row.status}
-            size="small"
-            pagination={false}
-            dataSource={academic.data?.classStatusCounts ?? []}
-            columns={[
-              { title: "状态", dataIndex: "label", width: 160 },
-              { title: "班级数", dataIndex: "count", align: "right" },
-            ]}
-          />
-          <Typography.Title level={5}>班级明细</Typography.Title>
-          <Table<AcademicClass>
-            rowKey={(row) => row.classId}
-            size="small"
-            loading={academic.isFetching}
-            dataSource={academic.data?.classes ?? []}
-            pagination={false}
-            scroll={{ x: 1200 }}
-            columns={[
-              {
-                title: "班级",
-                dataIndex: "className",
-                fixed: "left",
-                width: 200,
-              },
-              {
-                title: "状态",
-                dataIndex: "statusLabel",
-                width: 100,
-                render: (value: string) => <Tag>{value}</Tag>,
-              },
-              { title: "教师", dataIndex: "teacherName", width: 120 },
-              {
-                title: "课次",
-                dataIndex: "lessonCount",
-                align: "right",
-                width: 90,
-              },
-              {
-                title: "出勤率",
-                dataIndex: "attendanceRate",
-                align: "right",
-                width: 100,
-              },
-              {
-                title: "学员",
-                dataIndex: "studentCount",
-                align: "right",
-                width: 90,
-              },
-              {
-                title: "总课时",
-                dataIndex: "totalHours",
-                align: "right",
-                width: 110,
-              },
-              {
-                title: "已耗课时",
-                dataIndex: "consumedHours",
-                align: "right",
-                width: 110,
-              },
-              {
-                title: "课时余量",
-                dataIndex: "hoursBalance",
-                align: "right",
-                width: 110,
-              },
-              {
-                title: "总金额",
-                dataIndex: "totalAmount",
-                align: "right",
-                width: 130,
-              },
-              {
-                title: "已耗金额",
-                dataIndex: "consumedAmount",
-                align: "right",
-                width: 130,
-              },
-              {
-                title: "金额余量",
-                dataIndex: "amountBalance",
-                align: "right",
-                width: 130,
-              },
-            ]}
-          />
+          {academic.isLoading && <LoadingBlock>正在加载报表…</LoadingBlock>}
+          {academic.isSuccess && (
+            <>
+              <StatStrip
+                items={[
+                  { label: "班级", value: academic.data?.classCount ?? 0 },
+                  { label: "课次", value: academic.data?.lessonCount ?? 0 },
+                  {
+                    label: "出勤率",
+                    value: academic.data?.attendanceRate ?? "0.0%",
+                  },
+                  { label: "退班", value: academic.data?.withdrawnCount ?? 0 },
+                  {
+                    label: "转班",
+                    value: academic.data?.transferredCount ?? 0,
+                  },
+                  {
+                    label: "课时余量",
+                    value: academic.data?.hoursBalance ?? "0.0",
+                  },
+                  {
+                    label: "金额余量",
+                    value: academic.data?.amountBalance ?? "0.00",
+                  },
+                ]}
+              />
+              <Typography.Title level={5}>班级状态分布</Typography.Title>
+              <Table<{ status: string; label: string; count: number }>
+                rowKey={(row) => row.status}
+                size="small"
+                pagination={false}
+                dataSource={academic.data?.classStatusCounts ?? []}
+                columns={[
+                  { title: "状态", dataIndex: "label", width: 160 },
+                  { title: "班级数", dataIndex: "count", align: "right" },
+                ]}
+              />
+              <Typography.Title level={5}>班级明细</Typography.Title>
+              <Table<AcademicClass>
+                rowKey={(row) => row.classId}
+                size="small"
+                loading={academic.isFetching}
+                dataSource={academic.data?.classes ?? []}
+                pagination={false}
+                scroll={{ x: 1200 }}
+                columns={[
+                  {
+                    title: "班级",
+                    dataIndex: "className",
+                    fixed: "left",
+                    width: 200,
+                  },
+                  {
+                    title: "状态",
+                    dataIndex: "statusLabel",
+                    width: 100,
+                    render: (value: string) => <Tag>{value}</Tag>,
+                  },
+                  { title: "教师", dataIndex: "teacherName", width: 120 },
+                  {
+                    title: "课次",
+                    dataIndex: "lessonCount",
+                    align: "right",
+                    width: 90,
+                  },
+                  {
+                    title: "出勤率",
+                    dataIndex: "attendanceRate",
+                    align: "right",
+                    width: 100,
+                  },
+                  {
+                    title: "学员",
+                    dataIndex: "studentCount",
+                    align: "right",
+                    width: 90,
+                  },
+                  {
+                    title: "总课时",
+                    dataIndex: "totalHours",
+                    align: "right",
+                    width: 110,
+                  },
+                  {
+                    title: "已耗课时",
+                    dataIndex: "consumedHours",
+                    align: "right",
+                    width: 110,
+                  },
+                  {
+                    title: "课时余量",
+                    dataIndex: "hoursBalance",
+                    align: "right",
+                    width: 110,
+                  },
+                  {
+                    title: "总金额",
+                    dataIndex: "totalAmount",
+                    align: "right",
+                    width: 130,
+                  },
+                  {
+                    title: "已耗金额",
+                    dataIndex: "consumedAmount",
+                    align: "right",
+                    width: 130,
+                  },
+                  {
+                    title: "金额余量",
+                    dataIndex: "amountBalance",
+                    align: "right",
+                    width: 130,
+                  },
+                ]}
+              />
+            </>
+          )}
         </Panel>
       ) : null}
 
@@ -954,84 +1007,94 @@ export function ReportsPage({
           {attendance.error ? (
             <Alert type="error" showIcon title={attendance.error.message} />
           ) : null}
-          <StatStrip
-            items={[
-              { label: "课次", value: attendance.data?.lessonCount ?? 0 },
-              {
-                label: "应到人次",
-                value: attendance.data?.enrollmentCount ?? 0,
-              },
-              { label: "出勤", value: attendance.data?.presentCount ?? 0 },
-              { label: "缺勤", value: attendance.data?.absentCount ?? 0 },
-              { label: "请假", value: attendance.data?.leaveCount ?? 0 },
-              {
-                label: "出勤率",
-                value: attendance.data?.attendanceRate ?? "0.0%",
-              },
-              {
-                label: "统计截止点",
-                value: attendance.data?.asOf ?? (asOf || "-"),
-              },
-            ]}
-          />
-          <Table<AttendanceRow>
-            rowKey={(row) =>
-              row.period + "|" + row.className + "|" + row.teacherName
-            }
-            size="small"
-            loading={attendance.isFetching}
-            dataSource={attendance.data?.rows ?? []}
-            pagination={false}
-            scroll={{ x: 1200 }}
-            columns={[
-              { title: "时段", dataIndex: "period", fixed: "left", width: 120 },
-              { title: "班级", dataIndex: "className", width: 200 },
-              { title: "教师", dataIndex: "teacherName", width: 120 },
-              { title: "校区", dataIndex: "campusName", width: 140 },
-              {
-                title: "课次",
-                dataIndex: "lessonCount",
-                align: "right",
-                width: 90,
-              },
-              {
-                title: "应到",
-                dataIndex: "enrollmentCount",
-                align: "right",
-                width: 90,
-              },
-              {
-                title: "出勤",
-                dataIndex: "presentCount",
-                align: "right",
-                width: 90,
-              },
-              {
-                title: "部分",
-                dataIndex: "partialCount",
-                align: "right",
-                width: 90,
-              },
-              {
-                title: "缺勤",
-                dataIndex: "absentCount",
-                align: "right",
-                width: 90,
-              },
-              {
-                title: "请假",
-                dataIndex: "leaveCount",
-                align: "right",
-                width: 90,
-              },
-              {
-                title: "出勤率",
-                dataIndex: "attendanceRate",
-                align: "right",
-                width: 100,
-              },
-            ]}
-          />
+          {attendance.isLoading && <LoadingBlock>正在加载报表…</LoadingBlock>}
+          {attendance.isSuccess && (
+            <>
+              <StatStrip
+                items={[
+                  { label: "课次", value: attendance.data?.lessonCount ?? 0 },
+                  {
+                    label: "应到人次",
+                    value: attendance.data?.enrollmentCount ?? 0,
+                  },
+                  { label: "出勤", value: attendance.data?.presentCount ?? 0 },
+                  { label: "缺勤", value: attendance.data?.absentCount ?? 0 },
+                  { label: "请假", value: attendance.data?.leaveCount ?? 0 },
+                  {
+                    label: "出勤率",
+                    value: attendance.data?.attendanceRate ?? "0.0%",
+                  },
+                  {
+                    label: "统计截止点",
+                    value: attendance.data?.asOf ?? (asOf || "-"),
+                  },
+                ]}
+              />
+              <Table<AttendanceRow>
+                rowKey={(row) =>
+                  row.period + "|" + row.className + "|" + row.teacherName
+                }
+                size="small"
+                loading={attendance.isFetching}
+                dataSource={attendance.data?.rows ?? []}
+                pagination={false}
+                scroll={{ x: 1200 }}
+                columns={[
+                  {
+                    title: "时段",
+                    dataIndex: "period",
+                    fixed: "left",
+                    width: 120,
+                  },
+                  { title: "班级", dataIndex: "className", width: 200 },
+                  { title: "教师", dataIndex: "teacherName", width: 120 },
+                  { title: "校区", dataIndex: "campusName", width: 140 },
+                  {
+                    title: "课次",
+                    dataIndex: "lessonCount",
+                    align: "right",
+                    width: 90,
+                  },
+                  {
+                    title: "应到",
+                    dataIndex: "enrollmentCount",
+                    align: "right",
+                    width: 90,
+                  },
+                  {
+                    title: "出勤",
+                    dataIndex: "presentCount",
+                    align: "right",
+                    width: 90,
+                  },
+                  {
+                    title: "部分",
+                    dataIndex: "partialCount",
+                    align: "right",
+                    width: 90,
+                  },
+                  {
+                    title: "缺勤",
+                    dataIndex: "absentCount",
+                    align: "right",
+                    width: 90,
+                  },
+                  {
+                    title: "请假",
+                    dataIndex: "leaveCount",
+                    align: "right",
+                    width: 90,
+                  },
+                  {
+                    title: "出勤率",
+                    dataIndex: "attendanceRate",
+                    align: "right",
+                    width: 100,
+                  },
+                ]}
+              />
+            </>
+          )}
         </Panel>
       ) : null}
 

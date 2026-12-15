@@ -1,3 +1,4 @@
+import { useSchoolId } from "../../app/school";
 import { Alert, Button, Space, Table, Typography } from "antd";
 import { useQuery } from "@tanstack/react-query";
 import { useMemo, useState } from "react";
@@ -65,7 +66,7 @@ export function FollowupPlanWorkspace({
 }) {
   const navigate = useNavigate();
   const schools = useCustomerSchools(onUnauthorized);
-  const [schoolId, setSchoolId] = useState<string>();
+  const [schoolId, setSchoolId, globalSchool] = useSchoolId();
   const current = schoolId ?? schools.schools[0]?.id;
   const [page, setPage] = useState(0);
 
@@ -190,14 +191,16 @@ export function FollowupPlanWorkspace({
       ) : null}
       <Panel ariaLabel="待跟进条件">
         <Space wrap>
-          <CustomerSchoolSelect
-            schools={schools.schools}
-            value={current}
-            onChange={(value) => {
-              setSchoolId(value);
-              setPage(0);
-            }}
-          />
+          {!globalSchool && (
+            <CustomerSchoolSelect
+              schools={schools.schools}
+              value={current}
+              onChange={(value) => {
+                setSchoolId(value);
+                setPage(0);
+              }}
+            />
+          )}
           <Button
             onClick={() => void plans.refetch()}
             loading={plans.isFetching}

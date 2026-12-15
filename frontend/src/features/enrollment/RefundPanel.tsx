@@ -45,6 +45,9 @@ export function RefundPanel({
   receipts = [],
   netAmount,
   version,
+  canApplyRefund = true,
+  canPayRefund = true,
+  canReconcile = true,
   canMaintainGoods = false,
   canRefundGoods = false,
   canReviewGoods = false,
@@ -61,6 +64,9 @@ export function RefundPanel({
   netAmount?: string;
   /** 报名当前版本号；原售价纠错按它做并发校验。 */
   version?: number;
+  canApplyRefund?: boolean;
+  canPayRefund?: boolean;
+  canReconcile?: boolean;
   canMaintainGoods?: boolean;
   canRefundGoods?: boolean;
   canReviewGoods?: boolean;
@@ -76,7 +82,7 @@ export function RefundPanel({
   const [feeRefund, setFeeRefund] = useState(false);
 
   const balance = useQuery({
-    queryKey: ["refund-balance", studentId],
+    queryKey: ["balance", studentId],
     queryFn: async ({ signal }) => {
       const { data, response } = await api.GET("/api/funds/balance", {
         params: { query: { studentId } },
@@ -91,6 +97,7 @@ export function RefundPanel({
     },
   });
   const reconciliation = useQuery({
+    enabled: canReconcile,
     queryKey: ["enrollment-reconciliation", enrollmentId],
     queryFn: async ({ signal }) => {
       const { data, response } = await api.GET(
@@ -173,7 +180,7 @@ export function RefundPanel({
       }
       await refunds.refetch();
       await balance.refetch();
-      await reconciliation.refetch();
+      if (canReconcile) await reconciliation.refetch();
       onChanged();
     } catch (failure) {
       // 会话在 csrf 阶段失效时不会再进入上面的 401 分支，必须在这里分流回登录页。
@@ -194,7 +201,10 @@ export function RefundPanel({
   );
   const consumedAmount = Number(reconciliation.data?.consumedAmount ?? 0);
   const refundableCap =
-    netAmount === undefined || fees.data === undefined || !reconciliation.data
+    netAmount === undefined ||
+    fees.data === undefined ||
+    !canReconcile ||
+    !reconciliation.data
       ? null
       : Math.max(0, Number(netAmount) - serviceFeeRefundable - consumedAmount);
   const latestReceiptMonth = receipts.reduce(
@@ -221,10 +231,12 @@ export function RefundPanel({
           {refundableCap === null ? "—" : refundableCap.toFixed(2)}
         </Descriptions.Item>
         <Descriptions.Item label="已消费金额">
-          {reconciliation.data?.consumedAmount ?? "—"}
+          {canReconcile
+            ? (reconciliation.data?.consumedAmount ?? "—")
+            : "无教务查看权限"}
         </Descriptions.Item>
         <Descriptions.Item label="剩余课时">
-          {reconciliation.data?.remainingHours ?? "—"}
+          {canReconcile ? (reconciliation.data?.remainingHours ?? "—") : "—"}
         </Descriptions.Item>
       </Descriptions>
       <Typography.Paragraph type="secondary" style={{ marginTop: 8 }}>
@@ -236,21 +248,30 @@ export function RefundPanel({
         <Alert title={error} type="error" showIcon style={{ marginTop: 8 }} />
       ) : null}
       <Space wrap style={{ marginTop: 12 }}>
-        <Button onClick={() => setCancelling(true)}>退课时并退回账户</Button>
-        {fees.data?.length ? (
-          <Button
-            disabled={!fees.data.some((item) => Number(item.refundable) > 0)}
-            onClick={() => setFeeRefund(true)}
-          >
-            按项目退服务费
-          </Button>
-        ) : null}
-        <Button
-          disabled={!balance.data || Number(balance.data.available) <= 0}
-          onClick={() => setPreparing(true)}
-        >
-          准备现金退款
-        </Button>
+        {canApplyRefund && (
+          <>
+            {" "}
+            <Button onClick={() => setCancelling(true)}>
+              退课时并退回账户
+            </Button>
+            {fees.data?.length ? (
+              <Button
+                disabled={
+                  !fees.data.some((item) => Number(item.refundable) > 0)
+                }
+                onClick={() => setFeeRefund(true)}
+              >
+                按项目退服务费
+              </Button>
+            ) : null}
+            <Button
+              disabled={!balance.data || Number(balance.data.available) <= 0}
+              onClick={() => setPreparing(true)}
+            >
+              准备现金退款
+            </Button>
+          </>
+        )}{" "}
         <Button
           onClick={() => void refunds.refetch()}
           loading={refunds.isFetching}
@@ -271,7 +292,7 @@ export function RefundPanel({
             setFeeRefund(false);
             void fees.refetch();
             void balance.refetch();
-            void reconciliation.refetch();
+            if (canReconcile) void reconciliation.refetch();
             onChanged();
           }}
         />
@@ -307,7 +328,7 @@ export function RefundPanel({
             key: "actions",
             render: (_: unknown, refund: CashRefundView) => (
               <Space wrap>
-                {refund.status === "PREPARED" ? (
+                {refund.status === "PREPARED" && canPayRefund ? (
                   <>
                     <Button size="small" onClick={() => setPaying(refund)}>
                       确认已付
@@ -403,7 +424,7 @@ export function RefundPanel({
             setCancelling(false);
             void balance.refetch();
             void refunds.refetch();
-            void reconciliation.refetch();
+            if (canReconcile) void reconciliation.refetch();
             onChanged();
           }}
           onError={setError}

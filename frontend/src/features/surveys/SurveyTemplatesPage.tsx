@@ -1,3 +1,4 @@
+import { useSchoolId } from "../../app/school";
 import { useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { Alert, App as AntApp, Button, Input, Select, Table } from "antd";
@@ -49,7 +50,7 @@ export function SurveyTemplatesPage({
   const canMaintain =
     !!permissions?.grantedActions?.includes("SURVEY_MAINTAIN");
 
-  const [schoolId, setSchoolId] = useState<string | undefined>();
+  const [schoolId, setSchoolId, globalSchool] = useSchoolId();
   const [keywordInput, setKeywordInput] = useState("");
   const [keyword, setKeyword] = useState("");
   const [status, setStatus] = useState<SurveyStatus | "">("");
@@ -238,20 +239,22 @@ export function SurveyTemplatesPage({
         description="配置学校级问卷模板，下发到全校或班级收集满意度、课程评价等反馈；发布后题目固化，改题需新建版本。"
         actions={
           <div className={styles.actions}>
-            <Select
-              allowClear
-              placeholder="全部学校"
-              style={{ width: 180 }}
-              value={schoolId}
-              onChange={(value?: string) => {
-                setSchoolId(value);
-                setPage(0);
-              }}
-              options={schools.map((school) => ({
-                value: school.id,
-                label: school.name,
-              }))}
-            />
+            {!globalSchool && (
+              <Select
+                allowClear
+                placeholder="全部学校"
+                style={{ width: 180 }}
+                value={schoolId}
+                onChange={(value?: string) => {
+                  setSchoolId(value);
+                  setPage(0);
+                }}
+                options={schools.map((school) => ({
+                  value: school.id,
+                  label: school.name,
+                }))}
+              />
+            )}
             <Button
               type="primary"
               disabled={!canMaintain}

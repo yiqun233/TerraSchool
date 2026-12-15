@@ -1,3 +1,4 @@
+import { useSchoolId } from "../../app/school";
 import {
   Alert,
   Button,
@@ -350,7 +351,7 @@ export function AuditCenter({
 
   const today = new Date();
   const [tab, setTab] = useState<TabKey>("events");
-  const [schoolId, setSchoolId] = useState<string>();
+  const [schoolId, setSchoolId, globalSchool] = useSchoolId();
   const [from, setFrom] = useState(() =>
     isoDay(new Date(today.getFullYear(), today.getMonth(), 1)),
   );
@@ -482,21 +483,23 @@ export function AuditCenter({
       />
       <Panel ariaLabel="审计筛选">
         <Space wrap>
-          <Select
-            aria-label="学校"
-            allowClear
-            placeholder="全部可读学校"
-            style={{ minWidth: 200 }}
-            value={schoolId}
-            onChange={(value) => {
-              setSchoolId(value);
-              resetPage();
-            }}
-            options={schools.map((school) => ({
-              value: school.id,
-              label: school.name,
-            }))}
-          />
+          {!globalSchool && (
+            <Select
+              aria-label="学校"
+              allowClear
+              placeholder="全部可读学校"
+              style={{ minWidth: 200 }}
+              value={schoolId}
+              onChange={(value) => {
+                setSchoolId(value);
+                resetPage();
+              }}
+              options={schools.map((school) => ({
+                value: school.id,
+                label: school.name,
+              }))}
+            />
+          )}
           <Input
             aria-label="开始日期"
             type="date"

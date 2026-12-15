@@ -492,6 +492,12 @@ it("考勤确认带入顾问已保存的部分出勤，关闭课次单独提交�
     />,
   );
   await user.click(screen.getAllByRole("button", { name: /关闭课次/ })[0]);
+  expect(
+    post.mock.calls.some(
+      (call) => call[0] === "/api/teaching/lessons/{id}/close",
+    ),
+  ).toBe(false);
+  await user.click(await screen.findByText("确认固化"));
   await waitFor(() =>
     expect(
       post.mock.calls.some(

@@ -1,3 +1,4 @@
+import { useSchoolId } from "../../app/school";
 import { useState } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import type { ColumnsType } from "antd/es/table";
@@ -83,7 +84,7 @@ export function PayrollWorkspace({
   const canRead = !!permissions?.grantedActions?.includes("PAYROLL_READ");
   const canMaintain =
     !!permissions?.grantedActions?.includes("PAYROLL_MAINTAIN");
-  const [schoolId, setSchoolId] = useState<string>();
+  const [schoolId, setSchoolId, globalSchool] = useSchoolId();
   const [period, setPeriod] = useState(() => currentPeriod());
   const [selectedRunId, setSelectedRunId] = useState<string>();
   const [notice, setNotice] = useState("");
@@ -476,19 +477,21 @@ export function PayrollWorkspace({
         }
       />
       <Toolbar>
-        <Select
-          aria-label="归属学校"
-          style={{ width: 200 }}
-          value={current}
-          options={schools.map((item) => ({
-            value: item.id,
-            label: item.name,
-          }))}
-          onChange={(value) => {
-            setSchoolId(value);
-            setSelectedRunId(undefined);
-          }}
-        />
+        {!globalSchool && (
+          <Select
+            aria-label="归属学校"
+            style={{ width: 200 }}
+            value={current}
+            options={schools.map((item) => ({
+              value: item.id,
+              label: item.name,
+            }))}
+            onChange={(value) => {
+              setSchoolId(value);
+              setSelectedRunId(undefined);
+            }}
+          />
+        )}
         <Input
           aria-label="课酬月份"
           type="month"

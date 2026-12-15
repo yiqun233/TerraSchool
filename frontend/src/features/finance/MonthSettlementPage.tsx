@@ -1,3 +1,4 @@
+import { useSchoolId } from "../../app/school";
 import { useState } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import {
@@ -110,7 +111,7 @@ export function MonthSettlementPage({
 }) {
   const { permissions } = useSession();
   const queryClient = useQueryClient();
-  const [schoolId, setSchoolId] = useState<string>();
+  const [schoolId, setSchoolId, globalSchool] = useSchoolId();
   const [period, setPeriod] = useState(currentPeriod);
   const [message, setMessage] = useState<string>();
   const [busy, setBusy] = useState(false);
@@ -303,9 +304,9 @@ export function MonthSettlementPage({
       />
     );
 
-  const data = preview.data;
+  const data = preview.isSuccess && validPeriod ? preview.data : undefined;
   const settlement = data?.settlement ?? null;
-  const historyRows = history.data ?? [];
+  const historyRows = history.isSuccess ? (history.data ?? []) : [];
   const historyColumns: TableColumnsType<MonthSettlementView> = [
     { title: "期间", dataIndex: "period", width: 96 },
     {
@@ -405,7 +406,7 @@ export function MonthSettlementPage({
             {canMaintain ? (
               <Button
                 type="primary"
-                disabled={busy || !validPeriod || !!settlement}
+                disabled={busy || !data || preview.isFetching || !!settlement}
                 onClick={() => void solidly()}
               >
                 {settlement ? "本月已固化" : "固化为快照"}
@@ -436,16 +437,18 @@ export function MonthSettlementPage({
         }
       />
       <Toolbar>
-        <Select
-          aria-label="归属学校"
-          style={{ width: 220 }}
-          value={current}
-          options={schools.map((item) => ({
-            value: item.id,
-            label: item.name,
-          }))}
-          onChange={(value) => setSchoolId(value)}
-        />
+        {!globalSchool && (
+          <Select
+            aria-label="归属学校"
+            style={{ width: 220 }}
+            value={current}
+            options={schools.map((item) => ({
+              value: item.id,
+              label: item.name,
+            }))}
+            onChange={(value) => setSchoolId(value)}
+          />
+        )}
         <Input
           aria-label="结算月份"
           type="month"
@@ -465,9 +468,9 @@ export function MonthSettlementPage({
               " · v" +
               settlement.version}
           </Tag>
-        ) : (
+        ) : data ? (
           <Tag>本月尚未固化</Tag>
-        )}
+        ) : null}
       </Toolbar>
       {preview.error ? (
         <Alert type="error" showIcon title={preview.error.message} />
@@ -481,57 +484,88 @@ export function MonthSettlementPage({
           onClose={() => setMessage(undefined)}
         />
       ) : null}
-      <StatStrip
-        items={[
-          { label: "应收", value: data?.receivable ?? "0.00" },
-          { label: "原始应收", value: data?.receivableOriginal ?? "0.00" },
-          { label: "调整", value: data?.receivableAdjustment ?? "0.00" },
-          { label: "实收", value: data?.collected ?? "0.00" },
-          { label: "退费", value: data?.refunded ?? "0.00" },
-          { label: "余额", value: data?.balance ?? "0.00" },
-          { label: "购买课时", value: data?.lessonsPurchased ?? "0.00" },
-          { label: "消费课时", value: data?.lessonsConsumed ?? "0.00" },
-          { label: "剩余课时", value: data?.lessonsRemaining ?? "0.00" },
-        ]}
-      />
-      <Typography.Text type="secondary">
-        {"口径笔数：报名 " +
-          (data?.enrollmentCount ?? 0) +
-          " · 应收调整 " +
-          (data?.chargeCount ?? 0) +
-          " · 收款 " +
-          (data?.receiptCount ?? 0) +
-          " · 退款 " +
-          (data?.refundCount ?? 0) +
-          " · 消课 " +
-          (data?.consumptionCount ?? 0) +
-          (data?.generatedAt ? " · 生成于 " + data.generatedAt : "")}
-      </Typography.Text>
-      <Table<MonthSettlementView>
-        rowKey="id"
-        size="small"
-        loading={history.isFetching}
-        dataSource={historyRows}
-        pagination={false}
-        title={() => (
-          <Typography.Text strong>
-            最近 24 个月的月结快照（点击切换月份）
+      {preview.isLoading && <p role="status">正在计算本月汇总…</p>}
+      {data && (
+        <>
+          {" "}
+          <StatStrip
+            items={[
+              { label: "应收", value: data?.receivable ?? "0.00" },
+              { label: "原始应收", value: data?.receivableOriginal ?? "0.00" },
+              { label: "调整", value: data?.receivableAdjustment ?? "0.00" },
+              { label: "实收", value: data?.collected ?? "0.00" },
+              { label: "退费", value: data?.refunded ?? "0.00" },
+              { label: "余额", value: data?.balance ?? "0.00" },
+              { label: "购买课时", value: data?.lessonsPurchased ?? "0.00" },
+              { label: "消费课时", value: data?.lessonsConsumed ?? "0.00" },
+              { label: "剩余课时", value: data?.lessonsRemaining ?? "0.00" },
+            ]}
+          />
+          <Typography.Text type="secondary">
+            {"口径笔数：报名 " +
+              (data?.enrollmentCount ?? 0) +
+              " · 应收调整 " +
+              (data?.chargeCount ?? 0) +
+              " · 收款 " +
+              (data?.receiptCount ?? 0) +
+              " · 退款 " +
+              (data?.refundCount ?? 0) +
+              " · 消课 " +
+              (data?.consumptionCount ?? 0) +
+              (data?.generatedAt
+                ? " · 生成于 " +
+                  new Date(data.generatedAt).toLocaleString("zh-CN", {
+                    timeZone: "Asia/Shanghai",
+                  })
+                : "")}
           </Typography.Text>
-        )}
-        onRow={(row) => ({
-          onClick: () => setPeriod(row.period),
-          style: { cursor: "pointer" },
-        })}
-        columns={historyColumns}
-        scroll={{ x: 900 }}
-        footer={() =>
-          historyRows.length === 0 ? (
-            <Typography.Text type="secondary">
-              该学校尚无已固化的月结快照。
+        </>
+      )}
+      {history.error ? (
+        <Alert
+          showIcon
+          type="error"
+          title={history.error.message}
+          action={<Button onClick={() => void history.refetch()}>重试</Button>}
+        />
+      ) : (
+        <Table<MonthSettlementView>
+          rowKey="id"
+          size="small"
+          loading={history.isFetching}
+          dataSource={historyRows}
+          pagination={false}
+          title={() => (
+            <Typography.Text strong>
+              最近 24 个月的月结快照（点击切换月份）
             </Typography.Text>
-          ) : null
-        }
-      />
+          )}
+          onRow={(row) => ({
+            tabIndex: 0,
+            "aria-label": "查看 " + row.period + " 月结快照",
+            onKeyDown: (event) => {
+              if (
+                event.target === event.currentTarget &&
+                ["Enter", " "].includes(event.key)
+              ) {
+                event.preventDefault();
+                setPeriod(row.period);
+              }
+            },
+            onClick: () => setPeriod(row.period),
+            style: { cursor: "pointer" },
+          })}
+          columns={historyColumns}
+          scroll={{ x: 900 }}
+          footer={() =>
+            history.isSuccess && historyRows.length === 0 ? (
+              <Typography.Text type="secondary">
+                该学校尚无已固化的月结快照。
+              </Typography.Text>
+            ) : null
+          }
+        />
+      )}
       {settlement && settlement.snapshot ? (
         <details>
           <summary>

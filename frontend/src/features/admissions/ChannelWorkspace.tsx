@@ -1,3 +1,4 @@
+import { useSchoolId } from "../../app/school";
 import { useRef, useState } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import {
@@ -36,7 +37,7 @@ export function ChannelWorkspace({
   accountKey: string;
 }) {
   const client = useQueryClient();
-  const [schoolId, setSchoolId] = useState<string>();
+  const [schoolId, setSchoolId, globalSchool] = useSchoolId();
   const [page, setPage] = useState(0);
   const [name, setName] = useState("");
   const [addressId, setAddressId] = useState<string | null>(null);
@@ -276,22 +277,24 @@ export function ChannelWorkspace({
       <Panel
         ariaLabel="招生渠道列表"
         head={
-          <Select
-            aria-label="学校"
-            style={{ minWidth: 200 }}
-            value={current}
-            disabled={busy || !!pending}
-            options={visibleSchools.map((school) => ({
-              value: school.id,
-              label: school.name,
-            }))}
-            onChange={(value) => {
-              setSchoolId(value);
-              setAddressId(null);
-              setContactChannel(undefined);
-              setPage(0);
-            }}
-          />
+          !globalSchool && (
+            <Select
+              aria-label="学校"
+              style={{ minWidth: 200 }}
+              value={current}
+              disabled={busy || !!pending}
+              options={visibleSchools.map((school) => ({
+                value: school.id,
+                label: school.name,
+              }))}
+              onChange={(value) => {
+                setSchoolId(value);
+                setAddressId(null);
+                setContactChannel(undefined);
+                setPage(0);
+              }}
+            />
+          )
         }
         headEnd={
           canEdit ? (

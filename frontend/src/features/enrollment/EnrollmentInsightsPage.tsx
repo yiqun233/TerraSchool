@@ -1,3 +1,4 @@
+import { useSchoolId } from "../../app/school";
 import { useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { Alert, Button, Input, Select, Space, Table, Typography } from "antd";
@@ -131,7 +132,7 @@ export function EnrollmentInsightsPage({
 }: {
   onUnauthorized: () => void;
 }) {
-  const [schoolId, setSchoolId] = useState<string>();
+  const [schoolId, setSchoolId, globalSchool] = useSchoolId();
   const [page, setPage] = useState(0);
   const [selected, setSelected] = useState<EnrollmentRow>();
   const [from, setFrom] = useState("");
@@ -291,22 +292,24 @@ export function EnrollmentInsightsPage({
           </Button>
         }
       />
-      <Toolbar>
-        <Select
-          aria-label="归属学校"
-          style={{ width: 220 }}
-          value={current}
-          options={schools.map((item) => ({
-            value: item.id,
-            label: item.name,
-          }))}
-          onChange={(value) => {
-            setSchoolId(value);
-            setPage(0);
-            setSelected(undefined);
-          }}
-        />
-      </Toolbar>
+      {!globalSchool && (
+        <Toolbar>
+          <Select
+            aria-label="归属学校"
+            style={{ width: 220 }}
+            value={current}
+            options={schools.map((item) => ({
+              value: item.id,
+              label: item.name,
+            }))}
+            onChange={(value) => {
+              setSchoolId(value);
+              setPage(0);
+              setSelected(undefined);
+            }}
+          />
+        </Toolbar>
+      )}
       {message ? <Alert type="success" showIcon title={message} /> : null}
       <Panel
         ariaLabel="报名列表"

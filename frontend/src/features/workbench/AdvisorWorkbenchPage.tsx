@@ -1,3 +1,4 @@
+import { useSchoolId } from "../../app/school";
 import { useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import {
@@ -162,7 +163,7 @@ export function AdvisorWorkbenchPage({
   onUnauthorized: () => void;
 }) {
   const { permissions } = useSession();
-  const [schoolId, setSchoolId] = useState<string>();
+  const [schoolId, setSchoolId, globalSchool] = useSchoolId();
   const [tab, setTab] = useState("workbench");
   const [target, setTarget] = useState<DispatchTarget>();
   const [assignee, setAssignee] = useState<string>();
@@ -659,21 +660,23 @@ export function AdvisorWorkbenchPage({
           </Button>
         }
       />
-      <Toolbar>
-        <Select
-          aria-label="归属学校"
-          style={{ width: 220 }}
-          value={current}
-          options={options.map((item) => ({
-            value: item.id,
-            label: item.name,
-          }))}
-          onChange={(value) => {
-            setSchoolId(value);
-            setNotice(undefined);
-          }}
-        />
-      </Toolbar>
+      {!globalSchool && (
+        <Toolbar>
+          <Select
+            aria-label="归属学校"
+            style={{ width: 220 }}
+            value={current}
+            options={options.map((item) => ({
+              value: item.id,
+              label: item.name,
+            }))}
+            onChange={(value) => {
+              setSchoolId(value);
+              setNotice(undefined);
+            }}
+          />
+        </Toolbar>
+      )}
       <StatStrip
         items={[
           { label: "我的班级", value: view?.classes.length ?? 0 },

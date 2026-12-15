@@ -1,0 +1,54 @@
+-- 仅在独立的全新验收库内，和基础合成资料一起提交。
+CREATE TEMP TABLE qa_roles(code text, name text, login text, secret text, actions text) ON COMMIT DROP;
+INSERT INTO qa_roles VALUES @@ROLES@@;
+DO $qa$
+DECLARE
+  t uuid; h uuid; admin_id uuid; r record; a uuid; role_id_value uuid;
+  student_id_value uuid; guardian_id_value uuid; op uuid;
+BEGIN
+  IF current_database() <> 'teraschool_acceptance' THEN RAISE EXCEPTION 'wrong database'; END IF;
+  SELECT tenant_id,id INTO STRICT t,admin_id FROM identity.account WHERE login='local-admin';
+  SELECT id INTO STRICT h FROM organization.unit WHERE tenant_id=t AND name='演示学校（总部）';
+  UPDATE identity.tenant SET name='独立验收机构' WHERE id=t;
+  FOR r IN SELECT * FROM qa_roles LOOP
+    INSERT INTO identity.account(tenant_id,login,password_hash,tenant_admin)
+      VALUES(t,r.login,'{bcrypt}'||crypt(r.secret,gen_salt('bf',12)),r.code='START_ORG_ADMIN') RETURNING id INTO a;
+    INSERT INTO identity.permission_role(tenant_id,code,name) VALUES(t,r.code,r.name) RETURNING id INTO role_id_value;
+    INSERT INTO identity.role_action(tenant_id,role_id,action,effect)
+      SELECT t,role_id_value,x,'ALLOW' FROM unnest(string_to_array(r.actions,' ')) x;
+    INSERT INTO identity.account_role(tenant_id,account_id,role_id,school_id)
+      SELECT t,a,role_id_value,id FROM organization.unit WHERE tenant_id=t AND kind='SCHOOL'
+        AND (id=h OR r.code IN ('START_ORG_ADMIN','PRINCIPAL','START_FINANCE'));
+    INSERT INTO organization.employee(tenant_id,school_id,name,account_id) VALUES(t,h,'验收'||r.name,a);
+    IF r.code='START_ORG_ADMIN' THEN
+      INSERT INTO identity.account_permission(tenant_id,account_id,school_id,action,effect)
+        SELECT t,a,id,'AUTHORIZATION_MANAGE','ALLOW' FROM organization.unit WHERE tenant_id=t AND kind='SCHOOL';
+    ELSIF r.code='START_TEACHER' THEN
+      UPDATE organization.teacher SET employee_id=(SELECT id FROM organization.employee WHERE account_id=a)
+        WHERE school_id=h AND name='张老师';
+    ELSIF r.code='START_LEARNING_ADVISOR' THEN
+      UPDATE archive.student SET owner_id=a WHERE school_id=h AND student_no IN ('DEMO-0001','DEMO-0002');
+    END IF;
+  END LOOP;
+  UPDATE organization.employee SET manager_id=(SELECT id FROM organization.employee WHERE school_id=h AND name='验收课程顾问主管')
+    WHERE school_id=h AND name='验收课程顾问';
+  SELECT id INTO STRICT student_id_value FROM archive.student WHERE tenant_id=t AND student_no='DEMO-0001';
+  INSERT INTO identity.account(tenant_id,login,password_hash,account_kind)
+    VALUES(t,'qa-student','{bcrypt}'||crypt(@@qa-student@@,gen_salt('bf',12)),'STUDENT') RETURNING id INTO a;
+  INSERT INTO archive.student_account(tenant_id,student_id,account_id,login,bound_by,request_id,fingerprint)
+    VALUES(t,student_id_value,a,'qa-student',admin_id,uuidv7(),'seed');
+  INSERT INTO identity.account(tenant_id,login,password_hash,account_kind)
+    VALUES(t,'qa-guardian','{bcrypt}'||crypt(@@qa-guardian@@,gen_salt('bf',12)),'GUARDIAN') RETURNING id INTO a;
+  INSERT INTO archive.guardian(tenant_id,school_id,name,relation,phone,account_id,login,request_id,fingerprint)
+    VALUES(t,h,'验收家长','MOTHER','13800000001',a,'qa-guardian',uuidv7(),'seed') RETURNING id INTO guardian_id_value;
+  INSERT INTO archive.guardian_student(tenant_id,guardian_id,student_id,is_primary,bound_by,request_id,fingerprint)
+    VALUES(t,guardian_id_value,student_id_value,true,admin_id,uuidv7(),'seed');
+  INSERT INTO platform.operator(login,password_hash,display_name)
+    VALUES('qa-ops','{bcrypt}'||crypt(@@qa-ops@@,gen_salt('bf',12)),'验收运营') RETURNING id INTO op;
+  INSERT INTO platform.operator_permission(operator_id,action,effect)
+    SELECT op,x,'ALLOW' FROM unnest(ARRAY['TENANT_READ','TENANT_CREATE','TENANT_SUSPEND','TENANT_RESUME','PROVISIONING_READ']) x;
+  INSERT INTO platform.audit_event(operator_id,action,changed_fields,trace_id)
+    VALUES(op,'PLATFORM_OPERATOR_CREATED','login=qa-ops',uuidv7());
+END $qa$;
+CREATE TABLE dev.acceptance_ready(created_at timestamptz DEFAULT now());
+INSERT INTO dev.acceptance_ready DEFAULT VALUES;

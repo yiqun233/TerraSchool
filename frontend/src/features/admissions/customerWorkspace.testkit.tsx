@@ -39,6 +39,7 @@ export function fillText(element: HTMLElement, value: string) {
 
 export function renderWorkspace(
   client = new QueryClient({ defaultOptions: { queries: { retry: false } } }),
+  grantedActions: string[] = ["STUDENT_MAINTAIN", "CAMPAIGN_READ"],
 ) {
   return {
     client,
@@ -47,6 +48,7 @@ export function renderWorkspace(
         <MemoryRouter>
           <CustomerWorkspace
             accountKey="tenant:user"
+            grantedActions={grantedActions}
             onUnauthorized={vi.fn()}
           />
         </MemoryRouter>

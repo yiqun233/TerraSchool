@@ -1,3 +1,4 @@
+import { useSchoolId } from "../../app/school";
 import { useState } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import {
@@ -1103,7 +1104,7 @@ export function SettlementWorkspace({
   onUnauthorized: () => void;
 }) {
   const { permissions } = useSession();
-  const [schoolId, setSchoolId] = useState<string>();
+  const [schoolId, setSchoolId, globalSchool] = useSchoolId();
   const [range, setRange] = useState(monthRange);
 
   const capabilities = useQuery({
@@ -1169,16 +1170,18 @@ export function SettlementWorkspace({
         description="服务费消费与服务费退费共用项目余额，登记后必须由另一人独立审核；额外消费只有审批通过才计入报名应收；课次更正与服务费尾差进入差额台账，批准后按原财务月追加，锁月需先解锁。"
       />
       <Toolbar>
-        <Select
-          aria-label="归属学校"
-          style={{ width: 200 }}
-          value={current}
-          options={schools.map((item) => ({
-            value: item.id,
-            label: item.name,
-          }))}
-          onChange={(value) => setSchoolId(value)}
-        />
+        {!globalSchool && (
+          <Select
+            aria-label="归属学校"
+            style={{ width: 200 }}
+            value={current}
+            options={schools.map((item) => ({
+              value: item.id,
+              label: item.name,
+            }))}
+            onChange={(value) => setSchoolId(value)}
+          />
+        )}
         <Input
           aria-label="开始日期"
           type="date"

@@ -1,3 +1,4 @@
+import { useSchoolId } from "../../app/school";
 import { useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import {
@@ -16,6 +17,7 @@ import {
   Page,
   PageHeader,
   PageState,
+  LoadingBlock,
   StatStrip,
   Toolbar,
 } from "../../shared/ui/Page";
@@ -53,7 +55,7 @@ export function CollectionSummaryPage({
 }: {
   onUnauthorized: () => void;
 }) {
-  const [schoolId, setSchoolId] = useState<string>();
+  const [schoolId, setSchoolId, globalSchool] = useSchoolId();
   const [range, setRange] = useState(monthRange);
   const [groupBy, setGroupBy] = useState<GroupBy>("CAMPUS");
 
@@ -181,21 +183,25 @@ export function CollectionSummaryPage({
             >
               刷新
             </Button>
-            <Button onClick={exportCsv}>导出 CSV</Button>
+            <Button disabled={!summary.isSuccess} onClick={exportCsv}>
+              导出 CSV
+            </Button>
           </Space>
         }
       />
       <Toolbar>
-        <Select
-          aria-label="归属学校"
-          style={{ width: 200 }}
-          value={current}
-          options={schools.map((item) => ({
-            value: item.id,
-            label: item.name,
-          }))}
-          onChange={(value) => setSchoolId(value)}
-        />
+        {!globalSchool && (
+          <Select
+            aria-label="归属学校"
+            style={{ width: 200 }}
+            value={current}
+            options={schools.map((item) => ({
+              value: item.id,
+              label: item.name,
+            }))}
+            onChange={(value) => setSchoolId(value)}
+          />
+        )}
         <Input
           aria-label="开始日期"
           type="date"
@@ -224,66 +230,77 @@ export function CollectionSummaryPage({
       {summary.error ? (
         <Alert type="error" showIcon title={summary.error.message} />
       ) : null}
-      <StatStrip
-        items={[
-          { label: "实收合计", value: summary.data?.receiptTotal ?? "0.00" },
-          { label: "退款合计", value: summary.data?.refundTotal ?? "0.00" },
-          { label: "净额", value: summary.data?.netTotal ?? "0.00" },
-        ]}
-      />
-      <Table<CollectionSummaryRow>
-        rowKey={(row) =>
-          row.day + "-" + row.method + "-" + (row.campusId ?? "none")
-        }
-        size="small"
-        loading={summary.isFetching}
-        dataSource={rows}
-        pagination={{ pageSize: 50, showSizeChanger: false }}
-        scroll={{ x: 960 }}
-        columns={[
-          ...groupColumns,
-          {
-            title: "实收笔数",
-            dataIndex: "receiptCount",
-            align: "right",
-            className: "ts-numeric",
-          },
-          {
-            title: "实收金额",
-            dataIndex: "receiptAmount",
-            align: "right",
-            className: "ts-numeric",
-          },
-          {
-            title: "退款笔数",
-            dataIndex: "refundCount",
-            align: "right",
-            className: "ts-numeric",
-          },
-          {
-            title: "退款金额",
-            dataIndex: "refundAmount",
-            align: "right",
-            className: "ts-numeric",
-          },
-          {
-            title: "净额",
-            dataIndex: "netAmount",
-            align: "right",
-            className: "ts-numeric",
-          },
-        ]}
-        footer={() =>
-          rows.length === 0 ? null : (
-            <Typography.Text type="secondary">
-              {"共 " +
-                rows.length +
-                " 行；净额合计 " +
-                (summary.data?.netTotal ?? "0.00")}
-            </Typography.Text>
-          )
-        }
-      />
+      {!range.from || !range.to || range.from > range.to ? (
+        <Alert type="warning" showIcon title="请选择有效的起止日期" />
+      ) : null}
+      {summary.isLoading && <LoadingBlock>正在加载报表…</LoadingBlock>}
+      {summary.isSuccess && (
+        <>
+          <StatStrip
+            items={[
+              {
+                label: "实收合计",
+                value: summary.data?.receiptTotal ?? "0.00",
+              },
+              { label: "退款合计", value: summary.data?.refundTotal ?? "0.00" },
+              { label: "净额", value: summary.data?.netTotal ?? "0.00" },
+            ]}
+          />
+          <Table<CollectionSummaryRow>
+            rowKey={(row) =>
+              row.day + "-" + row.method + "-" + (row.campusId ?? "none")
+            }
+            size="small"
+            loading={summary.isFetching}
+            dataSource={rows}
+            pagination={{ pageSize: 50, showSizeChanger: false }}
+            scroll={{ x: 960 }}
+            columns={[
+              ...groupColumns,
+              {
+                title: "实收笔数",
+                dataIndex: "receiptCount",
+                align: "right",
+                className: "ts-numeric",
+              },
+              {
+                title: "实收金额",
+                dataIndex: "receiptAmount",
+                align: "right",
+                className: "ts-numeric",
+              },
+              {
+                title: "退款笔数",
+                dataIndex: "refundCount",
+                align: "right",
+                className: "ts-numeric",
+              },
+              {
+                title: "退款金额",
+                dataIndex: "refundAmount",
+                align: "right",
+                className: "ts-numeric",
+              },
+              {
+                title: "净额",
+                dataIndex: "netAmount",
+                align: "right",
+                className: "ts-numeric",
+              },
+            ]}
+            footer={() =>
+              rows.length === 0 ? null : (
+                <Typography.Text type="secondary">
+                  {"共 " +
+                    rows.length +
+                    " 行；净额合计 " +
+                    (summary.data?.netTotal ?? "0.00")}
+                </Typography.Text>
+              )
+            }
+          />
+        </>
+      )}
     </Page>
   );
 }

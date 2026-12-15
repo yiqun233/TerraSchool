@@ -1,3 +1,4 @@
+import { useSchoolId } from "../../app/school";
 import { useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import type { ColumnsType } from "antd/es/table";
@@ -91,7 +92,7 @@ export function FreeSlotPage({
 }: {
   onUnauthorized: () => void;
 }) {
-  const [schoolId, setSchoolId] = useState<string>();
+  const [schoolId, setSchoolId, globalSchool] = useSchoolId();
   const [kind, setKind] = useState<Kind>("TEACHER");
   const [campusId, setCampusId] = useState<string>();
   const [teacherId, setTeacherId] = useState<string>();
@@ -310,21 +311,23 @@ export function FreeSlotPage({
               { value: "ROOM", label: "按教室" },
             ]}
           />
-          <Select
-            style={{ width: 220 }}
-            value={current}
-            onChange={(value) => {
-              setSchoolId(value);
-              setCampusId(undefined);
-              setTeacherId(undefined);
-              setSubmitted(undefined);
-            }}
-            options={schools.map((school) => ({
-              value: school.id!,
-              label: school.name,
-            }))}
-            placeholder="选择学校"
-          />
+          {!globalSchool && (
+            <Select
+              style={{ width: 220 }}
+              value={current}
+              onChange={(value) => {
+                setSchoolId(value);
+                setCampusId(undefined);
+                setTeacherId(undefined);
+                setSubmitted(undefined);
+              }}
+              options={schools.map((school) => ({
+                value: school.id!,
+                label: school.name,
+              }))}
+              placeholder="选择学校"
+            />
+          )}
           <Select
             style={{ width: 200 }}
             allowClear

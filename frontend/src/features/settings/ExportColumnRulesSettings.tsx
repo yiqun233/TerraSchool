@@ -1,3 +1,4 @@
+import { useSchoolId } from "../../app/school";
 import { useEffect, useMemo, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import {
@@ -43,7 +44,7 @@ export function ExportColumnRulesSettings({
     "EXPORT_COLUMN_MAINTAIN",
   );
 
-  const [schoolId, setSchoolId] = useState<string>();
+  const [schoolId, setSchoolId, globalSchool] = useSchoolId();
   const [exportType, setExportType] = useState<string>();
   const [roleId, setRoleId] = useState<string>();
   const [selected, setSelected] = useState<string[]>([]);
@@ -52,7 +53,7 @@ export function ExportColumnRulesSettings({
 
   const schools = useQuery({
     queryKey: ["export-column-schools"],
-    enabled: canMaintain,
+    enabled: canMaintain && !globalSchool,
     queryFn: async ({ signal }) => {
       const result = await requestJson<SchoolOption[]>(
         "/api/exports/column-rules/schools",
@@ -287,18 +288,20 @@ export function ExportColumnRulesSettings({
         title="导出列配置"
         description="按「导出类型 × 角色」限定可用列：导出时按账号角色裁剪并写审计；未配置的角色仍导出全列。"
         actions={
-          <Select
-            aria-label="学校"
-            style={{ minWidth: 200 }}
-            value={schoolId}
-            onChange={setSchoolId}
-            loading={schools.isFetching}
-            placeholder="选择学校"
-            options={(schools.data ?? []).map((school) => ({
-              value: school.id,
-              label: school.name,
-            }))}
-          />
+          !globalSchool && (
+            <Select
+              aria-label="学校"
+              style={{ minWidth: 200 }}
+              value={schoolId}
+              onChange={setSchoolId}
+              loading={schools.isFetching}
+              placeholder="选择学校"
+              options={(schools.data ?? []).map((school) => ({
+                value: school.id,
+                label: school.name,
+              }))}
+            />
+          )
         }
       />
 

@@ -1,3 +1,4 @@
+import { useSchoolId } from "../../app/school";
 import {
   Alert,
   Button,
@@ -39,7 +40,7 @@ export function CustomerStatisticsWorkspace({
   onUnauthorized: () => void;
 }) {
   const schools = useCustomerSchools(onUnauthorized);
-  const [schoolId, setSchoolId] = useState<string>();
+  const [schoolId, setSchoolId, globalSchool] = useSchoolId();
   const current = schoolId ?? schools.schools[0]?.id;
   const today = new Date();
   const [from, setFrom] = useState(() =>
@@ -113,11 +114,13 @@ export function CustomerStatisticsWorkspace({
       ) : null}
       <Panel ariaLabel="统计条件">
         <Space wrap>
-          <CustomerSchoolSelect
-            schools={schools.schools}
-            value={current}
-            onChange={setSchoolId}
-          />
+          {!globalSchool && (
+            <CustomerSchoolSelect
+              schools={schools.schools}
+              value={current}
+              onChange={setSchoolId}
+            />
+          )}
           <Input
             aria-label="开始日期"
             type="date"

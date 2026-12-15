@@ -1,3 +1,4 @@
+import { useSchoolId } from "../../app/school";
 import { useState } from "react";
 import { useInfiniteQuery, useQuery } from "@tanstack/react-query";
 import { Button, Select, Space, Typography } from "antd";
@@ -44,7 +45,7 @@ export function SettlementPage({
 }: {
   onUnauthorized: () => void;
 }) {
-  const [schoolId, setSchoolId] = useState<string>();
+  const [schoolId, setSchoolId, globalSchool] = useSchoolId();
   const [enrollmentId, setEnrollmentId] = useState<string>();
   const [previewOpen, setPreviewOpen] = useState(false);
 
@@ -167,19 +168,21 @@ export function SettlementPage({
       <Panel ariaLabel="结算对象">
         <Toolbar>
           <Space wrap size={12}>
-            <Select
-              aria-label="学校"
-              style={{ width: 240 }}
-              value={current}
-              options={schools.map((item) => ({
-                value: item.id,
-                label: item.name,
-              }))}
-              onChange={(value) => {
-                setSchoolId(value);
-                setEnrollmentId(undefined);
-              }}
-            />
+            {!globalSchool && (
+              <Select
+                aria-label="学校"
+                style={{ width: 240 }}
+                value={current}
+                options={schools.map((item) => ({
+                  value: item.id,
+                  label: item.name,
+                }))}
+                onChange={(value) => {
+                  setSchoolId(value);
+                  setEnrollmentId(undefined);
+                }}
+              />
+            )}
             <Select
               aria-label="报名"
               style={{ width: 420 }}

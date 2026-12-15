@@ -23,8 +23,10 @@ def capture(args):
  return p.stdout.strip()
 # 单步硬超时：前端 test 在 2 worker 下实测 934 秒（72 文件 354 例），固定 900 秒会按超时杀掉进程，
 # 日志里只剩半截用例、看不出是超时而非用例失败。这里按步骤给预算，并把超时与失败分开报。
-STEP_TIMEOUTS={'frontend-test':2400,'frontend-build':1200,'frontend-install':1200,'verify':1800}
-def step(label,args,cwd=ROOT/'backend'):
+STEP_TIMEOUTS={'frontend-test':2400,'frontend-build':1200,'frontend-install':1200,'verify':1800,'targeted-backend':1800}
+# 开发 JVM 在 Windows 上会锁定原 JAR。每次在独立快照中编译、测试及生成契约。
+BUILD=OUT/'backend'
+def step(label,args,cwd=BUILD):
  print('['+label+']',flush=True)
  import threading
  with (OUT/(label+'.log')).open('w',encoding='utf-8') as log:
@@ -45,6 +47,8 @@ try:
  report['java']=capture([str(Path(java)/'bin'/('java.exe' if os.name=='nt' else 'java')),'--version'])
  if '25.' not in report['java'].splitlines()[0]:raise RuntimeError('正式工程要求 JDK 25')
  step('progress',[sys.executable,'-X','utf8',str(ROOT/'tools/progress/build.py'),'--check'],cwd=ROOT)
+ if '--format' in sys.argv:step('format-apply',mvn+['spotless:apply'],cwd=ROOT/'backend')
+ shutil.copytree(ROOT/'backend',BUILD,ignore=shutil.ignore_patterns('target'))
  context=capture([docker,'context','show']);env['DOCKER_HOST']=capture([docker,'context','inspect',context,'--format','{{.Endpoints.docker.Host}}'])
  image='postgres@sha256:979bccfde35445db618c65107d27d08c6c21339d8dc3ad4c830c6633947be0e4';env['TS_POSTGRES_IMAGE']=image
  env['POSTGRES_PASSWORD']=env['TS_ADMIN_PASSWORD'];env['POSTGRES_DB']='teraschool_test'
@@ -58,20 +62,31 @@ try:
  roles='\n'.join("CREATE ROLE ts_"+kind+" LOGIN PASSWORD '"+env['TS_'+kind.upper()+'_PASSWORD']+"' NOSUPERUSER NOCREATEDB NOCREATEROLE NOBYPASSRLS;" for kind in ['app','identity','session','audit','scheduler','platform'])
  p=subprocess.run([docker,'exec','-i',container,'psql','-v','ON_ERROR_STOP=1','-U','postgres','-d','teraschool_test'],input=roles,text=True,capture_output=True,env=env)
  if p.returncode:raise RuntimeError(safe(p.stderr))
- step('extract',[sys.executable,str(ROOT/'tools/migration/extract_legacy.py'),'--self-check'],cwd=ROOT);step('clean',mvn+['clean']);step('migration',mvn+['-N','flyway:migrate']);step('codegen',mvn+['-N','jooq-codegen:generate']);step('format',mvn+['spotless:apply'] if '--format' in sys.argv else mvn+['spotless:check'])
+ step('extract',[sys.executable,str(ROOT/'tools/migration/extract_legacy.py'),'--self-check'],cwd=ROOT);step('clean',mvn+['clean']);step('migration',mvn+['-N','flyway:migrate']);step('codegen',mvn+['-N','jooq-codegen:generate']);step('format',mvn+['spotless:check'])
  if targeted_backend:
   step('targeted-backend',mvn+['-pl','applications/server','-am','-Dtest='+targeted_backend,'-Dsurefire.failIfNoSpecifiedTests=false','test'])
  else:step('verify',mvn+['verify'])
  import xml.etree.ElementTree as ET
- suites=[ET.parse(p).getroot() for p in (ROOT/'backend/applications/server/target/surefire-reports').glob('TEST-*.xml')]
+ suites=[ET.parse(p).getroot() for p in (BUILD/'applications/server/target/surefire-reports').glob('TEST-*.xml')]
  if not suites or any(int(s.get('failures','0'))+int(s.get('errors','0'))+int(s.get('skipped','0')) for s in suites):raise RuntimeError('测试必须执行且不可失败/跳过')
  report['tests']=sum(int(s.get('tests','0')) for s in suites)
  if not targeted_backend:
+  spec=BUILD/'applications/server/target/openapi.json'
+  report['paths']=len(json.loads(spec.read_text(encoding='utf8'))['paths'])
+  if not report['paths']:raise RuntimeError('OpenAPI 未导出任何路径')
+  # 兼容 pnpm run generate；测试 fork 从不写工作区，完整验证后才原子发布。
+  published=ROOT/'backend/applications/server/target/openapi.json'
+  published.parent.mkdir(parents=True,exist_ok=True)
+  staging=published.with_suffix('.'+RUN+'.tmp')
+  shutil.copyfile(spec,staging)
+  staging.replace(published)
+ if not targeted_backend and '--backend-only' not in sys.argv:
   pnpm=shutil.which('pnpm.cmd' if os.name=='nt' else 'pnpm')
   if not pnpm:raise RuntimeError('需要 pnpm 11.23.0')
   frontend=ROOT/'frontend'
   step('frontend-install',[pnpm,'install','--frozen-lockfile','--ignore-scripts','--strict-peer-dependencies','--store-dir',str(ROOT/'.local/pnpm-store')],frontend)
-  for label in ['generate','typecheck','lint','format:check','test','build']:step('frontend-'+label.replace(':','-'),[pnpm,'run',label],frontend)
+  step('frontend-generate',[pnpm,'exec','openapi-typescript',str(spec),'-o','src/shared/generated/api.ts'],frontend)
+  for label in ['typecheck','lint','format:check','test','build']:step('frontend-'+label.replace(':','-'),[pnpm,'run',label],frontend)
  report['status']='passed'
 except BaseException as e:report['error']=safe(str(e));report['status']='failed';raise
 finally:

@@ -1,3 +1,4 @@
+import { useSchoolId } from "../../app/school";
 import { useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import {
@@ -16,6 +17,7 @@ import {
   Page,
   PageHeader,
   PageState,
+  LoadingBlock,
   StatStrip,
   Toolbar,
 } from "../../shared/ui/Page";
@@ -145,7 +147,7 @@ export function ConsumptionReportPage({
   onUnauthorized: () => void;
 }) {
   const { permissions } = useSession();
-  const [schoolId, setSchoolId] = useState<string>();
+  const [schoolId, setSchoolId, globalSchool] = useSchoolId();
   const [range, setRange] = useState(monthRange);
   const [groupBy, setGroupBy] = useState<GroupBy>("ENROLLMENT");
   const [mode, setMode] = useState<string>("");
@@ -363,27 +365,39 @@ export function ConsumptionReportPage({
             </Button>
             {canExport ? (
               <>
-                <Button onClick={() => exportCsv("detail")}>导出明细</Button>
-                <Button onClick={() => exportCsv("summary")}>导出汇总</Button>
+                <Button
+                  disabled={!(summary.isSuccess && detail.isSuccess)}
+                  onClick={() => exportCsv("detail")}
+                >
+                  导出明细
+                </Button>
+                <Button
+                  disabled={!(summary.isSuccess && detail.isSuccess)}
+                  onClick={() => exportCsv("summary")}
+                >
+                  导出汇总
+                </Button>
               </>
             ) : null}
           </Space>
         }
       />
       <Toolbar>
-        <Select
-          aria-label="归属学校"
-          style={{ width: 200 }}
-          value={current}
-          options={schools.map((item) => ({
-            value: item.id,
-            label: item.name,
-          }))}
-          onChange={(value) => {
-            setSchoolId(value);
-            setPage(0);
-          }}
-        />
+        {!globalSchool && (
+          <Select
+            aria-label="归属学校"
+            style={{ width: 200 }}
+            value={current}
+            options={schools.map((item) => ({
+              value: item.id,
+              label: item.name,
+            }))}
+            onChange={(value) => {
+              setSchoolId(value);
+              setPage(0);
+            }}
+          />
+        )}
         <Input
           aria-label="开始日期"
           type="date"
@@ -430,102 +444,112 @@ export function ConsumptionReportPage({
       {summary.error ? (
         <Alert type="error" showIcon title={summary.error.message} />
       ) : null}
-      <StatStrip
-        items={[
-          { label: "课次消费", value: total?.lessonAmount ?? "0.00" },
-          { label: "服务费消费", value: total?.serviceFeeAmount ?? "0.00" },
-          { label: "额外消费", value: total?.extraAmount ?? "0.00" },
-          { label: "已退", value: total?.refundedAmount ?? "0.00" },
-          { label: "差额", value: total?.differenceAmount ?? "0.00" },
-          { label: "净消费合计", value: total?.netConsumption ?? "0.00" },
-        ]}
-      />
-      <Table<ConsumptionRow>
-        rowKey={(row) => row.enrollmentId}
-        size="small"
-        loading={detail.isFetching}
-        dataSource={rows}
-        pagination={{
-          current: page + 1,
-          pageSize: size,
-          total: detail.data?.total ?? 0,
-          showSizeChanger: false,
-          onChange: (next, nextSize) => {
-            setPage(next - 1);
-            setSize(nextSize);
-          },
-        }}
-        scroll={{ x: 1320 }}
-        columns={columns}
-        footer={() =>
-          rows.length === 0 ? null : (
-            <Typography.Text type="secondary">
-              {"共 " +
-                (detail.data?.total ?? 0) +
-                " 个报名；净消费合计 " +
-                (total?.netConsumption ?? "0.00")}
-            </Typography.Text>
-          )
-        }
-      />
-      <Table<ConsumptionSummaryRow>
-        rowKey={(row) => row.groupKey}
-        size="small"
-        loading={summary.isFetching}
-        title={() => (
-          <Typography.Text strong>
-            {"消费汇总（" +
-              GROUPS.find((item) => item.value === groupBy)?.label +
-              "）"}
-          </Typography.Text>
-        )}
-        dataSource={
-          summary.data ? [...summary.data.rows, summary.data.total] : []
-        }
-        pagination={false}
-        scroll={{ x: 1080 }}
-        columns={[
-          { title: "分组", dataIndex: "groupLabel" },
-          { title: "人数", dataIndex: "studentCount", align: "right" },
-          { title: "报名数", dataIndex: "enrollmentCount", align: "right" },
-          {
-            title: "课次金额",
-            dataIndex: "lessonAmount",
-            align: "right",
-            className: "ts-numeric",
-          },
-          {
-            title: "服务费金额",
-            dataIndex: "serviceFeeAmount",
-            align: "right",
-            className: "ts-numeric",
-          },
-          {
-            title: "额外消费",
-            dataIndex: "extraAmount",
-            align: "right",
-            className: "ts-numeric",
-          },
-          {
-            title: "已退金额",
-            dataIndex: "refundedAmount",
-            align: "right",
-            className: "ts-numeric",
-          },
-          {
-            title: "差额",
-            dataIndex: "differenceAmount",
-            align: "right",
-            className: "ts-numeric",
-          },
-          {
-            title: "净消费合计",
-            dataIndex: "netConsumption",
-            align: "right",
-            className: "ts-numeric",
-          },
-        ]}
-      />
+      {!range.from || !range.to || range.from > range.to ? (
+        <Alert type="warning" showIcon title="请选择有效的起止日期" />
+      ) : null}
+      {(summary.isLoading || detail.isLoading) && (
+        <LoadingBlock>正在加载报表…</LoadingBlock>
+      )}
+      {summary.isSuccess && detail.isSuccess && (
+        <>
+          <StatStrip
+            items={[
+              { label: "课次消费", value: total?.lessonAmount ?? "0.00" },
+              { label: "服务费消费", value: total?.serviceFeeAmount ?? "0.00" },
+              { label: "额外消费", value: total?.extraAmount ?? "0.00" },
+              { label: "已退", value: total?.refundedAmount ?? "0.00" },
+              { label: "差额", value: total?.differenceAmount ?? "0.00" },
+              { label: "净消费合计", value: total?.netConsumption ?? "0.00" },
+            ]}
+          />
+          <Table<ConsumptionRow>
+            rowKey={(row) => row.enrollmentId}
+            size="small"
+            loading={detail.isFetching}
+            dataSource={rows}
+            pagination={{
+              current: page + 1,
+              pageSize: size,
+              total: detail.data?.total ?? 0,
+              showSizeChanger: false,
+              onChange: (next, nextSize) => {
+                setPage(next - 1);
+                setSize(nextSize);
+              },
+            }}
+            scroll={{ x: 1320 }}
+            columns={columns}
+            footer={() =>
+              rows.length === 0 ? null : (
+                <Typography.Text type="secondary">
+                  {"共 " +
+                    (detail.data?.total ?? 0) +
+                    " 个报名；净消费合计 " +
+                    (total?.netConsumption ?? "0.00")}
+                </Typography.Text>
+              )
+            }
+          />
+          <Table<ConsumptionSummaryRow>
+            rowKey={(row) => row.groupKey}
+            size="small"
+            loading={summary.isFetching}
+            title={() => (
+              <Typography.Text strong>
+                {"消费汇总（" +
+                  GROUPS.find((item) => item.value === groupBy)?.label +
+                  "）"}
+              </Typography.Text>
+            )}
+            dataSource={
+              summary.data ? [...summary.data.rows, summary.data.total] : []
+            }
+            pagination={false}
+            scroll={{ x: 1080 }}
+            columns={[
+              { title: "分组", dataIndex: "groupLabel" },
+              { title: "人数", dataIndex: "studentCount", align: "right" },
+              { title: "报名数", dataIndex: "enrollmentCount", align: "right" },
+              {
+                title: "课次金额",
+                dataIndex: "lessonAmount",
+                align: "right",
+                className: "ts-numeric",
+              },
+              {
+                title: "服务费金额",
+                dataIndex: "serviceFeeAmount",
+                align: "right",
+                className: "ts-numeric",
+              },
+              {
+                title: "额外消费",
+                dataIndex: "extraAmount",
+                align: "right",
+                className: "ts-numeric",
+              },
+              {
+                title: "已退金额",
+                dataIndex: "refundedAmount",
+                align: "right",
+                className: "ts-numeric",
+              },
+              {
+                title: "差额",
+                dataIndex: "differenceAmount",
+                align: "right",
+                className: "ts-numeric",
+              },
+              {
+                title: "净消费合计",
+                dataIndex: "netConsumption",
+                align: "right",
+                className: "ts-numeric",
+              },
+            ]}
+          />
+        </>
+      )}
     </Page>
   );
 }

@@ -126,13 +126,12 @@ it("按业务分组呈现本人权限，区分学校范围、仅功能与未开�
   expect(screen.getByRole("listitem").textContent).toBe("演示学校（总部）");
 });
 
-it("动作目录与账号管理入口分别呈现，无管理权限时给出说明", async () => {
+it("无管理权限时隐藏账号管理入口，保留动作目录", async () => {
   mockApi();
   session = { ...session, permissions: current, permissionsLoading: false };
   const user = userEvent.setup();
   view();
-  await user.click(screen.getByRole("tab", { name: "账号与角色" }));
-  await screen.findByText("当前账号不能管理授权");
+  expect(screen.queryByRole("tab", { name: "账号与角色" })).toBeNull();
   expect(screen.queryByRole("button", { name: "管理账号授权" })).toBeNull();
   await user.click(screen.getByRole("tab", { name: "动作目录" }));
   await screen.findByText(/共 3 个动作/);

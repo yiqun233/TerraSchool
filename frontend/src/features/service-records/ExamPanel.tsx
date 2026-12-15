@@ -1,3 +1,4 @@
+import { useSchoolId } from "../../app/school";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import {
   Button,
@@ -74,7 +75,7 @@ export function ExamPanel({
     "EXAM_RESULT_PUBLISH",
   );
   const queryClient = useQueryClient();
-  const [schoolId, setSchoolId] = useState<string | undefined>(fixedSchoolId);
+  const [schoolId, setSchoolId, globalSchool] = useSchoolId(fixedSchoolId);
   const [statusFilter, setStatusFilter] = useState<string | undefined>();
   const [page, setPage] = useState(0);
   const [message, setMessage] = useState("");
@@ -355,15 +356,17 @@ export function ExamPanel({
       head={compact ? undefined : "考试与成绩"}
       headEnd={
         <Space wrap>
-          {!fixedSchoolId ? (
-            <SchoolSelect
-              value={schoolId}
-              onChange={(value) => {
-                setSchoolId(value);
-                setPage(0);
-              }}
-            />
-          ) : null}
+          {!fixedSchoolId
+            ? !globalSchool && (
+                <SchoolSelect
+                  value={schoolId}
+                  onChange={(value) => {
+                    setSchoolId(value);
+                    setPage(0);
+                  }}
+                />
+              )
+            : null}
           <Button
             type="primary"
             onClick={openCreate}

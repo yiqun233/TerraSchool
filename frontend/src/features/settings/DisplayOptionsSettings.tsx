@@ -1,3 +1,4 @@
+import { useSchoolId } from "../../app/school";
 import { useEffect, useRef, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import {
@@ -141,7 +142,7 @@ export function DisplayOptionsSettings({
   const canRead = granted("SETTING_READ");
   const canMaintain = granted("SETTING_MAINTAIN");
 
-  const [schoolId, setSchoolId] = useState<string>();
+  const [schoolId, setSchoolId, globalSchool] = useSchoolId();
   const [draft, setDraft] = useState<DisplayChoice>();
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
@@ -153,7 +154,7 @@ export function DisplayOptionsSettings({
 
   const schools = useQuery({
     queryKey: ["display-option-schools"],
-    enabled: canRead,
+    enabled: canRead && !globalSchool,
     queryFn: async ({ signal }) => {
       const result = await requestJson<SchoolOption[]>(
         "/api/settings/display-options/schools",
@@ -336,18 +337,20 @@ export function DisplayOptionsSettings({
         title="界面与业务选项"
         description="按学校保存、可按角色覆盖；角色覆盖优先于学校级设置，保存带版本校验。"
         actions={
-          <Select
-            aria-label="学校"
-            style={{ minWidth: 200 }}
-            value={schoolId}
-            onChange={setSchoolId}
-            loading={schools.isFetching}
-            placeholder="选择学校"
-            options={(schools.data ?? []).map((school) => ({
-              value: school.id,
-              label: school.name,
-            }))}
-          />
+          !globalSchool && (
+            <Select
+              aria-label="学校"
+              style={{ minWidth: 200 }}
+              value={schoolId}
+              onChange={setSchoolId}
+              loading={schools.isFetching}
+              placeholder="选择学校"
+              options={(schools.data ?? []).map((school) => ({
+                value: school.id,
+                label: school.name,
+              }))}
+            />
+          )
         }
       />
 

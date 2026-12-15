@@ -1,4 +1,4 @@
-/* 租户端壳层：侧栏 212、顶栏 52、内容区 24。骨架固定，品牌只改点缀。 */
+/* 租户端壳层：侧栏 216、顶栏 56、内容区 24。骨架固定，品牌只改点缀。 */
 
 .shell {
   display: flex;
@@ -11,8 +11,8 @@
   top: 0;
   align-self: flex-start;
   height: 100dvh;
-  width: 212px;
-  flex: 0 0 212px;
+  width: 216px;
+  flex: 0 0 216px;
   background: var(--ts-surface);
   border-right: 1px solid var(--ts-line);
   padding: 14px 10px 12px;
@@ -177,8 +177,8 @@
 }
 
 .topbar {
-  height: 52px;
-  flex: 0 0 52px;
+  height: 56px;
+  flex: 0 0 56px;
   background: var(--ts-surface);
   border-bottom: 1px solid var(--ts-line);
   display: flex;
@@ -387,5 +387,92 @@
 
   .topActions {
     margin-left: auto;
+  }
+}
+
+.groupButton {
+  width: 100%;
+  background: none;
+  border: 0;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  font: inherit;
+  font-size: 14px;
+  font-weight: 600;
+  color: var(--ts-ink-2);
+  padding: 12px 10px;
+  cursor: pointer;
+  border-radius: 6px;
+}
+.groupButton:hover {
+  background: var(--ts-bg);
+}
+.groupButton[aria-expanded="true"] {
+  color: var(--ts-brand);
+}
+.navItem {
+  padding-left: 22px;
+  height: 38px;
+}
+.navItem small {
+  opacity: 0.7;
+}
+.schoolPicker {
+  width: 200px;
+}
+.tabs {
+  display: flex;
+  flex-shrink: 0;
+  overflow: auto;
+  gap: 24px;
+  padding: 0 24px;
+  background: var(--ts-surface);
+  border-bottom: 1px solid var(--ts-line);
+}
+.tabs a {
+  font-size: 14px;
+  color: var(--ts-ink-2);
+  padding: 12px 0;
+  text-decoration: none;
+  white-space: nowrap;
+  border-bottom: 2px solid transparent;
+}
+.tabs a[aria-current],
+.tabs a:hover {
+  color: var(--ts-brand);
+  border-color: currentColor;
+}
+.topbar {
+  position: sticky;
+  top: 0;
+  z-index: 9;
+}
+@media (max-width: 1100px) {
+  .permissionButton,
+  .accountName {
+    display: none;
+  }
+  .schoolPicker {
+    width: 168px;
+  }
+}
+@media (max-width: 640px) {
+  .topbar {
+    padding: 0 10px;
+    gap: 4px;
+  }
+  .schoolPicker {
+    width: min(43vw, 180px);
+  }
+  .topActions {
+    gap: 2px;
+  }
+  .tabs {
+    padding: 0 14px;
+    gap: 18px;
+  }
+  .navItem {
+    height: 44px;
   }
 }

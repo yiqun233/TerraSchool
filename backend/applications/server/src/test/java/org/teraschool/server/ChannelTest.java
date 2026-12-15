@@ -6,8 +6,6 @@ import static org.teraschool.server.EngineeringTest.update;
 import java.net.*;
 import java.net.http.*;
 import java.nio.charset.StandardCharsets;
-import java.nio.file.Files;
-import java.nio.file.Path;
 import java.util.*;
 import java.util.function.Supplier;
 import org.junit.jupiter.api.*;
@@ -152,7 +150,6 @@ class ChannelTest {
     assertThat(schemas.has("CustomerSourceReassignmentImpact")).isTrue();
     assertThat(schemas.has("SourceCategoryImportPreview")).isTrue();
     assertThat(schemas.has("ChannelScopeOption")).isTrue();
-    Files.writeString(Path.of("target/openapi.json"), response.body());
   }
 
   @Test

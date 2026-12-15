@@ -526,6 +526,12 @@ export function AuthorizationForm({
       {preview ? (
         <section aria-label="保存后权限预览" style={{ marginTop: 24 }}>
           <Typography.Title level={5}>保存后有效权限与来源</Typography.Title>
+          <p role="status">
+            账号 {account.login} · 生效{" "}
+            {preview.actions?.filter((action) => action.granted).length ?? 0} /{" "}
+            {preview.actions?.length ?? 0}{" "}
+            项。请核对学校范围及拒绝规则后再保存。
+          </p>
           <Collapse
             items={[
               ...new Set(
@@ -591,7 +597,7 @@ export function AuthorizationForm({
         </section>
       ) : null}
       <Form.Item style={{ marginTop: 24 }}>
-        <Space>
+        <Space wrap>
           <Button onClick={previewDraft} loading={busy} disabled={blocked}>
             预览保存后权限
           </Button>

@@ -1,3 +1,4 @@
+import { useSchoolId } from "../../app/school";
 import { useState } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import {
@@ -59,7 +60,7 @@ export function TrialRequestWorkspace({
   const canRead = !!permissions?.grantedActions?.includes("TRIAL_READ");
   const canMaintain = !!permissions?.grantedActions?.includes("TRIAL_MAINTAIN");
   const schools = useCustomerSchools(onUnauthorized);
-  const [schoolId, setSchoolId] = useState<string>();
+  const [schoolId, setSchoolId, globalSchool] = useSchoolId();
   const current = schoolId ?? schools.schools[0]?.id;
   const [status, setStatus] = useState<string>();
   const [error, setError] = useState("");
@@ -167,15 +168,17 @@ export function TrialRequestWorkspace({
       ) : null}
       <Panel ariaLabel="试听申请设置">
         <Space wrap>
-          <CustomerSchoolSelect
-            schools={schools.schools}
-            value={current}
-            onChange={(value) => {
-              setSchoolId(value);
-              setError("");
-              setNotice("");
-            }}
-          />
+          {!globalSchool && (
+            <CustomerSchoolSelect
+              schools={schools.schools}
+              value={current}
+              onChange={(value) => {
+                setSchoolId(value);
+                setError("");
+                setNotice("");
+              }}
+            />
+          )}
           <Select
             aria-label="申请状态"
             allowClear

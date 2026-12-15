@@ -11,11 +11,19 @@ import time
 import unittest
 import json
 import migrate_wsl as migration
-from unittest.mock import patch
+from unittest.mock import patch, Mock
 
 spec = importlib.util.spec_from_file_location('local_dev', Path(__file__).with_name('run.py'))
 dev = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(dev)
+
+
+def local_os(name):
+    # 只模拟启动模块的平台分支，避免改变 pathlib 在宿主系统上的路径类型。
+    proxy = Mock(wraps=dev.os)
+    proxy.name = name
+    proxy.environ = dev.os.environ
+    return patch.object(dev, 'os', proxy)
 
 
 class LocalDevTests(unittest.TestCase):
@@ -47,35 +55,38 @@ class LocalDevTests(unittest.TestCase):
         return source, state
 
     def test_wsl_management_uses_wsl_exe_and_shared_root_prefix(self):
+        self.enterContext(local_os('posix'))
         with patch.dict(dev.os.environ, {'WSL_DISTRO_NAME': dev.SETTINGS['wsl_distribution']}):
             argv = dev.wsl_args('psql', '-X', '-qAt', '-d', 'postgres')
         self.assertEqual(argv, ['wsl.exe', '-d', dev.SETTINGS['wsl_distribution'], '-u', 'root', '--',
                                 'runuser', '-u', 'postgres', '--', 'psql', '--host=/var/run/postgresql',
                                 '-X', '-qAt', '-d', 'postgres'])
-        with patch.object(dev, 'command') as command:
+        with patch.object(dev, 'command') as command, patch.dict(
+                dev.os.environ, {'WSL_DISTRO_NAME': dev.SETTINGS['wsl_distribution']}):
             dev.start_wsl_service({'passwords': {}})
         command.assert_called_once_with(
             ['wsl.exe', '-d', dev.SETTINGS['wsl_distribution'], '-u', 'root', '--',
              'systemctl', 'start', 'postgresql'], {'passwords': {}}, timeout=60)
 
     def test_windows_management_keeps_wsl_and_does_not_require_wsl_distro_name(self):
-        with patch.object(dev.os, 'name', 'nt'), patch.dict(dev.os.environ, {}, clear=False):
+        with local_os('nt'), patch.dict(dev.os.environ, {}, clear=False):
             argv = dev.wsl_args('psql', '-X')
         self.assertEqual(argv[:7], ['wsl', '-d', dev.SETTINGS['wsl_distribution'], '-u', 'root', '--', 'runuser'])
         self.assertEqual(argv[7:], ['-u', 'postgres', '--', 'psql', '--host=/var/run/postgresql', '-X'])
 
     def test_wsl_rejects_other_distribution_before_management_command(self):
+        self.enterContext(local_os('posix'))
         with patch.dict(dev.os.environ, {'WSL_DISTRO_NAME': 'Debian'}):
             with self.assertRaisesRegex(RuntimeError, '发行版'):
                 dev.wsl_args('psql', '-X')
 
     def test_wsl_prefers_corepack_and_rejects_windows_appdata_pnpm(self):
         windows_pnpm = '/mnt/c/Users/fixture/AppData/Roaming/npm/pnpm'
-        with patch.object(dev.os, 'name', 'posix'), patch.object(
+        with local_os('posix'), patch.object(
                 dev.shutil, 'which', side_effect=lambda name: {
                     'corepack': '/usr/bin/corepack', 'pnpm': windows_pnpm}.get(name)):
             self.assertEqual(dev.pnpm_tool(), ['corepack', 'pnpm'])
-        with patch.object(dev.os, 'name', 'posix'), patch.object(
+        with local_os('posix'), patch.object(
                 dev.shutil, 'which', side_effect=lambda name: windows_pnpm if name == 'pnpm' else None):
             with self.assertRaisesRegex(RuntimeError, '原生 pnpm'):
                 dev.pnpm_tool()
@@ -84,7 +95,7 @@ class LocalDevTests(unittest.TestCase):
         jdk = self.local / 'jdk'
         (jdk / 'bin').mkdir(parents=True)
         (jdk / 'bin/java').write_text('', encoding='utf-8')
-        with patch.object(dev.os, 'name', 'posix'), patch.dict(dev.os.environ, {'JAVA_HOME': str(jdk)}):
+        with local_os('posix'), patch.dict(dev.os.environ, {'JAVA_HOME': str(jdk)}):
             for output in ['openjdk version "25" 2025-09-16',
                            'openjdk version "25.0.1" 2025-10-21',
                            'openjdk 25.0.9']:
@@ -188,7 +199,8 @@ class LocalDevTests(unittest.TestCase):
         self.assertEqual((self.local / 'accounts.txt').read_bytes(), (source / 'accounts.txt').read_bytes())
 
     def test_missing_wsl_state_with_existing_database_requires_import(self):
-        with patch.object(dev, 'STATE', self.local / 'missing-environment.json'), \
+        self.enterContext(local_os('posix'))
+        with patch.object(dev, 'operation_lock'), patch.object(dev, 'STATE', self.local / 'missing-environment.json'), \
                 patch.object(dev, 'private_directory'), \
                 patch.object(dev, 'control', return_value=None), \
                 patch.object(dev, 'wsl_database_exists', return_value=True), \

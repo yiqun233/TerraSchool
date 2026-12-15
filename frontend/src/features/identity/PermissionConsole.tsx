@@ -1,6 +1,6 @@
 import { useMemo, useState } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { Alert, Button, Segmented, Space, Tabs } from "antd";
+import { Alert, Button, Input, Select, Segmented, Space, Tabs } from "antd";
 import { useNavigate } from "react-router-dom";
 import { api } from "../../shared/http";
 import {
@@ -103,11 +103,15 @@ export function PermissionConsole() {
                 />
               ),
             },
-            {
-              key: "manage",
-              label: "账号与角色",
-              children: <ManageTab permissions={permissions} />,
-            },
+            ...(permissions?.canManageAuthorizations
+              ? [
+                  {
+                    key: "manage",
+                    label: "账号与角色",
+                    children: <ManageTab permissions={permissions} />,
+                  },
+                ]
+              : []),
             {
               key: "catalog",
               label: "动作目录",
@@ -147,6 +151,8 @@ function MineTab({
 }) {
   // 只看“未开通”是业务人员最常用的视角：他要知道自己少什么、该申请什么。
   const [filter, setFilter] = useState<PermissionFilter>("all");
+  const [keyword, setKeyword] = useState("");
+  const [scope, setScope] = useState<string>();
   if (error) {
     return (
       <StateBlock
@@ -165,14 +171,25 @@ function MineTab({
   if (loading || !mine) return <LoadingBlock>正在核对当前权限…</LoadingBlock>;
 
   const grants = new Map(
-    (mine.actions ?? []).map((grant) => [grant.action ?? "", grant]),
+    (mine.actions ?? [])
+      .filter((g) => !scope || g.schoolIds?.includes(scope))
+      .map((grant) => [grant.action ?? "", grant]),
   );
   const total = catalog.length;
   const granted = grants.size;
   const has = (action: PermissionAction) => !!grants.get(action.code ?? "");
   const matches = (action: PermissionAction) =>
     filter === "all" ? true : filter === "granted" ? has(action) : !has(action);
-  const groups = groupActions(catalog.filter(matches)).map((section) => ({
+  const groups = groupActions(
+    catalog
+      .filter(matches)
+      .filter((action) =>
+        [action.code, action.label, action.description]
+          .join(" ")
+          .toLowerCase()
+          .includes(keyword.trim().toLowerCase()),
+      ),
+  ).map((section) => ({
     ...section,
     // 已开通的排在前面、未开通的沉下去；同一段内保持目录原顺序（sort 稳定）。
     actions: [...section.actions].sort(
@@ -182,6 +199,29 @@ function MineTab({
 
   return (
     <div>
+      <Space wrap style={{ marginBottom: 16 }}>
+        <Input
+          allowClear
+          aria-label="搜索权限"
+          placeholder="搜索权限名称或动作代码"
+          value={keyword}
+          onChange={(e) => setKeyword(e.target.value)}
+        />
+        {schoolNames.size > 0 && (
+          <Select
+            aria-label="按学校核对权限"
+            style={{ width: 220 }}
+            allowClear
+            placeholder="全部授权范围"
+            value={scope}
+            onChange={setScope}
+            options={[...schoolNames].map(([value, label]) => ({
+              value,
+              label,
+            }))}
+          />
+        )}
+      </Space>
       <div className={styles.summary}>
         <StatusTag tone={granted > 0 ? "ok" : "neutral"}>
           已开通 {granted} / {total} 项
