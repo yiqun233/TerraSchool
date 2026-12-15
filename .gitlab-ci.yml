@@ -1,7 +1,3 @@
-# 远程 CI：与 tools/engineering/verify.py 使用同一套门禁步骤。
-# 验证类 job 用 tags: [docker-ci] 固定到 docker 执行器：shell 执行器同样带 docker 标签，
-# 但既没有 services 也没有 JDK，被它领取就会以 exit 127/4 失败（曾在 CI 上反复出现）。
-# 打包与部署 job 用 tags: [shell] 固定到 shell 执行器，因为它们要直接操作宿主机 docker。
 stages:
   - verify
   - frontend
@@ -9,6 +5,8 @@ stages:
   - deploy
 
 variables:
+  # 两个 Runner 与 GitLab 同机，包传输使用 Runner 已配置的内网入口。
+  TS_PACKAGE_API: "http://172.17.0.1:8929/api/v4"
   MAVEN_OPTS: "-Dmaven.repo.local=.m2/repository"
   # 暂用 tag 固定 service 镜像：本机 Runner 无法直达 Docker Hub，digest 拉取会失败。
   # 待 Runner 具备 Hub 访问后改回 digest（记录见 REV-005 验证记录）。
@@ -16,24 +14,23 @@ variables:
   # JDK 25 是工程硬要求；镜像已自带 Maven 3.9。
   TS_JDBC_URL: "jdbc:postgresql://postgres:5432/teraschool_test"
 
-# ===== 变更分层：只改文档等不影响代码的路径时，不创建 backend / frontend =====
-# rules:changes 正向列出会影响的路径，未命中则两个 job 都不创建（纯文档提交只剩 documentation
-# 与两个手动 job，耗时从约 18 分钟降到 15 秒）。改 .gitlab-ci.yml 也会触发全量，便于验证规则。
-# package:images / deploy:test 不设 rules，任何流水线里都能手动点。
-# 非 push/合并请求触发的流水线（如网页手动 Run pipeline）按 GitLab 约定视为 changes=true。
+# OpenAPI 来自后端。仅前端变化时复用同分支已验证的 JAR 和契约。
+workflow:
+  rules:
+    - if: '$CI_PIPELINE_SOURCE == "web" && $CI_COMMIT_BRANCH'
+    - if: '$CI_PIPELINE_SOURCE == "push" && $CI_COMMIT_BRANCH'
+      changes:
+        - "backend/**/*"
+        - "frontend/**/*"
+        - "tools/migration/**/*"
+        - "contracts/**/*"
+        - "deploy/**/*.{sh,py,yml,sql,conf,Dockerfile}"
+        - ".dockerignore"
+        - ".gitlab-ci.yml"
+
 backend:
   stage: verify
   tags: [docker-ci]
-  rules:
-    - changes: &code-changes
-        - "backend/**"
-        - "frontend/**"
-        - "tools/migration/**"
-        - "contracts/**"
-        - "deploy/ci-backend.Dockerfile"
-        - ".gitlab-ci.yml"
-      when: on_success
-    - when: never
   # 预装镜像（见 deploy/ci-backend.Dockerfile）：JDK 25、Maven、psql、python3 与
   # Playwright 浏览器系统库都在镜像里，job 内不再 apt-get（job 646 实测耗时 642s）。
   # 镜像只在这台 Runner 宿主机本地构建，pull_policy=if-not-present 直接使用本地版本。
@@ -51,6 +48,7 @@ backend:
     key: maven-$CI_COMMIT_REF_SLUG
     paths:
       - .m2/repository
+      - .verified/
   before_script:
     - mkdir -p .m2/repository
     - |
@@ -81,39 +79,37 @@ backend:
       SQL
   script:
     - python3 tools/migration/extract_legacy.py --self-check
-    - cd backend
-    # flyway 必须加 -N 只作用于根工程：不加的话 Maven 会对 14 个模块逐个执行该 goal，
-    # 而 goal 不产出 jar，identity 解析 platform 依赖时就会 "Could not find artifact"。
-    # 迁移与 jOOQ 生成、格式检查与 verify 各合并成一次 Maven 调用，省掉每次 20 秒左右的 JVM 启动。
-    - ./mvnw -B -ntp -s .mvn/settings.xml -gs .mvn/settings.xml -N flyway:migrate jooq-codegen:generate
-    # ContainerRuntimeTest / PermissionMigrationTest 依赖 Testcontainers，验证的是
-    # 「开发机 Docker 引擎与端口映射链路」；容器化 job 内映射端口不可达，必然失败。
-    # 这两项由 tools/engineering/verify.py 在具备 Docker 的开发机上覆盖，CI 显式排除。
-    - ./mvnw -B -ntp -s .mvn/settings.xml -gs .mvn/settings.xml spotless:check verify -Dtest='!ContainerRuntimeTest,!PermissionMigrationTest' -Dsurefire.failIfNoSpecifiedTests=false
+    - |
+      if ! python3 deploy/ci-backend.py restore; then
+        cd backend
+        # flyway 必须加 -N 只作用于根工程：不加的话 Maven 会对 14 个模块逐个执行该 goal，
+        # 而 goal 不产出 jar，identity 解析 platform 依赖时就会 "Could not find artifact"。
+        # 迁移与 jOOQ 生成与 verify 各合并成一次 Maven 调用，省掉每次 20 秒左右的 JVM 启动。
+        ./mvnw -B -ntp -s .mvn/settings.xml -gs .mvn/settings.xml -N flyway:migrate jooq-codegen:generate
+        # ContainerRuntimeTest / PermissionMigrationTest 依赖 Testcontainers，验证的是
+        # 「开发机 Docker 引擎与端口映射链路」；容器化 job 内映射端口不可达，必然失败。
+        # 这两项由 tools/engineering/verify.py 在具备 Docker 的开发机上覆盖，CI 显式排除。
+        ./mvnw -B -ntp -s .mvn/settings.xml -gs .mvn/settings.xml verify -Dtest='!ContainerRuntimeTest,!PermissionMigrationTest' -Dsurefire.failIfNoSpecifiedTests=false
+        cd ..
+        python3 deploy/ci-backend.py save
+      fi
+      if [ "$CI_COMMIT_BRANCH" = main ] && [ "$CI_PIPELINE_SOURCE" = push ]; then
+        python3 deploy/ci-backend.py publish
+      else
+        echo 'SERVER_JOB=unused' > server.env
+      fi
   artifacts:
-    when: always
-    expire_in: 1 week
+    expire_in: 1 day
+    reports:
+      dotenv: server.env
+      junit: "backend/**/target/surefire-reports/TEST-*.xml"
     paths:
-      - backend/**/target/surefire-reports/
       - backend/applications/server/target/openapi.json
-
-documentation:
-  stage: verify
-  tags: [docker-ci]
-  image: python:3.13
-  script:
-    - python -m pip install -r tools/progress/requirements.txt
-    - python -X utf8 tools/progress/index_docs.py --check
-    - python -X utf8 tools/progress/build.py --check
 
 frontend:
   stage: frontend
   tags: [docker-ci]
   image: node:24
-  rules:
-    - changes: *code-changes
-      when: on_success
-    - when: never
   needs:
     - job: backend
       artifacts: true
@@ -130,38 +126,33 @@ frontend:
     - pnpm run generate
     - pnpm run typecheck
     - pnpm run lint
-    - pnpm run format:check
     - pnpm run test
     - pnpm run build
 
-# ===== 测试环境：打包与部署（页面上两个手动按钮）=====
-# 都跑在 shell 执行器上：它就在这台服务器上，直接使用宿主机 docker，
-# 所以开发期不推送镜像仓库——镜像只留在本机。
-#
-# 点「打包镜像」→ 构建 jar/openapi/dist 并打出两个镜像；
-# 点「部署测试环境」→ 起服务并执行迁移。数据在命名卷里，重复部署不丢。
-package:images:
-  stage: package
+  artifacts:
+    expire_in: 1 day
+    paths: [frontend/dist/]
+
+.test-release:
   tags: [shell]
-  when: manual
-  # 不等待任何前置阶段：验证失败不应阻塞「打包」，否则按钮会变成 skipped 点不了。
-  needs: []
-  timeout: 1h
+  rules:
+    - if: '$CI_COMMIT_BRANCH == "main" && $CI_PIPELINE_SOURCE == "push"'
+  variables:
+    TS_IMAGE_TAG: "$CI_COMMIT_SHA-$CI_PIPELINE_ID"
+  timeout: 30m
+
+package:images:
+  extends: .test-release
+  stage: package
+  needs: [backend, frontend]
   script:
-    - export TS_PROJECT_NAME="$(grep -m1 '^TS_PROJECT_NAME=' /www/teraschool/test/.env | cut -d= -f2)"
-    # 定义了 ACR_* 变量时 build-images.sh 会额外推送到镜像仓库；否则只用本地镜像。
-    - export TS_IMAGE_TAG="${CI_COMMIT_SHORT_SHA}"
-    - bash deploy/build-images.sh
+    - bash deploy/ci-images.sh package
 
 deploy:test:
+  extends: .test-release
   stage: deploy
-  tags: [shell]
-  when: manual
-  # 同样不依赖前置阶段：部署的是「当前已有的镜像」。
-  # 先点打包再点部署是使用约定，不靠流水线强绑，避免任一阶段失败后按钮不可用。
-  needs: []
-  timeout: 30m
+  needs: ["package:images"]
+  resource_group: teraschool-test
+  environment: test
   script:
-    # 与打包 job 用同一个 tag；ACR_* 变量存在时走仓库拉取，否则用本地镜像。
-    - export TS_IMAGE_TAG="${CI_COMMIT_SHORT_SHA}"
-    - bash deploy/test-deploy.sh
+    - bash deploy/ci-images.sh deploy

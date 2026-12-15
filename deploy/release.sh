@@ -26,7 +26,7 @@ if [ "$ACTUAL" != "$EXPECTED" ]; then
   exit 1
 fi
 
-echo "== 0/4 同步 compose 到 $TARGET =="
+echo "== 0/5 同步 compose 到 $TARGET =="
 mkdir -p "$TARGET"
 install -m 644 "$ROOT/deploy/docker-compose.yml"          "$TARGET/docker-compose.yml"
 install -m 644 "$ROOT/deploy/docker-compose.registry.yml" "$TARGET/docker-compose.registry.yml"
@@ -44,8 +44,10 @@ cd "$TARGET"
 
 if [ -n "${TS_IMAGE_TAG:-}" ] && [ -n "${ACR_REGISTRY:-}" ]; then
   echo "== 镜像仓库模式: $ACR_REGISTRY/${ACR_NAMESPACE:-teraschool} (tag=$TS_IMAGE_TAG) =="
-  printf '%s' "${ACR_PASSWORD:?缺少 ACR_PASSWORD}" |
+  if [[ -z ${CI_PIPELINE_ID:-} ]]; then
+    printf '%s' "${ACR_PASSWORD:?缺少 ACR_PASSWORD}" |
     docker login "$ACR_REGISTRY" -u "${ACR_USERNAME:?缺少 ACR_USERNAME}" --password-stdin >/dev/null
+  fi
   dc() { docker compose -f docker-compose.yml -f docker-compose.registry.yml --env-file "$ENV_FILE" "$@"; }
   PULL_IMAGES=1
 else
@@ -54,13 +56,32 @@ else
   PULL_IMAGES=0
 fi
 
+dc --profile migrate config -q
+if [ "$PULL_IMAGES" = 1 ]; then
+  dc pull backend web
+  if [[ -n ${CI_PIPELINE_ID:-} ]]; then
+    for svc in backend web; do
+      image="$ACR_REGISTRY/${ACR_NAMESPACE:-teraschool}/$svc:$TS_IMAGE_TAG"
+      revision=$(docker image inspect -f '{{index .Config.Labels "org.opencontainers.image.revision"}}' "$image")
+      [[ $revision == "$CI_COMMIT_SHA" ]] || { echo "镜像版本不匹配: $svc" >&2; exit 1; }
+    done
+  fi
+fi
+
 echo "== 1/5 启动数据库与对象存储 =="
 dc up -d db objectstore
 
 echo "== 2/5 初始化角色与桶（幂等） =="
 dc up -d db-init objectstore-init
-sleep 10
-docker logs "$(dc ps -q objectstore-init)" 2>&1 | tail -3 || true
+for svc in db-init objectstore-init; do
+  id=$(dc ps -aq "$svc")
+  [[ -n $id && $(timeout 120 docker wait "$id") == 0 ]] || { echo "$svc 初始化失败"; exit 1; }
+done
+
+if [[ $ENV_NAME == test && -n ${CI_PIPELINE_ID:-} ]]; then
+  echo "$CI_PIPELINE_ID" > .last-pipeline.tmp
+  mv .last-pipeline.tmp .last-pipeline
+fi
 
 echo "== 3/5 停止旧应用 =="
 # 迁移可能新增 NOT NULL 列：旧版本进程 INSERT 时不带新列，迁移完成到新版本就位之间
@@ -71,8 +92,9 @@ echo "== 4/5 迁移（显式步骤，不隐含在启动里） =="
 dc --profile migrate run --rm migrate
 
 echo "== 5/5 启动应用 =="
-if [ "$PULL_IMAGES" = 1 ]; then
-  dc pull backend web
-fi
-dc up -d --no-build --remove-orphans backend web
+dc up -d --no-deps --no-build --pull never --wait --wait-timeout 180 backend web
 dc ps
+if [[ $ENV_NAME == test ]]; then
+  port=$(dc port web 80)
+  bash "$ROOT/deploy/smoke-test.sh" "${port##*:}"
+fi
