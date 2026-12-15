@@ -1,5 +1,16 @@
 # 最小交付链（本地与内网试用）
 
+## GitLab 开发测试发布
+
+已有分支推送应用、契约、迁移工具或部署配置变更时运行验证。首推新分支时 GitLab 可能全量执行。网页手动运行仅验证。受保护的 main 分支 push 验证通过后自动打包并部署到 test，不发布生产。
+
+- 后端按输入指纹复用同分支缓存，缓存缺失或损坏会重新执行迁移、生成和测试。前端始终用对应 OpenAPI 验证并生成 dist。
+- 两个 Runner 与 GitLab 同机。TS_PACKAGE_API 使用 Docker 网桥地址，迁移 Runner 时需同步修改。JAR 通过 GitLab Generic Packages 的 verified-server 包按后端任务 ID 传递，下载时校验 SHA-256。包独立于流水线产物，需定期清理已不再重试的历史版本。
+- 需要 ACR_REGISTRY、ACR_USERNAME、ACR_PASSWORD，可选 ACR_NAMESPACE。镜像标签为完整提交 SHA 加流水线 ID。deploy:test 串行执行，切换前记录 .last-pipeline，拒绝更早流水线覆盖。
+- 镜像拉取和版本检查在停服前执行。迁移期间短暂停服。迁移失败需核查 Flyway 状态，修复后重新发布。冒烟失败时检查 Compose 状态与日志，不自动回退数据库。旧的 build-images.sh 仅供独立构建，CI 使用 ci-images.sh。
+
+## 本地与内网试用
+
 本目录提供**能真正跑起来**的最短交付链：PostgreSQL → 角色初始化 → Flyway 迁移 →
 后端容器 → Nginx 静态站点与反向代理。
 
