@@ -124,7 +124,7 @@ export function TeachingOverviewPanel({
     >
       <Space wrap style={{ marginBottom: 12 }}>
         <Typography.Text type="secondary">
-          班级数为当前状态快照；课次与考勤按课次日期统计。候选数据待 Q62 确认。
+          班级数为当前状态快照；课次与考勤按课次日期统计。统计口径尚未确定，数据仅供参考。
         </Typography.Text>
       </Space>
       {error ? <Alert type="error" title={error.message} showIcon /> : null}

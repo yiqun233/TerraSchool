@@ -1,17 +1,7 @@
 import { useSchoolId } from "../../app/school";
 import { useState } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import {
-  Alert,
-  Button,
-  Input,
-  Modal,
-  Select,
-  Space,
-  Table,
-  Typography,
-  message,
-} from "antd";
+import { Button, Input, Modal, Select, Table, Typography, message } from "antd";
 import type { TableColumnsType } from "antd";
 import { api, csrf, downloadCsv, SessionExpired } from "../../shared/http";
 import { newRequestId } from "../../shared/ids";
@@ -22,7 +12,10 @@ import {
   Panel,
   StatStrip,
   StatusTag,
-  Toolbar,
+  FilterBar,
+  FilterField,
+  AccessDenied,
+  QueryContent,
 } from "../../shared/ui/Page";
 import { useSession } from "../../app/session";
 import type { components } from "../../shared/generated/api";
@@ -100,7 +93,8 @@ export function MonthlyReportPage({
         onUnauthorized();
         throw new Error("登录已失效，请重新登录");
       }
-      if (response.status === 403) throw new Error("当前账号没有统计报表权限");
+      if (response.status === 403)
+        throw new AccessDenied("当前账号没有统计报表权限");
       if (!response.ok || !data) throw new Error("无法读取学校范围");
       return data as ReportScope;
     },
@@ -121,14 +115,15 @@ export function MonthlyReportPage({
         onUnauthorized();
         throw new Error("登录已失效，请重新登录");
       }
-      if (response.status === 403) throw new Error("当前账号没有统计报表权限");
+      if (response.status === 403)
+        throw new AccessDenied("当前账号没有统计报表权限");
       if (!response.ok || !data)
         throw new Error(await problemText(response, "无法读取月度运营报告"));
       return data;
     },
   });
 
-  const data = report.data;
+  const data = ready && report.isSuccess ? report.data : undefined;
   const finalized = data?.status === "FINALIZED";
 
   function exportCsv() {
@@ -169,9 +164,14 @@ export function MonthlyReportPage({
 
   function confirmFinalize() {
     Modal.confirm({
-      title: "定稿 " + period + " 月度报告？",
+      title:
+        "定稿 " +
+        (schools.find((item) => item.id === current)?.name ?? "") +
+        " " +
+        period +
+        " 月度报告？",
       content:
-        "定稿后该月数据固化为快照，后续业务变动不再改变已定稿内容；定稿操作会写审计，同一请求编号可安全重放。",
+        "定稿后该月数据固化为快照，后续业务变动不再改变已定稿内容；请核对学校和月份后再确认。",
       okText: "确认定稿",
       cancelText: "返回",
       onOk: finalize,
@@ -183,10 +183,16 @@ export function MonthlyReportPage({
       <PageState
         title="月度运营报告"
         description="按学校与月份查看招生、报名收款、退费、成本、课消与教师课时。"
-        stateTitle="无法读取学校范围"
+        stateTitle={
+          capabilities.error instanceof AccessDenied
+            ? "无权查看报表"
+            : "无法读取学校范围"
+        }
         stateHint={capabilities.error.message}
         action={
-          <Button onClick={() => void capabilities.refetch()}>重试</Button>
+          !(capabilities.error instanceof AccessDenied) && (
+            <Button onClick={() => void capabilities.refetch()}>重试</Button>
+          )
         }
       />
     );
@@ -249,27 +255,33 @@ export function MonthlyReportPage({
         title="月度运营报告"
         description="招生、报名与收款、退费、成本支出、课消与教师课时按月汇总，并给出上月对比；未定稿月份按当前业务事实实时计算。"
         actions={
-          <Space>
+          <>
             {data && !finalized && canFinalize ? (
-              <Button type="primary" loading={busy} onClick={confirmFinalize}>
+              <Button
+                type="primary"
+                loading={busy}
+                disabled={report.isFetching}
+                onClick={confirmFinalize}
+              >
                 定稿本月报告
               </Button>
             ) : null}
             <Button
               onClick={() => void report.refetch()}
+              disabled={!ready || report.error instanceof AccessDenied}
               loading={report.isFetching}
             >
               刷新
             </Button>
             {canExport ? (
-              <Button onClick={exportCsv} disabled={!ready}>
+              <Button onClick={exportCsv} disabled={!data || report.isFetching}>
                 导出 CSV
               </Button>
             ) : null}
-          </Space>
+          </>
         }
       />
-      <Toolbar>
+      <FilterBar>
         {!globalSchool && (
           <Select
             aria-label="归属学校"
@@ -282,13 +294,14 @@ export function MonthlyReportPage({
             onChange={(value) => setSchoolId(value)}
           />
         )}
-        <Input
-          aria-label="报告月份"
-          type="month"
-          style={{ width: 150 }}
-          value={period}
-          onChange={(event) => setPeriod(event.target.value)}
-        />
+        <FilterField label="报告月份">
+          <Input
+            aria-label="报告月份"
+            type="month"
+            value={period}
+            onChange={(event) => setPeriod(event.target.value)}
+          />
+        </FilterField>
         {data ? (
           <StatusTag tone={finalized ? "ok" : "warn"}>
             {finalized ? "已定稿" : "实时计算"}
@@ -300,63 +313,70 @@ export function MonthlyReportPage({
             {data.finalizedByName ? " · " + data.finalizedByName : ""}
           </Typography.Text>
         ) : null}
-      </Toolbar>
-      {report.error ? (
-        <Alert type="error" showIcon title={report.error.message} />
-      ) : null}
-      <StatStrip
-        items={[
-          {
-            label: "转学员",
-            value: metricText(data, "ADMISSIONS", "converted"),
-          },
-          {
-            label: "实收金额",
-            value: metricText(data, "ENROLLMENT", "receiptAmount"),
-          },
-          {
-            label: "退款金额",
-            value: metricText(data, "REFUND", "refundAmount"),
-          },
-          {
-            label: "课消金额",
-            value: metricText(data, "CONSUMPTION", "consumptionAmount"),
-          },
-        ]}
-      />
-      {data?.note ? (
-        <Typography.Text type="secondary">{data.note}</Typography.Text>
-      ) : null}
-      {blocks.length === 0 ? (
-        <Panel>
-          <Typography.Text type="secondary">
-            该月没有可展示的运营指标。
-          </Typography.Text>
-        </Panel>
-      ) : (
-        blocks.map((block) => (
-          <Panel
-            key={block.key}
-            ariaLabel={block.label}
-            head={<strong>{block.label}</strong>}
-            footer={
-              block.note ? (
-                <Typography.Text type="secondary">{block.note}</Typography.Text>
-              ) : undefined
-            }
-          >
-            <Table<MonthlyMetric>
-              rowKey={(metric) => metric.key ?? metric.label ?? ""}
-              size="small"
-              loading={report.isFetching}
-              dataSource={block.metrics ?? []}
-              pagination={false}
-              scroll={{ x: 720 }}
-              columns={metricColumns}
-            />
+      </FilterBar>
+      <QueryContent
+        invalid={ready ? undefined : "请选择报告月份"}
+        error={report.error}
+        loading={report.isPending}
+        onRetry={() => void report.refetch()}
+      >
+        {" "}
+        <StatStrip
+          items={[
+            {
+              label: "转学员",
+              value: metricText(data, "ADMISSIONS", "converted"),
+            },
+            {
+              label: "实收金额",
+              value: metricText(data, "ENROLLMENT", "receiptAmount"),
+            },
+            {
+              label: "退款金额",
+              value: metricText(data, "REFUND", "refundAmount"),
+            },
+            {
+              label: "课消金额",
+              value: metricText(data, "CONSUMPTION", "consumptionAmount"),
+            },
+          ]}
+        />
+        {data?.note ? (
+          <Typography.Text type="secondary">{data.note}</Typography.Text>
+        ) : null}
+        {blocks.length === 0 ? (
+          <Panel>
+            <Typography.Text type="secondary">
+              该月没有可展示的运营指标。
+            </Typography.Text>
           </Panel>
-        ))
-      )}
+        ) : (
+          blocks.map((block) => (
+            <Panel
+              key={block.key}
+              ariaLabel={block.label}
+              head={<strong>{block.label}</strong>}
+              footer={
+                block.note ? (
+                  <Typography.Text type="secondary">
+                    {block.note}
+                  </Typography.Text>
+                ) : undefined
+              }
+            >
+              <Table<MonthlyMetric>
+                rowKey={(metric) => metric.key ?? metric.label ?? ""}
+                size="small"
+                loading={report.isFetching}
+                dataSource={block.metrics ?? []}
+                pagination={false}
+                scroll={{ x: 720 }}
+                columns={metricColumns}
+              />
+            </Panel>
+          ))
+        )}
+      </QueryContent>
     </Page>
   );
 }

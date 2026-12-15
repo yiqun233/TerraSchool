@@ -28,36 +28,43 @@ export function CustomerCreateFields({
   const [phone, setPhone] = useState("");
   return (
     <>
-      <Input
-        aria-label="客户姓名"
-        placeholder="客户姓名"
-        maxLength={50}
-        value={name}
-        disabled={disabled}
-        onChange={(event) => {
-          const value = event.target.value;
-          setName(value);
-          // 编辑即取消上一次的重复确认，和拆分前的行为一致。
-          onEdit();
-          onDraftChange({ name: value, phone });
-        }}
-        style={{ width: 150 }}
-      />
-      <Input
-        aria-label="客户电话"
-        placeholder="联系电话"
-        maxLength={30}
-        value={phone}
-        disabled={disabled}
-        onChange={(event) => {
-          const value = event.target.value;
-          setPhone(value);
-          onEdit();
-          onDraftChange({ name, phone: value });
-        }}
-        onBlur={() => onPhoneBlur?.()}
-        style={{ width: 170 }}
-      />
+      <label>
+        客户姓名
+        <Input
+          aria-required="true"
+          aria-label="客户姓名"
+          placeholder="请输入客户姓名"
+          maxLength={50}
+          value={name}
+          disabled={disabled}
+          onChange={(event) => {
+            const value = event.target.value;
+            setName(value);
+            // 编辑即取消上一次的重复确认，和拆分前的行为一致。
+            onEdit();
+            onDraftChange({ name: value, phone });
+          }}
+        />
+      </label>
+      <label>
+        联系电话
+        <Input
+          inputMode="tel"
+          aria-required="true"
+          aria-label="客户电话"
+          placeholder="联系电话"
+          maxLength={30}
+          value={phone}
+          disabled={disabled}
+          onChange={(event) => {
+            const value = event.target.value;
+            setPhone(value);
+            onEdit();
+            onDraftChange({ name, phone: value });
+          }}
+          onBlur={() => onPhoneBlur?.()}
+        />
+      </label>
     </>
   );
 }

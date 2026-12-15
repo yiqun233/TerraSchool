@@ -7,6 +7,7 @@ import {
   PORTAL_NAV,
   startPath,
   visibleNavigation,
+  workbenchLinks,
 } from "./navigation";
 import type { CurrentPermissions } from "./session";
 
@@ -233,4 +234,45 @@ it("学校范围排除其他校和纯功能授权，切换账号不继承学校"
   expect(savedSchool("tenant/other")).toBeUndefined();
   rememberSchool("tenant/account");
   expect(savedSchool("tenant/account")).toBeUndefined();
+});
+
+it("教务兼顾问优先进入工作台，仍能办理顾问业务", () => {
+  const p = permissions([
+    "TEACHING_READ",
+    "CLASS_PREASSIGN",
+    "TEACHING_MAINTAIN",
+    "ADVISOR_WORKBENCH_READ",
+  ]);
+  expect(startPath(p)).toBe("/workbench");
+  const paths = workbenchLinks(p).map((i) => i.path);
+  expect(paths[0]).toBe("/timetable");
+  expect(paths).toContain("/advisor-workbench");
+});
+it.each([
+  [["RECEIPT_REVIEW", "REPORT_READ", "FUNDS_READ"], "/finance/receipt-reviews"],
+  [["TEACHING_READ", "REPORT_READ", "ENROLLMENT_READ"], "/reports"],
+  [["STUDENT_MAINTAIN", "CUSTOMER_READ", "ENROLLMENT_READ"], "/enrollment"],
+  [["CUSTOMER_MAINTAIN", "CUSTOMER_READ", "ENROLLMENT_READ"], "/customers"],
+  [["CUSTOMER_MAINTAIN", "CAMPAIGN_MAINTAIN", "CAMPAIGN_READ"], "/campaigns"],
+] as [string[], string][])("岗位入口遵循当前学校授权 %j", (actions, first) => {
+  const p = permissions(actions);
+  const links = workbenchLinks(p);
+  expect(links[0]?.path).toBe(first);
+  expect(new Set(links.map((i) => i.path)).size).toBe(links.length);
+  expect(visibleNavigation(p, false)).toEqual(expect.arrayContaining(links));
+});
+it("换校后仅保留该校可办理的入口", () => {
+  const p = permissionsAtSchool(
+    permissions(["RECEIPT_REVIEW", "CUSTOMER_READ"]),
+    [
+      { action: "RECEIPT_REVIEW", schoolIds: ["other"] },
+      { action: "CUSTOMER_READ", schoolIds: ["school"] },
+    ],
+    "school",
+  );
+  expect(workbenchLinks(p).map((i) => i.path)).toEqual([
+    "/customers",
+    "/customers/followup-plans",
+    "/customers/statistics",
+  ]);
 });

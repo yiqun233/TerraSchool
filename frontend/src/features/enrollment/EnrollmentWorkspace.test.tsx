@@ -6,6 +6,7 @@ import {
   AllocateAction,
   ApproveButton,
   DiscountModal,
+  EnrollmentCreator,
   EnrollmentBatchCreator,
   EnrollmentWorkspace,
   VoidReceiptButton,
@@ -129,7 +130,19 @@ it("可先登记未分配预收款并在结果不确定时用相同请求重试"
     name: "学员（输入姓名、学员号或电话检索）",
   });
   await user.type(studentSearch, "S100");
-  await user.click(await screen.findByText("S100 学员甲"));
+  const option = await screen.findByText("S100 学员甲");
+  expect(get).toHaveBeenCalledWith(
+    "/api/archive/students",
+    expect.objectContaining({
+      params: {
+        query: expect.objectContaining({
+          schoolId: "school-1",
+          search: "S100",
+        }),
+      },
+    }),
+  );
+  await user.click(option);
   expect(screen.queryByText("S200 外校学员")).toBeNull();
   await user.type(
     screen.getByRole("spinbutton", { name: "预收金额（元）" }),
@@ -179,7 +192,20 @@ it("多产品报名提交同一学员的独立价格快照并在成功响应时�
       return {
         response: { ok: true, status: 200 },
         data: {
-          items: [{ id: "student-1", studentNo: "S100", name: "学员甲" }],
+          items: [
+            {
+              id: "student-1",
+              schoolId: "school-1",
+              studentNo: "S100",
+              name: "学员甲",
+            },
+            {
+              id: "other",
+              schoolId: "school-2",
+              studentNo: "S100",
+              name: "分校同名",
+            },
+          ],
         },
       };
     throw new Error("unexpected path " + path);
@@ -207,7 +233,20 @@ it("多产品报名提交同一学员的独立价格快照并在成功响应时�
     "S100{enter}",
   );
   await user.click(screen.getByRole("combobox", { name: "选择学员" }));
-  await user.click(await screen.findByText("S100 学员甲"));
+  const option = await screen.findByText("S100 学员甲");
+  expect(screen.queryByText("S100 分校同名")).toBeNull();
+  expect(get).toHaveBeenCalledWith(
+    "/api/archive/students",
+    expect.objectContaining({
+      params: {
+        query: expect.objectContaining({
+          schoolId: "school-1",
+          search: "S100",
+        }),
+      },
+    }),
+  );
+  await user.click(option);
   const products = screen.getByRole("combobox", {
     name: "可售产品（至少两个）",
   });
@@ -411,4 +450,70 @@ it("批准减款可选择服务费类别并提交金额、版本和审批单", a
     },
   });
   expect(done).toHaveBeenCalled();
+});
+
+it("单产品报名切换检索词清除旧学员，网络中断后原样重试复用请求编号", async () => {
+  get.mockReset();
+  post.mockReset();
+  get.mockImplementation(async (path: string) => ({
+    response: { ok: true, status: 200 },
+    data:
+      path === "/api/archive/students"
+        ? {
+            items: [
+              {
+                id: "student-1",
+                schoolId: "school-1",
+                studentNo: "S100",
+                name: "学员甲",
+              },
+            ],
+          }
+        : path === "/api/product/sellable"
+          ? [
+              {
+                priceVersionId: "p1",
+                productName: "春季课",
+                price: "100.00",
+                hours: "2.00",
+                curriculumId: "math",
+              },
+            ]
+          : [],
+  }));
+  csrf.mockResolvedValue({ headerName: "X-CSRF-TOKEN", token: "test" });
+  post
+    .mockRejectedValueOnce(new Error("network"))
+    .mockResolvedValueOnce({ response: { ok: true, status: 201 } });
+  const user = userEvent.setup({ pointerEventsCheck: 0 });
+  const done = vi.fn();
+  renderWithClient(
+    <EnrollmentCreator
+      schoolId="school-1"
+      onCancel={vi.fn()}
+      onCreated={done}
+    />,
+  );
+  const search = screen.getByPlaceholderText("按姓名或学员号检索学员");
+  async function choose() {
+    await user.type(search, "S100{enter}");
+    await user.click(screen.getByRole("combobox", { name: "选择学员" }));
+    await user.click(await screen.findByText("S100 学员甲"));
+  }
+  await choose();
+  await user.clear(search);
+  expect(screen.getByRole("dialog").textContent).not.toContain("S100 学员甲");
+  await choose();
+  await user.click(screen.getByRole("combobox", { name: "可售产品" }));
+  await user.click(await screen.findByText(/春季课：100.00/));
+  await user.click(screen.getByText("确认登记"));
+  await screen.findByText(/报名结果尚未确认/);
+  await user.click(screen.getByText("确认登记"));
+  await waitFor(() => expect(done).toHaveBeenCalledTimes(1));
+  expect(post.mock.calls[0][1].body).toMatchObject({
+    studentId: "student-1",
+    priceVersionId: "p1",
+    requestId: expect.any(String),
+  });
+  expect(post.mock.calls[1][1].body).toEqual(post.mock.calls[0][1].body);
 });

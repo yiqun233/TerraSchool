@@ -1,0 +1,26 @@
+.grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 200px), 1fr));
+  gap: 16px;
+  align-items: end;
+  padding: 16px;
+}
+.grid > div,
+.grid > label {
+  display: grid;
+  min-width: 0;
+  gap: 6px;
+  font-size: 13px;
+}
+.grid > button {
+  justify-self: start;
+}
+@media (max-width: 640px) {
+  .grid {
+    padding: 12px;
+    gap: 12px;
+  }
+  .grid > button {
+    width: 100%;
+  }
+}

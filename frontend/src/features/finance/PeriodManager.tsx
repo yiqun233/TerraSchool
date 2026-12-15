@@ -566,8 +566,7 @@ export function PeriodManager({
           </Descriptions>
         ) : null}
         <Typography.Text type="secondary">
-          报名按创建日期、收款按发生日期、教务按课次日期统计；收款原额按单据状态分列，不扣退款。时区和正式指标口径待
-          Q62 确认。
+          报名按创建日期、收款按发生日期、教务按课次日期统计；收款原额按单据状态分列，不扣退款。统计时区和指标口径尚未确定，数据仅供参考。
         </Typography.Text>
       </Card>
       <Card
@@ -649,8 +648,7 @@ export function PeriodManager({
           />
         )}
         <Typography.Text type="secondary">
-          按课次日期汇总已固化的课次消费，不含期初已消耗，也不等同于班级收入、确收或现金实收；完整收入归属待
-          Q62 确认。
+          按课次日期汇总已固化的课次消费，不含期初已消耗，也不等同于班级收入、确收或现金实收；收入归属尚未确定。
         </Typography.Text>
       </Card>
       {periods.error ? (

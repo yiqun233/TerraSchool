@@ -962,7 +962,7 @@ export function OrganizationDirectory() {
         </div>
         <p className={styles.hint}>
           按名称搜索学校、校区或部门；条件可组合，结果与数量只包含当前账号可读学校内的数据。
-          删除误建的学校后不会出现在这里，需要到“已删除（回收站）”里找回。
+          {canManageProfile && "已删除的学校可在“已删除（回收站）”中恢复。"}
         </p>
       </Panel>
       {hasCriteria && !deletedView ? (
@@ -1280,28 +1280,26 @@ export function OrganizationDirectory() {
                             ]}
                             style={{ width: 180 }}
                           />
-                          <Button
-                            danger
-                            onClick={() => askCampusBatch(false)}
-                            disabled={!canMaintainSchool}
-                          >
-                            批量停用
-                          </Button>
-                          <Button
-                            onClick={() => askCampusBatch(true)}
-                            disabled={!canMaintainSchool}
-                          >
-                            批量恢复
-                          </Button>
-                          <Button
-                            onClick={() => setAssignOpen(true)}
-                            disabled={
-                              !canMaintainSchool ||
-                              selectedCampusKeys.length === 0
-                            }
-                          >
-                            设置分组
-                          </Button>
+                          {canMaintainSchool && (
+                            <>
+                              {" "}
+                              <Button
+                                danger
+                                onClick={() => askCampusBatch(false)}
+                              >
+                                批量停用
+                              </Button>
+                              <Button onClick={() => askCampusBatch(true)}>
+                                批量恢复
+                              </Button>
+                              <Button
+                                onClick={() => setAssignOpen(true)}
+                                disabled={selectedCampusKeys.length === 0}
+                              >
+                                设置分组
+                              </Button>
+                            </>
+                          )}
                           <CampusGroupManager
                             schoolId={school.id}
                             groups={campusGroups}
@@ -1365,11 +1363,15 @@ export function OrganizationDirectory() {
                           pagination={false}
                           scroll={{ x: 1200 }}
                           locale={{ emptyText: "当前筛选没有校区" }}
-                          rowSelection={{
-                            selectedRowKeys: selectedCampusKeys,
-                            onChange: (keys) =>
-                              setSelectedCampusKeys(keys.map(String)),
-                          }}
+                          rowSelection={
+                            canMaintainSchool
+                              ? {
+                                  selectedRowKeys: selectedCampusKeys,
+                                  onChange: (keys) =>
+                                    setSelectedCampusKeys(keys.map(String)),
+                                }
+                              : undefined
+                          }
                           // 常用字段留在列里，完整档案按需展开，避免表格横向无限变宽。
                           expandable={{
                             expandedRowRender: (unit) => (

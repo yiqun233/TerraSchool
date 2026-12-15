@@ -663,6 +663,24 @@ class ExpenseTest {
                 expenseQueries.expenses(SCHOOL, "2026-08-01", "2026-08-31", "", "", null, 0, 100));
     assertThat(page.total()).isEqualTo(5001);
     assertThat(page.rows()).hasSize(100);
+    var seen = new java.util.HashSet<UUID>();
+    page.rows().forEach(row -> assertThat(seen.add(row.id())).isTrue());
+    long started = System.nanoTime();
+    for (int index = 1; index <= 50; index++) {
+      int offsetPage = index;
+      var next =
+          asActor(
+              ADMIN,
+              () ->
+                  expenseQueries.expenses(
+                      SCHOOL, "2026-08-01", "2026-08-31", "", "", null, offsetPage, 100));
+      assertThat(next.total()).isEqualTo(5001);
+      assertThat(next.rows()).hasSize(index == 50 ? 1 : 100);
+      next.rows().forEach(row -> assertThat(seen.add(row.id())).isTrue());
+    }
+    assertThat(seen).hasSize(5001);
+    System.out.printf(
+        "Expense pagination 50 pages: %d ms%n", (System.nanoTime() - started) / 1000000);
   }
 
   private void assertInvalidRecord(String amount, String message) {

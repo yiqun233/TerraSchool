@@ -321,3 +321,70 @@
     max-width: 100%;
   }
 }
+
+.filters {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 12px 20px;
+  padding: 12px 16px;
+  background: var(--ts-surface);
+  border: 1px solid var(--ts-line);
+  border-radius: var(--ts-radius-card);
+}
+.filterField {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+  max-width: 100%;
+}
+.filterField > span:first-child {
+  color: var(--ts-ink-3);
+  font-size: 13px;
+  white-space: nowrap;
+}
+.filterField > input {
+  width: 10rem;
+  max-width: 100%;
+}
+@media (max-width: 640px) {
+  .filters {
+    padding: 12px;
+    gap: 12px;
+  }
+  .filterField {
+    flex: 1 1 8rem;
+    flex-direction: column;
+    align-items: stretch;
+    gap: 4px;
+  }
+  .filterField > input {
+    width: 100%;
+  }
+  .filterField:has(:global(.ant-segmented)) {
+    flex-basis: 100%;
+  }
+  .filterField :global(.ant-segmented-group) {
+    flex-wrap: wrap;
+  }
+  .panelFoot {
+    gap: 8px;
+    padding: 10px 12px;
+  }
+  .panelFoot :global(.ant-pagination) {
+    max-width: 100%;
+    flex-wrap: wrap;
+  }
+}
+
+@media (max-width: 640px) {
+  .filterField:has(:global(.ant-input-search)),
+  .filterField:has(:global(.ant-select)) {
+    flex-basis: 100%;
+  }
+  .filterField > :global(.ant-select),
+  .filterField > :global(.ant-input-search) {
+    min-width: 100%;
+  }
+}

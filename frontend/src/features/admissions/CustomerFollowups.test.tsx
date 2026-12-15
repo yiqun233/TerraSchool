@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
-import { render, screen } from "@testing-library/react";
+import { render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { CustomerFollowups } from "./CustomerFollowups";
@@ -110,4 +110,33 @@ it("已接通必须填写通话时长，填写后随跟进提交", async () => {
     (call) => call[1]?.method === "POST",
   );
   expect(JSON.parse(String(posted?.[1]?.body)).durationSeconds).toBe(45);
+});
+
+it("跟进计划读取失败时保留草稿，重试成功后才允许保存", async () => {
+  let failed = true;
+  vi.stubGlobal(
+    "fetch",
+    vi.fn(async (path: string) =>
+      path.endsWith("followup-plan") && failed
+        ? { ok: false, status: 503 }
+        : {
+            ok: true,
+            status: 200,
+            json: async () => ({ items: [], hasMore: false }),
+          },
+    ),
+  );
+  const user = userEvent.setup();
+  setup();
+  await screen.findByText("无法读取下次跟进计划");
+  const button = screen.getByRole("button", {
+    name: "保存跟进",
+  }) as HTMLButtonElement;
+  expect(button.disabled).toBe(true);
+  const content = screen.getByLabelText("跟进内容") as HTMLTextAreaElement;
+  await user.type(content, "跟进草稿");
+  failed = false;
+  await user.click(screen.getByRole("button", { name: /重\s*试/ }));
+  await waitFor(() => expect(button.disabled).toBe(false));
+  expect(content.value).toBe("跟进草稿");
 });

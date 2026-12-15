@@ -1,3 +1,4 @@
+import { usePageActions } from "../../app/session";
 import { useSchoolId } from "../../app/school";
 import { useState } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
@@ -5,6 +6,8 @@ import { Alert, Button, Select, Space, Table } from "antd";
 import { api } from "../../shared/http";
 import {
   LoadingBlock,
+  AccessDenied,
+  QueryContent,
   Page,
   PageHeader,
   Panel,
@@ -103,7 +106,10 @@ export function EnrollmentWorkspace({
   const school = capabilities.data?.schools?.find(
     (item) => item.id === current,
   );
+  const actions = usePageActions();
+  const mayReceipt = actions === undefined || actions.includes("FUNDS_RECEIPT");
   const fundsCapabilities = useQuery({
+    enabled: mayReceipt,
     queryKey: ["enrollment-funds-capabilities"],
     queryFn: async ({ signal }): Promise<FundsCapabilities> => {
       const { data, response } = await api.GET("/api/funds/capabilities", {
@@ -129,6 +135,8 @@ export function EnrollmentWorkspace({
         onUnauthorized();
         throw new Error("登录已失效，请重新登录");
       }
+      if (response.status === 403)
+        throw new AccessDenied("当前账号无权查看报名列表");
       if (!response.ok || !data)
         throw new Error("无法读取报名列表，请核对当前权限");
       return data;
@@ -216,7 +224,9 @@ export function EnrollmentWorkspace({
                 </Button>
               </>
             ) : null}
-            {fundsCapabilities.data?.schools?.some(
+            {mayReceipt &&
+            fundsCapabilities.isSuccess &&
+            fundsCapabilities.data.schools?.some(
               (item) => item.id === current && item.canReceipt,
             ) ? (
               <Button
@@ -234,11 +244,24 @@ export function EnrollmentWorkspace({
           </>
         }
       />
+      {mayReceipt && fundsCapabilities.error && (
+        <Alert
+          type="warning"
+          title="无法确认预收款权限"
+          action={
+            <Button onClick={() => void fundsCapabilities.refetch()}>
+              重试
+            </Button>
+          }
+        />
+      )}
       {error ? <Alert title={error} type="error" showIcon /> : null}
       <Panel
         ariaLabel="报名列表"
         head={
-          !globalSchool && (
+          globalSchool ? (
+            <strong>报名记录</strong>
+          ) : (
             <Toolbar>
               <Select
                 aria-label="归属学校"
@@ -268,6 +291,7 @@ export function EnrollmentWorkspace({
             />
             <Button
               onClick={() => void enrollments.refetch()}
+              disabled={enrollments.error instanceof AccessDenied}
               loading={enrollments.isFetching}
             >
               刷新
@@ -287,17 +311,15 @@ export function EnrollmentWorkspace({
           )
         }
       >
-        {enrollments.isPending ? (
-          <LoadingBlock>正在读取报名记录…</LoadingBlock>
-        ) : enrollments.error ? (
-          <StateBlock
-            title="报名列表加载失败"
-            hint={enrollments.error.message}
-            action={
-              <Button onClick={() => void enrollments.refetch()}>重试</Button>
-            }
-          />
-        ) : (
+        <QueryContent
+          embedded
+          loading={enrollments.isPending}
+          error={enrollments.error}
+          loadingText="正在读取报名记录…"
+          errorTitle="报名列表加载失败"
+          onRetry={() => void enrollments.refetch()}
+        >
+          {" "}
           <Table
             rowKey="id"
             loading={enrollments.isFetching}
@@ -389,7 +411,7 @@ export function EnrollmentWorkspace({
             locale={{ emptyText: "该学校还没有报名记录" }}
             pagination={false}
           />
-        )}
+        </QueryContent>
       </Panel>
       {creating && current ? (
         <EnrollmentCreator
@@ -413,7 +435,9 @@ export function EnrollmentWorkspace({
         />
       ) : null}
       {current &&
-      fundsCapabilities.data?.schools?.some(
+      mayReceipt &&
+      fundsCapabilities.isSuccess &&
+      fundsCapabilities.data.schools?.some(
         (item) => item.id === current && item.canReceipt,
       ) ? (
         <PrepaymentCreator

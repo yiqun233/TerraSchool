@@ -285,7 +285,9 @@ it("按学校展示教务综合候选汇总并明确期间口径", async () => {
     await screen.findByText("课次状态（2026-10-01 至 2026-10-31）"),
   ).toBeTruthy();
   expect(
-    await screen.findByText("候选数据待 Q62 确认。", { exact: false }),
+    await screen.findByText("统计口径尚未确定，数据仅供参考。", {
+      exact: false,
+    }),
   ).toBeTruthy();
   expect(get).toHaveBeenCalledWith(
     "/api/teaching/reports/overview",

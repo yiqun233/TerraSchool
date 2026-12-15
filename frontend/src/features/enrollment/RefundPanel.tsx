@@ -1,3 +1,4 @@
+import { QueryContent, AccessDenied } from "../../shared/ui/Page";
 import { useRef, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import {
@@ -45,6 +46,7 @@ export function RefundPanel({
   receipts = [],
   netAmount,
   version,
+  canReadFunds = true,
   canApplyRefund = true,
   canPayRefund = true,
   canReconcile = true,
@@ -64,6 +66,7 @@ export function RefundPanel({
   netAmount?: string;
   /** 报名当前版本号；原售价纠错按它做并发校验。 */
   version?: number;
+  canReadFunds?: boolean;
   canApplyRefund?: boolean;
   canPayRefund?: boolean;
   canReconcile?: boolean;
@@ -82,6 +85,7 @@ export function RefundPanel({
   const [feeRefund, setFeeRefund] = useState(false);
 
   const balance = useQuery({
+    enabled: canReadFunds,
     queryKey: ["balance", studentId],
     queryFn: async ({ signal }) => {
       const { data, response } = await api.GET("/api/funds/balance", {
@@ -113,13 +117,15 @@ export function RefundPanel({
     },
   });
   const refunds = useQuery({
+    enabled: canReadFunds,
     queryKey: ["cash-refunds", enrollmentId],
     queryFn: async ({ signal }) => {
       const { data, response } = await api.GET("/api/funds/refunds", {
         params: { query: { enrollmentId } },
         signal,
       });
-      if (!response.ok || !data) return [];
+      if (response.status === 403) throw new AccessDenied("无权查看现金退款单");
+      if (!response.ok || !data) throw new Error("无法读取现金退款单");
       return data;
     },
   });
@@ -143,6 +149,7 @@ export function RefundPanel({
     },
   });
   const serviceFeeRefunds = useQuery({
+    enabled: canReadFunds,
     queryKey: ["service-fee-refunds", enrollmentId],
     queryFn: async ({ signal }) => {
       const { data, response } = await api.GET(
@@ -153,6 +160,8 @@ export function RefundPanel({
         onUnauthorized();
         throw new Error("登录已失效，请重新登录");
       }
+      if (response.status === 403)
+        throw new AccessDenied("无权查看服务费退费记录");
       if (!response.ok || !data) throw new Error("无法读取服务费退费记录");
       return data;
     },
@@ -217,16 +226,26 @@ export function RefundPanel({
 
   return (
     <>
-      <Descriptions column={3} size="small" bordered style={{ marginTop: 16 }}>
-        <Descriptions.Item label="账户总额">
-          {balance.data?.total ?? "—"}
-        </Descriptions.Item>
-        <Descriptions.Item label="冻结">
-          {balance.data?.reserved ?? "—"}
-        </Descriptions.Item>
-        <Descriptions.Item label="可用">
-          {balance.data?.available ?? "—"}
-        </Descriptions.Item>
+      <Descriptions
+        column={{ xs: 1, sm: 2, md: 3 }}
+        size="small"
+        bordered
+        style={{ marginTop: 16 }}
+      >
+        {canReadFunds && (
+          <>
+            {" "}
+            <Descriptions.Item label="账户总额">
+              {balance.isSuccess ? balance.data.total : "—"}
+            </Descriptions.Item>
+            <Descriptions.Item label="冻结">
+              {balance.isSuccess ? balance.data.reserved : "—"}
+            </Descriptions.Item>
+            <Descriptions.Item label="可用">
+              {balance.isSuccess ? balance.data.available : "—"}
+            </Descriptions.Item>
+          </>
+        )}
         <Descriptions.Item label="可退上限（课时费）">
           {refundableCap === null ? "—" : refundableCap.toFixed(2)}
         </Descriptions.Item>
@@ -265,22 +284,30 @@ export function RefundPanel({
               </Button>
             ) : null}
             <Button
-              disabled={!balance.data || Number(balance.data.available) <= 0}
+              disabled={
+                !canReadFunds ||
+                !balance.isSuccess ||
+                Number(balance.data.available) <= 0
+              }
               onClick={() => setPreparing(true)}
             >
               准备现金退款
             </Button>
           </>
         )}{" "}
-        <Button
-          onClick={() => void refunds.refetch()}
-          loading={refunds.isFetching}
-        >
-          刷新退款单
-        </Button>
-        <Typography.Text type="secondary">
-          现金退出需在支付后单独确认
-        </Typography.Text>
+        {canReadFunds && (
+          <>
+            <Button
+              onClick={() => void refunds.refetch()}
+              loading={refunds.isFetching}
+            >
+              刷新退款单
+            </Button>
+            <Typography.Text type="secondary">
+              现金退出需在支付后单独确认
+            </Typography.Text>
+          </>
+        )}
       </Space>
       {feeRefund && fees.data ? (
         <ServiceFeeRefundDialog
@@ -291,117 +318,146 @@ export function RefundPanel({
           onSaved={() => {
             setFeeRefund(false);
             void fees.refetch();
-            void balance.refetch();
+            if (canReadFunds) void balance.refetch();
             if (canReconcile) void reconciliation.refetch();
             onChanged();
           }}
         />
       ) : null}
-      <Table
-        rowKey="id"
-        size="small"
-        style={{ marginTop: 12 }}
-        dataSource={refunds.data ?? []}
-        pagination={false}
-        columns={[
-          { title: "金额", dataIndex: "amount" },
-          {
-            title: "状态",
-            dataIndex: "status",
-            render: (status: string) => (
-              <Tag
-                color={
-                  status === "PAID"
-                    ? "green"
-                    : status === "PREPARED"
-                      ? "blue"
-                      : undefined
-                }
-              >
-                {STATUS_LABEL[status] ?? status}
-              </Tag>
-            ),
-          },
-          { title: "凭据", dataIndex: "reference" },
-          {
-            title: "操作",
-            key: "actions",
-            render: (_: unknown, refund: CashRefundView) => (
-              <Space wrap>
-                {refund.status === "PREPARED" && canPayRefund ? (
-                  <>
-                    <Button size="small" onClick={() => setPaying(refund)}>
-                      确认已付
-                    </Button>
-                    <Button
-                      size="small"
-                      danger
-                      onClick={() => void cancelRefund(refund)}
+      {canReadFunds && (
+        <>
+          <QueryContent
+            embedded
+            loading={refunds.isPending}
+            error={refunds.error}
+            onRetry={() => void refunds.refetch()}
+          >
+            <Table
+              rowKey="id"
+              size="small"
+              style={{ marginTop: 12 }}
+              dataSource={refunds.data ?? []}
+              pagination={false}
+              columns={[
+                { title: "金额", dataIndex: "amount" },
+                {
+                  title: "状态",
+                  dataIndex: "status",
+                  render: (status: string) => (
+                    <Tag
+                      color={
+                        status === "PAID"
+                          ? "green"
+                          : status === "PREPARED"
+                            ? "blue"
+                            : undefined
+                      }
                     >
-                      取消
-                    </Button>
-                  </>
-                ) : refund.status === "PAID" && refund.id ? (
-                  <Button size="small" onClick={() => setDocumentId(refund.id)}>
-                    退款凭证
-                  </Button>
-                ) : null}
-                {refund.id ? (
-                  <BusinessAttachmentButton
-                    kind="CASH_REFUND"
-                    ownerId={refund.id}
-                    onUnauthorized={onUnauthorized}
-                  />
-                ) : null}
-              </Space>
-            ),
-          },
-        ]}
-        locale={{ emptyText: "还没有现金退款单" }}
-      />
-      {serviceFeeRefunds.data?.length ? (
-        <Table
-          rowKey="id"
-          size="small"
-          style={{ marginTop: 12 }}
-          dataSource={serviceFeeRefunds.data}
-          pagination={false}
-          title={() => "服务费退费记录"}
-          columns={[
-            { title: "金额", dataIndex: "amount" },
-            {
-              title: "原因",
-              dataIndex: "reason",
-              render: (value?: string) => value || "—",
-            },
-            {
-              title: "状态",
-              dataIndex: "reversed",
-              render: (reversed: boolean) =>
-                reversed ? <Tag>已冲正</Tag> : <Tag color="green">有效</Tag>,
-            },
-            {
-              title: "时间",
-              dataIndex: "occurredAt",
-              render: (value: string) => new Date(value).toLocaleString(),
-            },
-            {
-              title: "附件",
-              render: (
-                _: unknown,
-                refund: components["schemas"]["ServiceFeeRefundView"],
-              ) =>
-                refund.id ? (
-                  <BusinessAttachmentButton
-                    kind="SERVICE_FEE_REFUND"
-                    ownerId={refund.id}
-                    onUnauthorized={onUnauthorized}
-                  />
-                ) : null,
-            },
-          ]}
-        />
-      ) : null}
+                      {STATUS_LABEL[status] ?? status}
+                    </Tag>
+                  ),
+                },
+                { title: "凭据", dataIndex: "reference" },
+                {
+                  title: "操作",
+                  key: "actions",
+                  render: (_: unknown, refund: CashRefundView) => (
+                    <Space wrap>
+                      {refund.status === "PREPARED" && canPayRefund ? (
+                        <>
+                          <Button
+                            size="small"
+                            onClick={() => setPaying(refund)}
+                          >
+                            确认已付
+                          </Button>
+                          <Button
+                            size="small"
+                            danger
+                            onClick={() => void cancelRefund(refund)}
+                          >
+                            取消
+                          </Button>
+                        </>
+                      ) : refund.status === "PAID" && refund.id ? (
+                        <Button
+                          size="small"
+                          onClick={() => setDocumentId(refund.id)}
+                        >
+                          退款凭证
+                        </Button>
+                      ) : null}
+                      {refund.id ? (
+                        <BusinessAttachmentButton
+                          kind="CASH_REFUND"
+                          ownerId={refund.id}
+                          onUnauthorized={onUnauthorized}
+                        />
+                      ) : null}
+                    </Space>
+                  ),
+                },
+              ]}
+              locale={{ emptyText: "还没有现金退款单" }}
+            />
+          </QueryContent>
+          <QueryContent
+            embedded
+            loading={serviceFeeRefunds.isPending}
+            error={serviceFeeRefunds.error}
+            onRetry={() => void serviceFeeRefunds.refetch()}
+          >
+            {" "}
+            {serviceFeeRefunds.data?.length ? (
+              <Table
+                rowKey="id"
+                size="small"
+                style={{ marginTop: 12 }}
+                dataSource={serviceFeeRefunds.data}
+                pagination={false}
+                title={() => "服务费退费记录"}
+                columns={[
+                  { title: "金额", dataIndex: "amount" },
+                  {
+                    title: "原因",
+                    dataIndex: "reason",
+                    render: (value?: string) => value || "—",
+                  },
+                  {
+                    title: "状态",
+                    dataIndex: "reversed",
+                    render: (reversed: boolean) =>
+                      reversed ? (
+                        <Tag>已冲正</Tag>
+                      ) : (
+                        <Tag color="green">有效</Tag>
+                      ),
+                  },
+                  {
+                    title: "时间",
+                    dataIndex: "occurredAt",
+                    render: (value: string) => new Date(value).toLocaleString(),
+                  },
+                  {
+                    title: "附件",
+                    render: (
+                      _: unknown,
+                      refund: components["schemas"]["ServiceFeeRefundView"],
+                    ) =>
+                      refund.id ? (
+                        <BusinessAttachmentButton
+                          kind="SERVICE_FEE_REFUND"
+                          ownerId={refund.id}
+                          onUnauthorized={onUnauthorized}
+                        />
+                      ) : null,
+                  },
+                ]}
+              />
+            ) : null}
+          </QueryContent>
+        </>
+      )}{" "}
       <SettlementDetailPanels
         enrollmentId={enrollmentId}
         schoolId={schoolId}
@@ -422,8 +478,8 @@ export function RefundPanel({
           onCancel={() => setCancelling(false)}
           onDone={() => {
             setCancelling(false);
-            void balance.refetch();
-            void refunds.refetch();
+            if (canReadFunds) void balance.refetch();
+            if (canReadFunds) void refunds.refetch();
             if (canReconcile) void reconciliation.refetch();
             onChanged();
           }}
@@ -439,8 +495,8 @@ export function RefundPanel({
           onCancel={() => setPreparing(false)}
           onDone={() => {
             setPreparing(false);
-            void balance.refetch();
-            void refunds.refetch();
+            if (canReadFunds) void balance.refetch();
+            if (canReadFunds) void refunds.refetch();
             onChanged();
           }}
           onError={setError}
@@ -460,8 +516,8 @@ export function RefundPanel({
           onCancel={() => setPaying(null)}
           onDone={() => {
             setPaying(null);
-            void balance.refetch();
-            void refunds.refetch();
+            if (canReadFunds) void balance.refetch();
+            if (canReadFunds) void refunds.refetch();
             onChanged();
           }}
           onError={setError}
@@ -876,7 +932,7 @@ export function BalanceView({
   balance: StudentBalance | undefined;
 }) {
   return (
-    <Descriptions column={3} size="small" bordered>
+    <Descriptions column={{ xs: 1, sm: 2, md: 3 }} size="small" bordered>
       <Descriptions.Item label="总额">
         {balance?.total ?? "—"}
       </Descriptions.Item>

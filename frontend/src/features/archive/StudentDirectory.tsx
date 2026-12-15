@@ -1,3 +1,6 @@
+import { StudentReviewDialog } from "./StudentReviewDialog";
+import { REVIEW_LABEL } from "./reviewLabels";
+import { StudentFilters } from "./StudentFilters";
 import { useSchoolId } from "../../app/school";
 import { useEffect, useRef, useState } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
@@ -6,12 +9,10 @@ import {
   Button,
   Checkbox,
   Descriptions,
-  Drawer,
   Form,
   Input,
   InputNumber,
   Modal,
-  Radio,
   Select,
   Space,
   Switch,
@@ -24,7 +25,9 @@ import type { ColumnsType } from "antd/es/table";
 import { api, csrf, SessionExpired } from "../../shared/http";
 import type { components } from "../../shared/generated/api";
 import {
-  LoadingBlock,
+  AccessDenied,
+  QueryContent,
+  DetailDrawer,
   Page,
   PageHeader,
   Panel,
@@ -111,11 +114,6 @@ const RELATION_LABEL: Record<string, string> = {
   MOTHER: "母亲",
   GUARDIAN: "监护人",
   OTHER: "其他",
-};
-const REVIEW_LABEL: Record<string, string> = {
-  PENDING: "待审核",
-  APPROVED: "已通过",
-  INVALID: "已驳回",
 };
 const STUDENT_COLUMN_LABELS: Record<string, string> = {
   student: "学员",
@@ -396,8 +394,10 @@ export function StudentDirectory({
         onUnauthorized();
         throw new Error("登录已失效，请重新登录");
       }
+      if (response.status === 403)
+        throw new AccessDenied("当前账号无权查看学员档案");
       if (!response.ok || !data)
-        throw new Error("无法读取学员档案，请核对当前权限");
+        throw new Error("无法读取学员档案，请稍后重试。");
       return data;
     },
   });
@@ -639,8 +639,21 @@ export function StudentDirectory({
     );
   };
 
-  const filtered = !!keyword || !!status || !!reviewStatus || !!schoolId;
-  const summary = counts.data;
+  function restartList() {
+    setPage(0);
+    setSelectedStudentIds([]);
+  }
+  function resetFilters() {
+    setSearch("");
+    setKeyword("");
+    setStatus("");
+    setReviewStatus("");
+    if (!globalSchool) setSchoolId(undefined);
+    restartList();
+  }
+  const filtered =
+    !!keyword || !!status || !!reviewStatus || (!globalSchool && !!schoolId);
+  const summary = counts.isSuccess && !students.error ? counts.data : undefined;
   const totalForPage = students.data?.total ?? 0;
   const preferenceColumns = [...(listPreferenceDraft?.columns ?? [])]
     .filter(
@@ -693,13 +706,14 @@ export function StudentDirectory({
               search={keyword}
               status={status}
               selectedStudentIds={selectedStudentIds}
-              disabled={!capabilities.data.canExport}
+              disabled={!capabilities.data.canExport || !!students.error}
             />
             <Button
               onClick={() => {
                 void students.refetch();
                 void counts.refetch();
               }}
+              disabled={students.error instanceof AccessDenied}
               loading={students.isFetching}
             >
               刷新
@@ -763,6 +777,18 @@ export function StudentDirectory({
           }
         />
       ) : null}
+      <StudentFilters
+        search={search}
+        setSearch={setSearch}
+        setKeyword={setKeyword}
+        schoolId={schoolId}
+        setSchoolId={setSchoolId}
+        readableSchools={globalSchool ? undefined : readableSchools}
+        reviewStatus={reviewStatus}
+        setReviewStatus={setReviewStatus}
+        onFilter={restartList}
+        onReset={resetFilters}
+      />
       <Panel
         ariaLabel="学员列表"
         head={
@@ -788,162 +814,94 @@ export function StudentDirectory({
             ]}
           />
         }
-        headEnd={
-          <Space wrap>
-            <Input.Search
-              placeholder="按姓名、学员号或有权限的电话检索"
-              allowClear
-              value={search}
-              enterButton="搜索"
-              aria-label="搜索学员"
-              style={{ width: 300, maxWidth: "100%" }}
-              onChange={(event) => setSearch(event.target.value)}
-              onSearch={(value) => {
-                setPage(0);
-                setKeyword(value.trim());
-              }}
-            />
-            {!globalSchool && (
-              <Select
-                aria-label="归属学校"
-                allowClear
-                placeholder="全部学校"
-                style={{ width: 160 }}
-                value={schoolId}
-                options={readableSchools.map((school) => ({
-                  value: school.id,
-                  label: school.name,
-                }))}
-                onChange={(value) => {
-                  setSchoolId(value);
-                  setPage(0);
-                }}
-              />
-            )}
-            <Select
-              aria-label="审核状态"
-              allowClear
-              placeholder="全部审核状态"
-              style={{ width: 150 }}
-              value={reviewStatus || undefined}
-              options={[
-                { value: "PENDING", label: "待审核" },
-                { value: "APPROVED", label: "已通过" },
-                { value: "INVALID", label: "已驳回" },
-              ]}
-              onChange={(value) => {
-                setReviewStatus(value ?? "");
-                setPage(0);
-              }}
-            />
-            <Button
-              onClick={() => {
-                setSearch("");
-                setKeyword("");
-                setStatus("");
-                setReviewStatus("");
-                setSchoolId(undefined);
-                setPage(0);
-              }}
-            >
-              重置
-            </Button>
-          </Space>
-        }
         footer={
-          <TableFooter
-            total={totalForPage}
-            page={page}
-            pageSize={20}
-            onChange={setPage}
-            unit="名学员"
-            noun="学员"
-          />
+          students.isSuccess && (
+            <TableFooter
+              total={totalForPage}
+              page={page}
+              pageSize={20}
+              onChange={setPage}
+              unit="名学员"
+              noun="学员"
+            />
+          )
         }
       >
-        {students.isPending ? (
-          <LoadingBlock>正在读取学员档案…</LoadingBlock>
-        ) : students.error ? (
-          <StateBlock
-            title="学员档案加载失败"
-            hint={students.error.message}
-            action={
-              <Button onClick={() => void students.refetch()}>重试</Button>
-            }
-          />
-        ) : (students.data?.items ?? []).length === 0 ? (
-          <StateBlock
-            title={filtered ? "没有符合条件的学员" : "还没有学员档案"}
-            hint={
-              filtered
-                ? "试试清空检索词、学校或状态筛选。"
-                : "新建第一位学员后，这里会显示档案与在读状态。"
-            }
-            action={
-              filtered ? (
-                <Button
-                  onClick={() => {
-                    setSearch("");
-                    setKeyword("");
-                    setStatus("");
-                    setReviewStatus("");
-                    setSchoolId(undefined);
-                    setPage(0);
-                  }}
-                >
-                  清空筛选
-                </Button>
-              ) : capabilities.data.canMaintain ? (
-                <Button
-                  type="primary"
-                  onClick={() => {
-                    setError("");
-                    setHint([]);
-                    setCreating(true);
-                  }}
-                >
-                  新增学员
-                </Button>
-              ) : undefined
-            }
-          />
-        ) : (
-          <Table<StudentSummary>
-            rowKey="id"
-            scroll={{ x: 820 }}
-            dataSource={students.data?.items ?? []}
-            rowSelection={{
-              preserveSelectedRowKeys: true,
-              selectedRowKeys: selectedStudentIds,
-              onChange: (keys) =>
-                setSelectedStudentIds(
-                  keys.filter((key): key is string => typeof key === "string"),
-                ),
-            }}
-            onRow={(row) => ({
-              onClick: () => setDetailId(row.id ?? null),
-              tabIndex: 0,
-              className: "ts-row-clickable",
-              "aria-label": `打开${row.name ?? "学员"}档案详情`,
-              onKeyDown: (event) => {
-                // 只有行本身获得焦点时才响应，避免行内按钮的回车触发两次。
-                if (event.target !== event.currentTarget) return;
-                if (event.key === "Enter" || event.key === " ") {
-                  event.preventDefault();
-                  setDetailId(row.id ?? null);
-                }
-              },
-            })}
-            columns={studentColumns(
-              listPreferences.data?.effective,
-              !!capabilities.data.canReadSensitive,
-              !!capabilities.data.canReview,
-              setDetailId,
-              setReviewTarget,
-            )}
-            pagination={false}
-          />
-        )}
+        <QueryContent
+          embedded
+          error={students.error}
+          loading={students.isPending}
+          loadingText="正在读取学员档案…"
+          errorTitle="学员档案加载失败"
+          onRetry={() => void students.refetch()}
+        >
+          {(students.data?.items ?? []).length === 0 ? (
+            <StateBlock
+              title={filtered ? "没有符合条件的学员" : "还没有学员档案"}
+              hint={
+                filtered
+                  ? "请清空检索词或调整筛选条件。"
+                  : capabilities.data.canMaintain
+                    ? "新建第一位学员后，这里会显示档案与在读状态。"
+                    : "当前学校暂无可查看的学员。"
+              }
+              action={
+                filtered ? (
+                  <Button onClick={resetFilters}> 清空筛选</Button>
+                ) : capabilities.data.canMaintain ? (
+                  <Button
+                    type="primary"
+                    onClick={() => {
+                      setError("");
+                      setHint([]);
+                      setCreating(true);
+                    }}
+                  >
+                    新增学员
+                  </Button>
+                ) : undefined
+              }
+            />
+          ) : (
+            <Table<StudentSummary>
+              rowKey="id"
+              scroll={{ x: 820 }}
+              dataSource={students.data?.items ?? []}
+              rowSelection={{
+                preserveSelectedRowKeys: true,
+                selectedRowKeys: selectedStudentIds,
+                onChange: (keys) =>
+                  setSelectedStudentIds(
+                    keys.filter(
+                      (key): key is string => typeof key === "string",
+                    ),
+                  ),
+              }}
+              onRow={(row) => ({
+                onClick: () => setDetailId(row.id ?? null),
+                tabIndex: 0,
+                className: "ts-row-clickable",
+                "aria-label": `打开${row.name ?? "学员"}档案详情`,
+                onKeyDown: (event) => {
+                  // 只有行本身获得焦点时才响应，避免行内按钮的回车触发两次。
+                  if (event.target !== event.currentTarget) return;
+                  if (event.key === "Enter" || event.key === " ") {
+                    event.preventDefault();
+                    setDetailId(row.id ?? null);
+                  }
+                },
+              })}
+              columns={studentColumns(
+                listPreferences.data?.effective,
+                !!capabilities.data.canReadSensitive,
+                !!capabilities.data.canReview,
+                setDetailId,
+                setReviewTarget,
+              )}
+              pagination={false}
+            />
+          )}
+        </QueryContent>
       </Panel>
       <Modal
         open={listPreferenceOpen}
@@ -1131,11 +1089,7 @@ export function StudentDirectory({
           onCreated={(profile, duplicates) => {
             setCreating(false);
             setHint(duplicates);
-            setPage(0);
-            setKeyword("");
-            setSearch("");
-            setStatus("");
-            setSchoolId(undefined);
+            resetFilters();
             void students.refetch();
             void counts.refetch();
             if (profile?.id) setDetailId(profile.id);
@@ -1795,148 +1749,6 @@ export function StudentCreator({
 }
 
 /** 详情抽屉：展示脱敏状态，并只允许改姓名与状态（带版本，冲突需重新读取）。 */
-/**
- * 学员档案审核：通过后才能报名；驳回必须写原因；退回待审只在没有报名事实时可用。
- * 结果不确定（5xx/网络）时保留同一个 requestId 重试，换内容会被服务端拒绝。
- */
-function StudentReviewDialog({
-  student,
-  onClose,
-  onReviewed,
-  onUnauthorized,
-}: {
-  student: StudentSummary;
-  onClose: () => void;
-  onReviewed: () => void;
-  onUnauthorized: () => void;
-}) {
-  const [decision, setDecision] = useState<"APPROVE" | "REJECT" | "RESET">(
-    "APPROVE",
-  );
-  const [reason, setReason] = useState("");
-  const [busy, setBusy] = useState(false);
-  const [error, setError] = useState("");
-  const pending = useRef<string | null>(null);
-
-  async function submit() {
-    if (busy) return;
-    const trimmed = reason.trim();
-    if (decision === "REJECT" && !trimmed) {
-      setError("驳回必须填写原因。");
-      return;
-    }
-    setBusy(true);
-    setError("");
-    try {
-      const token = await csrf();
-      const requestId = pending.current ?? newRequestId();
-      pending.current = requestId;
-      const { response } = await api.POST("/api/archive/students/{id}/review", {
-        params: { path: { id: student.id! } },
-        headers: { [token.headerName!]: token.token! },
-        body: {
-          requestId,
-          decision,
-          reason: trimmed || undefined,
-          expectedVersion: student.reviewVersion ?? 0,
-        },
-      });
-      if (response.status === 401) {
-        onUnauthorized();
-        return;
-      }
-      if (response.status === 409) {
-        pending.current = null;
-        setError(
-          "审核未保存：档案已被他人修改，或该学员已有报名事实、不能退回待审。",
-        );
-        return;
-      }
-      if (!response.ok) {
-        pending.current = null;
-        setError(
-          response.status >= 500
-            ? "结果尚未确认，请使用相同内容重试。"
-            : "审核失败，请核对权限与审核状态。",
-        );
-        return;
-      }
-      pending.current = null;
-      onReviewed();
-    } catch {
-      setError("无法获取安全令牌或网络中断，请重试。");
-    } finally {
-      setBusy(false);
-    }
-  }
-
-  return (
-    <Modal
-      open
-      title="学员档案审核"
-      onCancel={onClose}
-      mask={{ closable: !busy }}
-      keyboard={!busy}
-      footer={
-        <Space>
-          <Button onClick={onClose} disabled={busy}>
-            取消
-          </Button>
-          <Button type="primary" loading={busy} onClick={() => void submit()}>
-            提交审核
-          </Button>
-        </Space>
-      }
-    >
-      <Space orientation="vertical" size="middle" style={{ width: "100%" }}>
-        {error ? <Alert title={error} type="error" showIcon /> : null}
-        <Descriptions column={1} size="small">
-          <Descriptions.Item label="学员">
-            {student.name}（{student.studentNo}）
-          </Descriptions.Item>
-          <Descriptions.Item label="当前审核状态">
-            {REVIEW_LABEL[student.reviewStatus ?? ""] ??
-              student.reviewStatus ??
-              "—"}
-          </Descriptions.Item>
-        </Descriptions>
-        <div>
-          <Typography.Text strong>审核结论</Typography.Text>
-          <Radio.Group
-            style={{ display: "flex", marginTop: 8 }}
-            value={decision}
-            onChange={(event) =>
-              setDecision(event.target.value as "APPROVE" | "REJECT" | "RESET")
-            }
-          >
-            <Radio value="APPROVE">通过（可报名）</Radio>
-            <Radio value="REJECT">驳回（需原因）</Radio>
-            <Radio value="RESET">退回待审（须无报名）</Radio>
-          </Radio.Group>
-        </div>
-        <div>
-          <Typography.Text strong>审核意见</Typography.Text>
-          <Input.TextArea
-            aria-label="审核意见"
-            style={{ marginTop: 8 }}
-            rows={3}
-            maxLength={500}
-            showCount
-            value={reason}
-            placeholder={
-              decision === "REJECT" ? "驳回原因（必填）" : "可选备注"
-            }
-            onChange={(event) => setReason(event.target.value)}
-          />
-        </div>
-        <Typography.Text type="secondary">
-          审核通过后学员才能创建报名；退回待审只允许在没有任何报名记录时操作。
-        </Typography.Text>
-      </Space>
-    </Modal>
-  );
-}
-
 export function StudentDetail({
   id,
   canMaintain,
@@ -1958,6 +1770,9 @@ export function StudentDetail({
   const [error, setError] = useState("");
   const [selectedOwner, setSelectedOwner] = useState<string>();
   const [mergeOpen, setMergeOpen] = useState(false);
+  const [editVersion, setEditVersion] = useState<number>();
+  const [editError, setEditError] = useState("");
+  const [conflict, setConflict] = useState(false);
   const [editOpen, setEditOpen] = useState(false);
   const [editForm] = Form.useForm();
   const pendingReverse = useRef(
@@ -1979,7 +1794,7 @@ export function StudentDetail({
         throw new Error("登录已失效，请重新登录");
       }
       if (response.status === 403)
-        throw new Error("当前账号无权查看该学员档案");
+        throw new AccessDenied("当前账号无权查看该学员档案");
       if (!response.ok || !data) throw new Error("无法读取学员档案");
       return data;
     },
@@ -2046,6 +1861,9 @@ export function StudentDetail({
     const primary =
       detail.data.contacts?.find((contact) => contact.primary) ??
       detail.data.contacts?.[0];
+    setEditVersion(detail.data.version);
+    setEditError("");
+    setConflict(false);
     editForm.setFieldsValue({
       name: detail.data.name,
       nameEnglish: detail.data.nameEnglish ?? "",
@@ -2064,11 +1882,11 @@ export function StudentDetail({
   }
 
   async function saveProfile() {
-    if (!detail.data || !formPolicy.data || busy) return;
+    if (!detail.data || !formPolicy.data || busy || conflict) return;
     const values = await editForm.validateFields().catch(() => null);
     if (!values) return;
     setBusy(true);
-    setError("");
+    setEditError("");
     try {
       const token = await csrf();
       const visible = (key: string) =>
@@ -2119,7 +1937,7 @@ export function StudentDetail({
         });
       }
       const body: components["schemas"]["UpdateStudent"] = {
-        expectedVersion: detail.data.version,
+        expectedVersion: editVersion,
         campusId: detail.data.campusId ?? undefined,
         name: values.name,
         nameEnglish: visible("nameEnglish")
@@ -2155,19 +1973,22 @@ export function StudentDetail({
         return;
       }
       if (response.status === 409) {
-        setError("档案已被他人修改，请刷新后重新核对。");
+        setConflict(true);
+        setEditError(
+          "档案已被他人修改。请保留需要的内容，取消编辑后重新打开最新档案。",
+        );
         await detail.refetch();
         return;
       }
       if (!response.ok) {
-        setError("保存失败：请核对必填资料和字段权限。");
+        setEditError("保存失败：请核对必填资料和字段权限。");
         return;
       }
       setEditOpen(false);
       await detail.refetch();
       onSaved();
     } catch (cause) {
-      setError(
+      setEditError(
         cause instanceof Error ? cause.message : "保存档案失败，请重试。",
       );
     } finally {
@@ -2309,16 +2130,12 @@ export function StudentDetail({
   }
 
   return (
-    <Drawer
-      title={detail.data ? `学员 ${detail.data.studentNo}` : "学员档案"}
-      open
-      size="large"
+    <DetailDrawer
+      title={detail.isSuccess ? `学员 ${detail.data.studentNo}` : "学员档案"}
       onClose={onClose}
+      query={detail}
+      loadingText="正在读取档案…"
     >
-      {detail.isPending ? <p role="status">正在读取档案…</p> : null}
-      {detail.error ? (
-        <Alert title={detail.error.message} type="error" />
-      ) : null}
       {error ? <Alert title={error} type="error" /> : null}
       {detail.data ? (
         <>
@@ -2581,12 +2398,18 @@ export function StudentDetail({
         <Modal
           open
           title="编辑学员档案"
+          mask={{ closable: false }}
+          keyboard={!busy}
+          closable={!busy}
           onCancel={() => setEditOpen(false)}
           footer={null}
           destroyOnHidden
           width={640}
         >
-          <Form form={editForm} layout="vertical">
+          <Form form={editForm} layout="vertical" scrollToFirstError>
+            <Typography.Paragraph type="secondary">
+              {detail.data.schoolName} · {detail.data.studentNo}
+            </Typography.Paragraph>
             <Form.Item
               label="学员姓名"
               name="name"
@@ -2782,11 +2605,19 @@ export function StudentDetail({
                 title="部分必填字段没有查看权限，请由有字段权限的账号补录。"
               />
             ) : null}
+            {editError && (
+              <Alert
+                type="error"
+                showIcon
+                title={editError}
+                style={{ marginBottom: 12 }}
+              />
+            )}
             <Space>
               <Button
                 type="primary"
                 loading={busy}
-                disabled={busy}
+                disabled={busy || conflict}
                 onClick={() => void saveProfile()}
               >
                 保存资料
@@ -2798,7 +2629,7 @@ export function StudentDetail({
           </Form>
         </Modal>
       ) : null}
-    </Drawer>
+    </DetailDrawer>
   );
 }
 

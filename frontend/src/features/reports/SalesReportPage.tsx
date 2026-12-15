@@ -1,16 +1,7 @@
 import { useSchoolId } from "../../app/school";
 import { useState } from "react";
 import { useQuery } from "@tanstack/react-query";
-import {
-  Alert,
-  Button,
-  Input,
-  Segmented,
-  Select,
-  Space,
-  Table,
-  Typography,
-} from "antd";
+import { Button, Input, Segmented, Select, Table, Typography } from "antd";
 import type { TableColumnsType } from "antd";
 import { api, downloadCsv } from "../../shared/http";
 import {
@@ -18,7 +9,11 @@ import {
   PageHeader,
   PageState,
   StatStrip,
-  Toolbar,
+  FilterBar,
+  FilterField,
+  AccessDenied,
+  QueryContent,
+  Panel,
 } from "../../shared/ui/Page";
 import { useSession } from "../../app/session";
 import type { components } from "../../shared/generated/api";
@@ -84,7 +79,8 @@ export function SalesReportPage({
         onUnauthorized();
         throw new Error("登录已失效，请重新登录");
       }
-      if (response.status === 403) throw new Error("当前账号没有统计报表权限");
+      if (response.status === 403)
+        throw new AccessDenied("当前账号没有统计报表权限");
       if (!response.ok || !data) throw new Error("无法读取学校范围");
       return data as ReportScope;
     },
@@ -112,14 +108,15 @@ export function SalesReportPage({
         onUnauthorized();
         throw new Error("登录已失效，请重新登录");
       }
-      if (response.status === 403) throw new Error("当前账号没有统计报表权限");
+      if (response.status === 403)
+        throw new AccessDenied("当前账号没有统计报表权限");
       if (!response.ok || !data)
         throw new Error(await problemText(response, "无法读取销售额报表"));
       return data;
     },
   });
 
-  const data = report.data;
+  const data = ready && report.isSuccess ? report.data : undefined;
 
   function exportCsv() {
     if (!current) return;
@@ -140,10 +137,16 @@ export function SalesReportPage({
       <PageState
         title="销售额与业务构成"
         description="按学校、校区、月份、产品与顾问查看实收、退款与净额。"
-        stateTitle="无法读取学校范围"
+        stateTitle={
+          capabilities.error instanceof AccessDenied
+            ? "无权查看报表"
+            : "无法读取学校范围"
+        }
         stateHint={capabilities.error.message}
         action={
-          <Button onClick={() => void capabilities.refetch()}>重试</Button>
+          !(capabilities.error instanceof AccessDenied) && (
+            <Button onClick={() => void capabilities.refetch()}>重试</Button>
+          )
         }
       />
     );
@@ -237,22 +240,23 @@ export function SalesReportPage({
         title="销售额与业务构成"
         description="实收取已确认收款并按收款发生日归期，退款取已付款现金退款并按付款日归期，净额=实收−退款；学费与服务费按报名价费拆分，产品归属取报名价格快照商品名。"
         actions={
-          <Space>
+          <>
             <Button
               onClick={() => void report.refetch()}
+              disabled={!ready || report.error instanceof AccessDenied}
               loading={report.isFetching}
             >
               刷新
             </Button>
             {canExport ? (
-              <Button onClick={exportCsv} disabled={!ready}>
+              <Button onClick={exportCsv} disabled={!data || report.isFetching}>
                 导出 CSV
               </Button>
             ) : null}
-          </Space>
+          </>
         }
       />
-      <Toolbar>
+      <FilterBar>
         {!globalSchool && (
           <Select
             aria-label="归属学校"
@@ -265,85 +269,105 @@ export function SalesReportPage({
             onChange={(value) => setSchoolId(value)}
           />
         )}
-        <Input
-          aria-label="开始日期"
-          type="date"
-          value={range.from}
-          onChange={(event) =>
-            setRange((value) => ({ ...value, from: event.target.value }))
-          }
-        />
-        <Input
-          aria-label="结束日期"
-          type="date"
-          value={range.to}
-          onChange={(event) =>
-            setRange((value) => ({ ...value, to: event.target.value }))
-          }
-        />
-        <Segmented
-          value={groupBy}
-          options={GROUPS.map((item) => ({
-            value: item.value,
-            label: item.label,
-          }))}
-          onChange={(value) => setGroupBy(value as GroupBy)}
-        />
-      </Toolbar>
-      {report.error ? (
-        <Alert type="error" showIcon title={report.error.message} />
-      ) : null}
-      <StatStrip
-        items={[
-          {
-            label: "实收金额",
-            value: data?.collected ?? "0.00",
-            detail: "收款 " + (data?.receiptCount ?? 0) + " 笔",
-          },
-          {
-            label: "退款金额",
-            value: data?.refunded ?? "0.00",
-            detail: "退款 " + (data?.refundCount ?? 0) + " 笔",
-          },
-          { label: "净额", value: data?.net ?? "0.00" },
-          {
-            label: "学费 / 服务费实收",
-            value:
-              (data?.tuitionCollected ?? "0.00") +
-              " / " +
-              (data?.serviceFeeCollected ?? "0.00"),
-          },
-        ]}
-      />
-      <Table<SalesGroup>
-        rowKey={(row) => row.key ?? row.label ?? ""}
-        size="small"
-        loading={report.isFetching}
-        dataSource={data?.rows ?? []}
-        pagination={{ pageSize: 50, showSizeChanger: false }}
-        scroll={{ x: 1160 }}
-        columns={columns}
-        footer={() =>
-          (data?.rows?.length ?? 0) === 0 ? null : (
-            <Typography.Text type="secondary">
-              {"合计：实收 " +
-                (data?.collected ?? "0.00") +
-                " 元 · 退款 " +
-                (data?.refunded ?? "0.00") +
-                " 元 · 净额 " +
-                (data?.net ?? "0.00") +
-                " 元 · 学费净额 " +
-                (data?.tuitionNet ?? "0.00") +
-                " 元 · 服务费净额 " +
-                (data?.serviceFeeNet ?? "0.00") +
-                " 元"}
-            </Typography.Text>
-          )
+        <FilterField label="开始日期">
+          <Input
+            aria-label="开始日期"
+            type="date"
+            value={range.from}
+            onChange={(event) =>
+              setRange((value) => ({ ...value, from: event.target.value }))
+            }
+          />
+        </FilterField>
+        <FilterField label="结束日期">
+          <Input
+            aria-label="结束日期"
+            type="date"
+            value={range.to}
+            onChange={(event) =>
+              setRange((value) => ({ ...value, to: event.target.value }))
+            }
+          />
+        </FilterField>
+        <FilterField label="分组">
+          <Segmented
+            value={groupBy}
+            options={GROUPS.map((item) => ({
+              value: item.value,
+              label: item.label,
+            }))}
+            onChange={(value) => setGroupBy(value as GroupBy)}
+          />
+        </FilterField>
+      </FilterBar>
+      <QueryContent
+        invalid={
+          ready
+            ? undefined
+            : !range.from || !range.to
+              ? "请选择开始和结束日期"
+              : "开始日期不能晚于结束日期"
         }
-      />
-      {data?.note ? (
-        <Typography.Text type="secondary">{data.note}</Typography.Text>
-      ) : null}
+        error={report.error}
+        loading={report.isPending}
+        onRetry={() => void report.refetch()}
+      >
+        {" "}
+        <StatStrip
+          items={[
+            {
+              label: "实收金额",
+              value: data?.collected ?? "—",
+              detail: "收款 " + (data?.receiptCount ?? "—") + " 笔",
+            },
+            {
+              label: "退款金额",
+              value: data?.refunded ?? "—",
+              detail: "退款 " + (data?.refundCount ?? "—") + " 笔",
+            },
+            { label: "净额", value: data?.net ?? "—" },
+            {
+              label: "学费 / 服务费实收",
+              value:
+                (data?.tuitionCollected ?? "—") +
+                " / " +
+                (data?.serviceFeeCollected ?? "—"),
+            },
+          ]}
+        />
+        <Panel ariaLabel="销售额明细" head={<strong>销售额明细</strong>}>
+          <Table<SalesGroup>
+            locale={{ emptyText: "当前日期范围内没有销售记录" }}
+            rowKey={(row) => row.key ?? row.label ?? ""}
+            size="small"
+            loading={report.isFetching}
+            dataSource={data?.rows ?? []}
+            pagination={{ pageSize: 50, showSizeChanger: false }}
+            scroll={{ x: 1160 }}
+            columns={columns}
+            footer={() =>
+              (data?.rows?.length ?? 0) === 0 ? null : (
+                <Typography.Text type="secondary">
+                  {"合计：实收 " +
+                    (data?.collected ?? "—") +
+                    " 元 · 退款 " +
+                    (data?.refunded ?? "—") +
+                    " 元 · 净额 " +
+                    (data?.net ?? "—") +
+                    " 元 · 学费净额 " +
+                    (data?.tuitionNet ?? "—") +
+                    " 元 · 服务费净额 " +
+                    (data?.serviceFeeNet ?? "—") +
+                    " 元"}
+                </Typography.Text>
+              )
+            }
+          />
+        </Panel>
+        {data?.note ? (
+          <Typography.Text type="secondary">{data.note}</Typography.Text>
+        ) : null}
+      </QueryContent>
     </Page>
   );
 }

@@ -477,6 +477,10 @@ export function AdvisorPerformancePage({
         okText={currentRule ? "保存" : "新增"}
         cancelText="取消"
         confirmLoading={saving}
+        mask={{ closable: false }}
+        keyboard={!saving}
+        closable={!saving}
+        cancelButtonProps={{ disabled: saving }}
         destroyOnHidden
       >
         {ruleError ? (
@@ -491,7 +495,7 @@ export function AdvisorPerformancePage({
           <Form.Item
             name="rate"
             label="提成比例（%）"
-            extra="例如 10 表示净实收的 10%；后端按 0~1 的小数保存。"
+            extra="输入 10 表示按净实收的 10% 计算提成。"
             rules={[{ required: true, message: "请填写提成比例" }]}
           >
             <InputNumber

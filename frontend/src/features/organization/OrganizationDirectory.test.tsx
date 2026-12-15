@@ -213,6 +213,10 @@ describe("OrganizationDirectory 分支切换", () => {
     rendered.rerenderDirectory();
     expect(await screen.findByRole("heading", { name: "学校甲" })).toBeTruthy();
     expect(screen.getAllByText("东校区").length).toBeGreaterThan(0);
+    for (const name of ["批量停用", "批量恢复", "设置分组"]) {
+      expect(screen.queryByRole("button", { name })).toBeNull();
+    }
+    expect(screen.queryByText(/已删除的学校可在/)).toBeNull();
   });
 
   it("空租户首次引导建校后刷新权限与目录", async () => {

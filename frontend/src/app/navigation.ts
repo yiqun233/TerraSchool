@@ -831,6 +831,76 @@ export function visibleNavigation(
   );
 }
 
+function managesClasses(p: CurrentPermissions) {
+  return granted(p, "TEACHING_MAINTAIN") && granted(p, "CLASS_PREASSIGN");
+}
+
+// 仅改变入口顺序，页面可用性始终取自当前学校的菜单。
+export function workbenchLinks(p: CurrentPermissions | null) {
+  if (!p) return [];
+  const menu = visibleNavigation(p, p.tenantAdmin ?? false).filter(
+    (item) => item.enabled,
+  );
+  const finance = [
+    "/finance/receipt-reviews",
+    "/finance/balance-check",
+    "/finance/month-settlements",
+    "/finance/expenses",
+  ];
+  const teaching = [
+    "/timetable",
+    "/teaching",
+    "/teaching/unassigned",
+    "/advisor-workbench",
+  ];
+  const overview = [
+    "/reports",
+    "/reports/monthly",
+    "/approval",
+    "/customers/team-summary",
+  ];
+  const desk = ["/enrollment", "/students", "/customers"];
+  const admissions = [
+    "/customers",
+    "/customers/followup-plans",
+    "/admissions/trials",
+    "/enrollment",
+  ];
+  const marketing = [
+    "/campaigns",
+    "/channels",
+    "/customers/statistics",
+    "/customers",
+  ];
+  const priority = p.tenantAdmin
+    ? ["/organization", "/permissions", "/approval", "/reports"]
+    : granted(p, "RECEIPT_REVIEW")
+      ? finance
+      : managesClasses(p)
+        ? teaching
+        : granted(p, "STUDENT_MAINTAIN")
+          ? desk
+          : granted(p, "CAMPAIGN_MAINTAIN")
+            ? marketing
+            : granted(p, "CUSTOMER_MAINTAIN")
+              ? admissions
+              : granted(p, "REPORT_READ")
+                ? overview
+                : [];
+  const paths = [
+    ...new Set([
+      ...priority,
+      ...desk,
+      ...admissions,
+      ...teaching,
+      ...finance,
+      ...overview,
+      ...marketing,
+    ]),
+  ];
+  return paths.flatMap((path) => menu.filter((item) => item.path === path));
+}
+
 /**
  * 登录后的默认落点。
  *
@@ -859,7 +929,7 @@ export function startPath(
     accountKind,
   );
   if (
-    permissions.tenantAdmin &&
+    (permissions.tenantAdmin || managesClasses(permissions)) &&
     available.some((item) => item.path === "/workbench")
   )
     return "/workbench";

@@ -4,8 +4,6 @@ import {
   Alert,
   Button,
   Card,
-  Descriptions,
-  Drawer,
   Form,
   Input,
   InputNumber,
@@ -24,13 +22,10 @@ import { PreassignmentPanel } from "../teaching/PreassignmentPanel";
 import { EnrollmentAdmission } from "./EnrollmentAdmission";
 import { FormalReceiptDialog } from "./FormalReceiptDialog";
 import { businessError } from "../shared/commercial";
-import type {
-  EnrollmentView,
-  StudentSummary,
-  Receipt,
-  Allocation,
-} from "./enrollmentShared";
-import { STATUS_LABEL } from "./enrollmentShared";
+import type { EnrollmentView, Receipt, Allocation } from "./enrollmentShared";
+import { DetailDrawer, QueryContent, AccessDenied } from "../../shared/ui/Page";
+import { EnrollmentSnapshot } from "./EnrollmentSnapshot";
+export { EnrollmentSnapshot } from "./EnrollmentSnapshot";
 import { newRequestId } from "../../shared/ids";
 import { PromotionApplyModal } from "./PromotionApplyModal";
 import type { RedemptionView } from "./promotionShared";
@@ -41,300 +36,9 @@ import {
   useSchoolDictionaryLabels,
 } from "../shared/schoolDictionaryLabels";
 
-type BankAccount = components["schemas"]["BankAccount"];
-
-/**
- * 收款表单的银行账号候选：只列本校启用中的账号。
- *
- * 与设置页的 ["bank-accounts", schoolId] 分开缓存：这里按 ACTIVE 过滤，
- * 不能覆盖设置页需要的停用账号。
- */
-function useBankAccounts(
-  schoolId: string,
-  enabled: boolean,
-  onUnauthorized: () => void,
-) {
-  return useQuery({
-    queryKey: ["receipt-bank-accounts", schoolId],
-    enabled: enabled && !!schoolId,
-    queryFn: async ({ signal }) => {
-      const { data, response } = await api.GET("/api/funds/bank-accounts", {
-        params: { query: { schoolId } },
-        signal,
-      });
-      if (response.status === 401) {
-        onUnauthorized();
-        throw new Error("登录已失效，请重新登录");
-      }
-      if (!response.ok || !data)
-        throw new Error("无法读取本校银行账号，请确认银行账号查看权限");
-      return data.filter((account: BankAccount) => account.status === "ACTIVE");
-    },
-  });
-}
-
-/** BANK 方式专用：银行账号、流水号、到账日期。非银行方式服务端会拒绝这些字段。 */
-function BankReceiptFields({
-  bankAccounts,
-  disabled,
-}: {
-  bankAccounts: ReturnType<typeof useBankAccounts>;
-  disabled?: boolean;
-}) {
-  return (
-    <>
-      <Form.Item
-        label="收款银行账号"
-        name="bankAccountId"
-        rules={[{ required: true, message: "请选择本校启用中的银行账号" }]}
-      >
-        <Select
-          disabled={disabled}
-          loading={bankAccounts.isFetching}
-          placeholder="选择本校银行账号"
-          options={(bankAccounts.data ?? []).map((account) => ({
-            value: account.id!,
-            label: `${account.accountName ?? ""} ${account.bankName ?? ""} ****${(account.accountNumber ?? "").slice(-4)}`,
-          }))}
-          notFoundContent={
-            bankAccounts.error
-              ? bankAccounts.error.message
-              : bankAccounts.isFetching
-                ? "正在读取…"
-                : "本校还没有启用中的银行账号"
-          }
-        />
-      </Form.Item>
-      <Form.Item label="银行流水号" name="bankReference">
-        <Input
-          maxLength={64}
-          disabled={disabled}
-          placeholder="银行回单流水号，可留空，清账时补录"
-        />
-      </Form.Item>
-      <Form.Item label="到账日期" name="valueDate">
-        <Input
-          maxLength={10}
-          disabled={disabled}
-          placeholder="YYYY-MM-DD，留空则同收款日期"
-        />
-      </Form.Item>
-    </>
-  );
-}
-
-/**
- * 报名/收款的表单与弹窗：收款、分配、释放、作废、优惠、批量报名、详情。
- *
- * 与工作台列表分开，避免单文件继续膨胀；它们只依赖 props 与服务端接口，不持有列表状态。
- */
-export function PrepaymentCreator({
-  schoolId,
-  open,
-  onCancel,
-  onCreated,
-  onUnauthorized,
-}: {
-  schoolId: string;
-  open: boolean;
-  onCancel: () => void;
-  onCreated: (studentId: string, receiptId?: string) => void;
-  onUnauthorized: () => void;
-}) {
-  const paymentMethods = useSchoolDictionaryLabels(
-    schoolId,
-    "PAYMENT_METHOD",
-    PAYMENT_METHODS,
-    false,
-  );
-  const [keyword, setKeyword] = useState("");
-  const [studentId, setStudentId] = useState<string>();
-  const [busy, setBusy] = useState(false);
-  const [error, setError] = useState("");
-  const [form] = Form.useForm();
-  const requestRef = useRef<{ fingerprint: string; requestId: string } | null>(
-    null,
-  );
-  const students = useQuery({
-    queryKey: ["prepayment-students", schoolId, keyword.trim()],
-    enabled: open && keyword.trim().length >= 2,
-    queryFn: async ({ signal }) => {
-      const { data, response } = await api.GET("/api/archive/students", {
-        params: { query: { search: keyword.trim(), page: 0, size: 20 } },
-        signal,
-      });
-      if (response.status === 401) {
-        onUnauthorized();
-        throw new Error("登录已失效，请重新登录");
-      }
-      if (!response.ok || !data)
-        throw new Error("无法检索学员档案，请确认学员读取权限");
-      return (data.items ?? []).filter((item) => item.schoolId === schoolId);
-    },
-  });
-
-  const method = Form.useWatch("method", form) ?? "CASH";
-  const bankAccounts = useBankAccounts(
-    schoolId,
-    open && method === "BANK",
-    onUnauthorized,
-  );
-
-  async function save() {
-    let values: {
-      amount: number;
-      method: string;
-      occurredOn: string;
-      bankAccountId?: string;
-      bankReference?: string;
-      valueDate?: string;
-    };
-    try {
-      values = await form.validateFields();
-    } catch {
-      return;
-    }
-    if (!studentId || busy) {
-      setError("请选择本校学员");
-      return;
-    }
-    const body = {
-      schoolId,
-      studentId,
-      amount: String(values.amount),
-      method: values.method ?? "CASH",
-      occurredOn: values.occurredOn,
-      purpose: "DEPOSIT",
-      ...(values.method === "BANK"
-        ? {
-            bankAccountId: values.bankAccountId,
-            bankReference: values.bankReference?.trim() || undefined,
-            valueDate: values.valueDate?.trim() || undefined,
-          }
-        : {}),
-    };
-    const fingerprint = JSON.stringify(body);
-    if (requestRef.current?.fingerprint !== fingerprint) {
-      requestRef.current = { fingerprint, requestId: newRequestId() };
-    }
-    setBusy(true);
-    setError("");
-    try {
-      const token = await csrf();
-      const {
-        data,
-        error: problem,
-        response,
-      } = await api.POST("/api/funds/receipts", {
-        headers: { [token.headerName!]: token.token! },
-        body: { ...body, requestId: requestRef.current.requestId },
-      });
-      if (response.status === 401) {
-        onUnauthorized();
-        return;
-      }
-      if (!response.ok) {
-        setError(
-          response.status >= 500
-            ? "收款结果暂时未知；保持学员、金额、方式和日期不变后重试，系统将使用同一请求身份防止重复入账。"
-            : response.status === 409
-              ? businessError(
-                  problem,
-                  "该校的签约规则可能需要从报名详情收取定金，请核对条件。",
-                )
-              : "预收款登记失败，请核对收款权限、财务期间和金额。",
-        );
-        return;
-      }
-      requestRef.current = null;
-      onCreated(studentId, data?.id);
-    } catch {
-      setError(
-        "收款结果暂时未知；保持学员、金额、方式和日期不变后重试，系统将使用同一请求身份防止重复入账。",
-      );
-    } finally {
-      setBusy(false);
-    }
-  }
-
-  return (
-    <Modal
-      title="登记学员预收款"
-      open={open}
-      onCancel={onCancel}
-      onOk={() => void save()}
-      okText="确认收款"
-      cancelText="取消"
-      confirmLoading={busy}
-      okButtonProps={{ disabled: !studentId || busy }}
-      mask={{ closable: !busy }}
-    >
-      {error ? <Alert title={error} type="error" showIcon /> : null}
-      {students.error ? (
-        <Alert title={students.error.message} type="error" showIcon />
-      ) : null}
-      <Form
-        form={form}
-        layout="vertical"
-        initialValues={{
-          method: "CASH",
-          occurredOn: new Date().toISOString().slice(0, 10),
-        }}
-      >
-        <Form.Item label="学员（输入姓名、学员号或电话检索）" required>
-          <Select
-            aria-label="学员（输入姓名、学员号或电话检索）"
-            showSearch
-            filterOption={false}
-            placeholder="输入至少 2 个字符检索本校学员"
-            searchValue={keyword}
-            onSearch={setKeyword}
-            onChange={setStudentId}
-            value={studentId}
-            loading={students.isFetching}
-            options={(students.data ?? []).map((item: StudentSummary) => ({
-              value: item.id!,
-              label: `${item.studentNo ?? ""} ${item.name ?? "未命名学员"}${item.phone ? ` · ${item.phone}` : ""}`,
-            }))}
-            notFoundContent={
-              keyword.trim().length < 2
-                ? "请输入至少 2 个字符"
-                : students.isFetching
-                  ? "正在检索…"
-                  : "没有匹配的本校学员"
-            }
-          />
-        </Form.Item>
-        <Form.Item
-          label="预收金额（元）"
-          name="amount"
-          rules={[{ required: true, message: "请输入金额" }]}
-        >
-          <InputNumber min={0.01} precision={2} style={{ width: "100%" }} />
-        </Form.Item>
-        <Form.Item label="收款方式" name="method">
-          <Select options={paymentMethods.options} />
-        </Form.Item>
-        {method === "BANK" ? (
-          <BankReceiptFields bankAccounts={bankAccounts} />
-        ) : null}
-        <Form.Item
-          label="收款日期"
-          name="occurredOn"
-          rules={[{ required: true, message: "请输入日期" }]}
-        >
-          <Input maxLength={10} />
-        </Form.Item>
-      </Form>
-      <Alert
-        type="info"
-        showIcon
-        title="该笔款项先进入学员可用余额；报名成立后，在报名详情中分配到对应报名抵扣未收金额。"
-      />
-    </Modal>
-  );
-}
-
+import { ReceiptCreator } from "./ReceiptForms";
+export { ReceiptCreator, PrepaymentCreator } from "./ReceiptForms";
+import { EnrollmentStudentPicker } from "./EnrollmentStudentPicker";
 /** 审核：单独权限、单独动作，携带读取时的版本。 */
 export function OneOnOneClassButton({
   enrollment,
@@ -483,8 +187,7 @@ export function EnrollmentBatchCreator({
   const [busy, setBusy] = useState(false);
   const [uncertain, setUncertain] = useState(false);
   const [error, setError] = useState("");
-  const [keyword, setKeyword] = useState("");
-  const [students, setStudents] = useState<StudentSummary[]>([]);
+
   const [studentId, setStudentId] = useState<string>();
   const [priceVersionIds, setPriceVersionIds] = useState<string[]>([]);
   const [form] = Form.useForm();
@@ -505,22 +208,6 @@ export function EnrollmentBatchCreator({
       return data;
     },
   });
-
-  async function search(value: string) {
-    setKeyword(value);
-    if (!value.trim()) {
-      setStudents([]);
-      return;
-    }
-    const { data, response } = await api.GET("/api/archive/students", {
-      params: { query: { search: value.trim(), size: 10 } },
-    });
-    if (!response.ok || !data) {
-      setError("无法检索学员档案，请确认读取权限。");
-      return;
-    }
-    setStudents(data.items ?? []);
-  }
 
   async function save() {
     let values;
@@ -605,27 +292,20 @@ export function EnrollmentBatchCreator({
       {error ? (
         <Alert title={error} type={uncertain ? "warning" : "error"} showIcon />
       ) : null}
-      <Input.Search
-        placeholder="按姓名或学员号检索学员"
-        allowClear
-        value={keyword}
-        onChange={(event) => setKeyword(event.target.value)}
-        onSearch={(value) => void search(value)}
-        disabled={busy || uncertain}
-      />
-      <Select
-        aria-label="选择学员"
-        style={{ width: "100%", marginTop: 8 }}
+      {sellable.error && (
+        <Alert
+          type="error"
+          title="无法读取可售价格"
+          action={<Button onClick={() => void sellable.refetch()}>重试</Button>}
+        />
+      )}
+      <EnrollmentStudentPicker
+        schoolId={schoolId}
         value={studentId}
         onChange={(value) => {
           setStudentId(value);
           resetRequest();
         }}
-        options={students.map((item) => ({
-          value: item.id,
-          label: `${item.studentNo} ${item.name}`,
-        }))}
-        placeholder="请先检索并选择学员"
         disabled={busy || uncertain}
       />
       <Form
@@ -710,8 +390,7 @@ export function EnrollmentCreator({
 }) {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
-  const [keyword, setKeyword] = useState("");
-  const [students, setStudents] = useState<StudentSummary[]>([]);
+
   const [studentId, setStudentId] = useState<string>();
   const [priceVersionId, setPriceVersionId] = useState<string>();
   const [campusId, setCampusId] = useState<string>();
@@ -799,28 +478,18 @@ export function EnrollmentCreator({
     ]);
   }
 
-  /** 客户端先校验合计，避免把不符合快照的明细发到服务端。 */
-
-  async function search(value: string) {
-    setKeyword(value);
-    if (!value.trim()) {
-      setStudents([]);
-      return;
-    }
-    const { data, response } = await api.GET("/api/archive/students", {
-      params: { query: { search: value.trim(), size: 10 } },
-    });
-    if (!response.ok || !data) {
-      setError("无法检索学员档案，请确认账号具备学员读取权限。");
-      return;
-    }
-    setStudents(data.items ?? []);
-  }
+  const registration = useRef<{ signature: string; id: string } | null>(null);
 
   async function save() {
-    const values = await form.validateFields();
+    if (busy) return;
+    const values = await form.validateFields().catch(() => null);
+    if (!values) return;
     if (!studentId) {
       setError("请先选择学员");
+      return;
+    }
+    if (!sellable.isSuccess || !selected) {
+      setError("请重新核对本校区的可售产品和价格。");
       return;
     }
     const problem = validateCourseLines(
@@ -836,42 +505,47 @@ export function EnrollmentCreator({
     try {
       const token = await csrf();
       const split = frozenCourses.length === 0 && lines.length > 1;
+      const body = {
+        studentId,
+        priceVersionId: values.priceVersionId,
+        enrolledOn: values.enrolledOn,
+        campusId: campusId ?? undefined,
+        consultantId: consultantId ?? undefined,
+        courses: split
+          ? lines.map((line) => ({
+              curriculumId: line.curriculumId!,
+              // 直接透传十进制文本：再走一遍 Number/toFixed 会二次舍入（1.005 → "1.00"）。
+              hours: line.hours!.trim(),
+              amount: line.amount!.trim(),
+            }))
+          : undefined,
+      };
+      const signature = JSON.stringify(body);
+      if (registration.current?.signature !== signature)
+        registration.current = { signature, id: newRequestId() };
       const { response, error: problem } = await api.POST(
         "/api/enrollment/enrollments",
         {
           headers: { [token.headerName!]: token.token! },
-          body: {
-            requestId: newRequestId(),
-            studentId,
-            priceVersionId: values.priceVersionId,
-            enrolledOn: values.enrolledOn,
-            campusId: campusId ?? undefined,
-            consultantId: consultantId ?? undefined,
-            courses: split
-              ? lines.map((line) => ({
-                  curriculumId: line.curriculumId!,
-                  // 直接透传十进制文本：再走一遍 Number/toFixed 会二次舍入（1.005 → "1.00"）。
-                  hours: line.hours!.trim(),
-                  amount: line.amount!.trim(),
-                }))
-              : undefined,
-          },
+          body: { ...body, requestId: registration.current.id },
         },
       );
       if (!response.ok) {
         setError(
           businessError(
             problem,
-            response.status === 409
-              ? "该价格版本当前不可售，或请求重复。"
-              : "报名登记失败，请核对权限与价格有效期。",
+            response.status >= 500
+              ? "报名结果尚未确认，请先核对报名记录，重试时保持内容不变。"
+              : response.status === 409
+                ? "该价格版本当前不可售，或请求重复。"
+                : "报名登记失败，请核对权限与价格有效期。",
           ),
         );
         return;
       }
       onCreated();
     } catch {
-      setError("无法获取安全令牌或网络中断，请重试。");
+      setError("报名结果尚未确认，请先核对报名记录，重试时保持内容不变。");
     } finally {
       setBusy(false);
     }
@@ -882,31 +556,32 @@ export function EnrollmentCreator({
       title="登记报名"
       open
       onCancel={onCancel}
-      mask={{ closable: !busy }}
+      mask={{ closable: false }}
+      keyboard={!busy}
+      closable={!busy}
       footer={null}
     >
       {error ? <Alert title={error} type="error" /> : null}
-      <Input.Search
-        placeholder="按姓名或学员号检索学员"
-        allowClear
-        value={keyword}
-        onChange={(event) => setKeyword(event.target.value)}
-        onSearch={(value) => void search(value)}
-      />
-      <Select
-        aria-label="选择学员"
-        style={{ width: "100%", marginTop: 8 }}
+      {sellable.error && (
+        <Alert
+          type="error"
+          title="无法读取可售价格"
+          action={<Button onClick={() => void sellable.refetch()}>重试</Button>}
+        />
+      )}
+      <EnrollmentStudentPicker
+        schoolId={schoolId}
         value={studentId}
-        onChange={(value) => setStudentId(value)}
-        options={students.map((item) => ({
-          value: item.id,
-          label: `${item.studentNo} ${item.name}`,
-        }))}
-        placeholder="请先检索并选择学员"
-        notFoundContent="先输入姓名或学员号检索"
+        onChange={setStudentId}
         disabled={busy}
       />
-      <Form form={form} layout="vertical" style={{ marginTop: 12 }}>
+      <Form
+        form={form}
+        scrollToFirstError
+        disabled={busy}
+        layout="vertical"
+        style={{ marginTop: 12 }}
+      >
         <Form.Item
           label="可售产品"
           name="priceVersionId"
@@ -920,7 +595,15 @@ export function EnrollmentCreator({
               label: `${item.productName}：${item.price} 元 / ${item.hours} 课时`,
             }))}
             disabled={busy}
-            notFoundContent="该学校当前没有可售价格"
+            loading={sellable.isFetching}
+            placeholder="选择产品及价格"
+            notFoundContent={
+              sellable.isFetching
+                ? "正在读取价格…"
+                : sellable.error
+                  ? "价格加载失败"
+                  : "该学校当前没有可售价格"
+            }
           />
         </Form.Item>
         {frozenCourses.length ? (
@@ -1008,7 +691,7 @@ export function EnrollmentCreator({
                 </Button>
               </Space>
             ))}
-            <Space>
+            <Space wrap>
               <Button
                 size="small"
                 disabled={busy}
@@ -1024,12 +707,17 @@ export function EnrollmentCreator({
         ) : null}
         <Form.Item
           label="报名校区"
-          extra="留空时取学员档案的校区；进班后须与班级校区一致。"
+          extra="留空时沿用学员档案校区。切换校区后请重新选择产品价格。"
         >
           <Select
             allowClear
             value={campusId}
-            onChange={(value) => setCampusId(value)}
+            onChange={(value) => {
+              setCampusId(value);
+              setPriceVersionId(undefined);
+              form.resetFields(["priceVersionId"]);
+              setLines([]);
+            }}
             placeholder="沿用学员档案校区"
             options={(campuses.data ?? []).map((item) => ({
               value: item.id,
@@ -1065,7 +753,7 @@ export function EnrollmentCreator({
           type="primary"
           onClick={() => void save()}
           loading={busy}
-          disabled={busy}
+          disabled={busy || !sellable.isSuccess}
         >
           确认登记
         </Button>
@@ -1113,6 +801,8 @@ export function EnrollmentDetail({
         onUnauthorized();
         throw new Error("登录已失效，请重新登录");
       }
+      if (response.status === 403)
+        throw new AccessDenied("当前账号无权查看报名详情");
       if (!response.ok || !data) throw new Error("无法读取报名详情");
       return data;
     },
@@ -1129,30 +819,39 @@ export function EnrollmentDetail({
     AMOUNT_TYPES,
     false,
   );
+  const readFunds = allowed("FUNDS_READ") && detail.isSuccess;
   const outstanding = useQuery({
     queryKey: ["outstanding", id],
+    enabled: readFunds,
     queryFn: async ({ signal }) => {
       const { data, response } = await api.GET("/api/funds/outstanding", {
         params: { query: { enrollmentId: id } },
         signal,
       });
-      if (!response.ok) return null;
+      if (response.status === 401) onUnauthorized();
+      if (response.status === 403) throw new AccessDenied("无权查看未收金额");
+      if (!response.ok || data == null) throw new Error("无法读取未收金额");
       return data;
     },
   });
   const allocations = useQuery({
     queryKey: ["allocations", id],
+    enabled: readFunds,
     queryFn: async ({ signal }) => {
       const { data, response } = await api.GET("/api/funds/allocations", {
         params: { query: { enrollmentId: id } },
         signal,
       });
-      if (!response.ok) return [];
+      if (response.status === 401) onUnauthorized();
+      if (response.status === 403) throw new AccessDenied("无权查看分配记录");
+      if (!response.ok || data == null) throw new Error("无法读取分配记录");
       return data;
     },
   });
+  const readPromotions = allowed("PROMOTION_READ") && detail.isSuccess;
   const redemptions = useQuery({
     queryKey: ["promotion-redemptions", id],
+    enabled: readPromotions,
     queryFn: async ({ signal }): Promise<RedemptionView[]> => {
       const { data, response } = await api.GET(
         "/api/enrollment/enrollments/{id}/promotions",
@@ -1161,37 +860,43 @@ export function EnrollmentDetail({
           signal,
         },
       );
-      if (!response.ok || !data) return [];
+      if (response.status === 401) onUnauthorized();
+      if (response.status === 403) throw new AccessDenied("无权查看优惠记录");
+      if (!response.ok || data == null) throw new Error("无法读取优惠记录");
       return data.items ?? [];
     },
   });
   const studentId = detail.data?.studentId;
   const receipts = useQuery({
     queryKey: ["receipts", studentId],
-    enabled: !!studentId,
+    enabled: readFunds && !!studentId,
     queryFn: async ({ signal }) => {
       const { data, response } = await api.GET("/api/funds/receipts", {
         params: { query: { studentId: studentId! } },
         signal,
       });
-      if (!response.ok) return [];
+      if (response.status === 401) onUnauthorized();
+      if (response.status === 403) throw new AccessDenied("无权查看收款记录");
+      if (!response.ok || data == null) throw new Error("无法读取收款记录");
       return data;
     },
   });
   const balance = useQuery({
     queryKey: ["balance", studentId],
-    enabled: !!studentId,
+    enabled: readFunds && !!studentId,
     queryFn: async ({ signal }) => {
       const { data, response } = await api.GET("/api/funds/balance", {
         params: { query: { studentId: studentId! } },
         signal,
       });
-      if (!response.ok) return null;
+      if (response.status === 401) onUnauthorized();
+      if (response.status === 403) throw new AccessDenied("无权查看账户余额");
+      if (!response.ok || data == null) throw new Error("无法读取账户余额");
       return data;
     },
   });
 
-  const available = (receipts.data ?? []).filter(
+  const available = (receipts.isSuccess ? receipts.data : []).filter(
     (item) => item.status === "CONFIRMED" && Number(item.availableAmount) > 0,
   );
   const redemptionTotal = (redemptions.data ?? [])
@@ -1199,15 +904,47 @@ export function EnrollmentDetail({
     .toFixed(2);
 
   return (
-    <Drawer title="报名详情" open size="large" onClose={onClose}>
+    <DetailDrawer
+      title="报名详情"
+      query={detail}
+      loadingText="正在读取报名详情…"
+      onClose={onClose}
+    >
       {error ? <Alert title={error} type="error" /> : null}
       {notice ? <Alert title={notice} type="success" showIcon /> : null}
-      {detail.error ? (
-        <Alert title={detail.error.message} type="error" />
-      ) : null}
+
       {detail.data ? (
         <>
-          <EnrollmentSnapshot record={detail.data} unpaid={outstanding.data} />
+          <EnrollmentSnapshot
+            record={detail.data}
+            unpaid={
+              readFunds && outstanding.isSuccess ? outstanding.data : null
+            }
+          />
+          {readFunds && (
+            <QueryContent
+              embedded
+              loading={outstanding.isPending}
+              error={outstanding.error}
+              onRetry={() => void outstanding.refetch()}
+            >
+              {null}
+            </QueryContent>
+          )}
+          {allowed("FUNDS_RECEIPT") && (
+            <Space wrap style={{ marginBlock: 12 }}>
+              <Button type="primary" onClick={() => setReceipting(true)}>
+                确认收款
+              </Button>
+              {readFunds &&
+                outstanding.isSuccess &&
+                Number(outstanding.data) === 0 && (
+                  <Typography.Text type="secondary">
+                    本笔报名未收金额为零，请核对收款用途。
+                  </Typography.Text>
+                )}
+            </Space>
+          )}
           <EnrollmentAdmission
             showCards={allowed("ATTENDANCE_CARD_READ")}
             id={id}
@@ -1215,12 +952,23 @@ export function EnrollmentDetail({
           />
           <Card
             size="small"
-            title={`账户余额：${balance.data?.total ?? "—"}（已分配 ${balance.data?.allocated ?? "—"}）`}
+            title={
+              readFunds
+                ? `账户余额：${balance.isSuccess ? balance.data.total : "—"}（已分配 ${balance.isSuccess ? balance.data.allocated : "—"}）`
+                : "收款与调整（无资金查看权限）"
+            }
             style={{ marginTop: 16 }}
           >
             <Space wrap>
-              {allowed("FUNDS_RECEIPT") && (
-                <Button onClick={() => setReceipting(true)}>确认收款</Button>
+              {readFunds && (
+                <QueryContent
+                  embedded
+                  loading={balance.isPending}
+                  error={balance.error}
+                  onRetry={() => void balance.refetch()}
+                >
+                  {null}
+                </QueryContent>
               )}
               {canPromotion ? (
                 <Button onClick={() => setApplyingPromotion(true)}>
@@ -1233,167 +981,165 @@ export function EnrollmentDetail({
                   <Button onClick={() => setReducing(true)}>批准减款</Button>
                 </>
               ) : null}
-              {allowed("FUNDS_ALLOCATE") && (
-                <AllocateAction
-                  enrollmentId={id}
-                  outstanding={outstanding.data ?? null}
-                  receipts={available}
-                  onDone={() => {
-                    void outstanding.refetch();
-                    void receipts.refetch();
-                    void balance.refetch();
-                    void allocations.refetch();
-                  }}
-                  onError={setError}
-                />
-              )}
+              {allowed("FUNDS_ALLOCATE") &&
+                readFunds &&
+                receipts.isSuccess &&
+                outstanding.isSuccess && (
+                  <AllocateAction
+                    enrollmentId={id}
+                    outstanding={outstanding.data ?? null}
+                    receipts={available}
+                    onDone={() => {
+                      if (readFunds) void outstanding.refetch();
+                      if (readFunds) void receipts.refetch();
+                      if (readFunds) void balance.refetch();
+                      if (readFunds) void allocations.refetch();
+                    }}
+                    onError={setError}
+                  />
+                )}
               {allowed("ENROLLMENT_UNAPPROVE") && (
                 <UnapproveButton
                   enrollment={detail.data}
                   onDone={() => {
                     void detail.refetch();
-                    void outstanding.refetch();
-                    void receipts.refetch();
-                    void balance.refetch();
-                    void allocations.refetch();
+                    if (readFunds) void outstanding.refetch();
+                    if (readFunds) void receipts.refetch();
+                    if (readFunds) void balance.refetch();
+                    if (readFunds) void allocations.refetch();
                   }}
                   onError={setError}
                   onUnauthorized={onUnauthorized}
                 />
               )}
             </Space>
-            <Table
-              rowKey="id"
-              size="small"
-              style={{ marginTop: 12 }}
-              dataSource={receipts.data ?? []}
-              pagination={false}
-              columns={[
-                { title: "收款", dataIndex: "amount" },
-                { title: "可用", dataIndex: "availableAmount" },
-                {
-                  title: "方式",
-                  dataIndex: "method",
-                  render: (method: string, receipt) =>
-                    receipt.methodLabel ?? paymentMethods.label(method),
-                },
-                {
-                  title: "用途",
-                  dataIndex: "purpose",
-                  render: (value: string, receipt) =>
-                    receipt.purposeLabel ?? amountTypes.label(value),
-                },
-                { title: "日期", dataIndex: "occurredOn" },
-                {
-                  title: "银行账号",
-                  dataIndex: "bankAccountLabel",
-                  render: (label: string | null, receipt: Receipt) =>
-                    label ?? (receipt.bankAccountId ? "账号已删除" : "—"),
-                },
-                {
-                  title: "到账日期",
-                  dataIndex: "valueDate",
-                  render: (value: string | null) => value ?? "—",
-                },
-                {
-                  title: "清账",
-                  dataIndex: "clearedOn",
-                  render: (clearedOn: string | null, receipt: Receipt) => {
-                    if (receipt.method !== "BANK") return "—";
-                    if (receipt.status !== "CONFIRMED") return "—";
-                    return clearedOn ? (
-                      <Tag color="blue">已清账 {clearedOn}</Tag>
-                    ) : (
-                      <Tag color="orange">待清账</Tag>
-                    );
-                  },
-                },
-                {
-                  title: "状态",
-                  dataIndex: "status",
-                  render: (status: string) =>
-                    status === "CONFIRMED" ? (
-                      <Tag color="green">已确认</Tag>
-                    ) : (
-                      <Tag>已撤销</Tag>
-                    ),
-                },
-                {
-                  title: "操作",
-                  key: "actions",
-                  render: (_: unknown, receipt: Receipt) => (
-                    <Space>
-                      {receipt.id ? (
-                        <>
-                          <Button
-                            size="small"
-                            onClick={() => setDocumentId(receipt.id)}
-                          >
-                            正式收据
-                          </Button>
-                          <BusinessAttachmentButton
-                            kind="RECEIPT"
-                            ownerId={receipt.id}
-                            onUnauthorized={onUnauthorized}
-                          />
-                        </>
-                      ) : null}
-                      {allowed("FUNDS_RECEIPT") && (
-                        <VoidReceiptButton
-                          receipt={receipt}
-                          onDone={() => {
-                            void receipts.refetch();
-                            void balance.refetch();
-                            void outstanding.refetch();
-                          }}
-                          onError={setError}
-                        />
-                      )}
-                      {receipt.method === "BANK" &&
-                      receipt.status === "CONFIRMED" &&
-                      !receipt.clearedOn ? (
-                        <Button
-                          size="small"
-                          onClick={() => setClearing(receipt)}
-                        >
-                          清账
-                        </Button>
-                      ) : null}
-                      {allowed("RECEIPT_REVERSE") && (
-                        <ReverseReceiptButton
-                          receipt={receipt}
-                          onDone={() => {
-                            void receipts.refetch();
-                            void balance.refetch();
-                            void outstanding.refetch();
-                          }}
-                          onError={setError}
-                          onUnauthorized={onUnauthorized}
-                        />
-                      )}
-                    </Space>
-                  ),
-                },
-              ]}
-              locale={{ emptyText: "该学员还没有收款记录" }}
-            />
+            {readFunds && (
+              <QueryContent
+                embedded
+                loading={receipts.isPending}
+                error={receipts.error}
+                onRetry={() => void receipts.refetch()}
+              >
+                <Table
+                  scroll={{ x: 850 }}
+                  rowKey="id"
+                  size="small"
+                  style={{ marginTop: 12 }}
+                  dataSource={receipts.data ?? []}
+                  pagination={false}
+                  columns={[
+                    { title: "收款", dataIndex: "amount" },
+                    { title: "可用", dataIndex: "availableAmount" },
+                    {
+                      title: "方式",
+                      dataIndex: "method",
+                      render: (method: string, receipt) =>
+                        receipt.methodLabel ?? paymentMethods.label(method),
+                    },
+                    {
+                      title: "用途",
+                      dataIndex: "purpose",
+                      render: (value: string, receipt) =>
+                        receipt.purposeLabel ?? amountTypes.label(value),
+                    },
+                    { title: "日期", dataIndex: "occurredOn" },
+                    {
+                      title: "银行账号",
+                      dataIndex: "bankAccountLabel",
+                      render: (label: string | null, receipt: Receipt) =>
+                        label ?? (receipt.bankAccountId ? "账号已删除" : "—"),
+                    },
+                    {
+                      title: "到账日期",
+                      dataIndex: "valueDate",
+                      render: (value: string | null) => value ?? "—",
+                    },
+                    {
+                      title: "清账",
+                      dataIndex: "clearedOn",
+                      render: (clearedOn: string | null, receipt: Receipt) => {
+                        if (receipt.method !== "BANK") return "—";
+                        if (receipt.status !== "CONFIRMED") return "—";
+                        return clearedOn ? (
+                          <Tag color="blue">已清账 {clearedOn}</Tag>
+                        ) : (
+                          <Tag color="orange">待清账</Tag>
+                        );
+                      },
+                    },
+                    {
+                      title: "状态",
+                      dataIndex: "status",
+                      render: (status: string) =>
+                        status === "CONFIRMED" ? (
+                          <Tag color="green">已确认</Tag>
+                        ) : (
+                          <Tag>已撤销</Tag>
+                        ),
+                    },
+                    {
+                      title: "操作",
+                      key: "actions",
+                      render: (_: unknown, receipt: Receipt) => (
+                        <Space>
+                          {receipt.id ? (
+                            <>
+                              <Button
+                                size="small"
+                                onClick={() => setDocumentId(receipt.id)}
+                              >
+                                正式收据
+                              </Button>
+                              <BusinessAttachmentButton
+                                kind="RECEIPT"
+                                ownerId={receipt.id}
+                                onUnauthorized={onUnauthorized}
+                              />
+                            </>
+                          ) : null}
+                          {allowed("FUNDS_RECEIPT") && (
+                            <VoidReceiptButton
+                              receipt={receipt}
+                              onDone={() => {
+                                if (readFunds) void receipts.refetch();
+                                if (readFunds) void balance.refetch();
+                                if (readFunds) void outstanding.refetch();
+                              }}
+                              onError={setError}
+                            />
+                          )}
+                          {receipt.method === "BANK" &&
+                          receipt.status === "CONFIRMED" &&
+                          !receipt.clearedOn ? (
+                            <Button
+                              size="small"
+                              onClick={() => setClearing(receipt)}
+                            >
+                              清账
+                            </Button>
+                          ) : null}
+                          {allowed("RECEIPT_REVERSE") && (
+                            <ReverseReceiptButton
+                              receipt={receipt}
+                              onDone={() => {
+                                if (readFunds) void receipts.refetch();
+                                if (readFunds) void balance.refetch();
+                                if (readFunds) void outstanding.refetch();
+                              }}
+                              onError={setError}
+                              onUnauthorized={onUnauthorized}
+                            />
+                          )}
+                        </Space>
+                      ),
+                    },
+                  ]}
+                  locale={{ emptyText: "该学员还没有收款记录" }}
+                />
+              </QueryContent>
+            )}
           </Card>
-          <Card size="small" title="课程明细" style={{ marginTop: 16 }}>
-            <Table
-              rowKey="curriculumId"
-              size="small"
-              pagination={false}
-              dataSource={detail.data.courses ?? []}
-              columns={[
-                { title: "课程", dataIndex: "curriculumName" },
-                { title: "课时", dataIndex: "hours" },
-                { title: "费用", dataIndex: "amount" },
-                { title: "已退课时", dataIndex: "cancelledHours" },
-                { title: "已退费用", dataIndex: "cancelledAmount" },
-              ]}
-              locale={{ emptyText: "按价格版本所属课程自动生成一条明细" }}
-            />
-          </Card>
+
           {permissions?.grantedActions?.includes("TEACHING_READ") ? (
             <Card size="small" title="预进班" style={{ marginTop: 16 }}>
               <PreassignmentPanel
@@ -1408,6 +1154,7 @@ export function EnrollmentDetail({
           ) : null}
           <Card size="small" title="退款与现金退出" style={{ marginTop: 16 }}>
             <RefundPanel
+              canReadFunds={readFunds}
               canReconcile={allowed("TEACHING_READ")}
               canApplyRefund={allowed("REFUND_APPLY")}
               canPayRefund={allowed("REFUND_PAY")}
@@ -1415,7 +1162,7 @@ export function EnrollmentDetail({
               studentId={studentId!}
               schoolId={detail.data.schoolId!}
               courses={detail.data.courses ?? []}
-              receipts={receipts.data ?? []}
+              receipts={readFunds && receipts.isSuccess ? receipts.data : []}
               netAmount={detail.data.netAmount}
               version={detail.data.version}
               canMaintainGoods={
@@ -1436,78 +1183,98 @@ export function EnrollmentDetail({
               onUnauthorized={onUnauthorized}
               onChanged={() => {
                 void detail.refetch();
-                void outstanding.refetch();
-                void balance.refetch();
-                void allocations.refetch();
-                void receipts.refetch();
+                if (readFunds) void outstanding.refetch();
+                if (readFunds) void balance.refetch();
+                if (readFunds) void allocations.refetch();
+                if (readFunds) void receipts.refetch();
               }}
             />
           </Card>
-          <Card
-            size="small"
-            title={`已用优惠：${redemptionTotal}（剩余应收 ${detail.data.netAmount ?? "—"}）`}
-            style={{ marginTop: 16 }}
-          >
-            <Table
-              rowKey="id"
+          {readPromotions && (
+            <Card
               size="small"
-              dataSource={redemptions.data ?? []}
-              pagination={false}
-              columns={[
-                { title: "活动", dataIndex: "campaignName" },
-                {
-                  title: "券码",
-                  dataIndex: "couponCode",
-                  render: (value: string | null) => value ?? "未用券",
-                },
-                { title: "优惠基数", dataIndex: "baseAmount" },
-                { title: "优惠金额", dataIndex: "discountAmount" },
-                { title: "原因", dataIndex: "reason" },
-                { title: "时间", dataIndex: "createdAt" },
-              ]}
-              locale={{ emptyText: "还没有使用优惠活动或券" }}
-            />
-          </Card>
-          <Card size="small" title="分配记录" style={{ marginTop: 16 }}>
-            <Table
-              rowKey="id"
-              size="small"
-              dataSource={allocations.data ?? []}
-              pagination={false}
-              columns={[
-                { title: "金额", dataIndex: "amount" },
-                {
-                  title: "状态",
-                  dataIndex: "status",
-                  render: (status: string) =>
-                    status === "ACTIVE" ? (
-                      <Tag color="green">占用中</Tag>
-                    ) : (
-                      <Tag>已释放</Tag>
-                    ),
-                },
-                {
-                  title: "操作",
-                  key: "actions",
-                  render: (_: unknown, allocation: Allocation) =>
-                    allocation.status === "ACTIVE" &&
-                    allowed("FUNDS_ALLOCATE") ? (
-                      <ReleaseButton
-                        allocation={allocation}
-                        onDone={() => {
-                          void allocations.refetch();
-                          void outstanding.refetch();
-                          void receipts.refetch();
-                          void balance.refetch();
-                        }}
-                        onError={setError}
-                      />
-                    ) : null,
-                },
-              ]}
-              locale={{ emptyText: "还没有分配" }}
-            />
-          </Card>
+              title={`已用优惠：${redemptions.isSuccess ? redemptionTotal : "—"}（剩余应收 ${detail.data.netAmount ?? "—"}）`}
+              style={{ marginTop: 16 }}
+            >
+              <QueryContent
+                embedded
+                loading={redemptions.isPending}
+                error={redemptions.error}
+                onRetry={() => void redemptions.refetch()}
+              >
+                <Table
+                  scroll={{ x: 550 }}
+                  rowKey="id"
+                  size="small"
+                  dataSource={redemptions.data ?? []}
+                  pagination={false}
+                  columns={[
+                    { title: "活动", dataIndex: "campaignName" },
+                    {
+                      title: "券码",
+                      dataIndex: "couponCode",
+                      render: (value: string | null) => value ?? "未用券",
+                    },
+                    { title: "优惠基数", dataIndex: "baseAmount" },
+                    { title: "优惠金额", dataIndex: "discountAmount" },
+                    { title: "原因", dataIndex: "reason" },
+                    { title: "时间", dataIndex: "createdAt" },
+                  ]}
+                  locale={{ emptyText: "还没有使用优惠活动或券" }}
+                />
+              </QueryContent>
+            </Card>
+          )}
+          {readFunds && (
+            <Card size="small" title="分配记录" style={{ marginTop: 16 }}>
+              <QueryContent
+                embedded
+                loading={allocations.isPending}
+                error={allocations.error}
+                onRetry={() => void allocations.refetch()}
+              >
+                <Table
+                  scroll={{ x: 500 }}
+                  rowKey="id"
+                  size="small"
+                  dataSource={allocations.data ?? []}
+                  pagination={false}
+                  columns={[
+                    { title: "金额", dataIndex: "amount" },
+                    {
+                      title: "状态",
+                      dataIndex: "status",
+                      render: (status: string) =>
+                        status === "ACTIVE" ? (
+                          <Tag color="green">占用中</Tag>
+                        ) : (
+                          <Tag>已释放</Tag>
+                        ),
+                    },
+                    {
+                      title: "操作",
+                      key: "actions",
+                      render: (_: unknown, allocation: Allocation) =>
+                        allocation.status === "ACTIVE" &&
+                        allowed("FUNDS_ALLOCATE") ? (
+                          <ReleaseButton
+                            allocation={allocation}
+                            onDone={() => {
+                              if (readFunds) void allocations.refetch();
+                              if (readFunds) void outstanding.refetch();
+                              if (readFunds) void receipts.refetch();
+                              if (readFunds) void balance.refetch();
+                            }}
+                            onError={setError}
+                          />
+                        ) : null,
+                    },
+                  ]}
+                  locale={{ emptyText: "还没有分配" }}
+                />
+              </QueryContent>
+            </Card>
+          )}
         </>
       ) : null}
       {discounting ? (
@@ -1518,7 +1285,7 @@ export function EnrollmentDetail({
           onDone={() => {
             setDiscounting(false);
             void detail.refetch();
-            void outstanding.refetch();
+            if (readFunds) void outstanding.refetch();
           }}
           onError={setError}
         />
@@ -1532,7 +1299,7 @@ export function EnrollmentDetail({
           onDone={() => {
             setReducing(false);
             void detail.refetch();
-            void outstanding.refetch();
+            if (readFunds) void outstanding.refetch();
           }}
           onError={setError}
         />
@@ -1552,14 +1319,16 @@ export function EnrollmentDetail({
                 : `活动已核销，优惠 ${result.discountAmount}，剩余应收 ${result.netAmount}。`,
             );
             void detail.refetch();
-            void outstanding.refetch();
-            void redemptions.refetch();
+            if (readFunds) void outstanding.refetch();
+            if (readPromotions) void redemptions.refetch();
           }}
           onError={setError}
         />
       ) : null}
       {receipting && studentId ? (
         <ReceiptCreator
+          enrollment={detail.data}
+          unpaid={readFunds && outstanding.isSuccess ? outstanding.data : null}
           schoolId={detail.data!.schoolId!}
           studentId={studentId}
           enrollmentId={id}
@@ -1567,9 +1336,9 @@ export function EnrollmentDetail({
           onCreated={(receiptId) => {
             setReceipting(false);
             if (receiptId) setDocumentId(receiptId);
-            void receipts.refetch();
-            void balance.refetch();
-            void outstanding.refetch();
+            if (readFunds) void receipts.refetch();
+            if (readFunds) void balance.refetch();
+            if (readFunds) void outstanding.refetch();
           }}
         />
       ) : null}
@@ -1586,12 +1355,12 @@ export function EnrollmentDetail({
           onCancel={() => setClearing(undefined)}
           onDone={() => {
             setClearing(undefined);
-            void receipts.refetch();
+            if (readFunds) void receipts.refetch();
           }}
           onError={setError}
         />
       ) : null}
-    </Drawer>
+    </DetailDrawer>
   );
 }
 
@@ -1705,167 +1474,6 @@ export function ClearReceiptModal({
         >
           <Input maxLength={10} disabled={busy} placeholder="YYYY-MM-DD" />
         </Form.Item>
-      </Form>
-    </Modal>
-  );
-}
-
-export function ReceiptCreator({
-  schoolId,
-  studentId,
-  enrollmentId,
-  onCancel,
-  onCreated,
-}: {
-  schoolId: string;
-  studentId: string;
-  enrollmentId?: string;
-  onCancel: () => void;
-  onCreated: (receiptId?: string) => void;
-}) {
-  const paymentMethods = useSchoolDictionaryLabels(
-    schoolId,
-    "PAYMENT_METHOD",
-    PAYMENT_METHODS,
-    false,
-  );
-  const amountTypes = useSchoolDictionaryLabels(
-    schoolId,
-    "AMOUNT_TYPE",
-    AMOUNT_TYPES,
-    false,
-  );
-  const [busy, setBusy] = useState(false);
-  const [error, setError] = useState("");
-  const [form] = Form.useForm();
-  const request = useRef<{ signature: string; id: string } | null>(null);
-  const { onUnauthorized } = useSession();
-  const method = Form.useWatch("method", form) ?? "CASH";
-  const bankAccounts = useBankAccounts(
-    schoolId,
-    method === "BANK",
-    onUnauthorized,
-  );
-
-  async function save() {
-    let values;
-    try {
-      values = await form.validateFields();
-    } catch {
-      return;
-    }
-    const body = {
-      schoolId,
-      studentId,
-      amount: String(values.amount),
-      method: values.method ?? "CASH",
-      occurredOn: values.occurredOn,
-      purpose: values.purpose,
-      intendedEnrollmentId: enrollmentId,
-      ...(values.method === "BANK"
-        ? {
-            bankAccountId: values.bankAccountId,
-            bankReference: values.bankReference?.trim() || undefined,
-            valueDate: values.valueDate?.trim() || undefined,
-          }
-        : {}),
-    };
-    const signature = JSON.stringify(body);
-    if (request.current?.signature !== signature)
-      request.current = { signature, id: newRequestId() };
-    setBusy(true);
-    setError("");
-    try {
-      const token = await csrf();
-      const {
-        data,
-        error: problem,
-        response,
-      } = await api.POST("/api/funds/receipts", {
-        headers: { [token.headerName!]: token.token! },
-        body: { ...body, requestId: request.current.id },
-      });
-      if (!response.ok) {
-        setError(
-          response.status === 409
-            ? businessError(problem, "收款条件或财务期间已变化。")
-            : "收款确认失败，请核对权限与金额。",
-        );
-        return;
-      }
-      onCreated(data?.id);
-    } catch {
-      setError("无法获取安全令牌或网络中断，请重试。");
-    } finally {
-      setBusy(false);
-    }
-  }
-
-  return (
-    <Modal
-      title="确认收款"
-      open
-      onCancel={onCancel}
-      mask={{ closable: !busy }}
-      footer={null}
-    >
-      {error ? <Alert title={error} type="error" /> : null}
-      <Form
-        form={form}
-        layout="vertical"
-        initialValues={{
-          method: "CASH",
-          purpose: enrollmentId ? "TUITION" : undefined,
-        }}
-      >
-        {enrollmentId ? (
-          <Form.Item
-            label="收款用途"
-            name="purpose"
-            rules={[{ required: true }]}
-          >
-            <Select
-              disabled={busy}
-              options={amountTypes.options.filter(
-                (option) => option.value !== "UNSPECIFIED",
-              )}
-            />
-          </Form.Item>
-        ) : null}
-        <Form.Item
-          label="收款金额（元）"
-          name="amount"
-          rules={[{ required: true, message: "请输入金额" }]}
-        >
-          <InputNumber
-            min={0.01}
-            precision={2}
-            style={{ width: "100%" }}
-            disabled={busy}
-          />
-        </Form.Item>
-        <Form.Item label="收款方式" name="method">
-          <Select options={paymentMethods.options} disabled={busy} />
-        </Form.Item>
-        {method === "BANK" ? (
-          <BankReceiptFields bankAccounts={bankAccounts} disabled={busy} />
-        ) : null}
-        <Form.Item
-          label="收款日期"
-          name="occurredOn"
-          rules={[{ required: true, message: "请输入日期" }]}
-          initialValue={new Date().toISOString().slice(0, 10)}
-        >
-          <Input maxLength={10} disabled={busy} />
-        </Form.Item>
-        <Button
-          type="primary"
-          onClick={() => void save()}
-          loading={busy}
-          disabled={busy}
-        >
-          确认收款
-        </Button>
       </Form>
     </Modal>
   );
@@ -2504,36 +2112,5 @@ export function DiscountModal({
         </div>
       </Form>
     </Modal>
-  );
-}
-
-export function EnrollmentSnapshot({
-  record,
-  unpaid,
-}: {
-  record: EnrollmentView;
-  unpaid?: string | null;
-}) {
-  return (
-    <Descriptions column={{ xs: 1, sm: 2 }} size="small" bordered>
-      <Descriptions.Item label="报名号">
-        {record.enrollmentNo ?? "历史记录未分配"}
-      </Descriptions.Item>
-      <Descriptions.Item label="学员">{record.studentName}</Descriptions.Item>
-      <Descriptions.Item label="状态">
-        {STATUS_LABEL[record.status ?? ""] ?? record.status}
-      </Descriptions.Item>
-      <Descriptions.Item label="产品">{record.productName}</Descriptions.Item>
-      <Descriptions.Item label="课程">
-        {record.curriculumName}
-      </Descriptions.Item>
-      <Descriptions.Item label="冻结价格">{record.price}</Descriptions.Item>
-      <Descriptions.Item label="冻结课时">{record.hours}</Descriptions.Item>
-      <Descriptions.Item label="有效截止日">
-        {record.validUntil ?? "未配置（历史报名）"}
-      </Descriptions.Item>
-      <Descriptions.Item label="净应收">{record.netAmount}</Descriptions.Item>
-      <Descriptions.Item label="未收金额">{unpaid ?? "—"}</Descriptions.Item>
-    </Descriptions>
   );
 }

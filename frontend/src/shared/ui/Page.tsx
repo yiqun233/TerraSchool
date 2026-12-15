@@ -1,5 +1,5 @@
-import type { ReactNode } from "react";
-import { Button, Pagination } from "antd";
+import { Fragment, type ReactNode } from "react";
+import { Button, Drawer, Pagination } from "antd";
 import styles from "./ui.module.css";
 
 /**
@@ -34,6 +34,128 @@ export function PageHeader({
 
 export function Toolbar({ children }: { children: ReactNode }) {
   return <div className={styles.toolbar}>{children}</div>;
+}
+
+export function FilterBar({ children }: { children: ReactNode }) {
+  return (
+    <div className={styles.filters} role="group" aria-label="筛选条件">
+      {children}
+    </div>
+  );
+}
+
+export function FilterField({
+  label,
+  children,
+}: {
+  label: string;
+  children: ReactNode;
+}) {
+  return (
+    <div className={styles.filterField} role="group" aria-label={label}>
+      <span>{label}</span>
+      {children}
+    </div>
+  );
+}
+
+export class AccessDenied extends Error {}
+
+// 请求失败时不展示缓存的业务指标，避免刷新失败或权限收回后仍可见旧结果。
+export function QueryContent({
+  embedded = false,
+  errorTitle = "数据加载失败",
+  loadingText,
+  invalid,
+  error,
+  loading,
+  onRetry,
+  children,
+}: {
+  embedded?: boolean;
+  errorTitle?: string;
+  loadingText?: string;
+  invalid?: string;
+  error: Error | null;
+  loading: boolean;
+  onRetry: () => void;
+  children: ReactNode;
+}) {
+  const Frame = embedded ? Fragment : Panel;
+  if (invalid)
+    return (
+      <Frame>
+        <StateBlock title={invalid} />
+      </Frame>
+    );
+  if (error instanceof AccessDenied)
+    return (
+      <Frame>
+        <StateBlock
+          title={error.message}
+          hint="请切换到有权限的学校，或联系管理员。"
+        />
+      </Frame>
+    );
+  if (error)
+    return (
+      <Frame>
+        <div role="alert">
+          <StateBlock
+            title={errorTitle}
+            hint={
+              error instanceof TypeError
+                ? "请检查网络连接后重试。"
+                : error.message
+            }
+            action={<Button onClick={onRetry}>重试</Button>}
+          />
+        </div>
+      </Frame>
+    );
+  if (loading)
+    return (
+      <Frame>
+        <LoadingBlock>{loadingText}</LoadingBlock>
+      </Frame>
+    );
+  return <>{children}</>;
+}
+
+export function DetailDrawer({
+  title,
+  onClose,
+  children,
+  query,
+  loadingText,
+}: {
+  title: ReactNode;
+  onClose: () => void;
+  children: ReactNode;
+  query: { isPending: boolean; error: Error | null; refetch: () => unknown };
+  loadingText?: string;
+}) {
+  return (
+    <Drawer
+      open
+      title={title}
+      onClose={onClose}
+      size="large"
+      styles={{
+        body: { padding: "clamp(12px, 3vw, 24px)", overflowWrap: "anywhere" },
+      }}
+    >
+      <QueryContent
+        embedded
+        loading={query.isPending}
+        loadingText={loadingText}
+        error={query.error}
+        onRetry={() => void query.refetch()}
+      >
+        {children}
+      </QueryContent>
+    </Drawer>
+  );
 }
 
 export function Panel({

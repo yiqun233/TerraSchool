@@ -1,3 +1,5 @@
+import stylesEntry from "./customerEntry.module.css";
+import { CustomerFilters } from "./CustomerFilters";
 import { useSchoolId } from "../../app/school";
 import { useEffect, useRef, useState } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
@@ -19,6 +21,8 @@ import {
   PageHeader,
   Panel,
   SimplePager,
+  QueryContent,
+  AccessDenied,
   StateBlock,
 } from "../../shared/ui/Page";
 import { CustomerRecyclePolicyEditor } from "./CustomerRecyclePolicyEditor";
@@ -289,6 +293,8 @@ export function CustomerWorkspace({
         onUnauthorized();
         throw new Error("登录已失效");
       }
+      if (response.status === 403)
+        throw new AccessDenied("当前账号无权查看本人客户");
       if (!response.ok || !data)
         throw new Error("无法读取本人客户，请核对权限并刷新。");
       return data;
@@ -388,9 +394,10 @@ export function CustomerWorkspace({
       return data ?? null;
     },
   });
+  const canReadChannels = !!grantedActions?.includes("CHANNEL_READ");
   const channels = useQuery({
     queryKey: ["customer-channel-options", current, channelPage],
-    enabled: !!current,
+    enabled: !!current && canReadChannels,
     queryFn: async ({ signal }) => {
       const { data, response } = await api.GET("/api/admissions/channels", {
         params: { query: { schoolId: current!, page: channelPage, size: 20 } },
@@ -470,7 +477,8 @@ export function CustomerWorkspace({
     !!currentSchool.phoneReadable &&
     !schools.error &&
     !rows.error;
-  const visibleChannels = channels.error ? null : channels.data;
+  const visibleChannels =
+    !canReadChannels || channels.error ? null : channels.data;
   const channelUnavailable = !!channelId && !visibleChannels;
   const visibleSourceOptions =
     sourceOptions.error || !Array.isArray(sourceOptions.data)
@@ -1208,6 +1216,22 @@ export function CustomerWorkspace({
       setConversionBusy(false);
     }
   }
+  function restartLists(shared: boolean) {
+    setPage(0);
+    if (shared) setPoolPage(0);
+    setSelectedCustomers(new Map());
+    setPhoneDetail(null);
+  }
+  function clearFilters() {
+    setFilterChannelId(undefined);
+    setFilterSourceCategoryId(undefined);
+    setFilterEffectiveConsult(undefined);
+    restartLists(true);
+  }
+  const filtered =
+    !!filterChannelId ||
+    !!filterSourceCategoryId ||
+    filterEffectiveConsult !== undefined;
   return (
     <Page>
       <PageHeader
@@ -1223,7 +1247,7 @@ export function CustomerWorkspace({
               </Button>
             ) : null}
             {currentSchool?.canManageRecyclePolicy ? (
-              <Space>
+              <Space wrap>
                 <Button onClick={() => setClaimPolicyOpen(true)}>
                   公海认领规则
                 </Button>
@@ -1236,6 +1260,7 @@ export function CustomerWorkspace({
               </Space>
             ) : null}
             <Button
+              disabled={!current || rows.error instanceof AccessDenied}
               onClick={() => void rows.refetch()}
               loading={rows.isFetching}
             >
@@ -1347,7 +1372,8 @@ export function CustomerWorkspace({
         <div>
           <Button
             type={showEntry ? "default" : "primary"}
-            aria-expanded={showEntry}
+            aria-expanded={showEntry || !!pending || !!duplicate}
+            disabled={busy || !!pending || !!duplicate}
             onClick={() => setShowEntry((v) => !v)}
           >
             {showEntry ? "收起录入" : "新增客户"}
@@ -1355,143 +1381,158 @@ export function CustomerWorkspace({
         </div>
       )}
       <div hidden={globalSchool && !showEntry && !pending && !duplicate}>
-        <Space wrap>
-          {!globalSchool && (
-            <Select
-              aria-label="客户所属学校"
-              style={{ minWidth: 180 }}
-              value={current}
-              disabled={busy || !!pending}
-              options={visibleSchools.map((item) => ({
-                value: item.id,
-                label: item.name,
-              }))}
-              onChange={(value) => {
-                setSchoolId(value);
-                setPage(0);
-                setChannelPage(0);
-                // 公海分页也要归零：它的 queryKey 含 page，不重置会去请求新学校的第 N 页。
-                setPoolPage(0);
-                setFilterChannelId(undefined);
-                setFilterSourceCategoryId(undefined);
-                setChannelId(undefined);
-                setSourceCategoryId(undefined);
-                setCampaignId(undefined);
-                setPhoneDetail(null);
-                setFollowupTarget(null);
-                setDuplicate(null);
-                setSelectedCustomers(new Map());
-              }}
-            />
-          )}
-          {canEdit || pending ? (
-            <>
-              <CustomerCreateFields
-                key={formKey}
-                disabled={busy || !!duplicate}
-                onDraftChange={(next) => {
-                  draft.current = next;
-                }}
-                onEdit={() => {
-                  setDuplicate(null);
-                  setOtherSchoolHint(false);
-                }}
-                onPhoneBlur={() => void checkPhone()}
-              />
-              {visibleChannels ? (
+        <Panel ariaLabel="客户录入">
+          <div className={stylesEntry.grid}>
+            {!globalSchool && (
+              <div>
+                <span>所属学校</span>
                 <Select
-                  aria-label="客户渠道"
-                  allowClear
-                  placeholder="渠道（可选）"
-                  value={channelId}
-                  disabled={busy || !!duplicate || !!pending}
-                  style={{ width: 180 }}
-                  options={(visibleChannels.items ?? [])
-                    .filter((item) => item.active || item.id === channelId)
-                    .map((item) => ({ value: item.id, label: item.name }))}
-                  onChange={(value) => {
-                    setChannelId(value);
-                    setDuplicate(null);
-                  }}
-                />
-              ) : null}
-              {!sourceOptions.error ? (
-                <Select
-                  aria-label="客户来源"
-                  allowClear
-                  showSearch
-                  optionFilterProp="label"
-                  placeholder="来源（可选）"
-                  value={sourceCategoryId}
-                  loading={sourceOptions.isPending}
-                  disabled={busy || !!duplicate || !!pending}
-                  style={{ width: 220 }}
-                  options={visibleSourceOptions.map((item) => ({
-                    value: item.id,
-                    label: `${"　".repeat(Math.max(0, (item.level ?? 1) - 1))}${item.name}（${item.code}）`,
-                  }))}
-                  onChange={(value) => {
-                    setSourceCategoryId(value);
-                    setDuplicate(null);
-                  }}
-                />
-              ) : null}
-              {visibleCampaigns ? (
-                <Select
-                  aria-label="客户归属活动"
-                  allowClear
-                  showSearch
-                  optionFilterProp="label"
-                  placeholder="市场活动（可选）"
-                  value={campaignId}
-                  loading={campaigns.isPending}
-                  disabled={busy || !!duplicate || !!pending}
-                  style={{ width: 220 }}
-                  options={visibleCampaigns.map((item) => ({
+                  aria-label="客户所属学校"
+                  style={{ minWidth: 180 }}
+                  value={current}
+                  disabled={busy || !!pending}
+                  options={visibleSchools.map((item) => ({
                     value: item.id,
                     label: item.name,
                   }))}
                   onChange={(value) => {
-                    setCampaignId(value);
+                    setSchoolId(value);
+                    setPage(0);
+                    setChannelPage(0);
+                    // 公海分页也要归零：它的 queryKey 含 page，不重置会去请求新学校的第 N 页。
+                    setPoolPage(0);
+                    setFilterChannelId(undefined);
+                    setFilterSourceCategoryId(undefined);
+                    setFilterEffectiveConsult(undefined);
+                    setChannelId(undefined);
+                    setSourceCategoryId(undefined);
+                    setCampaignId(undefined);
+                    setPhoneDetail(null);
+                    setFollowupTarget(null);
                     setDuplicate(null);
+                    setSelectedCustomers(new Map());
                   }}
                 />
-              ) : null}
-              {channelUnavailable && !pending ? (
-                <Button
-                  disabled={busy}
-                  onClick={() => {
-                    setChannelId(undefined);
-                    setDuplicate(null);
+              </div>
+            )}
+            {canEdit || pending ? (
+              <>
+                <CustomerCreateFields
+                  key={formKey}
+                  disabled={busy || !!duplicate}
+                  onDraftChange={(next) => {
+                    draft.current = next;
                   }}
-                >
-                  不选择渠道
-                </Button>
-              ) : null}
-              {sourceUnavailable && !pending ? (
-                <Button
-                  disabled={busy}
-                  onClick={() => {
-                    setSourceCategoryId(undefined);
+                  onEdit={() => {
                     setDuplicate(null);
+                    setOtherSchoolHint(false);
                   }}
+                  onPhoneBlur={() => void checkPhone()}
+                />
+                {visibleChannels ? (
+                  <div>
+                    <span>渠道（可选）</span>
+                    <Select
+                      aria-label="客户渠道"
+                      allowClear
+                      placeholder="选择渠道"
+                      value={channelId}
+                      disabled={busy || !!duplicate || !!pending}
+                      style={{ width: "100%" }}
+                      options={(visibleChannels.items ?? [])
+                        .filter((item) => item.active || item.id === channelId)
+                        .map((item) => ({ value: item.id, label: item.name }))}
+                      onChange={(value) => {
+                        setChannelId(value);
+                        setDuplicate(null);
+                      }}
+                    />
+                  </div>
+                ) : null}
+                {!sourceOptions.error ? (
+                  <div>
+                    <span>来源（可选）</span>
+                    <Select
+                      aria-label="客户来源"
+                      allowClear
+                      showSearch
+                      optionFilterProp="label"
+                      placeholder="选择来源"
+                      value={sourceCategoryId}
+                      loading={sourceOptions.isPending}
+                      disabled={busy || !!duplicate || !!pending}
+                      style={{ width: "100%" }}
+                      options={visibleSourceOptions.map((item) => ({
+                        value: item.id,
+                        label: `${"　".repeat(Math.max(0, (item.level ?? 1) - 1))}${item.name}（${item.code}）`,
+                      }))}
+                      onChange={(value) => {
+                        setSourceCategoryId(value);
+                        setDuplicate(null);
+                      }}
+                    />
+                  </div>
+                ) : null}
+                {visibleCampaigns ? (
+                  <div>
+                    <span>市场活动（可选）</span>
+                    <Select
+                      aria-label="客户归属活动"
+                      allowClear
+                      showSearch
+                      optionFilterProp="label"
+                      placeholder="选择市场活动"
+                      value={campaignId}
+                      loading={campaigns.isPending}
+                      disabled={busy || !!duplicate || !!pending}
+                      style={{ width: "100%" }}
+                      options={visibleCampaigns.map((item) => ({
+                        value: item.id,
+                        label: item.name,
+                      }))}
+                      onChange={(value) => {
+                        setCampaignId(value);
+                        setDuplicate(null);
+                      }}
+                    />
+                  </div>
+                ) : null}
+                {channelUnavailable && !pending ? (
+                  <Button
+                    disabled={busy}
+                    onClick={() => {
+                      setChannelId(undefined);
+                      setDuplicate(null);
+                    }}
+                  >
+                    不选择渠道
+                  </Button>
+                ) : null}
+                {sourceUnavailable && !pending ? (
+                  <Button
+                    disabled={busy}
+                    onClick={() => {
+                      setSourceCategoryId(undefined);
+                      setDuplicate(null);
+                    }}
+                  >
+                    不选择来源
+                  </Button>
+                ) : null}
+                <Button
+                  type="primary"
+                  loading={busy}
+                  disabled={!canEdit || channelUnavailable || sourceUnavailable}
+                  onClick={() => void create()}
                 >
-                  不选择来源
+                  {pending ? "重试录入" : "录入客户"}
                 </Button>
-              ) : null}
-              <Button
-                type="primary"
-                loading={busy}
-                disabled={!canEdit || channelUnavailable || sourceUnavailable}
-                onClick={() => void create()}
-              >
-                {pending ? "重试录入" : "录入客户"}
-              </Button>
-            </>
-          ) : null}
-        </Space>
+              </>
+            ) : null}
+          </div>
+        </Panel>
       </div>
-      {channels.error ? (
+      {canReadChannels && channels.error ? (
         <Alert
           type="warning"
           title={channels.error.message}
@@ -1507,119 +1548,45 @@ export function CustomerWorkspace({
           style={{ marginTop: 12 }}
         />
       ) : null}
-      <Space wrap style={{ marginTop: 12 }}>
-        <Typography.Text>
-          列表组合筛选（同时作用于本人客户和学校公海）
-        </Typography.Text>
-        {currentSchool?.assignmentManageable ? (
-          <Button
-            disabled={busy || selectedCustomers.size === 0}
-            onClick={() => {
-              setBatchAssignmentAccount(undefined);
-              setBatchAssignmentReason("");
-              setBatchAssignmentRequestId(undefined);
-              setBatchAssignmentOpen(true);
-            }}
-          >
-            批量转派
-            {selectedCustomers.size ? `（${selectedCustomers.size}）` : ""}
-          </Button>
-        ) : null}
-        {visibleChannels ? (
-          <Select
-            aria-label="客户列表渠道筛选"
-            allowClear
-            showSearch
-            optionFilterProp="label"
-            placeholder="全部渠道"
-            value={filterChannelId}
-            style={{ width: 200 }}
-            options={(visibleChannels.items ?? [])
-              .filter((item) => item.active || item.id === filterChannelId)
-              .map((item) => ({ value: item.id, label: item.name }))}
-            onChange={(value) => {
-              setFilterChannelId(value);
-              setPage(0);
-              setPoolPage(0);
-              setSelectedCustomers(new Map());
-            }}
-          />
-        ) : null}
-        <Select
-          aria-label="客户列表有效咨询筛选"
-          allowClear
-          placeholder="有效咨询：全部"
-          value={filterEffectiveConsult}
-          style={{ width: 180 }}
-          options={[
-            { value: true, label: "已产生有效咨询" },
-            { value: false, label: "尚未有效咨询" },
-          ]}
-          onChange={(value) => {
-            setFilterEffectiveConsult(value);
-            setPage(0);
-            setSelectedCustomers(new Map());
-          }}
-        />
-        {!sourceOptions.error ? (
-          <Select
-            aria-label="客户列表来源筛选"
-            allowClear
-            showSearch
-            optionFilterProp="label"
-            placeholder="全部来源"
-            value={filterSourceCategoryId}
-            loading={sourceOptions.isPending}
-            style={{ width: 220 }}
-            options={visibleSourceOptions.map((item) => ({
-              value: item.id,
-              label: `${"　".repeat(Math.max(0, (item.level ?? 1) - 1))}${item.name}（${item.code}）`,
-            }))}
-            onChange={(value) => {
-              setFilterSourceCategoryId(value);
-              setPage(0);
-              setPoolPage(0);
-              setSelectedCustomers(new Map());
-            }}
-          />
-        ) : null}
-        {visibleChannels && (channelPage > 0 || visibleChannels.hasMore) ? (
-          <Space>
-            <Button
-              disabled={channelPage === 0 || busy || !!pending}
-              onClick={() => setChannelPage(channelPage - 1)}
-            >
-              上一组渠道
-            </Button>
-            <Button
-              disabled={!visibleChannels.hasMore || busy || !!pending}
-              onClick={() => setChannelPage(channelPage + 1)}
-            >
-              下一组渠道
-            </Button>
-          </Space>
-        ) : null}
-        {filterChannelId ||
-        filterSourceCategoryId ||
-        filterEffectiveConsult !== undefined ? (
-          <Button
-            onClick={() => {
-              setFilterChannelId(undefined);
-              setFilterSourceCategoryId(undefined);
-              setFilterEffectiveConsult(undefined);
-              setPage(0);
-              setPoolPage(0);
-              setSelectedCustomers(new Map());
-            }}
-          >
-            清除筛选
-          </Button>
-        ) : null}
-      </Space>
+      <CustomerFilters
+        visibleChannels={visibleChannels}
+        visibleSourceOptions={visibleSourceOptions}
+        showSources={!sourceOptions.error}
+        loadingSources={sourceOptions.isPending}
+        filterChannelId={filterChannelId}
+        filterSourceCategoryId={filterSourceCategoryId}
+        filterEffectiveConsult={filterEffectiveConsult}
+        setFilterChannelId={setFilterChannelId}
+        setFilterSourceCategoryId={setFilterSourceCategoryId}
+        setFilterEffectiveConsult={setFilterEffectiveConsult}
+        onFilter={restartLists}
+        onReset={clearFilters}
+        channelPage={channelPage}
+        setChannelPage={setChannelPage}
+        locked={busy || !!pending}
+        poolReadable={!!currentSchool?.poolReadable}
+      />
       <Panel
         ariaLabel="本人客户列表"
+        head={<strong>客户名单</strong>}
+        headEnd={
+          currentSchool?.assignmentManageable ? (
+            <Button
+              disabled={busy || !rows.isSuccess || selectedCustomers.size === 0}
+              onClick={() => {
+                setBatchAssignmentAccount(undefined);
+                setBatchAssignmentReason("");
+                setBatchAssignmentRequestId(undefined);
+                setBatchAssignmentOpen(true);
+              }}
+            >
+              批量转派
+              {selectedCustomers.size ? `（${selectedCustomers.size}）` : ""}
+            </Button>
+          ) : null
+        }
         footer={
-          rows.error ? null : (
+          !rows.isSuccess || schools.error ? null : (
             <SimplePager
               page={page}
               hasMore={!!rows.data?.hasMore}
@@ -1638,14 +1605,29 @@ export function CustomerWorkspace({
           )
         }
       >
-        {rows.error ? (
-          <StateBlock
-            title="客户列表加载失败"
-            hint={rows.error.message}
-            action={<Button onClick={() => void rows.refetch()}>重试</Button>}
-          />
-        ) : (
+        <QueryContent
+          embedded
+          invalid={
+            !current && !schools.isPending ? "当前没有可查看的学校" : undefined
+          }
+          error={rows.error}
+          loading={rows.isPending}
+          errorTitle="客户列表加载失败"
+          onRetry={() => void rows.refetch()}
+        >
           <Table<Customer>
+            locale={{
+              emptyText: (
+                <StateBlock
+                  title={filtered ? "没有符合条件的客户" : "暂无本人负责的客户"}
+                  action={
+                    filtered ? (
+                      <Button onClick={clearFilters}>清空筛选</Button>
+                    ) : undefined
+                  }
+                />
+              ),
+            }}
             scroll={{ x: 1280 }}
             rowKey={(row) => row.id!}
             rowSelection={
@@ -1804,7 +1786,7 @@ export function CustomerWorkspace({
               },
             ]}
           />
-        )}
+        </QueryContent>
       </Panel>
       {currentSchool?.poolReadable ? (
         <CustomerPoolCard

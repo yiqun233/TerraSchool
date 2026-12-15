@@ -214,14 +214,14 @@ it("可按独立权限把客户转派给同校在职负责人", async () => {
   });
 });
 
-it("仅有共享申请权限时不请求转派目录或市场活动，也不允许转学员", async () => {
+it("仅有共享申请权限时不请求转派目录、渠道或市场活动，也不允许转学员", async () => {
   renderWorkspace(undefined, ["CUSTOMER_SHARE_APPLY"]);
   await screen.findByText("****1001");
   expect(screen.queryByRole("button", { name: "转为学员" })).toBeNull();
   expect(screen.queryByRole("button", { name: "归属活动" })).toBeNull();
   expect(
     get.mock.calls.some(([path]) =>
-      /assignable-employees|campaigns/.test(path),
+      /assignable-employees|campaigns|channels/.test(path),
     ),
   ).toBe(false);
 });

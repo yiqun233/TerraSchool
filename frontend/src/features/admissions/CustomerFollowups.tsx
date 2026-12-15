@@ -1,3 +1,9 @@
+import {
+  AccessDenied,
+  QueryContent,
+  SimplePager,
+  StateBlock,
+} from "../../shared/ui/Page";
 import { useEffect, useRef, useState } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { Alert, Button, Input, Modal, Select, Space, Typography } from "antd";
@@ -95,6 +101,8 @@ export function CustomerFollowups({
         signal,
       });
       if (response.status === 401) onUnauthorized();
+      if (response.status === 403)
+        throw new AccessDenied("当前账号无权查看跟进记录");
       if (!response.ok) throw new Error("无法读取跟进记录，请核对权限后重试。");
       return (await response.json()) as { items: Followup[]; hasMore: boolean };
     },
@@ -107,7 +115,8 @@ export function CustomerFollowups({
         { credentials: "same-origin", cache: "no-store", signal },
       );
       if (response.status === 401) onUnauthorized();
-      if (!response.ok) return null;
+      if (!response.ok)
+        throw new Error("无法读取下次跟进计划，请重试后再保存。");
       return (await response.json()) as FollowupPlan;
     },
   });
@@ -116,7 +125,7 @@ export function CustomerFollowups({
     if (!planEdited) setNextFollowupAt(toLocalInput(plan.data?.nextFollowupAt));
   }, [plan.data, planEdited]);
   async function submit() {
-    if (guard.current || !canEdit || rows.error) return;
+    if (guard.current || !canEdit || !rows.isSuccess || !plan.isSuccess) return;
     const clean = content.trim();
     if (!clean || !occurredOn) {
       setNotice("请填写跟进内容和发生日期。");
@@ -221,15 +230,20 @@ export function CustomerFollowups({
     <Modal
       title="客户跟进记录"
       open
+      mask={{ closable: !canEdit && !busy }}
+      keyboard={!busy}
+      closable={!busy}
       onCancel={onClose}
-      footer={<Button onClick={onClose}>关闭</Button>}
+      footer={
+        <Button disabled={busy} onClick={onClose}>
+          关闭
+        </Button>
+      }
     >
       <Typography.Paragraph>
         仅创建人可查看。下次联系日期会进入本人客户的待回访提醒；最新一条跟进用于更新或清除旧提醒。请勿在多个标签页同时提交相同记录。
       </Typography.Paragraph>
-      {rows.error ? (
-        <Alert type="error" title={rows.error.message} showIcon />
-      ) : null}
+
       {pending ? (
         <Alert
           type="warning"
@@ -240,9 +254,17 @@ export function CustomerFollowups({
       {notice ? <Alert type="info" title={notice} showIcon /> : null}
       {canEdit ? (
         <Space orientation="vertical" style={{ width: "100%", marginTop: 12 }}>
+          {plan.error && (
+            <Alert
+              type="error"
+              title="无法读取下次跟进计划"
+              action={<Button onClick={() => void plan.refetch()}>重试</Button>}
+            />
+          )}
           <label>
             跟进结果{" "}
             <Select
+              disabled={busy}
               aria-label="跟进结果"
               style={{ width: "100%" }}
               value={contactOutcome}
@@ -261,6 +283,7 @@ export function CustomerFollowups({
             <label>
               通话时长（秒）{" "}
               <Input
+                disabled={busy}
                 aria-label="通话时长"
                 inputMode="numeric"
                 value={durationSeconds}
@@ -270,16 +293,24 @@ export function CustomerFollowups({
               />
             </label>
           ) : null}
-          <Input.TextArea
-            aria-label="跟进内容"
-            placeholder="跟进内容"
-            maxLength={1000}
-            value={content}
-            onChange={(event) => setContent(event.target.value)}
-          />
+          <label>
+            跟进内容（必填）
+            <Input.TextArea
+              rows={3}
+              showCount
+              aria-required="true"
+              disabled={busy}
+              aria-label="跟进内容"
+              placeholder="跟进内容"
+              maxLength={1000}
+              value={content}
+              onChange={(event) => setContent(event.target.value)}
+            />
+          </label>
           <label>
             发生日期{" "}
             <Input
+              disabled={busy}
               aria-label="跟进发生日期"
               type="date"
               value={occurredOn}
@@ -289,6 +320,7 @@ export function CustomerFollowups({
           <label>
             下次跟进时间（可选）{" "}
             <Input
+              disabled={busy}
               aria-label="下次跟进时间"
               type="datetime-local"
               value={nextFollowupAt}
@@ -311,16 +343,21 @@ export function CustomerFollowups({
           <Button
             type="primary"
             loading={busy}
-            disabled={!!rows.error}
+            disabled={!rows.isSuccess || !plan.isSuccess}
             onClick={() => void submit()}
           >
             {pending ? "重试保存" : "保存跟进"}
           </Button>
         </Space>
       ) : null}
-      {!rows.error &&
-        !rows.isFetching &&
-        rows.data?.items.map((row) => (
+      <QueryContent
+        embedded
+        loading={rows.isPending}
+        error={rows.error}
+        onRetry={() => void rows.refetch()}
+      >
+        {rows.data?.items.length === 0 && <StateBlock title="暂无跟进记录" />}
+        {rows.data?.items.map((row) => (
           <div
             key={row.id}
             style={{
@@ -351,18 +388,18 @@ export function CustomerFollowups({
             ) : null}
           </div>
         ))}
-      <Space style={{ marginTop: 12 }}>
-        <Button disabled={page === 0} onClick={() => setPage(page - 1)}>
-          上一页
-        </Button>
-        <span>第 {page + 1} 页</span>
-        <Button
-          disabled={!!rows.error || !rows.data?.hasMore}
-          onClick={() => setPage(page + 1)}
-        >
-          下一页
-        </Button>
-      </Space>
+        {(page > 0 || rows.data?.hasMore) && (
+          <Space wrap style={{ marginTop: 12 }}>
+            <SimplePager
+              page={page}
+              disabled={busy || rows.isFetching}
+              hasMore={!!rows.data?.hasMore}
+              onPrev={() => setPage(page - 1)}
+              onNext={() => setPage(page + 1)}
+            />
+          </Space>
+        )}
+      </QueryContent>
     </Modal>
   );
 }

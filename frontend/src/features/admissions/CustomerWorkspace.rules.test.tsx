@@ -116,7 +116,7 @@ it("只在完整电话授权范围显示本人待回访提醒", async () => {
 
 it("撤销客户查看权限后隐藏旧列表", async () => {
   const { client } = renderWorkspace();
-  await screen.findByText("本人客户");
+  await screen.findByText("****1001");
   get.mockImplementation(async (path: string) => {
     if (path.endsWith("/capabilities"))
       return response({
@@ -129,7 +129,14 @@ it("撤销客户查看权限后隐藏旧列表", async () => {
     return response(null, 403);
   });
   await client.invalidateQueries({ queryKey: ["customers"] });
-  expect(await screen.findByText("客户列表加载失败")).toBeTruthy();
+  expect(await screen.findByText("当前账号无权查看本人客户")).toBeTruthy();
+  expect(screen.queryByText("****1001")).toBeNull();
+  expect(
+    within(screen.getByRole("region", { name: "本人客户列表" })).queryByRole(
+      "button",
+      { name: /重\s*试/ },
+    ),
+  ).toBeNull();
   expect(screen.queryByRole("button", { name: "录入客户" })).toBeNull();
 });
 
@@ -165,7 +172,7 @@ it("渠道查询失败时不再展示旧选项，也不允许使用旧选择录�
 it("有效咨询筛选把布尔条件传给客户列表查询", async () => {
   const user = userEvent.setup({ pointerEventsCheck: 0 });
   renderWorkspace();
-  await screen.findByText("本人客户");
+  await screen.findByText("****1001");
   await user.click(
     screen.getByRole("combobox", { name: "客户列表有效咨询筛选" }),
   );

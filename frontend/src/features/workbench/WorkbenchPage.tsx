@@ -1,7 +1,18 @@
+import { workbenchLinks } from "../../app/navigation";
+import { useSession } from "../../app/session";
 import { useSchoolId } from "../../app/school";
 
 import { useQuery } from "@tanstack/react-query";
-import { message, Alert, Button, Select, Space, Table, Typography } from "antd";
+import {
+  message,
+  Alert,
+  Dropdown,
+  Button,
+  Select,
+  Space,
+  Table,
+  Typography,
+} from "antd";
 import type { ColumnsType } from "antd/es/table";
 import { api } from "../../shared/http";
 import {
@@ -84,6 +95,8 @@ export function WorkbenchPage({
 }) {
   const [schoolId, setSchoolId, globalSchool] = useSchoolId();
 
+  const { permissions } = useSession();
+  const links = workbenchLinks(permissions);
   const capabilities = useQuery({
     queryKey: ["enrollment-capabilities"],
     enabled: !globalSchool,
@@ -218,6 +231,36 @@ export function WorkbenchPage({
           />
         </Toolbar>
       )}
+      {links.length > 0 && (
+        <Panel head={<strong>常用业务</strong>}>
+          <Toolbar>
+            {links.slice(0, 4).map((link, index) => (
+              <Button
+                key={link.path}
+                type={index === 0 ? "primary" : "default"}
+                href={link.path}
+              >
+                {link.label}
+              </Button>
+            ))}
+            {links.length > 4 && (
+              <Dropdown
+                trigger={["click"]}
+                menu={{
+                  items: links
+                    .slice(4)
+                    .map((link) => ({
+                      key: link.path,
+                      label: <a href={link.path}>{link.label}</a>,
+                    })),
+                }}
+              >
+                <Button>更多业务</Button>
+              </Dropdown>
+            )}
+          </Toolbar>
+        </Panel>
+      )}
       {result.isPending && <LoadingBlock>正在加载待办…</LoadingBlock>}
       {result.data && !result.error && (
         <StatStrip
@@ -278,7 +321,7 @@ export function WorkbenchPage({
                 }
                 hint={
                   sections.length
-                    ? "可使用快捷办理，或刷新查看最新任务。"
+                    ? "刷新可查看最新任务。"
                     : "请核对当前学校的业务权限。"
                 }
               />

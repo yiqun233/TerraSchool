@@ -39,7 +39,11 @@ export function fillText(element: HTMLElement, value: string) {
 
 export function renderWorkspace(
   client = new QueryClient({ defaultOptions: { queries: { retry: false } } }),
-  grantedActions: string[] = ["STUDENT_MAINTAIN", "CAMPAIGN_READ"],
+  grantedActions: string[] = [
+    "STUDENT_MAINTAIN",
+    "CAMPAIGN_READ",
+    "CHANNEL_READ",
+  ],
 ) {
   return {
     client,
