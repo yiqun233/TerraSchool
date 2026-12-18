@@ -101,9 +101,10 @@ export function MergeRecordsPage({
   const schools = capabilities.data?.readableSchools ?? [];
   const current = schoolId ?? schools[0]?.id;
 
+  const invalidRange = Boolean(from && to && from > to);
   const records = useQuery({
     queryKey: ["merge-records", current, from, to, status, page],
-    enabled: Boolean(current),
+    enabled: Boolean(current) && !invalidRange,
     queryFn: () => {
       const query = new URLSearchParams({
         schoolId: current!,
@@ -194,8 +195,9 @@ export function MergeRecordsPage({
         description="合并后的原档-主档关系、操作人与时间；撤销后保留撤销人、撤销时间与撤销原因，不物理删除记录。"
         actions={
           <Button
+            disabled={invalidRange || !current}
             onClick={async () => {
-              if (!current) return;
+              if (!current || invalidRange) return;
               const query = new URLSearchParams({ schoolId: current });
               if (from) query.set("from", from);
               if (to) query.set("to", to);
@@ -227,18 +229,24 @@ export function MergeRecordsPage({
             }}
           />
         )}
-        <Space>
+        <Space wrap>
           <Input
             aria-label="合并起始日期"
             type="date"
             value={from}
-            onChange={(event) => setFrom(event.target.value)}
+            onChange={(event) => {
+              setFrom(event.target.value);
+              setPage(0);
+            }}
           />
           <Input
             aria-label="合并截止日期"
             type="date"
             value={to}
-            onChange={(event) => setTo(event.target.value)}
+            onChange={(event) => {
+              setTo(event.target.value);
+              setPage(0);
+            }}
           />
           <Select
             aria-label="合并状态"
@@ -250,7 +258,12 @@ export function MergeRecordsPage({
               setPage(0);
             }}
           />
-          <Button onClick={() => void records.refetch()}>筛选</Button>
+          <Button
+            disabled={invalidRange || !current}
+            onClick={() => void records.refetch()}
+          >
+            筛选
+          </Button>
         </Space>
       </Toolbar>
       {message ? <Alert type="success" showIcon title={message} /> : null}
@@ -258,16 +271,24 @@ export function MergeRecordsPage({
         ariaLabel="合并记录列表"
         head={<Typography.Text strong>合并记录</Typography.Text>}
       >
-        {records.error ? (
+        {invalidRange ? (
+          <StateBlock title="结束日期不能早于开始日期" />
+        ) : records.error ? (
           <StateBlock
             title="合并记录加载失败"
             hint={records.error.message}
             action={
-              <Button onClick={() => void records.refetch()}>重试</Button>
+              <Button
+                disabled={invalidRange || !current}
+                onClick={() => void records.refetch()}
+              >
+                重试
+              </Button>
             }
           />
         ) : (
           <Table
+            scroll={{ x: 1020 }}
             rowKey="mergeId"
             loading={records.isPending}
             dataSource={records.data?.items ?? []}

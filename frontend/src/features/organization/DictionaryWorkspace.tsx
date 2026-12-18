@@ -151,14 +151,16 @@ export function DictionaryWorkspace({ identityKey }: { identityKey: string }) {
       return data ?? [];
     },
   });
-  const visibleItems = (items.data ?? []).filter((item) => {
-    const search = searchText.trim().toLocaleLowerCase();
-    return (
-      !search ||
-      item.itemCode?.toLocaleLowerCase().includes(search) ||
-      item.label?.toLocaleLowerCase().includes(search)
-    );
-  });
+  const visibleItems = (items.error ? [] : (items.data ?? [])).filter(
+    (item) => {
+      const search = searchText.trim().toLocaleLowerCase();
+      return (
+        !search ||
+        item.itemCode?.toLocaleLowerCase().includes(search) ||
+        item.label?.toLocaleLowerCase().includes(search)
+      );
+    },
+  );
 
   async function create(values: CreateItem) {
     if (
@@ -605,52 +607,62 @@ export function DictionaryWorkspace({ identityKey }: { identityKey: string }) {
             </Button>
           </Form>
         </div>
-        <Table<Item>
-          rowKey={(item) => item.id ?? ""}
-          size="small"
-          loading={items.isFetching}
-          dataSource={visibleItems}
-          columns={[
-            { title: "代码", dataIndex: "itemCode" },
-            { title: "名称", dataIndex: "label" },
-            {
-              title: "来源",
-              render: (_: unknown, item: Item) =>
-                item.tenantDefault ? "租户默认" : "学校补充",
-            },
-            { title: "排序", dataIndex: "sortOrder" },
-            {
-              title: "状态",
-              dataIndex: "active",
-              render: (active: boolean) =>
-                active ? (
-                  <StatusTag tone="ok">启用</StatusTag>
-                ) : (
-                  <StatusTag tone="neutral">停用</StatusTag>
+        {items.error ? (
+          <Alert
+            type="error"
+            showIcon
+            title={items.error.message}
+            action={<Button onClick={() => void items.refetch()}>重试</Button>}
+          />
+        ) : (
+          <Table<Item>
+            scroll={{ x: 800 }}
+            rowKey={(item) => item.id ?? ""}
+            size="small"
+            loading={items.isFetching}
+            dataSource={visibleItems}
+            columns={[
+              { title: "代码", dataIndex: "itemCode" },
+              { title: "名称", dataIndex: "label" },
+              {
+                title: "来源",
+                render: (_: unknown, item: Item) =>
+                  item.tenantDefault ? "租户默认" : "学校补充",
+              },
+              { title: "排序", dataIndex: "sortOrder" },
+              {
+                title: "状态",
+                dataIndex: "active",
+                render: (active: boolean) =>
+                  active ? (
+                    <StatusTag tone="ok">启用</StatusTag>
+                  ) : (
+                    <StatusTag tone="neutral">停用</StatusTag>
+                  ),
+              },
+              {
+                title: "版本",
+                dataIndex: "version",
+              },
+              {
+                title: "操作",
+                render: (_: unknown, item: Item) => (
+                  <Button
+                    disabled={scope === "SCHOOL" && !!item.tenantDefault}
+                    onClick={() => beginEdit(item)}
+                  >
+                    编辑
+                  </Button>
                 ),
-            },
-            {
-              title: "版本",
-              dataIndex: "version",
-            },
-            {
-              title: "操作",
-              render: (_: unknown, item: Item) => (
-                <Button
-                  disabled={scope === "SCHOOL" && !!item.tenantDefault}
-                  onClick={() => beginEdit(item)}
-                >
-                  编辑
-                </Button>
-              ),
-            },
-          ]}
-          locale={{
-            emptyText: searchText
-              ? "没有匹配的字典项"
-              : "当前字典代码暂无字典项",
-          }}
-        />
+              },
+            ]}
+            locale={{
+              emptyText: searchText
+                ? "没有匹配的字典项"
+                : "当前字典代码暂无字典项",
+            }}
+          />
+        )}
       </Panel>
       <Modal
         title={`编辑字典项 ${editing?.itemCode ?? ""}`}
@@ -732,6 +744,7 @@ export function DictionaryWorkspace({ identityKey }: { identityKey: string }) {
                 条；目录代码重复或与现存项冲突时，整批将被拒绝。
               </Typography.Text>
               <Table<DictionaryImportCsvRow>
+                scroll={{ x: 680 }}
                 size="small"
                 rowKey="itemCode"
                 dataSource={importRows}

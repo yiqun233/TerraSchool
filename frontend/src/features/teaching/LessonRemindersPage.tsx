@@ -1,3 +1,4 @@
+import { FilterErrors } from "./TeachingFilters";
 import { useSchoolId } from "../../app/school";
 import { useRef, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
@@ -279,20 +280,30 @@ export function LessonRemindersPage({
           立即扫描
         </Button>
         <Typography.Text type="secondary">
-          提前量范围 5–10080 分钟；家长通知二期接入，本批只发校内消息
+          可提前 5 至 10080 分钟提醒，仅发送校内消息。
         </Typography.Text>
       </Toolbar>
-      <StatStrip
-        items={[
-          { label: "提醒配置", value: rows.length },
-          { label: "已启用", value: enabledCount },
-          { label: "最近更新", value: lastUpdated },
-        ]}
-      />
+      {settings.isSuccess && (
+        <StatStrip
+          items={[
+            { label: "提醒配置", value: rows.length },
+            { label: "已启用", value: enabledCount },
+            { label: "最近更新", value: lastUpdated },
+          ]}
+        />
+      )}
       {error ? <Alert type="error" title={error} /> : null}
       {notice ? <Alert type="success" title={notice} /> : null}
+      <FilterErrors
+        queries={{
+          学员: students,
+          ...(targetKind === "GUARDIAN" && studentId
+            ? { 家长: guardians }
+            : {}),
+        }}
+      />
       <Panel ariaLabel="新增提醒配置" head={<Toolbar>新增提醒配置</Toolbar>}>
-        <Space wrap size="middle" align="end">
+        <Space wrap size="middle" align="end" style={{ padding: 16 }}>
           <Space direction="vertical" size={2}>
             <Typography.Text type="secondary">学员</Typography.Text>
             <Select
@@ -368,7 +379,15 @@ export function LessonRemindersPage({
           <Button
             type="primary"
             loading={saving}
-            disabled={!studentId || !current}
+            disabled={
+              !studentId ||
+              !current ||
+              students.isError ||
+              (targetKind === "GUARDIAN" &&
+                (!guardianId ||
+                  !guardians.isSuccess ||
+                  !guardians.data.some((g) => g.id === guardianId)))
+            }
             onClick={() => void submit()}
           >
             保存配置
@@ -387,6 +406,7 @@ export function LessonRemindersPage({
         ) : (
           <Table
             rowKey="id"
+            scroll={{ x: 800 }}
             loading={settings.isPending}
             dataSource={rows}
             pagination={false}
@@ -500,6 +520,7 @@ function EditLeadModal({
       onOk={() => void submit()}
       okText="保存"
       confirmLoading={busy}
+      keyboard={!busy}
       closable={!busy}
       mask={{ closable: !busy }}
       cancelButtonProps={{ disabled: busy }}

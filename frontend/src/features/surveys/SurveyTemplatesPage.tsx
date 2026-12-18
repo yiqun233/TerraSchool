@@ -74,7 +74,7 @@ export function SurveyTemplatesPage({
     retry: false,
   });
   const schools = capabilities.data?.schools ?? [];
-  const rows = list.data?.items ?? [];
+  const rows = list.error ? [] : (list.data?.items ?? []);
 
   if (!canRead)
     return (
@@ -205,6 +205,7 @@ export function SurveyTemplatesPage({
               size="small"
               type="primary"
               loading={busyId === row.id}
+              disabled={!capabilities.isSuccess}
               onClick={() => void openPublish(row)}
             >
               下发
@@ -320,8 +321,9 @@ export function SurveyTemplatesPage({
             />
             <Button
               onClick={() => {
+                if (keyword === keywordInput && page === 0) void list.refetch();
                 setKeyword(keywordInput);
-                void list.refetch();
+                setPage(0);
               }}
             >
               查询
@@ -345,13 +347,17 @@ export function SurveyTemplatesPage({
             type="error"
             showIcon
             title={errorMessage(list.error, onUnauthorized)}
+            action={<Button onClick={() => void list.refetch()}>重试</Button>}
           />
         ) : null}
         {capabilities.isError ? (
           <Alert
             type="warning"
             showIcon
-            title="学校与班级列表读取失败，下发前请刷新页面。"
+            title="学校与班级列表读取失败"
+            action={
+              <Button onClick={() => void capabilities.refetch()}>重试</Button>
+            }
           />
         ) : null}
         <Table<SurveyRow>

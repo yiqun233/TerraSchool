@@ -1,3 +1,4 @@
+import { QueryContent } from "../../shared/ui/Page";
 import { useSchoolId } from "../../app/school";
 import { useState } from "react";
 import { useQuery } from "@tanstack/react-query";
@@ -131,6 +132,12 @@ export function LoginEventsPage({
   const schools = capabilities.data?.schools ?? [];
   const studentMode = subject === "STUDENT";
 
+  const invalidRange =
+    !range.from || !range.to
+      ? "请选择起始日期和结束日期"
+      : range.from > range.to
+        ? "结束日期不能早于起始日期"
+        : undefined;
   const events = useQuery({
     queryKey: [
       "login-events",
@@ -142,7 +149,7 @@ export function LoginEventsPage({
       range.to,
       page,
     ],
-    enabled: !!range.from && !!range.to && range.from <= range.to,
+    enabled: capabilities.isSuccess && !invalidRange,
     queryFn: async ({ signal }): Promise<LoginEventPage> => {
       const query = new URLSearchParams();
       if (schoolId) query.set("schoolId", schoolId);
@@ -176,8 +183,9 @@ export function LoginEventsPage({
   });
 
   function reload() {
-    setPage(0);
-    void events.refetch();
+    if (invalidRange) return;
+    if (page === 0) void events.refetch();
+    else setPage(0);
   }
 
   function exportCsv() {
@@ -273,10 +281,23 @@ export function LoginEventsPage({
         description="按时间倒序记录每次登录尝试的结果、失败原因与来源地址；不记录密码。学员端登录入口尚未开发，学员视图只做承接与查询。"
         actions={
           <Space>
-            <Button onClick={reload} loading={events.isFetching}>
+            <Button
+              disabled={!!invalidRange}
+              onClick={reload}
+              loading={events.isFetching}
+            >
               刷新
             </Button>
-            <Button onClick={exportCsv} disabled={studentMode && total === 0}>
+            <Button
+              onClick={exportCsv}
+              disabled={
+                loginInput !== login ||
+                !events.isSuccess ||
+                events.isFetching ||
+                !!invalidRange ||
+                (studentMode && total === 0)
+              }
+            >
               导出 CSV
             </Button>
           </Space>
@@ -367,53 +388,54 @@ export function LoginEventsPage({
           description="学员端登录入口（N02-01）尚未开发，当前没有任何学员登录数据。服务端已预留同一登录事件服务的写入点，学员端上线后无需改表；本页只承接查询，不伪造记录。"
         />
       ) : null}
-      {range.from && range.to && range.from > range.to ? (
-        <Alert type="warning" showIcon title="结束日期不能早于起始日期" />
-      ) : null}
-      {events.error ? (
-        <Alert type="error" showIcon title={events.error.message} />
-      ) : null}
-      <StatStrip
-        items={[
-          { label: "记录总数", value: total },
-          { label: "本页成功", value: successCount },
-          { label: "本页失败", value: rows.length - successCount },
-          {
-            label: "时间范围",
-            value: range.from + " 至 " + range.to,
-            detail: "按机构时区自然日",
-          },
-        ]}
-      />
-      <Panel
-        ariaLabel="登录日志列表"
-        footer={
-          events.error ? undefined : (
-            <TableFooter
-              total={total}
-              page={page}
-              pageSize={PAGE_SIZE}
-              onChange={setPage}
-              noun="登录日志"
-            />
-          )
-        }
+      <QueryContent
+        invalid={invalidRange}
+        error={events.error}
+        loading={events.isLoading}
+        onRetry={() => void events.refetch()}
       >
-        <Table<LoginEventRow>
-          rowKey={(row) => row.id}
-          size="small"
-          loading={events.isPending}
-          dataSource={rows}
-          columns={columns}
-          pagination={false}
-          scroll={{ x: 1080 }}
-          locale={{
-            emptyText: studentMode
-              ? "学员端尚未开通，暂无可查询的学员登录记录"
-              : "该筛选下没有登录记录",
-          }}
+        <StatStrip
+          items={[
+            { label: "记录总数", value: total },
+            { label: "本页成功", value: successCount },
+            { label: "本页失败", value: rows.length - successCount },
+            {
+              label: "时间范围",
+              value: range.from + " 至 " + range.to,
+              detail: "按机构时区自然日",
+            },
+          ]}
         />
-      </Panel>
+        <Panel
+          ariaLabel="登录日志列表"
+          footer={
+            events.error ? undefined : (
+              <TableFooter
+                total={total}
+                page={page}
+                pageSize={PAGE_SIZE}
+                onChange={setPage}
+                noun="登录日志"
+              />
+            )
+          }
+        >
+          <Table<LoginEventRow>
+            rowKey={(row) => row.id}
+            size="small"
+            loading={events.isPending}
+            dataSource={rows}
+            columns={columns}
+            pagination={false}
+            scroll={{ x: 1080 }}
+            locale={{
+              emptyText: studentMode
+                ? "学员端尚未开通，暂无可查询的学员登录记录"
+                : "该筛选下没有登录记录",
+            }}
+          />
+        </Panel>
+      </QueryContent>
       <Typography.Paragraph type="secondary">
         登录事件是账号级事实，不归属某个学校：学校筛选仅校验查看范围，不改变返回行。
         导出上限 5000 行，超过请缩小日期范围。

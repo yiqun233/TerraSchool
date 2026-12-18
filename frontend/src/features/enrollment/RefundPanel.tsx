@@ -38,6 +38,32 @@ const STATUS_LABEL: Record<string, string> = {
  *
  * 页面只提交课时、金额与版本；冻结与核销由服务端完成，支付凭据必须人工填写。
  */
+function useRefundApprovals(
+  schoolId: string | undefined,
+  enrollmentId: string,
+  action: "REFUND_HOURS" | "CASH_REFUND",
+) {
+  return useQuery({
+    queryKey: ["refund-approvals", schoolId, enrollmentId, action],
+    enabled: !!schoolId,
+    queryFn: async ({ signal }) => {
+      const { data, response } = await api.GET("/api/approval/requests", {
+        params: { query: { schoolId: schoolId!, status: "APPROVED" } },
+        signal,
+      });
+      if (!response.ok || !data)
+        throw new Error(
+          response.status === 403 ? "无权查看审批单" : "审批单加载失败",
+        );
+      return data.filter(
+        (item) =>
+          item.enrollmentId === enrollmentId &&
+          item.action === action &&
+          !item.usedAt,
+      );
+    },
+  });
+}
 export function RefundPanel({
   enrollmentId,
   studentId,
@@ -545,23 +571,7 @@ export function CancelHoursModal({
   const [busy, setBusy] = useState(false);
   const [approvalId, setApprovalId] = useState<string>();
   const [form] = Form.useForm();
-  const approvals = useQuery({
-    queryKey: ["cancel-approvals", schoolId, enrollmentId],
-    enabled: !!schoolId,
-    queryFn: async ({ signal }) => {
-      const { data, response } = await api.GET("/api/approval/requests", {
-        params: { query: { schoolId: schoolId!, status: "APPROVED" } },
-        signal,
-      });
-      if (!response.ok || !data) return [];
-      return data.filter(
-        (item) =>
-          item.enrollmentId === enrollmentId &&
-          item.action === "REFUND_HOURS" &&
-          !item.usedAt,
-      );
-    },
-  });
+  const approvals = useRefundApprovals(schoolId, enrollmentId, "REFUND_HOURS");
 
   async function save() {
     let values;
@@ -609,7 +619,9 @@ export function CancelHoursModal({
       title="退课时并退回账户"
       open
       onCancel={onCancel}
-      mask={{ closable: !busy }}
+      mask={{ closable: false }}
+      keyboard={!busy}
+      closable={!busy}
       footer={null}
     >
       <Form form={form} layout="vertical">
@@ -653,25 +665,48 @@ export function CancelHoursModal({
             disabled={busy}
           />
         </Form.Item>
+        {approvals.error && (
+          <Alert
+            type="warning"
+            title={approvals.error.message}
+            action={
+              <Button onClick={() => void approvals.refetch()}>重试</Button>
+            }
+          />
+        )}
         <Form.Item label="已批准的审批单（策略要求时必填）">
           <Select
             allowClear
             value={approvalId}
             onChange={(value) => setApprovalId(value)}
-            options={(approvals.data ?? []).map((item) => ({
-              value: item.id,
-              label: `${item.amount} 元 / ${item.reason ?? "无原因"}`,
-            }))}
+            loading={approvals.isFetching}
+            options={(approvals.isSuccess ? approvals.data : []).map(
+              (item) => ({
+                value: item.id,
+                label: `${item.amount} 元 / ${item.reason ?? "无原因"}`,
+              }),
+            )}
             placeholder="无需审批时可留空"
             disabled={busy}
-            notFoundContent="没有可用的已批准审批单"
+            notFoundContent={
+              approvals.error
+                ? "审批单读取失败"
+                : approvals.isFetching
+                  ? "正在读取审批单…"
+                  : "没有可用的已批准审批单"
+            }
           />
         </Form.Item>
         <Button
           type="primary"
           onClick={() => void save()}
           loading={busy}
-          disabled={busy}
+          disabled={
+            busy ||
+            (!!approvalId &&
+              (!approvals.isSuccess ||
+                !approvals.data.some((item) => item.id === approvalId)))
+          }
         >
           确认退课时
         </Button>
@@ -702,23 +737,7 @@ export function PrepareRefundModal({
   const [sourceReceiptId, setSourceReceiptId] = useState<string>();
   const request = useRef<{ key: string; id: string } | null>(null);
   const [form] = Form.useForm();
-  const approvals = useQuery({
-    queryKey: ["cash-approvals", schoolId, enrollmentId],
-    enabled: !!schoolId,
-    queryFn: async ({ signal }) => {
-      const { data, response } = await api.GET("/api/approval/requests", {
-        params: { query: { schoolId: schoolId!, status: "APPROVED" } },
-        signal,
-      });
-      if (!response.ok || !data) return [];
-      return data.filter(
-        (item) =>
-          item.enrollmentId === enrollmentId &&
-          item.action === "CASH_REFUND" &&
-          !item.usedAt,
-      );
-    },
-  });
+  const approvals = useRefundApprovals(schoolId, enrollmentId, "CASH_REFUND");
 
   async function save() {
     let values;
@@ -776,7 +795,9 @@ export function PrepareRefundModal({
       title="准备现金退款"
       open
       onCancel={onCancel}
-      mask={{ closable: !busy }}
+      mask={{ closable: false }}
+      keyboard={!busy}
+      closable={!busy}
       footer={null}
     >
       <Typography.Text type="secondary">
@@ -816,25 +837,48 @@ export function PrepareRefundModal({
             />
           </Form.Item>
         ) : null}
+        {approvals.error && (
+          <Alert
+            type="warning"
+            title={approvals.error.message}
+            action={
+              <Button onClick={() => void approvals.refetch()}>重试</Button>
+            }
+          />
+        )}
         <Form.Item label="已批准的审批单（策略要求时必填）">
           <Select
             allowClear
             value={approvalId}
             onChange={(value) => setApprovalId(value)}
-            options={(approvals.data ?? []).map((item) => ({
-              value: item.id,
-              label: `${item.amount} 元 / ${item.reason ?? "无原因"}`,
-            }))}
+            loading={approvals.isFetching}
+            options={(approvals.isSuccess ? approvals.data : []).map(
+              (item) => ({
+                value: item.id,
+                label: `${item.amount} 元 / ${item.reason ?? "无原因"}`,
+              }),
+            )}
             placeholder="无需审批时可留空"
             disabled={busy}
-            notFoundContent="没有可用的已批准审批单"
+            notFoundContent={
+              approvals.error
+                ? "审批单读取失败"
+                : approvals.isFetching
+                  ? "正在读取审批单…"
+                  : "没有可用的已批准审批单"
+            }
           />
         </Form.Item>
         <Button
           type="primary"
           onClick={() => void save()}
           loading={busy}
-          disabled={busy}
+          disabled={
+            busy ||
+            (!!approvalId &&
+              (!approvals.isSuccess ||
+                !approvals.data.some((item) => item.id === approvalId)))
+          }
         >
           冻结并生成退款单
         </Button>
@@ -893,7 +937,9 @@ export function ConfirmPaidModal({
       title={`确认已支付 ${refund.amount} 元`}
       open
       onCancel={onCancel}
-      mask={{ closable: !busy }}
+      mask={{ closable: false }}
+      keyboard={!busy}
+      closable={!busy}
       footer={null}
     >
       <Alert

@@ -1,7 +1,9 @@
+import { financeAmount } from "../finance/financeDisplay";
+import { FinanceDateRange } from "../finance/FinanceDateRange";
 import { useSchoolId } from "../../app/school";
 import { useState } from "react";
 import { useQuery } from "@tanstack/react-query";
-import { Alert, Button, Input, Select, Space, Table, Typography } from "antd";
+import { Alert, Button, Select, Space, Table, Typography } from "antd";
 import type { TableColumnsType } from "antd";
 import { api, downloadCsv, SessionExpired } from "../../shared/http";
 import {
@@ -35,8 +37,8 @@ function monthRange() {
 }
 
 function categoryAmount(report: ClassRevenueReport | undefined, code: string) {
-  return (
-    report?.categories?.find((item) => item.code === code)?.amount ?? "0.00"
+  return financeAmount(
+    report?.categories?.find((item) => item.code === code)?.amount ?? "0.00",
   );
 }
 
@@ -92,6 +94,7 @@ export function ClassRevenuePage({
   const selectedClass = classId ?? classes.data?.[0]?.id;
   const ready =
     !!current &&
+    classes.isSuccess &&
     !!selectedClass &&
     !!range.from &&
     !!range.to &&
@@ -168,6 +171,7 @@ export function ClassRevenuePage({
     {
       title: "金额",
       dataIndex: "amount",
+      render: financeAmount,
       align: "right",
       className: "ts-numeric",
     },
@@ -196,6 +200,7 @@ export function ClassRevenuePage({
     {
       title: "金额",
       dataIndex: "amount",
+      render: financeAmount,
       align: "right",
       className: "ts-numeric",
       width: 120,
@@ -210,12 +215,16 @@ export function ClassRevenuePage({
         actions={
           <Space>
             <Button
+              disabled={!ready}
               onClick={() => void report.refetch()}
               loading={report.isFetching}
             >
               刷新
             </Button>
-            <Button disabled={!report.isSuccess} onClick={exportCsv}>
+            <Button
+              disabled={!ready || !report.isSuccess || report.isFetching}
+              onClick={exportCsv}
+            >
               导出 CSV
             </Button>
           </Space>
@@ -251,28 +260,32 @@ export function ClassRevenuePage({
           }))}
           onChange={(value) => setClassId(value)}
         />
-        <Input
-          aria-label="开始日期"
-          type="date"
-          value={range.from}
-          onChange={(event) =>
-            setRange((value) => ({ ...value, from: event.target.value }))
-          }
-        />
-        <Input
-          aria-label="结束日期"
-          type="date"
-          value={range.to}
-          onChange={(event) =>
-            setRange((value) => ({ ...value, to: event.target.value }))
-          }
+        <FinanceDateRange
+          range={range}
+          onChange={(next) => {
+            setRange(next);
+          }}
         />
       </Toolbar>
+      {classes.isLoading && <LoadingBlock>正在读取班级…</LoadingBlock>}
+      {classes.isSuccess && !classes.data.length && (
+        <Alert type="info" title="当前学校还没有可查询的班级" />
+      )}
       {classes.error ? (
-        <Alert type="error" showIcon title={classes.error.message} />
+        <Alert
+          type="error"
+          showIcon
+          action={<Button onClick={() => void classes.refetch()}>重试</Button>}
+          title={classes.error.message}
+        />
       ) : null}
       {report.error ? (
-        <Alert type="error" showIcon title={report.error.message} />
+        <Alert
+          type="error"
+          showIcon
+          action={<Button onClick={() => void report.refetch()}>重试</Button>}
+          title={report.error.message}
+        />
       ) : null}
       {!range.from || !range.to || range.from > range.to ? (
         <Alert type="warning" showIcon title="请选择有效的起止日期" />
@@ -282,7 +295,7 @@ export function ClassRevenuePage({
         <>
           <StatStrip
             items={[
-              { label: "收入合计", value: report.data?.total ?? "0.00" },
+              { label: "收入合计", value: financeAmount(report.data?.total) },
               {
                 label: "学费",
                 value: categoryAmount(report.data, "TUITION"),
@@ -331,7 +344,7 @@ export function ClassRevenuePage({
                   {"共 " +
                     (report.data?.details?.length ?? 0) +
                     " 行；合计 " +
-                    (report.data?.total ?? "0.00")}
+                    financeAmount(report.data?.total)}
                 </Typography.Text>
               )
             }

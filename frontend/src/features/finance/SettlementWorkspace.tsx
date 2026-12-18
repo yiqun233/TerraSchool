@@ -1,3 +1,9 @@
+import { useFinanceRequest } from "../finance/useFinanceRequest";
+import { FinanceDateRange } from "../finance/FinanceDateRange";
+import { useSettlementEnrollments } from "./useSettlementEnrollments";
+import { SettlementEnrollmentSelect } from "./SettlementEnrollmentSelect";
+import { financeAmount } from "./financeDisplay";
+import { QueryContent } from "../../shared/ui/Page";
 import { useSchoolId } from "../../app/school";
 import { useState } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
@@ -16,7 +22,7 @@ import {
 } from "antd";
 import type { TableColumnsType } from "antd";
 import { api, csrf, downloadCsv } from "../../shared/http";
-import { newRequestId } from "../../shared/ids";
+
 import { useSession } from "../../app/session";
 import {
   Page,
@@ -198,15 +204,23 @@ async function sendJson(
   } catch {
     return { ok: false, message: "无法获取安全令牌，请刷新页面后重试。" };
   }
-  const response = await fetch(path, {
-    method: "POST",
-    credentials: "include",
-    headers: {
-      "Content-Type": "application/json",
-      [token.headerName ?? "X-CSRF-TOKEN"]: token.token ?? "",
-    },
-    body: JSON.stringify(body),
-  });
+  let response: Response;
+  try {
+    response = await fetch(path, {
+      method: "POST",
+      credentials: "include",
+      headers: {
+        "Content-Type": "application/json",
+        [token.headerName ?? "X-CSRF-TOKEN"]: token.token ?? "",
+      },
+      body: JSON.stringify(body),
+    });
+  } catch {
+    return {
+      ok: false,
+      message: "网络中断，提交结果未确认。请先核对记录，避免重复登记。",
+    };
+  }
   if (response.status === 401) {
     onUnauthorized();
     return { ok: false, message: "登录已失效，请重新登录" };
@@ -268,6 +282,8 @@ function ReviewModal({
       title={title}
       open
       onCancel={onClose}
+      keyboard={!busy}
+      closable={!busy}
       mask={{ closable: !busy }}
       footer={null}
     >
@@ -313,18 +329,41 @@ function ReviewModal({
 
 /** 服务费消费登记：独立审核的另一半由审核弹窗完成。 */
 function ServiceFeeRegisterModal({
+  schoolId,
   onClose,
   onDone,
   onUnauthorized,
 }: {
+  schoolId: string;
   onClose: () => void;
   onDone: () => void;
   onUnauthorized: () => void;
 }) {
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
+  const request = useFinanceRequest();
   const [form] = Form.useForm();
 
+  const canRead =
+    !!useSession().permissions?.grantedActions?.includes("ENROLLMENT_READ");
+  const source = useSettlementEnrollments(
+    canRead ? schoolId : undefined,
+    onUnauthorized,
+  );
+  const enrollmentId = Form.useWatch("enrollmentId", form);
+  const fees = useQuery({
+    queryKey: ["enrollment-service-fees", enrollmentId],
+    enabled: canRead && !!enrollmentId,
+    queryFn: async ({ signal }) => {
+      const { response, data } = await api.GET(
+        "/api/enrollment/enrollments/{id}/service-fee-items",
+        { params: { path: { id: enrollmentId } }, signal },
+      );
+      if (response.status === 401) onUnauthorized();
+      if (!response.ok || !data) throw new Error("无法读取服务费项目");
+      return data;
+    },
+  });
   async function save() {
     let values;
     try {
@@ -344,7 +383,7 @@ function ServiceFeeRegisterModal({
           amount: String(Number(values.amount).toFixed(2)),
           consumedOn: values.consumedOn,
           memo: values.memo || undefined,
-          requestId: newRequestId(),
+          requestId: request.idFor(schoolId, values),
         },
         onUnauthorized,
         "登记服务费消费失败，请核对报名与项目余额。",
@@ -364,6 +403,8 @@ function ServiceFeeRegisterModal({
       title="登记服务费消费"
       open
       onCancel={onClose}
+      keyboard={!busy}
+      closable={!busy}
       mask={{ closable: !busy }}
       footer={null}
     >
@@ -378,27 +419,65 @@ function ServiceFeeRegisterModal({
       <Form
         form={form}
         layout="vertical"
+        onValuesChange={(change) => {
+          if ("enrollmentId" in change) form.setFieldValue("itemId", undefined);
+        }}
         initialValues={{ consumedOn: today() }}
       >
         <Form.Item
-          label="报名 ID"
+          label={canRead ? "报名" : "报名 ID"}
           name="enrollmentId"
           rules={[
-            { required: true, whitespace: true, message: "请填写报名 ID" },
+            {
+              required: true,
+              whitespace: true,
+              message: "请选择报名或填写报名 ID",
+            },
           ]}
         >
-          <Input
-            maxLength={64}
-            disabled={busy}
-            placeholder="从报名详情复制的报名 ID"
-          />
+          {canRead ? (
+            <SettlementEnrollmentSelect source={source} disabled={busy} />
+          ) : (
+            <Input
+              maxLength={64}
+              disabled={busy}
+              placeholder="从报名详情复制报名 ID"
+            />
+          )}
         </Form.Item>
-        <Form.Item label="服务费项目 ID（单项目报名可留空）" name="itemId">
-          <Input
-            maxLength={64}
-            disabled={busy}
-            placeholder="多项目报名必须指定"
+        {fees.error && (
+          <Alert
+            type="warning"
+            title="服务费项目加载失败"
+            action={<Button onClick={() => void fees.refetch()}>重试</Button>}
           />
+        )}
+        <Form.Item
+          label={canRead ? "服务费项目" : "服务费项目 ID（单项目报名可留空）"}
+          name="itemId"
+          rules={[
+            {
+              required: canRead && (fees.data?.length ?? 0) > 1,
+              message: "请选择服务费项目",
+            },
+          ]}
+        >
+          {canRead ? (
+            <Select
+              allowClear
+              disabled={!enrollmentId || busy || !fees.isSuccess}
+              loading={fees.isFetching}
+              placeholder="单项目报名可留空"
+              options={(fees.data ?? []).map((item) => ({
+                value: item.id,
+                label: [item.name, financeAmount(item.amount) + " 元"].join(
+                  " · ",
+                ),
+              }))}
+            />
+          ) : (
+            <Input disabled={busy} placeholder="多项目报名必须指定" />
+          )}
         </Form.Item>
         <Form.Item
           label="消费金额（元）"
@@ -437,18 +516,27 @@ function ServiceFeeRegisterModal({
 
 /** 额外消费登记：类别取最小集，审批通过后才计入应收。 */
 function ExtraRegisterModal({
+  schoolId,
   onClose,
   onDone,
   onUnauthorized,
 }: {
+  schoolId: string;
   onClose: () => void;
   onDone: () => void;
   onUnauthorized: () => void;
 }) {
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
+  const request = useFinanceRequest();
   const [form] = Form.useForm();
 
+  const canRead =
+    !!useSession().permissions?.grantedActions?.includes("ENROLLMENT_READ");
+  const source = useSettlementEnrollments(
+    canRead ? schoolId : undefined,
+    onUnauthorized,
+  );
   async function save() {
     let values;
     try {
@@ -468,7 +556,7 @@ function ExtraRegisterModal({
           amount: String(Number(values.amount).toFixed(2)),
           occurredOn: values.occurredOn,
           memo: values.memo || undefined,
-          requestId: newRequestId(),
+          requestId: request.idFor(schoolId, values),
         },
         onUnauthorized,
         "登记额外消费失败，请核对报名状态。",
@@ -488,6 +576,8 @@ function ExtraRegisterModal({
       title="登记额外消费"
       open
       onCancel={onClose}
+      keyboard={!busy}
+      closable={!busy}
       mask={{ closable: !busy }}
       footer={null}
     >
@@ -505,17 +595,25 @@ function ExtraRegisterModal({
         initialValues={{ occurredOn: today(), category: "MATERIAL" }}
       >
         <Form.Item
-          label="报名 ID"
+          label={canRead ? "报名" : "报名 ID"}
           name="enrollmentId"
           rules={[
-            { required: true, whitespace: true, message: "请填写报名 ID" },
+            {
+              required: true,
+              whitespace: true,
+              message: "请选择报名或填写报名 ID",
+            },
           ]}
         >
-          <Input
-            maxLength={64}
-            disabled={busy}
-            placeholder="从报名详情复制的报名 ID"
-          />
+          {canRead ? (
+            <SettlementEnrollmentSelect source={source} disabled={busy} />
+          ) : (
+            <Input
+              maxLength={64}
+              disabled={busy}
+              placeholder="从报名详情复制报名 ID"
+            />
+          )}
         </Form.Item>
         <Form.Item label="类别" name="category" rules={[{ required: true }]}>
           <Select
@@ -686,21 +784,27 @@ function ServiceFeeTab({
         ) : null}
       </Toolbar>
       {error ? <Alert type="error" showIcon title={error} /> : null}
-      {rows.error ? (
-        <Alert type="error" showIcon title={rows.error.message} />
-      ) : null}
-      <Table<ServiceFeeEntry>
-        rowKey="id"
-        size="small"
-        loading={rows.isFetching}
-        dataSource={rows.data ?? []}
-        columns={columns}
-        locale={{ emptyText: "没有符合条件的服务费消费" }}
-        pagination={{ pageSize: 50, showSizeChanger: false }}
-        scroll={{ x: 1080 }}
-      />
+      <QueryContent
+        embedded
+        errorTitle="服务费加载失败"
+        error={rows.error}
+        loading={rows.isLoading}
+        onRetry={() => void rows.refetch()}
+      >
+        <Table<ServiceFeeEntry>
+          rowKey="id"
+          size="small"
+          loading={rows.isFetching}
+          dataSource={rows.data ?? []}
+          columns={columns}
+          locale={{ emptyText: "没有符合条件的服务费消费" }}
+          pagination={{ pageSize: 50, showSizeChanger: false }}
+          scroll={{ x: 1080 }}
+        />
+      </QueryContent>{" "}
       {registering ? (
         <ServiceFeeRegisterModal
+          schoolId={schoolId}
           onClose={() => setRegistering(false)}
           onUnauthorized={onUnauthorized}
           onDone={() => {
@@ -849,21 +953,27 @@ function ExtraTab({
           </Button>
         ) : null}
       </Toolbar>
-      {rows.error ? (
-        <Alert type="error" showIcon title={rows.error.message} />
-      ) : null}
-      <Table<ExtraEntry>
-        rowKey="id"
-        size="small"
-        loading={rows.isFetching}
-        dataSource={rows.data ?? []}
-        columns={columns}
-        locale={{ emptyText: "没有符合条件的额外消费" }}
-        pagination={{ pageSize: 50, showSizeChanger: false }}
-        scroll={{ x: 1080 }}
-      />
+      <QueryContent
+        embedded
+        errorTitle="额外消费加载失败"
+        error={rows.error}
+        loading={rows.isLoading}
+        onRetry={() => void rows.refetch()}
+      >
+        <Table<ExtraEntry>
+          rowKey="id"
+          size="small"
+          loading={rows.isFetching}
+          dataSource={rows.data ?? []}
+          columns={columns}
+          locale={{ emptyText: "没有符合条件的额外消费" }}
+          pagination={{ pageSize: 50, showSizeChanger: false }}
+          scroll={{ x: 1080 }}
+        />
+      </QueryContent>{" "}
       {registering ? (
         <ExtraRegisterModal
+          schoolId={schoolId}
           onClose={() => setRegistering(false)}
           onUnauthorized={onUnauthorized}
           onDone={() => {
@@ -1044,28 +1154,40 @@ function DifferenceTab({
         <Button onClick={() => void rows.refetch()} loading={rows.isFetching}>
           刷新
         </Button>
-        {canReview ? <Button onClick={exportCsv}>导出 CSV</Button> : null}
+        {canReview ? (
+          <Button disabled={!rows.isSuccess} onClick={exportCsv}>
+            导出 CSV
+          </Button>
+        ) : null}
       </Toolbar>
-      {rows.error ? (
-        <Alert type="error" showIcon title={rows.error.message} />
-      ) : null}
-      <StatStrip
-        items={[
-          { label: "待审核", value: pending + " 笔" },
-          { label: "已批准金额差额", value: approvedAmount.toFixed(2) + " 元" },
-          { label: "已核销", value: writtenOff + " 笔" },
-        ]}
-      />
-      <Table<DifferenceEntry>
-        rowKey="id"
-        size="small"
-        loading={rows.isFetching}
-        dataSource={list}
-        columns={columns}
-        locale={{ emptyText: "所选范围内没有差额记录" }}
-        pagination={{ pageSize: 50, showSizeChanger: false }}
-        scroll={{ x: 1200 }}
-      />
+      <QueryContent
+        embedded
+        errorTitle="差额台账加载失败"
+        error={rows.error}
+        loading={rows.isLoading}
+        onRetry={() => void rows.refetch()}
+      >
+        <StatStrip
+          items={[
+            { label: "待审核", value: pending + " 笔" },
+            {
+              label: "已批准金额差额",
+              value: approvedAmount.toFixed(2) + " 元",
+            },
+            { label: "已核销", value: writtenOff + " 笔" },
+          ]}
+        />
+        <Table<DifferenceEntry>
+          rowKey="id"
+          size="small"
+          loading={rows.isFetching}
+          dataSource={list}
+          columns={columns}
+          locale={{ emptyText: "所选范围内没有差额记录" }}
+          pagination={{ pageSize: 50, showSizeChanger: false }}
+          scroll={{ x: 1200 }}
+        />
+      </QueryContent>{" "}
       {reviewing ? (
         <ReviewModal
           title={reviewing.status === "APPROVED" ? "核销差额" : "审核差额"}
@@ -1182,66 +1304,60 @@ export function SettlementWorkspace({
             onChange={(value) => setSchoolId(value)}
           />
         )}
-        <Input
-          aria-label="开始日期"
-          type="date"
-          value={range.from}
-          onChange={(event) =>
-            setRange((value) => ({ ...value, from: event.target.value }))
-          }
-        />
-        <Input
-          aria-label="结束日期"
-          type="date"
-          value={range.to}
-          onChange={(event) =>
-            setRange((value) => ({ ...value, to: event.target.value }))
-          }
+        <FinanceDateRange
+          range={range}
+          onChange={(next) => {
+            setRange(next);
+          }}
         />
         <Typography.Text type="secondary">
           日期按业务发生日筛选；审核与锁月以发生日所在财务月为准。
         </Typography.Text>
       </Toolbar>
-      <Tabs
-        items={[
-          {
-            key: "service-fee",
-            label: "服务费审核",
-            children: (
-              <ServiceFeeTab
-                schoolId={current!}
-                range={range}
-                canReview={canServiceFee}
-                onUnauthorized={onUnauthorized}
-              />
-            ),
-          },
-          {
-            key: "extra",
-            label: "额外消费",
-            children: (
-              <ExtraTab
-                schoolId={current!}
-                range={range}
-                canMaintain={canExtra}
-                onUnauthorized={onUnauthorized}
-              />
-            ),
-          },
-          {
-            key: "differences",
-            label: "差额台账",
-            children: (
-              <DifferenceTab
-                schoolId={current!}
-                range={range}
-                canReview={canDifference}
-                onUnauthorized={onUnauthorized}
-              />
-            ),
-          },
-        ]}
-      />
+      {!range.from || !range.to || range.from > range.to ? (
+        <Alert type="warning" title="请选择有效的起止日期" />
+      ) : (
+        <Tabs
+          items={[
+            {
+              key: "service-fee",
+              label: "服务费审核",
+              children: (
+                <ServiceFeeTab
+                  schoolId={current!}
+                  range={range}
+                  canReview={canServiceFee}
+                  onUnauthorized={onUnauthorized}
+                />
+              ),
+            },
+            {
+              key: "extra",
+              label: "额外消费",
+              children: (
+                <ExtraTab
+                  schoolId={current!}
+                  range={range}
+                  canMaintain={canExtra}
+                  onUnauthorized={onUnauthorized}
+                />
+              ),
+            },
+            {
+              key: "differences",
+              label: "差额台账",
+              children: (
+                <DifferenceTab
+                  schoolId={current!}
+                  range={range}
+                  canReview={canDifference}
+                  onUnauthorized={onUnauthorized}
+                />
+              ),
+            },
+          ]}
+        />
+      )}
     </Page>
   );
 }

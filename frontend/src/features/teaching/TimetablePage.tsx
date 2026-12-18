@@ -1,3 +1,4 @@
+import { TeacherReassignBar } from "./TeacherReassignBar";
 import { useSchoolId } from "../../app/school";
 import { useEffect, useMemo, useState } from "react";
 import type { ColumnsType } from "antd/es/table";
@@ -145,109 +146,6 @@ const STATUS_COLOR: Record<string, string> = {
   CONFIRMED: "#52c41a",
   CLOSED: "#8c8c8c",
 };
-
-/** 教师模式批量改派：把某教师一周内的课次整体交给另一位教师。 */
-function TeacherReassignBar({
-  schoolId,
-  from,
-  to,
-  onDone,
-}: {
-  schoolId?: string;
-  from: string;
-  to: string;
-  onDone: () => void;
-}) {
-  const { message } = AntApp.useApp();
-  const [source, setSource] = useState<string>();
-  const [target, setTarget] = useState<string>();
-  const [busy, setBusy] = useState(false);
-  const teachers = useQuery({
-    queryKey: ["teaching-teachers", schoolId],
-    enabled: Boolean(schoolId),
-    queryFn: async ({ signal }) => {
-      const { data, response } = await api.GET(
-        "/api/teaching/schools/{schoolId}/teachers",
-        {
-          params: { path: { schoolId: schoolId! } },
-          signal,
-        },
-      );
-      if (!response.ok || !data) throw new Error("无法读取教师");
-      return data;
-    },
-  });
-  const options = (teachers.data ?? []).map((item) => ({
-    value: item.id!,
-    label: item.name,
-  }));
-  const run = async () => {
-    if (!source || !target || !schoolId) {
-      message.warning("请选择原教师与新教师");
-      return;
-    }
-    setBusy(true);
-    try {
-      const { data, response } = await api.POST(
-        "/api/teaching/teachers/{teacherId}/lessons/reassign",
-        {
-          params: { path: { teacherId: source } },
-          body: {
-            requestId: crypto.randomUUID(),
-            from,
-            to,
-            newTeacherId: target,
-          },
-        },
-      );
-      if (!response.ok || !data) throw new Error("改派失败");
-      // warnings 是本次新增的改派警告字段，契约生成器尚未收录。
-      const outcome = data as {
-        done?: number;
-        skipped?: unknown[];
-        warnings?: { lessonId: string; code: string; message: string }[];
-        warningCount?: number;
-      };
-      const warned = outcome.warnings ?? [];
-      message.success(
-        `成功 ${outcome.done ?? 0} 节，跳过 ${(outcome.skipped ?? []).length} 节，警告 ${warned.length} 节（通勤不足已留空教师）`,
-      );
-      for (const warning of warned) message.warning(warning.message);
-      onDone();
-    } catch (error) {
-      message.error((error as Error).message);
-    } finally {
-      setBusy(false);
-    }
-  };
-  return (
-    <Space wrap style={{ marginBottom: 8 }}>
-      <Typography.Text type="secondary">批量改派：</Typography.Text>
-      <Select
-        style={{ width: 160 }}
-        placeholder="原教师"
-        options={options}
-        value={source}
-        onChange={setSource}
-        showSearch
-        optionFilterProp="label"
-      />
-      <Typography.Text type="secondary">→</Typography.Text>
-      <Select
-        style={{ width: 160 }}
-        placeholder="新教师"
-        options={options}
-        value={target}
-        onChange={setTarget}
-        showSearch
-        optionFilterProp="label"
-      />
-      <Button loading={busy} onClick={() => void run()}>
-        改派本周课次
-      </Button>
-    </Space>
-  );
-}
 
 function SlotChip({
   slot,
@@ -868,17 +766,13 @@ function LessonResourceDialog({
     >
       {lessons.isLoading ? <LoadingBlock>正在读取课次…</LoadingBlock> : null}
       {lessons.error ? (
-        <Alert
-          type="error"
-          showIcon
-          message={(lessons.error as Error).message}
-        />
+        <Alert type="error" showIcon title={(lessons.error as Error).message} />
       ) : null}
       {lesson && locked ? (
         <Alert
           type="warning"
           showIcon
-          message="该课次已确认或已关闭，不能再改课程、教师或教室"
+          title="该课次已确认或已关闭，不能再改课程、教师或教室"
           style={{ marginBottom: 12 }}
         />
       ) : null}
@@ -886,7 +780,7 @@ function LessonResourceDialog({
         <Alert
           type="error"
           showIcon
-          message={error}
+          title={error}
           style={{ marginBottom: 12 }}
         />
       ) : null}
@@ -896,7 +790,7 @@ function LessonResourceDialog({
             conflicts.data.some((item) => !item.warning) ? "error" : "warning"
           }
           showIcon
-          message={`检测到 ${conflicts.data.length} 处冲突或提示`}
+          title={`检测到 ${conflicts.data.length} 处冲突或提示`}
           description={
             <ul style={{ margin: 0, paddingLeft: 18 }}>
               {conflicts.data.map((item, index) => (
@@ -1110,7 +1004,7 @@ function LessonResourceDialog({
           <Alert
             type="error"
             showIcon
-            message={schemeError}
+            title={schemeError}
             style={{ marginBottom: 12 }}
           />
         ) : null}
@@ -2070,6 +1964,7 @@ export function TimetablePage({
               只看有课
             </Checkbox>
             <Select
+              aria-label="课表视图"
               value={view}
               onChange={(value) => {
                 setView(value);
@@ -2121,7 +2016,7 @@ export function TimetablePage({
             <Button
               onClick={() => void scanConflicts()}
               loading={scanning}
-              disabled={!slots.length}
+              disabled={!!failed || !slots.length}
             >
               冲突检测
             </Button>
@@ -2129,32 +2024,35 @@ export function TimetablePage({
         </Toolbar>
       </div>
 
-      <StatStrip
-        items={[
-          { label: "本周课次", value: slots.length },
-          {
-            label: "有课班级",
-            value: `${classWithLessons}/${classCount}`,
-            detail: "至少有一节课的班级",
-          },
-          {
-            label: "缺教师",
-            value: missingTeacher,
-            detail: missingTeacher ? "需要补排教师" : "已排齐",
-          },
-          {
-            label: "缺教室",
-            value: missingRoom,
-            detail: missingRoom ? "需要补排教室" : "已排齐",
-          },
-        ]}
-      />
+      {view !== "month" && !loading && !failed && classes.isSuccess && (
+        <StatStrip
+          items={[
+            { label: "本周课次", value: slots.length },
+            {
+              label: "有课班级",
+              value: `${classWithLessons}/${classCount}`,
+              detail: "至少有一节课的班级",
+            },
+            {
+              label: "缺教师",
+              value: missingTeacher,
+              detail: missingTeacher ? "需要补排教师" : "已排齐",
+            },
+            {
+              label: "缺教室",
+              value: missingRoom,
+              detail: missingRoom ? "需要补排教室" : "已排齐",
+            },
+          ]}
+        />
+      )}
 
       {failed ? (
         <Alert
           type="error"
           showIcon
-          message="课表取数失败"
+          title="课表取数失败"
+          action={<Button onClick={refresh}>重试</Button>}
           description={(failed as Error).message}
           style={{ marginBottom: 12 }}
         />
@@ -2162,12 +2060,13 @@ export function TimetablePage({
 
       {view === "teacher" || view === "student" ? (
         <Panel ariaLabel="按角色课表">
-          {view === "teacher" ? (
+          {view === "teacher" && school?.maintainable && grouped.isSuccess ? (
             <TeacherReassignBar
+              key={isoDate(days[0])}
               schoolId={current}
-              from={isoDate(weekStartOf(new Date()))}
-              to={isoDate(addDays(weekStartOf(new Date()), 6))}
-              onDone={() => void grouped.refetch()}
+              from={isoDate(days[0])}
+              to={isoDate(days[6])}
+              onDone={refresh}
             />
           ) : null}
           {grouped.isLoading ? (
@@ -2371,7 +2270,7 @@ export function TimetablePage({
                 <Button onClick={() => void classes.refetch()}>重试</Button>
               }
             />
-          ) : classCount === 0 ? (
+          ) : failed ? null : classCount === 0 ? (
             <StateBlock
               title="这所学校还没有班级"
               hint="排课以班级为单位；先在「教务与考勤」建班并导入学员，再回到这里看周课表。"
@@ -2382,7 +2281,7 @@ export function TimetablePage({
                 <Alert
                   type="info"
                   showIcon
-                  message="这所学校还没有配置时段模板"
+                  title="这所学校还没有配置时段模板"
                   description="当前按演示用的三段时段兜底显示；在「教务与考勤」配置学校时段后，行会按模板切分。"
                   style={{ marginBottom: 12 }}
                 />
@@ -2391,7 +2290,7 @@ export function TimetablePage({
                 <Alert
                   type="info"
                   showIcon
-                  message="这一周没有排课"
+                  title="这一周没有排课"
                   description="切换到本周或下一周；需要排课时请到「教务与考勤」的班级行使用自动排课。"
                   style={{ marginBottom: 12 }}
                 />

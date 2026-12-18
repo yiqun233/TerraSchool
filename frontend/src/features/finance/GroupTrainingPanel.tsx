@@ -1,3 +1,4 @@
+import { QueryContent } from "../../shared/ui/Page";
 import { useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import {
@@ -273,7 +274,7 @@ export function GroupTrainingPanel({
       ariaLabel="团体培训付款"
       head="团体培训付款与分摊"
       headEnd={
-        <Space>
+        <Space wrap>
           <Select
             aria-label="班级"
             style={{ width: 220 }}
@@ -290,7 +291,11 @@ export function GroupTrainingPanel({
           />
           <Button
             type="primary"
-            disabled={!canMaintain || !current}
+            disabled={
+              !canMaintain ||
+              !classes.isSuccess ||
+              !classes.data.some((c) => c.id === current && c.groupTraining)
+            }
             onClick={() => setRecordOpen(true)}
           >
             登记团培付款
@@ -299,26 +304,37 @@ export function GroupTrainingPanel({
       }
     >
       {classes.error ? (
-        <Alert type="error" showIcon title={classes.error.message} />
-      ) : null}
-      {payments.error ? (
-        <Alert type="error" showIcon title={payments.error.message} />
+        <Alert
+          type="error"
+          showIcon
+          action={<Button onClick={() => void classes.refetch()}>重试</Button>}
+          title={classes.error.message}
+        />
       ) : null}
       {error ? <Alert type="error" showIcon title={error} /> : null}
-      <Table<GroupPaymentView>
-        rowKey={(row) => row.id}
-        size="small"
-        loading={payments.isFetching}
-        dataSource={payments.data ?? []}
-        pagination={{ pageSize: 20, showSizeChanger: false }}
-        scroll={{ x: 1000 }}
-        columns={paymentColumns}
-        locale={{ emptyText: "该班级还没有团体培训付款" }}
-      />
+      <QueryContent
+        embedded
+        errorTitle="团培付款加载失败"
+        error={payments.error}
+        loading={payments.isLoading}
+        onRetry={() => void payments.refetch()}
+        invalid={current ? undefined : "请选择班级查看团培付款"}
+      >
+        {" "}
+        <Table<GroupPaymentView>
+          rowKey={(row) => row.id}
+          size="small"
+          loading={payments.isFetching}
+          dataSource={payments.data ?? []}
+          pagination={{ pageSize: 20, showSizeChanger: false }}
+          scroll={{ x: 1000 }}
+          columns={paymentColumns}
+          locale={{ emptyText: "该班级还没有团体培训付款" }}
+        />
+      </QueryContent>{" "}
       <Typography.Paragraph type="secondary">
         团体付款按人数或课时分摊到在班报名；同一笔收款不会在个人收款里重复计。成员退出或转入后分摊不会自动改变，需要手工重算。
       </Typography.Paragraph>
-
       <Modal
         open={recordOpen}
         title="登记团体培训付款"
@@ -326,8 +342,13 @@ export function GroupTrainingPanel({
         onOk={() => record.mutate()}
         okText="登记并分摊"
         confirmLoading={record.isPending}
+        closable={!record.isPending}
+        keyboard={!record.isPending}
+        mask={{ closable: !record.isPending }}
+        cancelButtonProps={{ disabled: record.isPending }}
         okButtonProps={{ disabled: !form.payerName || !form.amount }}
       >
+        {error && <Alert type="error" title={error} />}
         <Space direction="vertical" size={12} style={{ width: "100%" }}>
           <div>
             <Typography.Text type="secondary">付款方名称</Typography.Text>
@@ -423,7 +444,6 @@ export function GroupTrainingPanel({
           </div>
         </Space>
       </Modal>
-
       <Modal
         open={!!reallocateOf}
         title="重算分摊"
@@ -431,7 +451,12 @@ export function GroupTrainingPanel({
         onOk={() => reallocate.mutate()}
         okText="确认重算"
         confirmLoading={reallocate.isPending}
+        closable={!reallocate.isPending}
+        keyboard={!reallocate.isPending}
+        mask={{ closable: !reallocate.isPending }}
+        cancelButtonProps={{ disabled: reallocate.isPending }}
       >
+        {error && <Alert type="error" title={error} />}
         <Space direction="vertical" size={12} style={{ width: "100%" }}>
           <Typography.Text type="secondary">
             {"重算会用当前在班成员替换原分摊；同一笔分摊不会重复计收入。"}
@@ -456,7 +481,6 @@ export function GroupTrainingPanel({
           />
         </Space>
       </Modal>
-
       <Modal
         open={!!impactOf}
         title="成员变动影响预览"
@@ -488,7 +512,6 @@ export function GroupTrainingPanel({
           />
         </Space>
       </Modal>
-
       <Modal
         open={!!paymentsOf}
         title="分摊明细"

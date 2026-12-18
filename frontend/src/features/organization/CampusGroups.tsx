@@ -548,7 +548,7 @@ export function CampusGroupAssign({
       width={760}
       onCancel={close}
       closable={!busy}
-      maskClosable={!busy}
+      mask={{ closable: !busy }}
       keyboard={!busy}
       footer={[
         <Button key="close" onClick={close} disabled={busy}>

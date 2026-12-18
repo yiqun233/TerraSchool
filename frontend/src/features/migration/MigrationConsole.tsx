@@ -47,7 +47,8 @@ export function MigrationConsole({
   });
   const options = schools.data?.maintainableSchools ?? [];
   const current = schoolId ?? options[0]?.id;
-  const canManage = (schools.data?.maintainableSchools?.length ?? 0) > 0;
+  const canManage =
+    !!current && options.some((option) => option.id === current);
   const [studentCsv, setStudentCsv] = useState("");
   const [receiptCsv, setReceiptCsv] = useState("");
   const [report, setReport] = useState<MigrationReport | null>(null);
@@ -98,8 +99,12 @@ export function MigrationConsole({
 
   /** 期初导入：学员号,金额,课时,已消耗金额；逐行返回结果。 */
   async function importOpenings() {
-    if (!current) {
+    if (!current || !canManage || busy) {
       setError("请先选择学校");
+      return;
+    }
+    if (!batchId.trim()) {
+      setError("请填写批次号");
       return;
     }
     if (!openingDate) {
@@ -158,7 +163,7 @@ export function MigrationConsole({
 
   /** 按批次对账：应有值 vs 系统当前实际值。 */
   async function reconcile() {
-    if (!current) {
+    if (!current || !canManage || busy) {
       setError("请先选择学校");
       return;
     }
@@ -188,7 +193,7 @@ export function MigrationConsole({
   }
 
   async function call(path: string, body?: unknown) {
-    if (!current) {
+    if (!current || !canManage || busy) {
       setError("请先选择学校");
       return;
     }
@@ -270,7 +275,21 @@ export function MigrationConsole({
               value: item.id!,
               label: item.name!,
             }))}
-            onChange={(value) => setSchoolId(value)}
+            disabled={busy}
+            onChange={(value) => {
+              setSchoolId(value);
+              setReport(null);
+              setOpeningReport(null);
+              setReconciliation(null);
+              setError("");
+              setMessage("");
+              setStudentCsv("");
+              setReceiptCsv("");
+              setOpeningCsv("");
+              setOpeningDate("");
+              setDryRun(true);
+              setBatchId("open-" + Date.now());
+            }}
             placeholder="选择学校"
           />
         )}
@@ -281,7 +300,7 @@ export function MigrationConsole({
       {!canManage ? (
         <Alert
           title="当前账号只能查看"
-          description="装载与确认需要迁移权限（MIGRATION_MANAGE）。"
+          description="当前学校不在可迁移范围内，请切换学校或联系管理员。"
           type="info"
           showIcon
           style={{ marginBottom: 12 }}
@@ -295,7 +314,11 @@ export function MigrationConsole({
           aria-label="学员 CSV"
           rows={4}
           value={studentCsv}
-          onChange={(event) => setStudentCsv(event.target.value)}
+          onChange={(event) => {
+            setStudentCsv(event.target.value);
+            setMessage("");
+            setReport(null);
+          }}
           disabled={!canManage || busy}
           placeholder="S-1,L0001,张三,FEMALE,2014-05-06,110101201405061234,13900001111,张妈妈,13900002222"
         />
@@ -306,7 +329,11 @@ export function MigrationConsole({
           aria-label="收款 CSV"
           rows={3}
           value={receiptCsv}
-          onChange={(event) => setReceiptCsv(event.target.value)}
+          onChange={(event) => {
+            setReceiptCsv(event.target.value);
+            setMessage("");
+            setReport(null);
+          }}
           disabled={!canManage || busy}
           placeholder="R-1,L0001,1000.00,CASH,2026-01-10"
         />
@@ -344,20 +371,33 @@ export function MigrationConsole({
             aria-label="批次号"
             style={{ width: 200 }}
             value={batchId}
-            onChange={(event) => setBatchId(event.target.value)}
+            onChange={(event) => {
+              setBatchId(event.target.value);
+              setReconciliation(null);
+              setOpeningReport(null);
+            }}
             disabled={!canManage || busy}
           />
           <Input
             aria-label="期初日期"
             type="date"
             value={openingDate}
-            onChange={(event) => setOpeningDate(event.target.value)}
+            onChange={(event) => {
+              setOpeningDate(event.target.value);
+              setMessage("");
+              setOpeningReport(null);
+              setReconciliation(null);
+            }}
             disabled={!canManage || busy}
           />
           <Space>
             <Switch
               checked={dryRun}
-              onChange={setDryRun}
+              onChange={(value) => {
+                setDryRun(value);
+                setOpeningReport(null);
+                setMessage("");
+              }}
               disabled={!canManage || busy}
               aria-label="干跑"
             />
@@ -371,7 +411,12 @@ export function MigrationConsole({
           rows={3}
           style={{ marginTop: 8 }}
           value={openingCsv}
-          onChange={(event) => setOpeningCsv(event.target.value)}
+          onChange={(event) => {
+            setOpeningCsv(event.target.value);
+            setMessage("");
+            setOpeningReport(null);
+            setReconciliation(null);
+          }}
           disabled={!canManage || busy}
           placeholder="L0001,500.00,4.00,400.00"
         />
@@ -380,12 +425,19 @@ export function MigrationConsole({
           type="primary"
           onClick={() => void importOpenings()}
           loading={busy}
-          disabled={!canManage || busy}
+          disabled={
+            !canManage ||
+            busy ||
+            !batchId.trim() ||
+            !openingDate ||
+            !openingCsv.trim()
+          }
         >
           导入期初
         </Button>
         <Button
           style={{ marginLeft: 8, marginTop: 8 }}
+          disabled={!canManage || !batchId.trim() || busy}
           onClick={() => void reconcile()}
           loading={busy}
         >
@@ -393,6 +445,7 @@ export function MigrationConsole({
         </Button>
         {openingReport ? (
           <Table
+            scroll={{ x: 840 }}
             style={{ marginTop: 8 }}
             rowKey="sourceRowNumber"
             size="small"
@@ -438,6 +491,7 @@ export function MigrationConsole({
             </span>
           </Space>
           <Table
+            scroll={{ x: 940 }}
             rowKey={(row: { studentNo?: string; rowNumber?: number }) =>
               row.rowNumber == null
                 ? `历史-${row.studentNo}`
@@ -482,6 +536,7 @@ export function MigrationConsole({
             </span>
           </Space>
           <Table
+            scroll={{ x: 800 }}
             rowKey={(issue: MigrationIssue) =>
               `${issue.kind}-${issue.key}-${issue.detail}`
             }

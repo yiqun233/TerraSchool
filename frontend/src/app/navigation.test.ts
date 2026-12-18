@@ -276,3 +276,32 @@ it("换校后仅保留该校可办理的入口", () => {
     "/customers/statistics",
   ]);
 });
+
+it("资金课时对账同时要求资金和财务报表读取权限", () => {
+  const hasEntry = (actions: string[]) =>
+    visibleNavigation(permissions(actions), false).some(
+      (item) => item.path === "/finance/balance-check",
+    );
+  expect(hasEntry(["FINANCE_REPORT_READ"])).toBe(false);
+  expect(hasEntry(["FUNDS_READ"])).toBe(false);
+  expect(hasEntry(["FUNDS_READ", "FINANCE_REPORT_READ"])).toBe(true);
+});
+
+it("收入和学员消费只在具备关联数据读取权限的学校展示", () => {
+  const paths = (...extra: string[]) =>
+    visibleNavigation(
+      permissions(["FINANCE_REPORT_READ", ...extra]),
+      false,
+    ).map((item) => item.path);
+  expect(paths()).not.toContain("/finance/class-revenue");
+  expect(paths()).not.toContain("/finance/school-revenue");
+  expect(paths("PERIOD_READ")).toContain("/finance/school-revenue");
+  expect(paths("PERIOD_READ")).not.toContain("/finance/class-revenue");
+  expect(paths("PERIOD_READ", "TEACHING_READ")).toContain(
+    "/finance/class-revenue",
+  );
+  expect(paths("TEACHING_READ")).not.toContain("/finance/consumption");
+  expect(paths("TEACHING_READ", "FUNDS_READ")).toContain(
+    "/finance/consumption",
+  );
+});

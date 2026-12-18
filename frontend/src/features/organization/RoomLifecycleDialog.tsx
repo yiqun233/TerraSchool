@@ -653,7 +653,7 @@ export function RoomLifecycleDialog({
             title: "教室",
             dataIndex: "name",
             render: (name: string, room: Resource) => (
-              <Space direction="vertical" size={0}>
+              <Space orientation="vertical" size={0}>
                 <span>{name}</span>
                 <Typography.Text type="secondary">
                   {room.campusName || "未归属校区"}
@@ -730,7 +730,7 @@ export function RoomLifecycleDialog({
               item.ok ? (
                 "—"
               ) : (
-                <Space direction="vertical" size={0}>
+                <Space orientation="vertical" size={0}>
                   <Typography.Text strong>
                     {code ?? "未返回错误码"}
                   </Typography.Text>
@@ -764,7 +764,7 @@ export function RoomLifecycleDialog({
   ) : null;
 
   const formNode = (
-    <Space direction="vertical" style={{ width: "100%" }} size="middle">
+    <Space orientation="vertical" style={{ width: "100%" }} size="middle">
       {previewRows.length ? null : currentTable}
       <Space align="start" wrap>
         <span>启停目标</span>
@@ -855,7 +855,7 @@ export function RoomLifecycleDialog({
               title: "教室",
               dataIndex: "roomName",
               render: (name: string, item: Impact) => (
-                <Space direction="vertical" size={0}>
+                <Space orientation="vertical" size={0}>
                   <span>{name}</span>
                   <Typography.Text type="secondary">
                     {item.campusName || "未归属校区"}
@@ -928,7 +928,7 @@ export function RoomLifecycleDialog({
                     </Typography.Text>
                   );
                 return (
-                  <Space direction="vertical" size={0}>
+                  <Space orientation="vertical" size={0}>
                     {lessons.map((lesson) => (
                       <Typography.Text key={lesson.lessonId}>
                         {lesson.lessonDate ?? "日期未提供"}{" "}

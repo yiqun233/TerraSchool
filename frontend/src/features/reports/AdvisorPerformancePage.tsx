@@ -1,3 +1,5 @@
+import { financeAmount } from "../finance/financeDisplay";
+import { FinanceDateRange } from "../finance/FinanceDateRange";
 import { useSchoolId } from "../../app/school";
 import { useState } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
@@ -93,7 +95,7 @@ export function AdvisorPerformancePage({
 
   const options = schools.data ?? [];
   const current = schoolId ?? options[0]?.id;
-  const rangeValid = range.from <= range.to;
+  const rangeValid = !!range.from && !!range.to && range.from <= range.to;
 
   const report = useQuery({
     queryKey: ["advisor-performance", current, range.from, range.to, groupBy],
@@ -128,7 +130,7 @@ export function AdvisorPerformancePage({
     },
   });
 
-  const currentRule = rules.data?.[0];
+  const currentRule = rules.isSuccess ? rules.data?.[0] : undefined;
   const data = report.data;
 
   function reload() {
@@ -258,6 +260,7 @@ export function AdvisorPerformancePage({
     {
       title: "报名金额",
       dataIndex: "enrollAmount",
+      render: financeAmount,
       align: "right",
       width: 120,
       className: "ts-numeric",
@@ -265,6 +268,7 @@ export function AdvisorPerformancePage({
     {
       title: "实收",
       dataIndex: "collected",
+      render: financeAmount,
       align: "right",
       width: 120,
       className: "ts-numeric",
@@ -272,6 +276,7 @@ export function AdvisorPerformancePage({
     {
       title: "退费",
       dataIndex: "refunded",
+      render: financeAmount,
       align: "right",
       width: 110,
       className: "ts-numeric",
@@ -279,6 +284,7 @@ export function AdvisorPerformancePage({
     {
       title: "净实收",
       dataIndex: "netCollected",
+      render: financeAmount,
       align: "right",
       width: 120,
       className: "ts-numeric",
@@ -293,6 +299,7 @@ export function AdvisorPerformancePage({
     {
       title: "提成",
       dataIndex: "commission",
+      render: financeAmount,
       align: "right",
       width: 120,
       className: "ts-numeric",
@@ -317,14 +324,23 @@ export function AdvisorPerformancePage({
         description="按顾问或校区核对报名、实收、退费、净实收与提成。实收取确认收款（未分配按意向报名归属），退费取已确认退款，净实收 = 实收 − 退费。"
         actions={
           <Space>
-            <Button onClick={reload} loading={report.isFetching}>
+            <Button
+              disabled={!rangeValid}
+              onClick={reload}
+              loading={report.isFetching}
+            >
               刷新
             </Button>
             {canExport ? (
               <Button
                 onClick={() => void exportCsv()}
                 loading={exporting}
-                disabled={!current || !rangeValid}
+                disabled={
+                  !current ||
+                  !rangeValid ||
+                  !report.isSuccess ||
+                  report.isFetching
+                }
               >
                 导出 CSV
               </Button>
@@ -345,21 +361,12 @@ export function AdvisorPerformancePage({
             onChange={(value) => setSchoolId(value)}
           />
         )}
-        <Input
-          aria-label="开始日期"
-          type="date"
-          value={range.from}
-          onChange={(event) =>
-            setRange((value) => ({ ...value, from: event.target.value }))
-          }
-        />
-        <Input
-          aria-label="结束日期"
-          type="date"
-          value={range.to}
-          onChange={(event) =>
-            setRange((value) => ({ ...value, to: event.target.value }))
-          }
+        <FinanceDateRange
+          range={range}
+          onChange={(next) => {
+            setNotice("");
+            setRange(next);
+          }}
         />
         <Segmented
           aria-label="分组方式"
@@ -372,24 +379,33 @@ export function AdvisorPerformancePage({
         />
       </Toolbar>
       {!rangeValid ? (
-        <Alert type="warning" showIcon title="结束日期不能早于开始日期。" />
+        <Alert type="warning" showIcon title="请选择有效的起止日期。" />
       ) : null}
       {notice ? <Alert type="success" showIcon title={notice} /> : null}
       {formError ? <Alert type="error" showIcon title={formError} /> : null}
       {report.error ? (
-        <Alert type="error" showIcon title={problemMessage(report.error)} />
+        <Alert
+          type="error"
+          showIcon
+          action={<Button onClick={() => void report.refetch()}>重试</Button>}
+          title={problemMessage(report.error)}
+        />
       ) : null}
+      {report.isLoading && <p role="status">正在读取顾问业绩…</p>}
       {data && !report.error ? (
         <>
           {" "}
           <StatStrip
             items={[
-              { label: "报名金额", value: data?.totalEnrollAmount ?? "0.00" },
-              { label: "实收", value: data?.totalCollected ?? "0.00" },
-              { label: "退费", value: data?.totalRefunded ?? "0.00" },
+              {
+                label: "报名金额",
+                value: financeAmount(data?.totalEnrollAmount),
+              },
+              { label: "实收", value: financeAmount(data?.totalCollected) },
+              { label: "退费", value: financeAmount(data?.totalRefunded) },
               {
                 label: "净实收 / 提成",
-                value: `${data?.totalNetCollected ?? "0.00"} / ${data?.totalCommission ?? "0.00"}`,
+                value: `${financeAmount(data?.totalNetCollected)} / ${financeAmount(data?.totalCommission)}`,
                 detail: data ? basisLabel(data.basis) : "提成口径",
               },
             ]}
@@ -425,48 +441,62 @@ export function AdvisorPerformancePage({
           head="提成规则"
           ariaLabel="提成规则"
           headEnd={
-            <Button size="small" onClick={() => openRule(currentRule)}>
+            <Button
+              size="small"
+              disabled={!rules.isSuccess || rules.isFetching}
+              onClick={() => openRule(currentRule)}
+            >
               {currentRule ? "编辑规则" : "新增规则"}
             </Button>
           }
         >
           {rules.error ? (
-            <Alert type="error" showIcon title={problemMessage(rules.error)} />
+            <Alert
+              type="error"
+              showIcon
+              action={
+                <Button onClick={() => void rules.refetch()}>重试</Button>
+              }
+              title={problemMessage(rules.error)}
+            />
           ) : null}
-          <Table<CommissionRuleView>
-            rowKey={(row) => row.id}
-            size="small"
-            loading={rules.isFetching}
-            dataSource={rules.data ?? []}
-            pagination={false}
-            scroll={{ x: 640 }}
-            columns={[
-              { title: "学校", dataIndex: "schoolName" },
-              {
-                title: "提成比例",
-                dataIndex: "rate",
-                width: 120,
-                render: (value: string) => percentText(value),
-              },
-              {
-                title: "提成口径",
-                dataIndex: "basis",
-                width: 140,
-                render: (value: string) => basisLabel(value),
-              },
-              { title: "生效日期", dataIndex: "effectiveFrom", width: 112 },
-              {
-                title: "更新时间",
-                dataIndex: "createdAt",
-                width: 160,
-                render: (value: string) => value.slice(0, 16).replace("T", " "),
-              },
-            ]}
-            locale={{
-              emptyText:
-                "尚未配置提成规则；报表仍可核对实收与退费，提成按 0 显示。",
-            }}
-          />
+          {!rules.error && (
+            <Table<CommissionRuleView>
+              rowKey={(row) => row.id}
+              size="small"
+              loading={rules.isFetching}
+              dataSource={rules.data ?? []}
+              pagination={false}
+              scroll={{ x: 640 }}
+              columns={[
+                { title: "学校", dataIndex: "schoolName" },
+                {
+                  title: "提成比例",
+                  dataIndex: "rate",
+                  width: 120,
+                  render: (value: string) => percentText(value),
+                },
+                {
+                  title: "提成口径",
+                  dataIndex: "basis",
+                  width: 140,
+                  render: (value: string) => basisLabel(value),
+                },
+                { title: "生效日期", dataIndex: "effectiveFrom", width: 112 },
+                {
+                  title: "更新时间",
+                  dataIndex: "createdAt",
+                  width: 160,
+                  render: (value: string) =>
+                    value.slice(0, 16).replace("T", " "),
+                },
+              ]}
+              locale={{
+                emptyText:
+                  "尚未配置提成规则；报表仍可核对实收与退费，提成按 0 显示。",
+              }}
+            />
+          )}
         </Panel>
       ) : null}
       <Modal

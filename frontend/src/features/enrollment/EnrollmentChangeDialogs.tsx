@@ -1,3 +1,4 @@
+import { QueryContent } from "../../shared/ui/Page";
 import { useRef, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { Alert, Button, Form, Input, Modal, Select, Table } from "antd";
@@ -176,7 +177,8 @@ export function EnrollmentCorrectionDialog({
       okText="提交更正"
       confirmLoading={busy}
       closable={!busy}
-      mask={{ closable: !busy }}
+      keyboard={!busy}
+      mask={{ closable: false }}
       cancelButtonProps={{ disabled: busy }}
       width={620}
     >
@@ -444,9 +446,11 @@ export function EnrollmentWithdrawalDialog({
       onOk={() => form.submit()}
       okText="提交退班申请"
       confirmLoading={busy}
-      closable={!busy}
-      mask={{ closable: !busy }}
-      cancelButtonProps={{ disabled: busy }}
+      okButtonProps={{ disabled: !!executing }}
+      closable={!busy && !executing}
+      keyboard={!busy && !executing}
+      mask={{ closable: false }}
+      cancelButtonProps={{ disabled: busy || !!executing }}
       width={760}
     >
       {error ? <Alert type="error" title={error} /> : null}
@@ -493,31 +497,40 @@ export function EnrollmentWithdrawalDialog({
           <Input />
         </Form.Item>
       </Form>
-      <Table
-        rowKey={(row) => row.id ?? ""}
-        size="small"
-        dataSource={rows}
-        pagination={false}
-        locale={{ emptyText: "该报名还没有退班记录" }}
-        columns={[
-          ...CLASS_WITHDRAWAL_COLUMNS,
-          {
-            title: "操作",
-            key: "actions",
-            render: (_: unknown, row: WithdrawalView) =>
-              row.status === "PENDING" || row.status === "APPROVED" ? (
-                <Button
-                  size="small"
-                  loading={executing === row.id}
-                  disabled={!!executing}
-                  onClick={() => void execute(row)}
-                >
-                  执行退班
-                </Button>
-              ) : null,
-          },
-        ]}
-      />
+      <QueryContent
+        embedded
+        loading={withdrawals.isPending}
+        error={withdrawals.error}
+        onRetry={() => void withdrawals.refetch()}
+      >
+        {" "}
+        <Table
+          scroll={{ x: 640 }}
+          rowKey={(row) => row.id ?? ""}
+          size="small"
+          dataSource={rows}
+          pagination={false}
+          locale={{ emptyText: "该报名还没有退班记录" }}
+          columns={[
+            ...CLASS_WITHDRAWAL_COLUMNS,
+            {
+              title: "操作",
+              key: "actions",
+              render: (_: unknown, row: WithdrawalView) =>
+                row.status === "PENDING" || row.status === "APPROVED" ? (
+                  <Button
+                    size="small"
+                    loading={executing === row.id}
+                    disabled={!!executing}
+                    onClick={() => void execute(row)}
+                  >
+                    执行退班
+                  </Button>
+                ) : null,
+            },
+          ]}
+        />
+      </QueryContent>
     </Modal>
   );
 }
@@ -596,7 +609,8 @@ function ApplyDeferralModal({
       okText="应用延期"
       confirmLoading={busy}
       closable={!busy}
-      mask={{ closable: !busy }}
+      keyboard={!busy}
+      mask={{ closable: false }}
       cancelButtonProps={{ disabled: busy }}
     >
       {error ? <Alert type="error" title={error} /> : null}
@@ -685,7 +699,8 @@ export function EnrollmentDeferralDialog({
       okText="提交延期申请"
       confirmLoading={busy}
       closable={!busy}
-      mask={{ closable: !busy }}
+      keyboard={!busy}
+      mask={{ closable: false }}
       cancelButtonProps={{ disabled: busy }}
       width={720}
     >
@@ -710,26 +725,35 @@ export function EnrollmentDeferralDialog({
           <Input maxLength={200} />
         </Form.Item>
       </Form>
-      <Table
-        rowKey={(row) => row.id ?? ""}
-        size="small"
-        dataSource={rows}
-        pagination={false}
-        locale={{ emptyText: "该报名还没有延期记录" }}
-        columns={[
-          ...DEFERRAL_COLUMNS,
-          {
-            title: "操作",
-            key: "actions",
-            render: (_: unknown, row: DeferralView) =>
-              row.status === "PENDING" ? (
-                <Button size="small" onClick={() => setApplying(row)}>
-                  应用延期
-                </Button>
-              ) : null,
-          },
-        ]}
-      />
+      <QueryContent
+        embedded
+        loading={deferrals.isPending}
+        error={deferrals.error}
+        onRetry={() => void deferrals.refetch()}
+      >
+        {" "}
+        <Table
+          scroll={{ x: 640 }}
+          rowKey={(row) => row.id ?? ""}
+          size="small"
+          dataSource={rows}
+          pagination={false}
+          locale={{ emptyText: "该报名还没有延期记录" }}
+          columns={[
+            ...DEFERRAL_COLUMNS,
+            {
+              title: "操作",
+              key: "actions",
+              render: (_: unknown, row: DeferralView) =>
+                row.status === "PENDING" ? (
+                  <Button size="small" onClick={() => setApplying(row)}>
+                    应用延期
+                  </Button>
+                ) : null,
+            },
+          ]}
+        />
+      </QueryContent>
       {applying ? (
         <ApplyDeferralModal
           deferral={applying}
@@ -786,10 +810,12 @@ export function CustomQuoteDialog({
     enabled: keyword.trim().length >= 2,
     queryFn: async ({ signal }) => {
       const { data, response } = await api.GET("/api/archive/students", {
-        params: { query: { search: keyword.trim(), page: 1, size: 20 } },
+        params: {
+          query: { schoolId, search: keyword.trim(), page: 0, size: 20 },
+        },
         signal,
       });
-      if (!response.ok || !data) return [];
+      if (!response.ok || !data) throw new Error("无法检索本校学员");
       return (data.items ?? []).filter((item) => item.schoolId === schoolId);
     },
   });
@@ -800,7 +826,8 @@ export function CustomQuoteDialog({
         params: { query: { schoolId } },
         signal,
       });
-      return response.ok && data ? (data.curricula ?? []) : [];
+      if (!response.ok || !data) throw new Error("无法读取课程目录");
+      return data.curricula ?? [];
     },
   });
 
@@ -848,7 +875,8 @@ export function CustomQuoteDialog({
       okText="创建报价"
       confirmLoading={busy}
       closable={!busy}
-      mask={{ closable: !busy }}
+      keyboard={!busy}
+      mask={{ closable: false }}
       cancelButtonProps={{ disabled: busy }}
       width={640}
     >
@@ -858,12 +886,34 @@ export function CustomQuoteDialog({
         title="一次性报价：金额 = 课时 × 单价，确认报价后按该金额直接报名，不占用价格版本。"
       />
       <Form form={form} layout="vertical" disabled={busy} onFinish={submit}>
+        {students.error && (
+          <Alert
+            type="error"
+            title={students.error.message}
+            action={
+              <Button onClick={() => void students.refetch()}>重试</Button>
+            }
+          />
+        )}
+        {catalog.error && (
+          <Alert
+            type="error"
+            title={catalog.error.message}
+            action={
+              <Button onClick={() => void catalog.refetch()}>重试</Button>
+            }
+          />
+        )}
         <Form.Item label="检索学员（姓名或学号，至少 2 个字）">
           <Input.Search
             allowClear
             loading={students.isFetching}
             placeholder="输入姓名或学号后回车"
-            onSearch={(value) => setKeyword(value)}
+            onChange={() => {
+              setKeyword("");
+              form.setFieldValue("studentId", undefined);
+            }}
+            onSearch={(value) => setKeyword(value.trim())}
           />
         </Form.Item>
         <Form.Item
@@ -875,9 +925,15 @@ export function CustomQuoteDialog({
             showSearch
             optionFilterProp="label"
             notFoundContent={
-              keyword.trim().length >= 2 ? "没有匹配的在校学员" : "请先检索学员"
+              students.error
+                ? "检索失败"
+                : students.isFetching
+                  ? "正在检索…"
+                  : keyword.trim().length >= 2
+                    ? "没有匹配的在校学员"
+                    : "请先检索学员"
             }
-            options={(students.data ?? []).map((item) => ({
+            options={(students.isSuccess ? students.data : []).map((item) => ({
               value: item.id!,
               label: `${item.name ?? item.id}（${item.studentNo ?? "—"}）`,
             }))}

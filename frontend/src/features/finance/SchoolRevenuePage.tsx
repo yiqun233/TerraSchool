@@ -1,10 +1,11 @@
+import { financeAmount } from "../finance/financeDisplay";
+import { FinanceDateRange } from "../finance/FinanceDateRange";
 import { useSchoolId } from "../../app/school";
 import { useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import {
   Alert,
   Button,
-  Input,
   Segmented,
   Select,
   Space,
@@ -52,7 +53,9 @@ function monthRange() {
 }
 
 function amountOf(items: RevenueCategory[] | undefined, code: string) {
-  return items?.find((item) => item.code === code)?.amount ?? "0.00";
+  return financeAmount(
+    items?.find((item) => item.code === code)?.amount ?? "0.00",
+  );
 }
 
 /** 学校收入：先看汇总，再按财务月/校区/班级分组下钻，明细与合计来自同一份计算。 */
@@ -219,6 +222,7 @@ export function SchoolRevenuePage({
     {
       title: "金额",
       dataIndex: "amount",
+      render: financeAmount,
       align: "right",
       className: "ts-numeric",
       width: 116,
@@ -233,12 +237,16 @@ export function SchoolRevenuePage({
         actions={
           <Space>
             <Button
+              disabled={!ready}
               onClick={() => void report.refetch()}
               loading={report.isFetching}
             >
               刷新
             </Button>
-            <Button disabled={!report.isSuccess} onClick={exportCsv}>
+            <Button
+              disabled={!ready || !report.isSuccess || report.isFetching}
+              onClick={exportCsv}
+            >
               导出 CSV
             </Button>
           </Space>
@@ -257,21 +265,11 @@ export function SchoolRevenuePage({
             onChange={(value) => setSchoolId(value)}
           />
         )}
-        <Input
-          aria-label="开始日期"
-          type="date"
-          value={range.from}
-          onChange={(event) =>
-            setRange((value) => ({ ...value, from: event.target.value }))
-          }
-        />
-        <Input
-          aria-label="结束日期"
-          type="date"
-          value={range.to}
-          onChange={(event) =>
-            setRange((value) => ({ ...value, to: event.target.value }))
-          }
+        <FinanceDateRange
+          range={range}
+          onChange={(next) => {
+            setRange(next);
+          }}
         />
         <Segmented
           value={groupBy}
@@ -283,7 +281,12 @@ export function SchoolRevenuePage({
         />
       </Toolbar>
       {report.error ? (
-        <Alert type="error" showIcon title={report.error.message} />
+        <Alert
+          type="error"
+          showIcon
+          action={<Button onClick={() => void report.refetch()}>重试</Button>}
+          title={report.error.message}
+        />
       ) : null}
       {!range.from || !range.to || range.from > range.to ? (
         <Alert type="warning" showIcon title="请选择有效的起止日期" />
@@ -293,7 +296,7 @@ export function SchoolRevenuePage({
         <>
           <StatStrip
             items={[
-              { label: "收入合计", value: report.data?.total ?? "0.00" },
+              { label: "收入合计", value: financeAmount(report.data?.total) },
               { label: "笔数", value: report.data?.count ?? 0 },
               {
                 label: "学费 / 服务费",
@@ -342,7 +345,7 @@ export function SchoolRevenuePage({
                   {"共 " +
                     (report.data?.details?.length ?? 0) +
                     " 行；合计 " +
-                    (report.data?.total ?? "0.00")}
+                    financeAmount(report.data?.total)}
                 </Typography.Text>
               )
             }

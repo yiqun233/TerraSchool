@@ -329,6 +329,7 @@ export function ChannelWorkspace({
         }
       >
         <Table<Channel>
+          scroll={{ x: 920 }}
           rowKey={(row) => row.id!}
           loading={rows.isFetching}
           dataSource={

@@ -65,6 +65,7 @@ export function UnassignedEnrollmentsPage({
   const schools = capabilities.data?.schools ?? [];
   const effectiveSchool = schoolId ?? schools[0]?.id;
 
+  const reversed = Boolean(from && to && from > to);
   const result = useQuery({
     queryKey: [
       "unassigned-enrollments",
@@ -75,7 +76,7 @@ export function UnassignedEnrollmentsPage({
       hint,
       page,
     ],
-    enabled: Boolean(effectiveSchool),
+    enabled: Boolean(effectiveSchool) && !reversed,
     queryFn: async ({ signal }): Promise<PageData> => {
       const { data, response } = await api.GET(
         "/api/teaching/unassigned-enrollments",
@@ -208,6 +209,7 @@ export function UnassignedEnrollmentsPage({
         actions={
           <Button
             onClick={() => void result.refetch()}
+            disabled={reversed}
             loading={result.isFetching}
           >
             刷新
@@ -230,24 +232,30 @@ export function UnassignedEnrollmentsPage({
             }}
           />
         )}
-        <Input
-          aria-label="报名开始日期"
-          type="date"
-          value={from}
-          onChange={(event) => {
-            setFrom(event.target.value);
-            setPage(0);
-          }}
-        />
-        <Input
-          aria-label="报名结束日期"
-          type="date"
-          value={to}
-          onChange={(event) => {
-            setTo(event.target.value);
-            setPage(0);
-          }}
-        />
+        <label>
+          报名开始日期
+          <Input
+            aria-label="报名开始日期"
+            type="date"
+            value={from}
+            onChange={(event) => {
+              setFrom(event.target.value);
+              setPage(0);
+            }}
+          />
+        </label>
+        <label>
+          报名结束日期
+          <Input
+            aria-label="报名结束日期"
+            type="date"
+            value={to}
+            onChange={(event) => {
+              setTo(event.target.value);
+              setPage(0);
+            }}
+          />
+        </label>
         <Select
           aria-label="付款状态"
           style={{ width: 160 }}
@@ -277,19 +285,23 @@ export function UnassignedEnrollmentsPage({
           }}
         />
       </Toolbar>
-      <StatStrip
-        items={[
-          { label: "未进班报名", value: summary?.total ?? 0 },
-          {
-            label: "已付清未进班",
-            value: summary?.paidNotEntered ?? 0,
-            detail: "已收 >= 应收",
-          },
-          { label: "未付款未进班", value: summary?.unpaidNotEntered ?? 0 },
-        ]}
-      />
+      {!reversed && result.isSuccess && summary && (
+        <StatStrip
+          items={[
+            { label: "未进班报名", value: summary?.total ?? 0 },
+            {
+              label: "已付清未进班",
+              value: summary?.paidNotEntered ?? 0,
+              detail: "已收不低于应收",
+            },
+            { label: "未付款未进班", value: summary?.unpaidNotEntered ?? 0 },
+          ]}
+        />
+      )}
       <Panel ariaLabel="未进班报名">
-        {result.error ? (
+        {reversed ? (
+          <StateBlock title="结束日期不能早于开始日期。" />
+        ) : result.error ? (
           <StateBlock
             title="未进班名单加载失败"
             hint={result.error.message}
@@ -298,6 +310,7 @@ export function UnassignedEnrollmentsPage({
         ) : (
           <Table
             rowKey={(row) => row.enrollmentId!}
+            scroll={{ x: 1000 }}
             loading={result.isPending}
             dataSource={rows}
             columns={columns}
@@ -316,7 +329,7 @@ export function UnassignedEnrollmentsPage({
       <Alert
         type="info"
         showIcon
-        message="判定口径"
+        title="判定口径"
         description="只统计已生效报名；没有任何一条在班关系即视为未进班。建议班级按同课程、同校区、未结班、剩余容量倒序取前 3 个。"
         style={{ marginTop: 16 }}
       />

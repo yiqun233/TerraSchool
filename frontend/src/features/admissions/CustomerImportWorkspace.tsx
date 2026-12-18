@@ -288,6 +288,7 @@ export function CustomerImportWorkspace({
             ]}
           />
           <Table
+            scroll={{ x: 900 }}
             rowKey={(row) => String(row.rowNo)}
             dataSource={preview.rows ?? []}
             pagination={false}
@@ -351,6 +352,7 @@ export function CustomerImportWorkspace({
             </Button>
           </Space>
           <Table
+            scroll={{ x: 900 }}
             rowKey={(row) => String(row.rowNo)}
             dataSource={batch.rows ?? []}
             pagination={false}

@@ -290,13 +290,20 @@ it("班级列表展示在班人数与状态", async () => {
     throw new Error("unexpected path " + path);
   });
   renderWithClient(<TeachingWorkspace onUnauthorized={vi.fn()} />);
-  expect(await screen.findAllByText("少儿英语A班")).toHaveLength(4);
+  expect(await screen.findByText("少儿英语A班")).toBeTruthy();
+  const search = screen.getByLabelText("搜索班级或课程");
+  fireEvent.change(search, { target: { value: "不匹配" } });
+  expect(await screen.findByText("没有匹配的班级或课程")).toBeTruthy();
+  fireEvent.change(search, { target: { value: "少儿英语" } });
+  expect(await screen.findByText("少儿英语A班")).toBeTruthy();
   expect(screen.getByText("2")).toBeTruthy();
   expect(screen.getByText("12")).toBeTruthy();
-  expect(await screen.findByText("教师本人课表与班级工作台")).toBeTruthy();
-  expect(await screen.findByText("本人授课")).toBeTruthy();
+  fireEvent.click(screen.getByRole("tab", { name: "资源日程" }));
   expect(await screen.findByText("资源日报课")).toBeTruthy();
   expect(screen.getByText("未分配教师 0，未分配教室 1")).toBeTruthy();
+  fireEvent.click(screen.getByRole("tab", { name: "本人课表" }));
+  expect(await screen.findByText("教师本人课表与班级工作台")).toBeTruthy();
+  expect(await screen.findByText("本人授课")).toBeTruthy();
   await userEvent
     .setup({ pointerEventsCheck: 0 })
     .click(await screen.findByRole("button", { name: "查看班级工作台" }));

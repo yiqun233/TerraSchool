@@ -1,8 +1,10 @@
+import { teachingRangeError, listRooms } from "./roomBookingClient";
+import { TeachingDates, FilterErrors } from "./TeachingFilters";
 import { useSchoolId } from "../../app/school";
 import { useMemo, useState } from "react";
 import type { ColumnsType } from "antd/es/table";
 import { useQuery } from "@tanstack/react-query";
-import { Button, Input, Select, Space, Table, Tag, Typography } from "antd";
+import { Button, Select, Space, Table, Tag, Typography } from "antd";
 import { api } from "../../shared/http";
 import {
   LoadingBlock,
@@ -69,7 +71,8 @@ export function ConflictsPage({
   const [type, setType] = useState("");
   const [classId, setClassId] = useState<string>();
   const [teacherId, setTeacherId] = useState<string>();
-  const [roomId, setRoomId] = useState("");
+  const [roomId, setRoomId] = useState<string>();
+
   const [campusId, setCampusId] = useState<string>();
 
   const capabilities = useQuery({
@@ -90,6 +93,12 @@ export function ConflictsPage({
   const schools = capabilities.data?.schools ?? [];
   const effectiveSchool = schoolId ?? schools[0]?.id;
 
+  const rooms = useQuery({
+    queryKey: ["teaching-rooms", effectiveSchool],
+    enabled: !!effectiveSchool,
+    retry: false,
+    queryFn: () => listRooms(effectiveSchool!),
+  });
   const classOptions = useQuery({
     queryKey: ["teaching-classes", effectiveSchool],
     enabled: Boolean(effectiveSchool),
@@ -102,6 +111,7 @@ export function ConflictsPage({
         onUnauthorized();
         throw new Error("登录已失效，请重新登录");
       }
+      if (!response.ok) throw new Error("无法读取筛选项");
       return data ?? [];
     },
   });
@@ -117,6 +127,7 @@ export function ConflictsPage({
         onUnauthorized();
         throw new Error("登录已失效，请重新登录");
       }
+      if (!response.ok) throw new Error("无法读取筛选项");
       return data ?? [];
     },
   });
@@ -132,10 +143,12 @@ export function ConflictsPage({
         onUnauthorized();
         throw new Error("登录已失效，请重新登录");
       }
+      if (!response.ok) throw new Error("无法读取筛选项");
       return data ?? [];
     },
   });
 
+  const rangeError = teachingRangeError(from, to);
   const conflicts = useQuery({
     queryKey: [
       "school-conflicts",
@@ -148,7 +161,7 @@ export function ConflictsPage({
       roomId,
       campusId,
     ],
-    enabled: Boolean(effectiveSchool && from && to),
+    enabled: Boolean(effectiveSchool && !rangeError),
     queryFn: async ({ signal }): Promise<Conflict[]> => {
       // classId/teacherId/roomId/campusId 是本路新增的筛选参数，契约生成器还没收录，直接拼查询串。
       const query = new URLSearchParams({
@@ -233,7 +246,13 @@ export function ConflictsPage({
     return (
       <Page>
         <PageHeader title="冲突中心" description="全校课次冲突检测" />
-        <StateBlock title="无法读取权限" hint="请稍后重试或联系管理员。" />
+        <StateBlock
+          action={
+            <Button onClick={() => void capabilities.refetch()}>重试</Button>
+          }
+          title="无法读取权限"
+          hint="请稍后重试或联系管理员。"
+        />
       </Page>
     );
 
@@ -249,7 +268,13 @@ export function ConflictsPage({
             <Select
               style={{ width: 220 }}
               value={effectiveSchool}
-              onChange={setSchoolId}
+              onChange={(id) => {
+                setSchoolId(id);
+                setRoomId(undefined);
+                setClassId(undefined);
+                setTeacherId(undefined);
+                setCampusId(undefined);
+              }}
               options={schools.map((school) => ({
                 value: school.id!,
                 label: school.name,
@@ -257,18 +282,7 @@ export function ConflictsPage({
               placeholder="选择学校"
             />
           )}
-          <Input
-            style={{ width: 140 }}
-            value={from}
-            onChange={(event) => setFrom(event.target.value)}
-            placeholder="开始日期 YYYY-MM-DD"
-          />
-          <Input
-            style={{ width: 140 }}
-            value={to}
-            onChange={(event) => setTo(event.target.value)}
-            placeholder="结束日期 YYYY-MM-DD"
-          />
+          <TeachingDates from={from} to={to} onFrom={setFrom} onTo={setTo} />
           <Select
             style={{ width: 150 }}
             value={type}
@@ -312,33 +326,65 @@ export function ConflictsPage({
               label: item.name ?? "",
             }))}
           />
-          <Input
-            style={{ width: 260 }}
+          <Select
+            aria-label="筛选教室"
+            allowClear
+            showSearch
+            optionFilterProp="label"
+            style={{ width: 220 }}
             value={roomId}
-            onChange={(event) => setRoomId(event.target.value)}
-            placeholder="教室 ID，可留空"
+            onChange={setRoomId}
+            loading={rooms.isFetching}
+            placeholder="全部教室"
+            options={(rooms.data ?? []).map((r) => ({
+              value: r.id,
+              label: [r.campusName, r.name, r.code].filter(Boolean).join(" · "),
+            }))}
           />
-          <Button onClick={() => void conflicts.refetch()}>刷新</Button>
+          <Button
+            disabled={!effectiveSchool || !!rangeError}
+            loading={conflicts.isFetching}
+            onClick={() => void conflicts.refetch()}
+          >
+            刷新
+          </Button>
         </Space>
       </Toolbar>
-
-      <StatStrip
-        items={[
-          { label: "冲突总数", value: rows.length },
-          ...TYPES.filter((item) => item.value).map((item) => ({
-            label: item.label,
-            value: counts.get(item.value) ?? 0,
-          })),
-        ]}
+      <FilterErrors
+        queries={{
+          班级: classOptions,
+          教师: teacherOptions,
+          校区: campusOptions,
+          教室: rooms,
+        }}
       />
 
+      {!rangeError && conflicts.isSuccess && (
+        <StatStrip
+          items={[
+            { label: "冲突总数", value: rows.length },
+            ...TYPES.filter((item) => item.value).map((item) => ({
+              label: item.label,
+              value: counts.get(item.value) ?? 0,
+            })),
+          ]}
+        />
+      )}
+
       <Panel head="冲突明细">
-        {conflicts.isLoading ? (
+        {rangeError ? (
+          <StateBlock title={rangeError} />
+        ) : !effectiveSchool ? (
+          <StateBlock title="请选择学校" />
+        ) : conflicts.isLoading ? (
           <LoadingBlock>正在检测</LoadingBlock>
         ) : conflicts.isError ? (
           <StateBlock
             title="检测失败"
-            hint="请检查日期范围（一次最多 62 天）。"
+            hint={conflicts.error.message}
+            action={
+              <Button onClick={() => void conflicts.refetch()}>重试</Button>
+            }
           />
         ) : rows.length === 0 ? (
           <StateBlock title="没有冲突" hint="当前日期段内未发现冲突。" />
@@ -350,6 +396,7 @@ export function ConflictsPage({
             size="small"
             columns={columns}
             dataSource={rows}
+            scroll={{ x: 960 }}
             pagination={{ pageSize: 50 }}
           />
         )}

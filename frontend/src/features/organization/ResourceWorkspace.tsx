@@ -346,7 +346,14 @@ export function ResourceWorkspace({
       return data;
     },
   });
-  const writable = capability.data?.editableSchoolIds ?? [];
+  const writable = (capability.data?.editableSchoolIds ?? []).filter(
+    (id) => !schoolId || id === schoolId,
+  );
+  function clearSelection() {
+    setEmployeeSelection([]);
+    setTeacherSelection([]);
+    setRoomSelection([]);
+  }
   function changeFilters(next: RoomFilters) {
     setPage(0);
     setRoomSelection([]);
@@ -419,7 +426,14 @@ export function ResourceWorkspace({
     </Button>
   );
   const refreshButton = (
-    <Button onClick={() => void list.refetch()} disabled={!capability.data}>
+    <Button
+      onClick={() => {
+        clearSelection();
+        void list.refetch();
+      }}
+      loading={list.isFetching}
+      disabled={!capability.data}
+    >
       刷新
     </Button>
   );
@@ -1240,10 +1254,9 @@ export function ResourceWorkspace({
       onChange={(next) => {
         setPage(next);
         // 翻页后上一页的勾选不再展示；批量操作只提交当前显式可见选择。
-        if (kind === "EMPLOYEE") setEmployeeSelection([]);
-        if (kind === "TEACHER") setTeacherSelection([]);
+        clearSelection();
       }}
-      unit={`名${labels[kind]}`}
+      unit={kind === "ROOM" ? "间教室" : `名${labels[kind]}`}
       noun={labels[kind]}
     />
   );
@@ -1291,7 +1304,7 @@ export function ResourceWorkspace({
             ? "员工按学校维护；可绑定登录账号、维护资质附件与外部资料。停用只影响后续选择，历史业务保留。"
             : kind === "TEACHER"
               ? "教师按学校维护；可对应一名员工并维护授课资质。停用后不再参与新排课。"
-              : "教室按学校维护；编码、校区和容量参与检索与排课校验。空容量显示未维护并提示，历史 0 值需核对；新增容量约束或降低容量前先预览未来超容课次。启停与有效期经独立生命周期入口预览未来课次影响。"
+              : "按校区、编码和容量查找教室。调整容量、启停状态或有效期前，请先预览对未来课次的影响。"
         }
         actions={
           <>
@@ -1656,6 +1669,7 @@ function EmployeeAssignmentDialog({
             }
           />
           <Table<AssignmentItem>
+            scroll={{ x: 680 }}
             rowKey="employeeId"
             dataSource={result.items ?? []}
             pagination={false}
@@ -1687,13 +1701,14 @@ function EmployeeAssignmentDialog({
           />
         </>
       ) : (
-        <Space direction="vertical" style={{ width: "100%" }} size="middle">
+        <Space orientation="vertical" style={{ width: "100%" }} size="middle">
           <Alert
             type="info"
             showIcon
             title={`本次将更新 ${scopeEmployees.length} 名员工；只修改勾选字段，未勾选字段保持原值。`}
           />
           <Table<Resource>
+            scroll={{ x: 700 }}
             rowKey="id"
             dataSource={scopeEmployees}
             pagination={false}
@@ -2462,6 +2477,7 @@ export function ResourceForm({
             )}
             {visibleOffboardingBlockers.length ? (
               <Table<OffboardingBlocker>
+                scroll={{ x: 780 }}
                 rowKey={(item) => `${item.category}:${item.code}`}
                 dataSource={visibleOffboardingBlockers}
                 pagination={false}

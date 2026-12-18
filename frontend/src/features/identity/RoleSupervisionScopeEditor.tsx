@@ -322,7 +322,7 @@ export function RoleSupervisionScopeEditor({
         open={open}
         width={860}
         onCancel={close}
-        maskClosable={false}
+        mask={{ closable: false }}
         footer={[
           <Button
             key="preview"
@@ -345,7 +345,7 @@ export function RoleSupervisionScopeEditor({
           </Button>,
         ]}
       >
-        <Space direction="vertical" size={12} style={{ width: "100%" }}>
+        <Space orientation="vertical" size={12} style={{ width: "100%" }}>
           <Alert
             type="info"
             showIcon
@@ -414,7 +414,7 @@ export function RoleSupervisionScopeEditor({
               showIcon
               title={`影响 ${preview.affectedAccounts} 个已分配账号`}
               description={
-                <Space direction="vertical" size={2}>
+                <Space orientation="vertical" size={2}>
                   {preview.after.length === 0 ? (
                     <Typography.Text>
                       保存后清空全部下属团队范围。

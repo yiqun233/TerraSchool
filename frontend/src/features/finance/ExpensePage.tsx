@@ -1,3 +1,7 @@
+import { useFinanceRequest } from "../finance/useFinanceRequest";
+import { FinanceDateRange } from "../finance/FinanceDateRange";
+import { QueryContent } from "../../shared/ui/Page";
+import { financeAmount } from "../finance/financeDisplay";
 import { useSchoolId } from "../../app/school";
 import { useState } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
@@ -149,6 +153,8 @@ export function ExpensePage({
   const [page, setPage] = useState(0);
   const [size] = useState(50);
   const [message, setMessage] = useState<string>();
+  const recordRequest = useFinanceRequest();
+  const voidRequest = useFinanceRequest();
   const [busy, setBusy] = useState(false);
   const [recording, setRecording] = useState(false);
   const [form, setForm] = useState({
@@ -342,7 +348,7 @@ export function ExpensePage({
       const { response, error } = await api.POST("/api/finance/expenses", {
         headers,
         body: {
-          requestId: crypto.randomUUID(),
+          requestId: recordRequest.idFor(current, form),
           schoolId: current!,
           campusId: form.campusId || undefined,
           category: form.category,
@@ -356,6 +362,7 @@ export function ExpensePage({
       return { response, code: (error as { code?: string } | undefined)?.code };
     });
     if (ok) {
+      recordRequest.complete();
       setRecording(false);
       setForm({
         campusId: "",
@@ -388,7 +395,7 @@ export function ExpensePage({
           params: { path: { id: row.id } },
           headers,
           body: {
-            requestId: crypto.randomUUID(),
+            requestId: voidRequest.idFor(row.id, row.version, reason),
             reason,
             expectedVersion: row.version,
           },
@@ -397,6 +404,7 @@ export function ExpensePage({
       return { response, code: (error as { code?: string } | undefined)?.code };
     });
     if (ok) {
+      voidRequest.complete();
       setVoiding(undefined);
       setVoidReason("");
     }
@@ -457,6 +465,7 @@ export function ExpensePage({
     {
       title: "金额",
       dataIndex: "amount",
+      render: financeAmount,
       align: "right",
       width: 120,
       className: "ts-numeric",
@@ -499,6 +508,7 @@ export function ExpensePage({
             danger
             disabled={busy}
             onClick={() => {
+              setMessage(undefined);
               setVoiding(row);
               setVoidReason("");
             }}
@@ -521,14 +531,31 @@ export function ExpensePage({
         actions={
           <Space>
             <Button
-              onClick={() => void report.refetch()}
-              loading={report.isFetching}
+              disabled={!validRange}
+              onClick={() => {
+                void report.refetch();
+                void summary.refetch();
+              }}
+              loading={report.isFetching || summary.isFetching}
             >
               刷新
             </Button>
-            {canExport ? <Button onClick={exportCsv}>导出 CSV</Button> : null}
+            {canExport ? (
+              <Button
+                disabled={!validRange || !report.isSuccess}
+                onClick={exportCsv}
+              >
+                导出 CSV
+              </Button>
+            ) : null}
             {canMaintain ? (
-              <Button type="primary" onClick={() => setRecording(true)}>
+              <Button
+                type="primary"
+                onClick={() => {
+                  setMessage(undefined);
+                  setRecording(true);
+                }}
+              >
                 登记支出
               </Button>
             ) : null}
@@ -552,24 +579,11 @@ export function ExpensePage({
             }}
           />
         )}
-        <Input
-          aria-label="开始日期"
-          type="date"
-          style={{ width: 150 }}
-          value={range.from}
-          onChange={(event) => {
-            setRange((value) => ({ ...value, from: event.target.value }));
+        <FinanceDateRange
+          range={range}
+          onChange={(next) => {
             setPage(0);
-          }}
-        />
-        <Input
-          aria-label="结束日期"
-          type="date"
-          style={{ width: 150 }}
-          value={range.to}
-          onChange={(event) => {
-            setRange((value) => ({ ...value, to: event.target.value }));
-            setPage(0);
+            setRange(next);
           }}
         />
         <Select
@@ -618,14 +632,16 @@ export function ExpensePage({
           }}
         />
         {!validRange ? (
-          <Typography.Text type="danger">
-            结束日期不能早于开始日期
-          </Typography.Text>
+          <Typography.Text type="danger">请选择有效的起止日期</Typography.Text>
         ) : null}
       </Toolbar>
-      {report.error ? (
-        <Alert type="error" showIcon title={report.error.message} />
-      ) : null}
+      {campuses.error && (
+        <Alert
+          type="warning"
+          title="校区选项加载失败"
+          action={<Button onClick={() => void campuses.refetch()}>重试</Button>}
+        />
+      )}
       {message ? (
         <Alert
           type={message.endsWith("成功。") ? "success" : "warning"}
@@ -635,21 +651,23 @@ export function ExpensePage({
           onClose={() => setMessage(undefined)}
         />
       ) : null}
-      <StatStrip
-        items={[
-          { label: "区间合计", value: summary.data?.total ?? "0.00" },
-          { label: "笔数", value: summary.data?.count ?? 0 },
-          { label: "明细条数", value: `${total}` },
-          {
-            label: "最大一项",
-            value: (summary.data?.lines ?? []).reduce(
-              (best, line) =>
-                Number(line.amount) > Number(best.amount) ? line : best,
-              { key: "", label: "—", amount: "0.00", count: 0 },
-            ).label,
-          },
-        ]}
-      />
+      {validRange && summary.isSuccess && report.isSuccess && (
+        <StatStrip
+          items={[
+            { label: "区间合计", value: financeAmount(summary.data?.total) },
+            { label: "笔数", value: summary.data?.count ?? 0 },
+            { label: "明细条数", value: `${total}` },
+            {
+              label: "最大一项",
+              value: (summary.data?.lines ?? []).reduce(
+                (best, line) =>
+                  Number(line.amount) > Number(best.amount) ? line : best,
+                { key: "", label: "—", amount: "0.00", count: 0 },
+              ).label,
+            },
+          ]}
+        />
+      )}
       <Toolbar>
         <Typography.Text strong>汇总口径</Typography.Text>
         <Segmented
@@ -661,51 +679,89 @@ export function ExpensePage({
           onChange={(value) => setGroupBy(String(value))}
         />
       </Toolbar>
-      <Table<{ key: string; label: string; amount: string; count: number }>
-        rowKey="key"
-        size="small"
-        loading={summary.isFetching}
-        dataSource={summary.data?.lines ?? []}
-        pagination={false}
-        columns={[
-          { title: "分组", dataIndex: "label" },
-          { title: "笔数", dataIndex: "count", align: "right", width: 100 },
-          {
-            title: "金额合计",
-            dataIndex: "amount",
-            align: "right",
-            width: 160,
-            className: "ts-numeric",
-          },
-        ]}
-        footer={() => (
-          <Typography.Text type="secondary">
-            {"合计 " +
-              (summary.data?.total ?? "0.00") +
-              " · " +
-              (summary.data?.count ?? 0) +
-              " 笔（已作废不计入）"}
-          </Typography.Text>
-        )}
-      />
-      <Table<ExpenseView>
-        rowKey="id"
-        size="small"
-        loading={report.isFetching}
-        dataSource={rows}
-        pagination={false}
-        columns={columns}
-        scroll={{ x: 1000 }}
-        footer={() => (
-          <TableFooter
-            total={total}
-            page={page}
-            pageSize={size}
-            onChange={setPage}
-          />
-        )}
-      />
+      {validRange && (
+        <>
+          <QueryContent
+            embedded
+            errorTitle="支出汇总加载失败"
+            error={summary.error}
+            loading={summary.isLoading}
+            onRetry={() => void summary.refetch()}
+          >
+            {" "}
+            <Table<{
+              key: string;
+              label: string;
+              amount: string;
+              count: number;
+            }>
+              scroll={{ x: 480 }}
+              rowKey="key"
+              size="small"
+              loading={summary.isFetching}
+              dataSource={summary.data?.lines ?? []}
+              pagination={false}
+              columns={[
+                { title: "分组", dataIndex: "label" },
+                {
+                  title: "笔数",
+                  dataIndex: "count",
+                  align: "right",
+                  width: 100,
+                },
+                {
+                  title: "金额合计",
+                  dataIndex: "amount",
+                  render: financeAmount,
+                  align: "right",
+                  width: 160,
+                  className: "ts-numeric",
+                },
+              ]}
+              footer={() => (
+                <Typography.Text type="secondary">
+                  {"合计 " +
+                    financeAmount(summary.data?.total) +
+                    " · " +
+                    (summary.data?.count ?? 0) +
+                    " 笔（已作废不计入）"}
+                </Typography.Text>
+              )}
+            />
+          </QueryContent>
+          <QueryContent
+            embedded
+            errorTitle="支出明细加载失败"
+            error={report.error}
+            loading={report.isLoading}
+            onRetry={() => void report.refetch()}
+          >
+            {" "}
+            <Table<ExpenseView>
+              rowKey="id"
+              size="small"
+              loading={report.isFetching}
+              dataSource={rows}
+              pagination={false}
+              columns={columns}
+              scroll={{ x: 1000 }}
+              footer={() => (
+                <TableFooter
+                  total={total}
+                  page={page}
+                  pageSize={size}
+                  onChange={setPage}
+                />
+              )}
+            />
+          </QueryContent>
+        </>
+      )}{" "}
       <Modal
+        keyboard={!busy}
+        closable={!busy}
+        mask={{ closable: !busy }}
+        cancelButtonProps={{ disabled: busy }}
         open={recording}
         title="登记支出"
         okText="登记"
@@ -714,6 +770,9 @@ export function ExpensePage({
         onOk={() => void record()}
         onCancel={() => setRecording(false)}
       >
+        {message && !message.endsWith("成功。") && (
+          <Alert type="warning" title={message} />
+        )}
         <Space direction="vertical" style={{ width: "100%" }}>
           <Select
             aria-label="支出类别"
@@ -786,6 +845,10 @@ export function ExpensePage({
         </Space>
       </Modal>
       <Modal
+        keyboard={!busy}
+        closable={!busy}
+        mask={{ closable: !busy }}
+        cancelButtonProps={{ disabled: busy }}
         open={!!voiding}
         title={
           "作废 " +
@@ -802,6 +865,9 @@ export function ExpensePage({
           setVoidReason("");
         }}
       >
+        {message && !message.endsWith("成功。") && (
+          <Alert type="warning" title={message} />
+        )}
         <Space direction="vertical" style={{ width: "100%" }}>
           <Typography.Text type="secondary">
             {"作废后该记录保留痕迹，但不再计入汇总与导出合计；" +

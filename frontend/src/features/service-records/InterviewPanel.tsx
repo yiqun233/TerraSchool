@@ -1,3 +1,4 @@
+import { QueryContent } from "../../shared/ui/Page";
 import { useSchoolId } from "../../app/school";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import {
@@ -370,7 +371,7 @@ export function InterviewPanel({
         </Space>
       }
       footer={
-        list.data ? (
+        !list.error && list.data ? (
           <Typography.Text type="secondary">
             共 {list.data.total} 条访谈；草稿可改，提交后由主管修订留痕。
           </Typography.Text>
@@ -378,13 +379,10 @@ export function InterviewPanel({
       }
     >
       <PanelError message={message} onClose={() => setMessage("")} />
-      {list.error ? (
-        <PanelError message={errorText(list.error)} onClose={() => undefined} />
-      ) : null}
+
       {!canWrite ? (
         <Typography.Paragraph type="secondary">
-          当前角色只能查阅访谈；如需登记请联系管理员授予
-          SERVICE_INTERVIEW_WRITE。
+          当前角色只能查阅访谈；如需登记请联系管理员开通权限。
         </Typography.Paragraph>
       ) : null}
       <Space wrap style={{ marginBottom: 12 }}>
@@ -455,22 +453,28 @@ export function InterviewPanel({
           style={{ width: 190 }}
         />
       </Space>
-      <Table
-        rowKey="id"
-        size="small"
-        loading={list.isPending}
-        columns={columns}
-        dataSource={list.data?.items ?? []}
-        scroll={{ x: 1080 }}
-        locale={{ emptyText: "暂无访谈记录" }}
-        pagination={{
-          current: page + 1,
-          pageSize: 20,
-          total: list.data?.total ?? 0,
-          showSizeChanger: false,
-          onChange: (next) => setPage(next - 1),
-        }}
-      />
+      <QueryContent
+        embedded
+        error={list.error}
+        loading={list.isLoading}
+        onRetry={() => void list.refetch()}
+      >
+        <Table
+          rowKey="id"
+          size="small"
+          columns={columns}
+          dataSource={list.data?.items ?? []}
+          scroll={{ x: 1080 }}
+          locale={{ emptyText: "暂无访谈记录" }}
+          pagination={{
+            current: page + 1,
+            pageSize: 20,
+            total: list.data?.total ?? 0,
+            showSizeChanger: false,
+            onChange: (next) => setPage(next - 1),
+          }}
+        />
+      </QueryContent>
 
       <Modal
         title={editing ? "编辑访谈草稿" : "新建访谈"}
@@ -593,6 +597,7 @@ export function InterviewPanel({
         destroyOnHidden
       >
         <Table
+          scroll={{ x: 680 }}
           rowKey="revisionNo"
           size="small"
           loading={revisions.isPending}

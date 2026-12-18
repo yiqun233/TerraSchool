@@ -215,6 +215,7 @@ export function DuplicateExceptionWorkspace({
           <Typography.Text type="secondary">正在查询…</Typography.Text>
         ) : (
           <Table<ExceptionItem>
+            scroll={{ x: 900 }}
             rowKey={(row) => row.id ?? `${row.customerId}-${row.happenedAt}`}
             loading={rows.isFetching}
             dataSource={items}

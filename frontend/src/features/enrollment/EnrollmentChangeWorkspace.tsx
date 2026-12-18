@@ -1,3 +1,4 @@
+import { usePageActions } from "../../app/session";
 import { useSchoolId } from "../../app/school";
 import { useRef, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
@@ -94,6 +95,9 @@ export function EnrollmentChangeWorkspace({
       return data;
     },
   });
+  const actions = usePageActions();
+  const allowed = (key: string) =>
+    actions === undefined || actions.includes(key);
   const current = schoolId ?? capabilities.data?.schools?.[0]?.id;
   const enrollments = useQuery({
     queryKey: ["enrollment-changes-enrollments", current, page],
@@ -245,17 +249,19 @@ export function EnrollmentChangeWorkspace({
         title="报名变更"
         description="更正只改档案字段；退班按班结束成员关系；延期消耗审批单；自选课报价一次性核销。"
         actions={
-          <Button
-            type="primary"
-            onClick={() => {
-              setError("");
-              setNotice("");
-              setQuoting(true);
-            }}
-            disabled={!current}
-          >
-            新建自选课报价
-          </Button>
+          allowed("ENROLLMENT_CUSTOM_QUOTE") && (
+            <Button
+              type="primary"
+              onClick={() => {
+                setError("");
+                setNotice("");
+                setQuoting(true);
+              }}
+              disabled={!current}
+            >
+              新建自选课报价
+            </Button>
+          )
         }
       />
       {error ? <Alert title={error} type="error" showIcon /> : null}
@@ -364,49 +370,57 @@ export function EnrollmentChangeWorkspace({
                 key: "actions",
                 render: (_: unknown, row: EnrollmentView) => (
                   <span className="ts-actions">
-                    <Button
-                      size="small"
-                      onClick={() => {
-                        setError("");
-                        setNotice("");
-                        setCorrecting(row);
-                      }}
-                    >
-                      更正
-                    </Button>
-                    <Button
-                      size="small"
-                      disabled={!isActive(row.status)}
-                      onClick={() => {
-                        setError("");
-                        setNotice("");
-                        setWithdrawing(row);
-                      }}
-                    >
-                      退班
-                    </Button>
-                    <Button
-                      size="small"
-                      disabled={!isActive(row.status)}
-                      onClick={() => {
-                        setError("");
-                        setNotice("");
-                        setDeferring(row);
-                      }}
-                    >
-                      延期
-                    </Button>
-                    <Button
-                      size="small"
-                      disabled={!isActive(row.status)}
-                      onClick={() => {
-                        setError("");
-                        setNotice("");
-                        setSuspending(row);
-                      }}
-                    >
-                      停课
-                    </Button>
+                    {allowed("ENROLLMENT_CORRECT") && (
+                      <Button
+                        size="small"
+                        onClick={() => {
+                          setError("");
+                          setNotice("");
+                          setCorrecting(row);
+                        }}
+                      >
+                        更正
+                      </Button>
+                    )}
+                    {allowed("ENROLLMENT_WITHDRAW") && (
+                      <Button
+                        size="small"
+                        disabled={!isActive(row.status)}
+                        onClick={() => {
+                          setError("");
+                          setNotice("");
+                          setWithdrawing(row);
+                        }}
+                      >
+                        退班
+                      </Button>
+                    )}
+                    {allowed("ENROLLMENT_DEFER") && (
+                      <Button
+                        size="small"
+                        disabled={!isActive(row.status)}
+                        onClick={() => {
+                          setError("");
+                          setNotice("");
+                          setDeferring(row);
+                        }}
+                      >
+                        延期
+                      </Button>
+                    )}
+                    {allowed("ENROLLMENT_SUSPEND") && (
+                      <Button
+                        size="small"
+                        disabled={!isActive(row.status)}
+                        onClick={() => {
+                          setError("");
+                          setNotice("");
+                          setSuspending(row);
+                        }}
+                      >
+                        停课
+                      </Button>
+                    )}
                   </span>
                 ),
               },
@@ -444,8 +458,9 @@ export function EnrollmentChangeWorkspace({
             dataSource={quotes.data ?? []}
             pagination={false}
             locale={{
-              emptyText:
-                "该学校还没有自选课报价；点“新建自选课报价”登记一次性价格",
+              emptyText: allowed("ENROLLMENT_CUSTOM_QUOTE")
+                ? "该学校还没有自选课报价，可新建一次性报价"
+                : "该学校还没有自选课报价",
             }}
             columns={[
               { title: "学员", dataIndex: "studentName" },
@@ -490,7 +505,8 @@ export function EnrollmentChangeWorkspace({
                 title: "操作",
                 key: "actions",
                 render: (_: unknown, row: CustomQuoteView) =>
-                  row.status === "DRAFT" ? (
+                  row.status === "DRAFT" &&
+                  allowed("ENROLLMENT_CUSTOM_QUOTE") ? (
                     <Button
                       size="small"
                       loading={confirming === row.id}
@@ -498,7 +514,8 @@ export function EnrollmentChangeWorkspace({
                     >
                       确认报价
                     </Button>
-                  ) : row.status === "CONFIRMED" ? (
+                  ) : row.status === "CONFIRMED" &&
+                    allowed("ENROLLMENT_MAINTAIN") ? (
                     <Button
                       size="small"
                       type="primary"

@@ -149,7 +149,9 @@ export function ContractArchive({
   const schools = capabilities.data.archiveSchools ?? [];
   const canPrecontract = Boolean(capabilities.data.canPrecontract);
   const items = archives.data?.items ?? [];
-  const filtered = Boolean(schoolId || kind || status || search);
+  const filtered = Boolean(
+    (!globalSchool && schoolId) || kind || status || search,
+  );
 
   const columns: ColumnsType<ArchiveItem> = [
     { title: "合同编号", dataIndex: "number" },
@@ -294,7 +296,7 @@ export function ContractArchive({
         />
         <Button
           onClick={() => {
-            setSchoolId(undefined);
+            if (!globalSchool) setSchoolId(undefined);
             setKind(undefined);
             setStatus(undefined);
             setKeyword("");
@@ -310,13 +312,15 @@ export function ContractArchive({
       <Panel
         ariaLabel="合同档案"
         footer={
-          <TableFooter
-            total={archives.data?.total ?? 0}
-            page={page}
-            pageSize={PAGE_SIZE}
-            onChange={setPage}
-            noun="合同"
-          />
+          archives.isSuccess && (
+            <TableFooter
+              total={archives.data?.total ?? 0}
+              page={page}
+              pageSize={PAGE_SIZE}
+              onChange={setPage}
+              noun="合同"
+            />
+          )
         }
       >
         {archives.error ? (
@@ -329,6 +333,7 @@ export function ContractArchive({
           />
         ) : (
           <Table
+            scroll={{ x: 1000 }}
             rowKey="id"
             size="middle"
             loading={archives.isPending}
@@ -348,7 +353,7 @@ export function ContractArchive({
                     filtered ? (
                       <Button
                         onClick={() => {
-                          setSchoolId(undefined);
+                          if (!globalSchool) setSchoolId(undefined);
                           setKind(undefined);
                           setStatus(undefined);
                           setKeyword("");

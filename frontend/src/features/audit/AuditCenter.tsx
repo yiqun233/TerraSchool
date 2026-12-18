@@ -12,7 +12,13 @@ import {
 import { useQuery } from "@tanstack/react-query";
 import { useState } from "react";
 import { downloadCsv } from "../../shared/http";
-import { Page, PageHeader, Panel, StateBlock } from "../../shared/ui/Page";
+import {
+  Page,
+  PageHeader,
+  Panel,
+  StateBlock,
+  SimplePager,
+} from "../../shared/ui/Page";
 
 /** 审计接口返回的原始行：审计中心自己定义类型，仅用于本页展示。 */
 type Json = Record<string, unknown>;
@@ -399,7 +405,9 @@ export function AuditCenter({
     return query.toString();
   }
 
+  const invalidRange = !!(from && to && from > to);
   const rowsQuery = useQuery({
+    enabled: !invalidRange,
     queryKey: [
       "audit-center",
       tab,
@@ -455,6 +463,7 @@ export function AuditCenter({
   const rows = (rowsQuery.data?.items ?? []).map((row) => mapRow(tab, row));
 
   function resetPage() {
+    setNotice("");
     setPage(0);
   }
 
@@ -468,6 +477,15 @@ export function AuditCenter({
         <Alert
           type="error"
           title={error.message}
+          action={
+            <Button
+              onClick={() =>
+                void (schoolsQuery.error ? schoolsQuery : rowsQuery).refetch()
+              }
+            >
+              重试
+            </Button>
+          }
           showIcon
           style={{ marginBottom: 12 }}
         />
@@ -630,12 +648,22 @@ export function AuditCenter({
             />
           ) : null}
           <Button
+            disabled={invalidRange}
             onClick={() => void rowsQuery.refetch()}
             loading={rowsQuery.isFetching}
           >
             刷新
           </Button>
-          <Button loading={exporting} onClick={() => void exportCsv()}>
+          <Button
+            disabled={
+              invalidRange ||
+              !!error ||
+              !rowsQuery.isSuccess ||
+              rowsQuery.isFetching
+            }
+            loading={exporting}
+            onClick={() => void exportCsv()}
+          >
             导出 CSV
           </Button>
         </Space>
@@ -654,8 +682,23 @@ export function AuditCenter({
           </Typography.Text>
         ) : null}
       </Panel>
-      <Panel ariaLabel="审计结果">
-        {rowsQuery.isPending ? (
+      <Panel
+        ariaLabel="审计结果"
+        footer={
+          config.paged && !invalidRange && !error && rowsQuery.isSuccess ? (
+            <SimplePager
+              page={page}
+              hasMore={!!rowsQuery.data.hasMore}
+              disabled={rowsQuery.isFetching}
+              onPrev={() => setPage((n) => Math.max(0, n - 1))}
+              onNext={() => setPage((n) => n + 1)}
+            />
+          ) : undefined
+        }
+      >
+        {invalidRange ? (
+          <StateBlock title="结束日期不能早于起始日期" />
+        ) : error ? null : rowsQuery.isPending ? (
           <Typography.Text type="secondary">正在查询…</Typography.Text>
         ) : rows.length === 0 && !rowsQuery.isError ? (
           <StateBlock
@@ -668,22 +711,13 @@ export function AuditCenter({
           />
         ) : (
           <Table<AuditRow>
+            scroll={{ x: Math.max(840, config.columns.length * 175) }}
             rowKey="key"
             size="small"
             loading={rowsQuery.isFetching}
             dataSource={rows}
             locale={{ emptyText: "该条件下没有审计记录" }}
-            pagination={
-              config.paged
-                ? {
-                    current: page + 1,
-                    pageSize: 20,
-                    showSizeChanger: false,
-                    total: (page + (rowsQuery.data?.hasMore ? 1 : 0)) * 20,
-                    onChange: (next) => setPage(next - 1),
-                  }
-                : false
-            }
+            pagination={false}
             columns={config.columns.map((column) => ({
               title: column.title,
               dataIndex: column.field,

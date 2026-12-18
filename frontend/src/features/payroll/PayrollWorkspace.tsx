@@ -1,3 +1,5 @@
+import { QueryContent } from "../../shared/ui/Page";
+import { financeAmount } from "../finance/financeDisplay";
 import { useSchoolId } from "../../app/school";
 import { useState } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
@@ -125,7 +127,7 @@ export function PayrollWorkspace({
     },
   });
 
-  const runs = payrolls.data ?? [];
+  const runs = payrolls.isSuccess ? payrolls.data : [];
   const selectedRun =
     runs.find((run) => run.id === selectedRunId) ?? runs[0] ?? null;
 
@@ -145,29 +147,20 @@ export function PayrollWorkspace({
 
   const teachers = useQuery({
     queryKey: ["teaching-teachers", current],
-    enabled: Boolean(current) && canRead,
+    enabled: !!current && ruleOpen && canMaintain,
     retry: false,
-    queryFn: async () => {
-      try {
-        return await listTeachers(current!);
-      } catch {
-        // 教师下拉只影响填表效率，读取失败不阻断规则与课酬的查看。
-        return [];
-      }
-    },
+    queryFn: () => listTeachers(current!),
   });
 
   const classModels = useQuery({
     queryKey: ["product-class-models", current],
-    enabled: Boolean(current) && canRead,
+    enabled:
+      !!current &&
+      ruleOpen &&
+      canMaintain &&
+      !!permissions?.grantedActions?.includes("PRODUCT_READ"),
     retry: false,
-    queryFn: async () => {
-      try {
-        return await listClassModels(current!);
-      } catch {
-        return [];
-      }
-    },
+    queryFn: () => listClassModels(current!),
   });
 
   function reloadRuns() {
@@ -314,6 +307,7 @@ export function PayrollWorkspace({
     {
       title: "课酬合计",
       dataIndex: "totalAmount",
+      render: financeAmount,
       align: "right",
       className: "ts-numeric",
       width: 130,
@@ -375,6 +369,7 @@ export function PayrollWorkspace({
     {
       title: "金额",
       dataIndex: "amount",
+      render: financeAmount,
       align: "right",
       width: 120,
       className: "ts-numeric",
@@ -462,13 +457,28 @@ export function PayrollWorkspace({
             {canMaintain ? (
               <Popconfirm
                 title="生成课酬单"
-                description="草稿会被重算覆盖，已确认的课酬单不能重新生成。确认按当前规则生成？"
+                description={
+                  <>
+                    {schools.find((item) => item.id === current)?.name} ·{" "}
+                    {period}，生成将覆盖该月草稿，已确认的课酬单不能重新生成。
+                  </>
+                }
                 okText="生成"
                 cancelText="取消"
                 onConfirm={() => void generate()}
                 disabled={saving || !current || !period}
               >
-                <Button type="primary" loading={saving} disabled={!current}>
+                <Button
+                  type="primary"
+                  loading={saving}
+                  disabled={
+                    !current ||
+                    !period ||
+                    !payrolls.isSuccess ||
+                    payrolls.isFetching ||
+                    selectedRun?.status === "CONFIRMED"
+                  }
+                >
                   生成课酬单
                 </Button>
               </Popconfirm>
@@ -498,6 +508,8 @@ export function PayrollWorkspace({
           style={{ width: 160 }}
           value={period}
           onChange={(event) => {
+            setNotice("");
+            setFormError("");
             setPeriod(event.target.value);
             setSelectedRunId(undefined);
           }}
@@ -505,88 +517,108 @@ export function PayrollWorkspace({
       </Toolbar>
       {notice ? <Alert type="success" showIcon title={notice} /> : null}
       {formError ? <Alert type="error" showIcon title={formError} /> : null}
-      {payrolls.error ? (
-        <Alert type="error" showIcon title={problemMessage(payrolls.error)} />
-      ) : null}
-      <StatStrip
-        items={[
-          {
-            label: "课酬合计",
-            value: selectedRun?.totalAmount ?? "0.00",
-            detail: selectedRun ? selectedRun.period : "未生成",
-          },
-          {
-            label: "明细条数",
-            value: selectedRun?.itemCount ?? 0,
-            detail: "课次与教学活动合计",
-          },
-          {
-            label: "未配置规则",
-            value: selectedRun?.noRuleCount ?? 0,
-            detail: "金额记 0，需补规则",
-          },
-          {
-            label: "课酬单状态",
-            value: selectedRun ? runStatusLabel(selectedRun.status) : "未生成",
-            detail: selectedRun?.status === "CONFIRMED" ? "已锁定" : "可重算",
-          },
-        ]}
-      />
-      <Panel
-        head={`课酬单 · ${period}`}
-        ariaLabel="课酬单列表"
-        headEnd={
-          selectedRun?.status === "DRAFT" && canMaintain ? (
-            <Popconfirm
-              title="确认这张课酬单"
-              description="确认后金额锁定，不能再重新生成，请先核对明细与未配置规则条数。"
-              okText="确认"
-              cancelText="取消"
-              onConfirm={() => void confirmRun()}
-              disabled={saving}
-            >
-              <Button type="primary" size="small" loading={saving}>
-                确认课酬单
-              </Button>
-            </Popconfirm>
-          ) : null
-        }
+      <QueryContent
+        embedded
+        errorTitle="课酬单读取失败"
+        error={payrolls.error}
+        loading={payrolls.isLoading}
+        onRetry={() => void payrolls.refetch()}
+        invalid={period ? undefined : "请选择课酬月份"}
       >
-        <Table
-          rowKey={(row) => row.id}
-          size="small"
-          loading={payrolls.isFetching}
-          dataSource={runs}
-          pagination={false}
-          scroll={{ x: 900 }}
-          columns={runColumns}
-          locale={{ emptyText: "本月还没有课酬单，生成后即可查看明细。" }}
+        {" "}
+        <StatStrip
+          items={[
+            {
+              label: "课酬合计",
+              value: financeAmount(selectedRun?.totalAmount),
+              detail: selectedRun ? selectedRun.period : "未生成",
+            },
+            {
+              label: "明细条数",
+              value: selectedRun?.itemCount ?? "—",
+              detail: "课次与教学活动合计",
+            },
+            {
+              label: "未配置规则",
+              value: selectedRun?.noRuleCount ?? "—",
+              detail: "金额记 0，需补规则",
+            },
+            {
+              label: "课酬单状态",
+              value: selectedRun
+                ? runStatusLabel(selectedRun.status)
+                : "未生成",
+              detail: !selectedRun
+                ? "尚未生成"
+                : selectedRun.status === "CONFIRMED"
+                  ? "已锁定"
+                  : "可重算",
+            },
+          ]}
         />
-      </Panel>
-      <Panel
-        head={
-          <Space>
-            <span>课酬明细</span>
-            <Typography.Text type="secondary">
-              {selectedRun
-                ? `${selectedRun.period} · ${runStatusLabel(selectedRun.status)}`
-                : "选择课酬单后查看"}
-            </Typography.Text>
-          </Space>
-        }
-        ariaLabel="课酬明细"
-      >
-        <Table
-          rowKey={(row) => row.id}
-          size="small"
-          loading={payrolls.isFetching}
-          dataSource={selectedRun?.items ?? []}
-          pagination={false}
-          scroll={{ x: 860 }}
-          columns={itemColumns}
-          locale={{ emptyText: "这张课酬单没有明细。" }}
-        />
-      </Panel>
+        <Panel
+          head={`课酬单 · ${period}`}
+          ariaLabel="课酬单列表"
+          headEnd={
+            selectedRun?.status === "DRAFT" && canMaintain ? (
+              <Popconfirm
+                title="确认这张课酬单"
+                description={
+                  <>
+                    {schools.find((item) => item.id === current)?.name} ·{" "}
+                    {selectedRun.period}，合计 ¥
+                    {financeAmount(selectedRun.totalAmount)}，未配置规则{" "}
+                    {selectedRun.noRuleCount} 条。确认后金额锁定，不能重新生成。
+                  </>
+                }
+                okText="确认"
+                cancelText="取消"
+                onConfirm={() => void confirmRun()}
+                disabled={saving}
+              >
+                <Button type="primary" size="small" loading={saving}>
+                  确认课酬单
+                </Button>
+              </Popconfirm>
+            ) : null
+          }
+        >
+          <Table
+            rowKey={(row) => row.id}
+            size="small"
+            loading={payrolls.isFetching}
+            dataSource={runs}
+            pagination={false}
+            scroll={{ x: 900 }}
+            columns={runColumns}
+            locale={{ emptyText: "本月还没有课酬单，生成后即可查看明细。" }}
+          />
+        </Panel>
+        <Panel
+          head={
+            <Space>
+              <span>课酬明细</span>
+              <Typography.Text type="secondary">
+                {selectedRun
+                  ? `${selectedRun.period} · ${runStatusLabel(selectedRun.status)}`
+                  : "选择课酬单后查看"}
+              </Typography.Text>
+            </Space>
+          }
+          ariaLabel="课酬明细"
+        >
+          <Table
+            rowKey={(row) => row.id}
+            size="small"
+            loading={payrolls.isFetching}
+            dataSource={selectedRun?.items ?? []}
+            pagination={false}
+            scroll={{ x: 860 }}
+            columns={itemColumns}
+            locale={{ emptyText: "这张课酬单没有明细。" }}
+          />
+        </Panel>
+      </QueryContent>{" "}
       <Panel
         head="计酬规则"
         ariaLabel="计酬规则"
@@ -598,24 +630,34 @@ export function PayrollWorkspace({
           ) : null
         }
       >
-        {rules.error ? (
-          <Alert type="error" showIcon title={problemMessage(rules.error)} />
-        ) : null}
-        <Table
-          rowKey={(row) => row.id}
-          size="small"
-          loading={rules.isFetching}
-          dataSource={rules.data ?? []}
-          pagination={false}
-          scroll={{ x: 840 }}
-          columns={ruleColumns}
-          locale={{
-            emptyText:
-              "还没有计酬规则；没有规则时生成的明细金额为 0 并标记“未配置规则”。",
-          }}
-        />
+        <QueryContent
+          embedded
+          errorTitle="计酬规则读取失败"
+          error={rules.error}
+          loading={rules.isLoading}
+          onRetry={() => void rules.refetch()}
+        >
+          {" "}
+          <Table
+            rowKey={(row) => row.id}
+            size="small"
+            loading={rules.isFetching}
+            dataSource={rules.data ?? []}
+            pagination={false}
+            scroll={{ x: 840 }}
+            columns={ruleColumns}
+            locale={{
+              emptyText:
+                "还没有计酬规则；没有规则时生成的明细金额为 0 并标记“未配置规则”。",
+            }}
+          />
+        </QueryContent>{" "}
       </Panel>
       <Modal
+        keyboard={!saving}
+        closable={!saving}
+        mask={{ closable: !saving }}
+        cancelButtonProps={{ disabled: saving }}
         title={editingRule ? "编辑计酬规则" : "新增计酬规则"}
         open={ruleOpen}
         onCancel={() => {
@@ -628,6 +670,24 @@ export function PayrollWorkspace({
         confirmLoading={saving}
         destroyOnHidden
       >
+        {teachers.error && (
+          <Alert
+            title="教师选项加载失败"
+            type="warning"
+            action={
+              <Button onClick={() => void teachers.refetch()}>重试</Button>
+            }
+          />
+        )}
+        {classModels.error && (
+          <Alert
+            title="班型选项加载失败"
+            type="warning"
+            action={
+              <Button onClick={() => void classModels.refetch()}>重试</Button>
+            }
+          />
+        )}
         {ruleError ? (
           <Alert
             type="error"

@@ -1,3 +1,4 @@
+import { CampusPricePanel } from "./ProductSettingsPanels";
 import { expect, it, vi } from "vitest";
 import { render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
@@ -162,4 +163,39 @@ it("无发布权限时只显示提示，不提供发布按钮", async () => {
   );
   expect(await screen.findByText("无发布权限")).toBeTruthy();
   expect(screen.queryByRole("button", { name: /发\s*布/ })).toBeNull();
+});
+
+it("校区差异价读取失败时禁止保存，重试成功后才允许修改草稿", async () => {
+  let failed = true;
+  vi.stubGlobal(
+    "fetch",
+    vi.fn(async (path: string) => {
+      if (path.endsWith("/campus-prices"))
+        return failed
+          ? Response.json({ detail: "读取差异价失败" }, { status: 500 })
+          : Response.json([]);
+      if (path.endsWith("/campuses"))
+        return Response.json([{ id: "campus", name: "东校区" }]);
+      return Response.json([
+        { ...catalog.products[0].publishedPrice, status: "DRAFT" },
+      ]);
+    }),
+  );
+  renderWithClient(
+    <CampusPricePanel
+      schoolId="school-1"
+      products={[{ id: "product-1", name: "少儿英语" }]}
+      canMaintain
+      onUnauthorized={vi.fn()}
+    />,
+  );
+  await screen.findByText("校区差异价加载失败");
+  const save = screen.getByText("保存校区差异价").closest("button");
+  expect(save?.disabled).toBe(true);
+  failed = false;
+  await userEvent
+    .setup({ pointerEventsCheck: 0 })
+    .click(screen.getByText(/重\s*试/));
+  await screen.findByText("东校区");
+  await waitFor(() => expect(save?.disabled).toBe(false));
 });

@@ -1,13 +1,6 @@
+import { FinanceDateRange } from "../finance/FinanceDateRange";
 import { useSchoolId } from "../../app/school";
-import {
-  Alert,
-  Button,
-  Input,
-  Segmented,
-  Space,
-  Table,
-  Typography,
-} from "antd";
+import { Alert, Button, Segmented, Space, Table, Typography } from "antd";
 import { useQuery } from "@tanstack/react-query";
 import { useState } from "react";
 import { api, downloadCsv } from "../../shared/http";
@@ -16,6 +9,7 @@ import {
   Page,
   PageHeader,
   Panel,
+  QueryContent,
   StatStrip,
   StateBlock,
 } from "../../shared/ui/Page";
@@ -72,9 +66,10 @@ export function CustomerStatisticsWorkspace({
     }
   }
 
+  const validRange = !!from && !!to && from <= to;
   const stats = useQuery({
     queryKey: ["customer-statistics", current, from, to, groupBy],
-    enabled: !!current && !!from && !!to,
+    enabled: !!current && validRange,
     queryFn: async ({ signal }) => {
       const { data, response } = await api.GET(
         "/api/admissions/customers/statistics",
@@ -104,16 +99,16 @@ export function CustomerStatisticsWorkspace({
         title="客户转化统计"
         description="按登记日期统计客户资源：登记数、有效咨询数、转学员数与转化率。统计范围与客户列表同口径，含本人与岗位范围，不含已合并客户。"
       />
-      {schools.error || stats.error ? (
+      {schools.error ? (
         <Alert
           type="error"
-          title={(schools.error ?? stats.error)?.message}
+          title={schools.error.message}
           showIcon
           style={{ marginBottom: 12 }}
         />
       ) : null}
       <Panel ariaLabel="统计条件">
-        <Space wrap>
+        <Space wrap style={{ padding: 12 }}>
           {!globalSchool && (
             <CustomerSchoolSelect
               schools={schools.schools}
@@ -121,37 +116,34 @@ export function CustomerStatisticsWorkspace({
               onChange={setSchoolId}
             />
           )}
-          <Input
-            aria-label="开始日期"
-            type="date"
-            style={{ width: 150 }}
-            value={from}
-            onChange={(event) => setFrom(event.target.value)}
-          />
-          <Typography.Text type="secondary">至</Typography.Text>
-          <Input
-            aria-label="结束日期"
-            type="date"
-            style={{ width: 150 }}
-            value={to}
-            onChange={(event) => setTo(event.target.value)}
+          <FinanceDateRange
+            range={{ from, to }}
+            onChange={(next) => {
+              setNotice("");
+              setFrom(next.from);
+              setTo(next.to);
+            }}
           />
           <Segmented
             value={groupBy}
-            onChange={(value) => setGroupBy(value as "CHANNEL" | "OWNER")}
+            onChange={(value) => {
+              setNotice("");
+              setGroupBy(value as "CHANNEL" | "OWNER");
+            }}
             options={[
               { value: "CHANNEL", label: "按渠道" },
               { value: "OWNER", label: "按归属员工" },
             ]}
           />
           <Button
+            disabled={!validRange || !current}
             onClick={() => void stats.refetch()}
             loading={stats.isFetching}
           >
             刷新
           </Button>
           <Button
-            disabled={!current}
+            disabled={!current || !stats.isSuccess || stats.isFetching}
             loading={exporting}
             onClick={() => void exportCsv()}
           >
@@ -167,52 +159,63 @@ export function CustomerStatisticsWorkspace({
           </Typography.Text>
         ) : null}
       </Panel>
-      {total ? (
-        <StatStrip
-          items={[
-            { label: "登记客户", value: total.registered ?? 0 },
-            { label: "有效咨询", value: total.effectiveConsult ?? 0 },
-            { label: "转学员", value: total.converted ?? 0 },
-            {
-              label: "转化率",
-              value: `${(Number(total.conversionRate ?? 0) * 100).toFixed(2)}%`,
-              detail: "转学员 / 登记客户",
-            },
-          ]}
-        />
-      ) : null}
-      <Panel ariaLabel="分组统计">
-        {!current ? (
-          <StateBlock
-            title="没有可统计的学校"
-            hint="请先在组织目录建校并授权。"
-          />
-        ) : stats.isPending ? (
-          <Typography.Text type="secondary">正在统计…</Typography.Text>
-        ) : (
-          <Table<Group>
-            rowKey={(row) => row.key ?? row.label ?? "none"}
-            loading={stats.isFetching}
-            dataSource={groups}
-            pagination={false}
-            locale={{ emptyText: "该区间内没有客户数据" }}
-            columns={[
+      <QueryContent
+        embedded
+        errorTitle="统计数据加载失败"
+        invalid={!validRange ? "请选择有效的起止日期" : undefined}
+        error={stats.error}
+        loading={stats.isLoading}
+        onRetry={() => void stats.refetch()}
+      >
+        {" "}
+        {total ? (
+          <StatStrip
+            items={[
+              { label: "登记客户", value: total.registered ?? 0 },
+              { label: "有效咨询", value: total.effectiveConsult ?? 0 },
+              { label: "转学员", value: total.converted ?? 0 },
               {
-                title: groupBy === "CHANNEL" ? "渠道" : "归属员工",
-                render: (_, row) => row.label ?? "未登记",
-              },
-              { title: "登记数", dataIndex: "registered" },
-              { title: "有效咨询", dataIndex: "effectiveConsult" },
-              { title: "转学员", dataIndex: "converted" },
-              {
-                title: "转化率",
-                render: (_, row) =>
-                  `${(Number(row.conversionRate ?? 0) * 100).toFixed(2)}%`,
+                label: "转化率",
+                value: `${(Number(total.conversionRate ?? 0) * 100).toFixed(2)}%`,
+                detail: "转学员 / 登记客户",
               },
             ]}
           />
-        )}
-      </Panel>
+        ) : null}
+        <Panel ariaLabel="分组统计">
+          {!current ? (
+            <StateBlock
+              title="没有可统计的学校"
+              hint="请先在组织目录建校并授权。"
+            />
+          ) : stats.isPending ? (
+            <Typography.Text type="secondary">正在统计…</Typography.Text>
+          ) : (
+            <Table<Group>
+              scroll={{ x: 680 }}
+              rowKey={(row) => row.key ?? row.label ?? "none"}
+              loading={stats.isFetching}
+              dataSource={groups}
+              pagination={false}
+              locale={{ emptyText: "该区间内没有客户数据" }}
+              columns={[
+                {
+                  title: groupBy === "CHANNEL" ? "渠道" : "归属员工",
+                  render: (_, row) => row.label ?? "未登记",
+                },
+                { title: "登记数", dataIndex: "registered" },
+                { title: "有效咨询", dataIndex: "effectiveConsult" },
+                { title: "转学员", dataIndex: "converted" },
+                {
+                  title: "转化率",
+                  render: (_, row) =>
+                    `${(Number(row.conversionRate ?? 0) * 100).toFixed(2)}%`,
+                },
+              ]}
+            />
+          )}
+        </Panel>
+      </QueryContent>{" "}
     </Page>
   );
 }

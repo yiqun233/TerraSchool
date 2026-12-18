@@ -115,15 +115,27 @@ export function EnrollmentAdmission({
           <Alert
             type="error"
             title={error || contracts.error?.message || rules.error?.message}
+            action={
+              contracts.error || rules.error ? (
+                <Button
+                  onClick={() => {
+                    if (contracts.error) void contracts.refetch();
+                    if (rules.error) void rules.refetch();
+                  }}
+                >
+                  重试
+                </Button>
+              ) : undefined
+            }
           />
         ) : null}
         <Space wrap>
-          {rules.data ? (
+          {rules.isSuccess && rules.data ? (
             <Tag color={rules.data.signed ? "green" : "default"}>
               {rules.data.signed ? "已签约" : "待签约"}
             </Tag>
           ) : null}
-          {contracts.data?.canWrite ? (
+          {contracts.isSuccess && contracts.data?.canWrite ? (
             <>
               <Button
                 onClick={() => setContractMode("generate")}
@@ -144,108 +156,114 @@ export function EnrollmentAdmission({
               </Button>
             </>
           ) : null}
-          {rules.data?.canGrant ? (
+          {rules.isSuccess && rules.data?.canGrant ? (
             <Button onClick={() => setExceptionOpen(true)}>
               登记或调整放行
             </Button>
           ) : null}
         </Space>
-        <Table
-          size="small"
-          rowKey="id"
-          pagination={false}
-          loading={contracts.isPending}
-          dataSource={contracts.data?.contracts ?? []}
-          locale={{ emptyText: "该报名尚无合同" }}
-          columns={[
-            { title: "合同编号", dataIndex: "number" },
-            {
-              title: "类型",
-              render: (_: unknown, row: Contract) =>
-                row.kind === "PRE" ? (
-                  <Tag color={row.convertedContractId ? "green" : "gold"}>
-                    {row.convertedContractId ? "预合同 · 已转正式" : "预合同"}
-                  </Tag>
-                ) : (
-                  <Tag>正式合同</Tag>
-                ),
-            },
-            {
-              title: "覆盖报名",
-              render: (_: unknown, row: Contract) =>
-                row.covered?.map((item) => item.productName).join("、"),
-            },
-            {
-              title: "版式",
-              render: (_: unknown, row: Contract) => {
-                const item = row as ContractRow;
-                return layoutLabels[item.layout ?? "STANDARD"] ?? "标准版";
-              },
-            },
-            {
-              title: "签署日期",
-              dataIndex: "signedOn",
-              render: (date?: string) => date || "待签",
-            },
-            {
-              title: "已打印",
-              render: (_: unknown, row: Contract) => {
-                const item = row as ContractRow;
-                const count = item.printCount ?? 0;
-                return count > 0
-                  ? `${count} 份 · ${item.lastPrintedAt?.slice(0, 10) ?? ""}`
-                  : "未打印";
-              },
-            },
-            {
-              title: "原件",
-              render: (_: unknown, row: Contract) => (
-                <Space wrap>
-                  {row.generated ? (
-                    <Button
-                      type="link"
-                      href={`/api/enrollment/contracts/${row.id}/original`}
-                      target="_blank"
-                      rel="noreferrer"
-                    >
-                      预览打印
-                    </Button>
-                  ) : null}
-                  {row.signedOn ? (
-                    <Button
-                      type="link"
-                      href={`/api/enrollment/contracts/${row.id}/original?signed=true`}
-                    >
-                      下载签署原件
-                    </Button>
-                  ) : contracts.data?.canWrite && row.generated ? (
-                    <Button size="small" onClick={() => setContractMode(row)}>
-                      上传已签原件
-                    </Button>
-                  ) : null}
-                  {row.generated && contracts.data?.canWrite ? (
-                    <Button size="small" onClick={() => setPrintTarget(row)}>
-                      打印登记
-                    </Button>
-                  ) : null}
-                </Space>
-              ),
-            },
-            {
-              title: "附件",
-              render: (_: unknown, row: Contract) =>
-                row.id ? (
-                  <BusinessAttachmentButton
-                    kind="CONTRACT"
-                    ownerId={row.id}
-                    onUnauthorized={onUnauthorized}
-                  />
-                ) : null,
-            },
-          ]}
-        />
-        {rules.data?.exceptions?.length ? (
+        {!contracts.error && (
           <Table
+            scroll={{ x: 760 }}
+            size="small"
+            rowKey="id"
+            pagination={false}
+            loading={contracts.isPending}
+            dataSource={contracts.data?.contracts ?? []}
+            locale={{ emptyText: "该报名尚无合同" }}
+            columns={[
+              { title: "合同编号", dataIndex: "number" },
+              {
+                title: "类型",
+                render: (_: unknown, row: Contract) =>
+                  row.kind === "PRE" ? (
+                    <Tag color={row.convertedContractId ? "green" : "gold"}>
+                      {row.convertedContractId ? "预合同 · 已转正式" : "预合同"}
+                    </Tag>
+                  ) : (
+                    <Tag>正式合同</Tag>
+                  ),
+              },
+              {
+                title: "覆盖报名",
+                render: (_: unknown, row: Contract) =>
+                  row.covered?.map((item) => item.productName).join("、"),
+              },
+              {
+                title: "版式",
+                render: (_: unknown, row: Contract) => {
+                  const item = row as ContractRow;
+                  return layoutLabels[item.layout ?? "STANDARD"] ?? "标准版";
+                },
+              },
+              {
+                title: "签署日期",
+                dataIndex: "signedOn",
+                render: (date?: string) => date || "待签",
+              },
+              {
+                title: "已打印",
+                render: (_: unknown, row: Contract) => {
+                  const item = row as ContractRow;
+                  const count = item.printCount ?? 0;
+                  return count > 0
+                    ? `${count} 份 · ${item.lastPrintedAt?.slice(0, 10) ?? ""}`
+                    : "未打印";
+                },
+              },
+              {
+                title: "原件",
+                render: (_: unknown, row: Contract) => (
+                  <Space wrap>
+                    {row.generated ? (
+                      <Button
+                        type="link"
+                        href={`/api/enrollment/contracts/${row.id}/original`}
+                        target="_blank"
+                        rel="noreferrer"
+                      >
+                        预览打印
+                      </Button>
+                    ) : null}
+                    {row.signedOn ? (
+                      <Button
+                        type="link"
+                        href={`/api/enrollment/contracts/${row.id}/original?signed=true`}
+                      >
+                        下载签署原件
+                      </Button>
+                    ) : contracts.data?.canWrite && row.generated ? (
+                      <Button size="small" onClick={() => setContractMode(row)}>
+                        上传已签原件
+                      </Button>
+                    ) : null}
+                    {row.generated &&
+                    contracts.isSuccess &&
+                    contracts.data?.canWrite ? (
+                      <Button size="small" onClick={() => setPrintTarget(row)}>
+                        打印登记
+                      </Button>
+                    ) : null}
+                  </Space>
+                ),
+              },
+              {
+                title: "附件",
+                render: (_: unknown, row: Contract) =>
+                  row.id ? (
+                    <BusinessAttachmentButton
+                      kind="CONTRACT"
+                      ownerId={row.id}
+                      onUnauthorized={onUnauthorized}
+                    />
+                  ) : null,
+              },
+            ]}
+          />
+        )}
+        {rules.isSuccess && rules.data?.exceptions?.length ? (
+          <Table
+            scroll={{ x: 760 }}
             size="small"
             rowKey="id"
             pagination={false}
@@ -502,10 +520,16 @@ function ContractForm({
       onOk={() => form.submit()}
       okText={precontract ? "生成预合同" : generating ? "生成合同" : "归档原件"}
       confirmLoading={busy}
+      closable={!busy}
+      keyboard={!busy}
+      mask={{ closable: false }}
+      cancelButtonProps={{ disabled: busy }}
     >
       {error ? <Alert type="error" title={error} /> : null}
       <Form
         form={form}
+        disabled={busy}
+        scrollToFirstError
         layout="vertical"
         initialValues={{
           enrollmentIds: [id],
@@ -660,10 +684,16 @@ function ExceptionForm({
       onOk={() => form.submit()}
       okText="确认授权"
       confirmLoading={busy}
+      closable={!busy}
+      keyboard={!busy}
+      mask={{ closable: false }}
+      cancelButtonProps={{ disabled: busy }}
     >
       {error ? <Alert type="error" title={error} /> : null}
       <Form
         form={form}
+        disabled={busy}
+        scrollToFirstError
         layout="vertical"
         initialValues={{
           classKind: "GROUP",
@@ -821,11 +851,17 @@ function ContractPrintForm({
       okText="登记打印"
       cancelText="关闭"
       confirmLoading={busy}
+      closable={!busy}
+      keyboard={!busy}
+      mask={{ closable: false }}
+      cancelButtonProps={{ disabled: busy }}
       width={720}
     >
       {error ? <Alert type="error" title={error} /> : null}
       <Form
         form={form}
+        disabled={busy}
+        scrollToFirstError
         layout="vertical"
         initialValues={{ copies: 1, purpose: "正式交付" }}
         onFinish={(input) => void save(input)}
@@ -857,6 +893,7 @@ function ContractPrintForm({
         </Form.Item>
       </Form>
       <Table
+        scroll={{ x: 760 }}
         size="small"
         rowKey="id"
         loading={loading}

@@ -1,3 +1,6 @@
+import { FinanceDateRange } from "../finance/FinanceDateRange";
+import { financeAmount } from "../finance/financeDisplay";
+import { QueryContent } from "../../shared/ui/Page";
 import { useSchoolId } from "../../app/school";
 import { useState } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
@@ -121,9 +124,10 @@ export function InvoiceWorkspace({
   const schools = capabilities.data?.schools ?? [];
   const current = schoolId ?? schools[0]?.id;
 
+  const reversed = !!range.from && !!range.to && range.from > range.to;
   const invoices = useQuery({
     queryKey: ["funds-invoices", current, range.from, range.to, status, number],
-    enabled: !!current,
+    enabled: !!current && !reversed,
     queryFn: async ({ signal }): Promise<Invoice[]> => {
       const { data, response } = await api.GET("/api/funds/invoices", {
         params: {
@@ -186,6 +190,7 @@ export function InvoiceWorkspace({
           <Space>
             <Button
               onClick={() => void invoices.refetch()}
+              disabled={reversed}
               loading={invoices.isFetching}
             >
               刷新
@@ -211,21 +216,11 @@ export function InvoiceWorkspace({
             onChange={(value) => setSchoolId(value)}
           />
         )}
-        <Input
-          aria-label="开始日期"
-          type="date"
-          value={range.from}
-          onChange={(event) =>
-            setRange((value) => ({ ...value, from: event.target.value }))
-          }
-        />
-        <Input
-          aria-label="结束日期"
-          type="date"
-          value={range.to}
-          onChange={(event) =>
-            setRange((value) => ({ ...value, to: event.target.value }))
-          }
+        <FinanceDateRange
+          range={range}
+          onChange={(next) => {
+            setRange(next);
+          }}
         />
         <Select
           aria-label="发票状态"
@@ -252,82 +247,92 @@ export function InvoiceWorkspace({
           </Typography.Text>
         ) : null}
       </Toolbar>
-      {invoices.error ? (
-        <Alert type="error" showIcon title={invoices.error.message} />
-      ) : null}
-      <Table<Invoice>
-        rowKey="id"
-        size="small"
-        loading={invoices.isFetching}
-        dataSource={invoices.data ?? []}
-        pagination={{ pageSize: 20, showSizeChanger: false }}
-        scroll={{ x: 1000 }}
-        columns={[
-          {
-            title: "发票号码",
-            dataIndex: "invoiceNumber",
-            render: (value: string) => value || "未开票",
-          },
-          { title: "抬头", dataIndex: "title" },
-          {
-            title: "类型",
-            dataIndex: "titleType",
-            render: (value: string) => (value === "COMPANY" ? "单位" : "个人"),
-          },
-          {
-            title: "金额",
-            dataIndex: "amount",
-            align: "right",
-            className: "ts-numeric",
-          },
-          {
-            title: "开票日期",
-            dataIndex: "issuedOn",
-            render: (value: string) => value || "—",
-          },
-          { title: "学校", dataIndex: "schoolName" },
-          {
-            title: "关联收款",
-            dataIndex: "receipts",
-            render: (links: Invoice["receipts"]) => `${links?.length ?? 0} 笔`,
-          },
-          {
-            title: "状态",
-            dataIndex: "status",
-            render: (value: string) => (
-              <Tag color={STATUS_COLOR[value]}>
-                {STATUS_LABEL[value] ?? value}
-              </Tag>
-            ),
-          },
-          { title: "创建人", dataIndex: "createdBy" },
-          {
-            title: "操作",
-            key: "actions",
-            render: (_, row) => (
-              <Space size="small">
-                {canMaintain &&
-                (row.status === "NOT_ISSUED" || row.status === "ISSUED") ? (
-                  <Button size="small" onClick={() => setEditing(row)}>
-                    编辑
-                  </Button>
-                ) : null}
-                {canMaintain &&
-                (row.status === "NOT_ISSUED" || row.status === "ISSUED") ? (
-                  <Button size="small" danger onClick={() => setVoiding(row)}>
-                    作废
-                  </Button>
-                ) : null}
-                {canMaintain && row.status === "ISSUED" ? (
-                  <Button size="small" onClick={() => setRedFlushing(row)}>
-                    红冲
-                  </Button>
-                ) : null}
-              </Space>
-            ),
-          },
-        ]}
-      />
+      <QueryContent
+        embedded
+        errorTitle="发票加载失败"
+        error={invoices.error}
+        loading={invoices.isLoading}
+        onRetry={() => void invoices.refetch()}
+        invalid={reversed ? "结束日期不能早于开始日期" : undefined}
+      >
+        {" "}
+        <Table<Invoice>
+          rowKey="id"
+          size="small"
+          loading={invoices.isFetching}
+          dataSource={invoices.data ?? []}
+          pagination={{ pageSize: 20, showSizeChanger: false }}
+          scroll={{ x: 1000 }}
+          columns={[
+            {
+              title: "发票号码",
+              dataIndex: "invoiceNumber",
+              render: (value: string) => value || "未开票",
+            },
+            { title: "抬头", dataIndex: "title" },
+            {
+              title: "类型",
+              dataIndex: "titleType",
+              render: (value: string) =>
+                value === "COMPANY" ? "单位" : "个人",
+            },
+            {
+              title: "金额",
+              dataIndex: "amount",
+              render: financeAmount,
+              align: "right",
+              className: "ts-numeric",
+            },
+            {
+              title: "开票日期",
+              dataIndex: "issuedOn",
+              render: (value: string) => value || "—",
+            },
+            { title: "学校", dataIndex: "schoolName" },
+            {
+              title: "关联收款",
+              dataIndex: "receipts",
+              render: (links: Invoice["receipts"]) =>
+                `${links?.length ?? 0} 笔`,
+            },
+            {
+              title: "状态",
+              dataIndex: "status",
+              render: (value: string) => (
+                <Tag color={STATUS_COLOR[value]}>
+                  {STATUS_LABEL[value] ?? value}
+                </Tag>
+              ),
+            },
+            { title: "创建人", dataIndex: "createdBy" },
+            {
+              title: "操作",
+              key: "actions",
+              render: (_, row) => (
+                <Space size="small">
+                  {canMaintain &&
+                  (row.status === "NOT_ISSUED" || row.status === "ISSUED") ? (
+                    <Button size="small" onClick={() => setEditing(row)}>
+                      编辑
+                    </Button>
+                  ) : null}
+                  {canMaintain &&
+                  (row.status === "NOT_ISSUED" || row.status === "ISSUED") ? (
+                    <Button size="small" danger onClick={() => setVoiding(row)}>
+                      作废
+                    </Button>
+                  ) : null}
+                  {canMaintain && row.status === "ISSUED" ? (
+                    <Button size="small" onClick={() => setRedFlushing(row)}>
+                      红冲
+                    </Button>
+                  ) : null}
+                </Space>
+              ),
+            },
+          ]}
+        />
+      </QueryContent>{" "}
       {creating ? (
         <InvoiceDialog
           schoolId={current!}
@@ -442,8 +447,6 @@ function InvoiceDialog({
       setError("关联收款金额合计必须等于发票金额。");
       return;
     }
-    const token = await csrf();
-    const headers = { [token.headerName ?? "X-CSRF-TOKEN"]: token.token ?? "" };
     const fields = {
       schoolId,
       titleType: values.titleType,
@@ -459,6 +462,10 @@ function InvoiceDialog({
     };
     setSaving(true);
     try {
+      const token = await csrf();
+      const headers = {
+        [token.headerName ?? "X-CSRF-TOKEN"]: token.token ?? "",
+      };
       const result = row
         ? await api.PUT("/api/funds/invoices/{id}", {
             params: { path: { id: row.id! } },
@@ -479,6 +486,8 @@ function InvoiceDialog({
         return;
       }
       onSaved();
+    } catch {
+      setError("网络中断或登录已失效，请刷新核对结果后再试。");
     } finally {
       setSaving(false);
     }
@@ -491,6 +500,10 @@ function InvoiceDialog({
       width={720}
       onCancel={onClose}
       onOk={() => form.submit()}
+      keyboard={!saving}
+      closable={!saving}
+      mask={{ closable: !saving }}
+      cancelButtonProps={{ disabled: saving }}
       confirmLoading={saving}
       okText="保存"
       cancelText="取消"
@@ -586,14 +599,22 @@ function InvoiceDialog({
               }))}
               onChange={(value) => setPick(value)}
             />
-            <Button onClick={addLink} disabled={!pick}>
+            <Button onClick={addLink} disabled={!pick || !options.isSuccess}>
               添加
             </Button>
           </Space.Compact>
           {options.error ? (
-            <Alert type="error" showIcon title={options.error.message} />
+            <Alert
+              action={
+                <Button onClick={() => void options.refetch()}>重试</Button>
+              }
+              type="error"
+              showIcon
+              title={options.error.message}
+            />
           ) : null}
           <Table<LinkDraft>
+            scroll={{ x: 560 }}
             style={{ marginTop: 12 }}
             rowKey="receiptId"
             size="small"
@@ -684,9 +705,9 @@ function VoidDialog({
 
   async function submit(values: { reason: string }) {
     setError("");
-    const token = await csrf();
     setSaving(true);
     try {
+      const token = await csrf();
       const result = await api.POST("/api/funds/invoices/{id}/void", {
         params: { path: { id: invoice.id! } },
         headers: { [token.headerName ?? "X-CSRF-TOKEN"]: token.token ?? "" },
@@ -702,6 +723,8 @@ function VoidDialog({
         return;
       }
       onSaved();
+    } catch {
+      setError("网络中断或登录已失效，请刷新核对结果后再试。");
     } finally {
       setSaving(false);
     }
@@ -713,6 +736,10 @@ function VoidDialog({
       title={`作废发票 ${invoice.invoiceNumber ?? "（未开票）"}`}
       onCancel={onClose}
       onOk={() => form.submit()}
+      keyboard={!saving}
+      closable={!saving}
+      mask={{ closable: !saving }}
+      cancelButtonProps={{ disabled: saving }}
       confirmLoading={saving}
       okText="确认作废"
       cancelText="取消"
@@ -751,9 +778,9 @@ function RedFlushDialog({
     issuedOn: string;
   }) {
     setError("");
-    const token = await csrf();
     setSaving(true);
     try {
+      const token = await csrf();
       const result = await api.POST("/api/funds/invoices/{id}/red-flush", {
         params: { path: { id: invoice.id! } },
         headers: { [token.headerName ?? "X-CSRF-TOKEN"]: token.token ?? "" },
@@ -771,6 +798,8 @@ function RedFlushDialog({
         return;
       }
       onSaved();
+    } catch {
+      setError("网络中断或登录已失效，请刷新核对结果后再试。");
     } finally {
       setSaving(false);
     }
@@ -782,6 +811,10 @@ function RedFlushDialog({
       title={`红冲发票 ${invoice.invoiceNumber ?? ""}`}
       onCancel={onClose}
       onOk={() => form.submit()}
+      keyboard={!saving}
+      closable={!saving}
+      mask={{ closable: !saving }}
+      cancelButtonProps={{ disabled: saving }}
       confirmLoading={saving}
       okText="确认红冲"
       cancelText="取消"

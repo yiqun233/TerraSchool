@@ -1,3 +1,7 @@
+import { useFinanceRequest } from "../finance/useFinanceRequest";
+import { FinanceDateRange } from "../finance/FinanceDateRange";
+import { QueryContent } from "../../shared/ui/Page";
+import { financeAmount } from "../finance/financeDisplay";
 import { useSchoolId } from "../../app/school";
 import { useState } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
@@ -99,6 +103,7 @@ export function ReceiptReviewWorkspace({
     null,
   );
   const [error, setError] = useState("");
+  const batch = useFinanceRequest();
   const [busy, setBusy] = useState(false);
 
   const canCorrect = !!permissions?.grantedActions?.includes(
@@ -129,9 +134,10 @@ export function ReceiptReviewWorkspace({
     false,
   );
 
+  const validRange = !!range.from && !!range.to && range.from <= range.to;
   const reviews = useQuery({
     queryKey: ["receipt-reviews", current, range.from, range.to, mode],
-    enabled: !!current && !!range.from && !!range.to && range.from <= range.to,
+    enabled: !!current && validRange,
     queryFn: async ({ signal }) => {
       const { data, response } = await api.GET("/api/funds/receipt-reviews", {
         params: {
@@ -158,15 +164,36 @@ export function ReceiptReviewWorkspace({
       ? (reviews.data as ReceiptReviewDetail[] | undefined)
       : undefined;
 
-  async function confirmBatch() {
-    if (selected.length === 0) return;
+  const [checking, setChecking] = useState(false);
+  const selectable = new Set(
+    (details ?? [])
+      .filter((row) => row.status === "CONFIRMED" && !row.reviewed)
+      .map((row) => row.receiptId),
+  );
+  const canSubmit =
+    reviews.isSuccess &&
+    !reviews.isFetching &&
+    validRange &&
+    selected.length > 0 &&
+    selected.length <= 200 &&
+    selected.every((id) => selectable.has(id));
+  function resetSelection() {
+    setSelected([]);
     setError("");
-    const token = await csrf();
+    setChecking(false);
+  }
+  async function confirmBatch() {
+    if (!canSubmit || busy) return;
+    setError("");
     setBusy(true);
     try {
+      const token = await csrf();
       const result = await api.POST("/api/funds/receipt-reviews/batch", {
         headers: { [token.headerName ?? "X-CSRF-TOKEN"]: token.token ?? "" },
-        body: { requestId: newRequestId(), receiptIds: selected },
+        body: {
+          requestId: batch.idFor(current, selected),
+          receiptIds: selected,
+        },
       });
       if (!result.response.ok) {
         setError(await problemText(result.response, "批量审核失败"));
@@ -180,8 +207,11 @@ export function ReceiptReviewWorkspace({
           (data?.alreadyReviewedReceiptIds?.length ?? 0) +
           " 笔此前已审核",
       );
-      setSelected([]);
+      batch.complete();
+      resetSelection();
       void client.invalidateQueries({ queryKey: ["receipt-reviews"] });
+    } catch {
+      setError("审核结果未确认，请关闭弹窗并刷新列表核对后再试。");
     } finally {
       setBusy(false);
     }
@@ -234,11 +264,17 @@ export function ReceiptReviewWorkspace({
           <Space>
             <Button
               onClick={() => void reviews.refetch()}
+              disabled={!validRange}
               loading={reviews.isFetching}
             >
               刷新
             </Button>
-            <Button onClick={exportCsv}>导出 CSV</Button>
+            <Button
+              disabled={!reviews.isSuccess || !validRange}
+              onClick={exportCsv}
+            >
+              导出 CSV
+            </Button>
           </Space>
         }
       />
@@ -252,24 +288,18 @@ export function ReceiptReviewWorkspace({
               value: item.id,
               label: item.name,
             }))}
-            onChange={(value) => setSchoolId(value)}
+            onChange={(value) => {
+              resetSelection();
+              setSchoolId(value);
+            }}
           />
         )}
-        <Input
-          aria-label="开始日期"
-          type="date"
-          value={range.from}
-          onChange={(event) =>
-            setRange((value) => ({ ...value, from: event.target.value }))
-          }
-        />
-        <Input
-          aria-label="结束日期"
-          type="date"
-          value={range.to}
-          onChange={(event) =>
-            setRange((value) => ({ ...value, to: event.target.value }))
-          }
+        <FinanceDateRange
+          range={range}
+          onChange={(next) => {
+            resetSelection();
+            setRange(next);
+          }}
         />
         <Segmented
           value={mode}
@@ -279,7 +309,7 @@ export function ReceiptReviewWorkspace({
           ]}
           onChange={(value) => {
             setMode(value as "SUMMARY" | "DETAIL");
-            setSelected([]);
+            resetSelection();
           }}
         />
         {canCorrect ? null : (
@@ -289,169 +319,211 @@ export function ReceiptReviewWorkspace({
         )}
       </Toolbar>
       {error ? <Alert type="error" showIcon title={error} /> : null}
-      {reviews.error ? (
-        <Alert type="error" showIcon title={reviews.error.message} />
-      ) : null}
-      {mode === "SUMMARY" ? (
-        <Table<ReceiptReviewSummary>
-          rowKey={(row) =>
-            row.day +
-            "-" +
-            row.method +
-            "-" +
-            row.schoolId +
-            "-" +
-            (row.campusId ?? "none")
-          }
-          size="small"
-          loading={reviews.isFetching}
-          dataSource={summaries ?? []}
-          pagination={{ pageSize: 50, showSizeChanger: false }}
-          scroll={{ x: 720 }}
-          columns={[
-            { title: "收款日期", dataIndex: "day" },
-            {
-              title: "收款方式",
-              dataIndex: "method",
-              render: (value: string) => methods.label(value),
-            },
-            { title: "学校", dataIndex: "schoolName" },
-            {
-              title: "校区",
-              dataIndex: "campusName",
-              render: (value: string) => value || "未分配校区",
-            },
-            {
-              title: "笔数",
-              dataIndex: "receiptCount",
-              align: "right",
-              className: "ts-numeric",
-            },
-            {
-              title: "金额",
-              dataIndex: "amount",
-              align: "right",
-              className: "ts-numeric",
-            },
-          ]}
-        />
-      ) : (
-        <Table<ReceiptReviewDetail>
-          rowKey="receiptId"
-          size="small"
-          loading={reviews.isFetching}
-          dataSource={details ?? []}
-          pagination={{ pageSize: 20, showSizeChanger: false }}
-          scroll={{ x: 1200 }}
-          rowSelection={{
-            selectedRowKeys: selected,
-            onChange: (keys) => setSelected(keys as string[]),
-            getCheckboxProps: (row) => ({
-              disabled: !!row.reviewed || row.status !== "CONFIRMED",
-            }),
-          }}
-          footer={() => (
-            <Space>
-              <Button
-                type="primary"
-                disabled={selected.length === 0}
-                loading={busy}
-                onClick={() => void confirmBatch()}
-              >
-                {"批量审核（" + selected.length + "）"}
-              </Button>
-              <Button
-                disabled={!details || details.length === 0}
-                onClick={() =>
-                  setSelected(
-                    (details ?? [])
-                      .filter(
-                        (row) => !row.reviewed && row.status === "CONFIRMED",
-                      )
-                      .map((row) => row.receiptId!)
-                      .slice(0, 200),
-                  )
-                }
-              >
-                选择待审核
-              </Button>
-              <Typography.Text type="secondary">
-                单次最多 200 笔；已审核的收款不会重复记审计
-              </Typography.Text>
-            </Space>
-          )}
-          columns={[
-            { title: "学员号", dataIndex: "studentNo" },
-            { title: "学员姓名", dataIndex: "studentName" },
-            {
-              title: "报名号",
-              dataIndex: "enrollmentNo",
-              render: (value: string) => value || "—",
-            },
-            {
-              title: "商品",
-              dataIndex: "productName",
-              render: (value: string) => value || "—",
-            },
-            { title: "学校", dataIndex: "schoolName" },
-            {
-              title: "校区",
-              dataIndex: "campusName",
-              render: (value: string) => value || "未分配校区",
-            },
-            {
-              title: "金额",
-              dataIndex: "amount",
-              align: "right",
-              className: "ts-numeric",
-            },
-            {
-              title: "方式",
-              dataIndex: "method",
-              render: (value: string) => methods.label(value),
-            },
-            { title: "到账日", dataIndex: "occurredOn" },
-            {
-              title: "单据状态",
-              dataIndex: "status",
-              render: (value: string) =>
-                value === "CONFIRMED" ? "已确认" : "已撤销",
-            },
-            {
-              title: "审核",
-              dataIndex: "reviewed",
-              render: (reviewed: boolean, row) =>
-                reviewed ? (
-                  <Tag color="green">已审核</Tag>
-                ) : row.status === "CONFIRMED" ? (
-                  <Tag>待审核</Tag>
-                ) : (
-                  <Tag color="red">无需审核</Tag>
-                ),
-            },
-            {
-              title: "审核日期",
-              dataIndex: "reviewedOn",
-              render: (value: string) => value || "—",
-            },
-            {
-              title: "审核人",
-              dataIndex: "reviewedBy",
-              render: (value: string) => value || "—",
-            },
-            {
-              title: "操作",
-              key: "actions",
-              render: (_, row) =>
-                row.reviewed && canCorrect ? (
-                  <Button size="small" onClick={() => setCorrecting(row)}>
-                    更正审核日期
-                  </Button>
-                ) : null,
-            },
-          ]}
-        />
-      )}
+      <QueryContent
+        embedded
+        errorTitle="收款审核数据加载失败"
+        error={reviews.error}
+        loading={reviews.isLoading}
+        onRetry={() => void reviews.refetch()}
+        invalid={validRange ? undefined : "请选择有效的起止日期"}
+      >
+        {" "}
+        {mode === "SUMMARY" ? (
+          <Table<ReceiptReviewSummary>
+            rowKey={(row) =>
+              row.day +
+              "-" +
+              row.method +
+              "-" +
+              row.schoolId +
+              "-" +
+              (row.campusId ?? "none")
+            }
+            size="small"
+            loading={reviews.isFetching}
+            dataSource={summaries ?? []}
+            pagination={{ pageSize: 50, showSizeChanger: false }}
+            scroll={{ x: 720 }}
+            columns={[
+              { title: "收款日期", dataIndex: "day" },
+              {
+                title: "收款方式",
+                dataIndex: "method",
+                render: (value: string) => methods.label(value),
+              },
+              { title: "学校", dataIndex: "schoolName" },
+              {
+                title: "校区",
+                dataIndex: "campusName",
+                render: (value: string) => value || "未分配校区",
+              },
+              {
+                title: "笔数",
+                dataIndex: "receiptCount",
+                align: "right",
+                className: "ts-numeric",
+              },
+              {
+                title: "金额",
+                dataIndex: "amount",
+                render: financeAmount,
+                align: "right",
+                className: "ts-numeric",
+              },
+            ]}
+          />
+        ) : (
+          <Table<ReceiptReviewDetail>
+            rowKey="receiptId"
+            size="small"
+            loading={reviews.isFetching}
+            dataSource={details ?? []}
+            pagination={{ pageSize: 20, showSizeChanger: false }}
+            scroll={{ x: 1200 }}
+            rowSelection={{
+              selectedRowKeys: selected,
+              onChange: (keys) => setSelected(keys as string[]),
+              getCheckboxProps: (row) => ({
+                disabled: !!row.reviewed || row.status !== "CONFIRMED",
+              }),
+            }}
+            footer={() => (
+              <Space wrap>
+                <Button
+                  type="primary"
+                  disabled={!canSubmit}
+                  loading={busy}
+                  onClick={() => {
+                    setError("");
+                    setChecking(true);
+                  }}
+                >
+                  {"批量审核（" + selected.length + "）"}
+                </Button>
+                <Button
+                  disabled={!details || details.length === 0}
+                  onClick={() =>
+                    setSelected(
+                      (details ?? [])
+                        .filter(
+                          (row) => !row.reviewed && row.status === "CONFIRMED",
+                        )
+                        .map((row) => row.receiptId!)
+                        .slice(0, 200),
+                    )
+                  }
+                >
+                  选择待审核（最多 200 笔）
+                </Button>
+                <Typography.Text type="secondary">
+                  可跨页选择。单次最多 200 笔，已审核的收款不可重复选择。
+                </Typography.Text>
+              </Space>
+            )}
+            columns={[
+              { title: "学员号", dataIndex: "studentNo" },
+              { title: "学员姓名", dataIndex: "studentName" },
+              {
+                title: "报名号",
+                dataIndex: "enrollmentNo",
+                render: (value: string) => value || "—",
+              },
+              {
+                title: "商品",
+                dataIndex: "productName",
+                render: (value: string) => value || "—",
+              },
+              { title: "学校", dataIndex: "schoolName" },
+              {
+                title: "校区",
+                dataIndex: "campusName",
+                render: (value: string) => value || "未分配校区",
+              },
+              {
+                title: "金额",
+                dataIndex: "amount",
+                render: financeAmount,
+                align: "right",
+                className: "ts-numeric",
+              },
+              {
+                title: "方式",
+                dataIndex: "method",
+                render: (value: string) => methods.label(value),
+              },
+              { title: "到账日", dataIndex: "occurredOn" },
+              {
+                title: "单据状态",
+                dataIndex: "status",
+                render: (value: string) =>
+                  value === "CONFIRMED" ? "已确认" : "已撤销",
+              },
+              {
+                title: "审核",
+                dataIndex: "reviewed",
+                render: (reviewed: boolean, row) =>
+                  reviewed ? (
+                    <Tag color="green">已审核</Tag>
+                  ) : row.status === "CONFIRMED" ? (
+                    <Tag>待审核</Tag>
+                  ) : (
+                    <Tag color="red">无需审核</Tag>
+                  ),
+              },
+              {
+                title: "审核日期",
+                dataIndex: "reviewedOn",
+                render: (value: string) => value || "—",
+              },
+              {
+                title: "审核人",
+                dataIndex: "reviewedBy",
+                render: (value: string) => value || "—",
+              },
+              {
+                title: "操作",
+                key: "actions",
+                render: (_, row) =>
+                  row.reviewed && canCorrect ? (
+                    <Button size="small" onClick={() => setCorrecting(row)}>
+                      更正审核日期
+                    </Button>
+                  ) : null,
+              },
+            ]}
+          />
+        )}
+      </QueryContent>{" "}
+      <Modal
+        open={checking}
+        title="确认批量审核收款？"
+        keyboard={!busy}
+        mask={{ closable: !busy }}
+        closable={!busy}
+        cancelButtonProps={{ disabled: busy }}
+        onCancel={() => setChecking(false)}
+        okText="确认审核"
+        cancelText="取消"
+        okButtonProps={{ disabled: !canSubmit }}
+        confirmLoading={busy}
+        onOk={() => void confirmBatch()}
+      >
+        <p>
+          {schools.find((s) => s.id === current)?.name} · {range.from} 至{" "}
+          {range.to}
+        </p>
+        <p>
+          本次将审核 {selected.length}{" "}
+          笔收款并记录审核日期。更正日期需要单独授权。
+        </p>
+        {!canSubmit && (
+          <Alert
+            type="warning"
+            title="列表正在刷新或所选收款已发生变化，请返回核对。"
+          />
+        )}
+        {error && <Alert type="error" title={error} />}
+      </Modal>
       {correcting ? (
         <CorrectDateDialog
           row={correcting}
@@ -481,9 +553,9 @@ function CorrectDateDialog({
 
   async function submit(values: { reviewedOn: string; reason: string }) {
     setError("");
-    const token = await csrf();
     setSaving(true);
     try {
+      const token = await csrf();
       const result = await api.POST("/api/funds/receipts/{id}/review-date", {
         params: { path: { id: row.receiptId! } },
         headers: { [token.headerName ?? "X-CSRF-TOKEN"]: token.token ?? "" },
@@ -498,6 +570,8 @@ function CorrectDateDialog({
         return;
       }
       onSaved();
+    } catch {
+      setError("网络中断或登录已失效，请刷新核对结果后再试。");
     } finally {
       setSaving(false);
     }
@@ -509,6 +583,10 @@ function CorrectDateDialog({
       title={"更正审核日期 · " + (row.studentName ?? "")}
       onCancel={onClose}
       onOk={() => form.submit()}
+      keyboard={!saving}
+      closable={!saving}
+      mask={{ closable: !saving }}
+      cancelButtonProps={{ disabled: saving }}
       confirmLoading={saving}
       okText="确认更正"
       cancelText="取消"

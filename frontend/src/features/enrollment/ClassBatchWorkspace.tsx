@@ -1,12 +1,12 @@
+import { BatchFields } from "./BatchFields";
 import { EnrollmentSnapshot } from "./EnrollmentForms";
 import { usePageActions } from "../../app/session";
 import { useSchoolId } from "../../app/school";
-import { useState } from "react";
+import { useState, useRef } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import {
   Alert,
   Button,
-  Input,
   InputNumber,
   Popconfirm,
   Select,
@@ -136,6 +136,18 @@ export function ClassBatchWorkspace({
   const actions = usePageActions();
   const canCollect = !actions || actions.includes("FUNDS_RECEIPT");
   const [message, setMessage] = useState("");
+  const requests = useRef(new Map<string, string>());
+  function requestFor(key: string, body: unknown) {
+    const signature = JSON.stringify([key, body]);
+    const id = requests.current.get(signature) ?? newRequestId();
+    requests.current.set(signature, id);
+    return id;
+  }
+  function clearRequest(id: string) {
+    for (const [signature, value] of requests.current) {
+      if (value === id) requests.current.delete(signature);
+    }
+  }
   const queryClient = useQueryClient();
 
   const capabilities = useQuery({
@@ -183,15 +195,30 @@ export function ClassBatchWorkspace({
         }));
       if (!current) throw new Error("请选择学校");
       if (!studentId.trim()) throw new Error("请填写学员编号");
+      if (!enrolledOn) throw new Error("请选择报名日期");
+      if (items.length !== rows.length)
+        throw new Error("请补齐每行的班级和价格，或删除多余行。");
+      if (new Set(items.map((item) => item.classId)).size !== items.length)
+        throw new Error("同一班级不能重复报名。");
       if (items.length < 2) throw new Error("至少选择两个班");
-      return (await postJson("/api/enrollment/class-batches", {
-        requestId: newRequestId(),
+      const requestId = requestFor("create", [
+        current,
+        studentId,
+        campusId,
+        consultantId,
+        enrolledOn,
+        items,
+      ]);
+      const result = (await postJson("/api/enrollment/class-batches", {
+        requestId,
         studentId: studentId.trim(),
         campusId: campusId.trim() || null,
         consultantId: consultantId.trim() || null,
         enrolledOn,
         items,
       })) as BatchView;
+      clearRequest(requestId);
+      return result;
     },
     onSuccess: (data) => {
       setCreated(data);
@@ -218,10 +245,13 @@ export function ClassBatchWorkspace({
         bankReference: null,
         valueDate: null,
       }));
-      return (await postJson(
+      const requestId = requestFor(batch.id, items);
+      const result = (await postJson(
         `/api/enrollment/class-batches/${batch.id}/collections`,
-        { requestId: newRequestId(), items },
+        { requestId, items },
       )) as CollectResult[];
+      clearRequest(requestId);
+      return result;
     },
     onSuccess: (data) => {
       setCollecting(undefined);
@@ -411,10 +441,12 @@ export function ClassBatchWorkspace({
                   "¥" + total,
                 ].join(" · ")}
                 onConfirm={() => collect.mutate(collecting)}
+                okText="确认登记"
+                cancelText="返回核对"
               >
                 <Button
                   type="primary"
-                  disabled={!Number(total)}
+                  disabled={!Number(total) || collect.isPending}
                   loading={collect.isPending}
                 >
                   确认收款
@@ -485,6 +517,16 @@ export function ClassBatchWorkspace({
             }))}
             onChange={(value) => {
               setSchoolId(value);
+              setStudentId("");
+              setCampusId("");
+              setConsultantId("");
+              setRows(
+                Array.from({ length: 2 }, () => ({
+                  classId: "",
+                  priceVersionId: "",
+                })),
+              );
+              setMessage("");
               setPage(0);
               setCreated(undefined);
             }}
@@ -497,84 +539,26 @@ export function ClassBatchWorkspace({
           head={<Typography.Text strong>新建按班报名批次</Typography.Text>}
         >
           <Space direction="vertical" size={12} style={{ width: "100%" }}>
-            <Space wrap>
-              <Input
-                aria-label="学员编号"
-                placeholder="学员编号（UUID）"
-                style={{ width: 300 }}
-                value={studentId}
-                onChange={(event) => setStudentId(event.target.value)}
+            {current && (
+              <BatchFields
+                schoolId={current}
+                student={studentId}
+                campus={campusId}
+                consultant={consultantId}
+                date={enrolledOn}
+                rows={rows}
+                busy={create.isPending}
+                onStudent={setStudentId}
+                onConsultant={setConsultantId}
+                onCampus={setCampusId}
+                onDate={setEnrolledOn}
+                onRows={setRows}
               />
-              <Input
-                aria-label="校区编号"
-                placeholder="校区编号（可空，默认学员校区）"
-                style={{ width: 260 }}
-                value={campusId}
-                onChange={(event) => setCampusId(event.target.value)}
-              />
-              <Input
-                aria-label="顾问编号"
-                placeholder="顾问账号编号（可空）"
-                style={{ width: 220 }}
-                value={consultantId}
-                onChange={(event) => setConsultantId(event.target.value)}
-              />
-              <Input
-                aria-label="报名日期"
-                type="date"
-                value={enrolledOn}
-                onChange={(event) => setEnrolledOn(event.target.value)}
-              />
-            </Space>
-            {rows.map((row, index) => (
-              <Space key={index} wrap>
-                <Input
-                  aria-label={`第 ${index + 1} 个班编号`}
-                  placeholder="班级编号（UUID）"
-                  style={{ width: 300 }}
-                  value={row.classId}
-                  onChange={(event) =>
-                    setRows(
-                      rows.map((item, position) =>
-                        position === index
-                          ? { ...item, classId: event.target.value }
-                          : item,
-                      ),
-                    )
-                  }
-                />
-                <Input
-                  aria-label={`第 ${index + 1} 个价格版本`}
-                  placeholder="价格版本编号（UUID）"
-                  style={{ width: 300 }}
-                  value={row.priceVersionId}
-                  onChange={(event) =>
-                    setRows(
-                      rows.map((item, position) =>
-                        position === index
-                          ? { ...item, priceVersionId: event.target.value }
-                          : item,
-                      ),
-                    )
-                  }
-                />
-                {rows.length > 2 ? (
-                  <Button
-                    danger
-                    size="small"
-                    onClick={() =>
-                      setRows(rows.filter((_, position) => position !== index))
-                    }
-                  >
-                    删除
-                  </Button>
-                ) : null}
-              </Space>
-            ))}
+            )}
             <Space>
               <Button
                 size="small"
-                disabled={rows.length >= 10}
+                disabled={create.isPending || rows.length >= 10}
                 onClick={() =>
                   setRows([...rows, { classId: "", priceVersionId: "" }])
                 }
@@ -595,6 +579,7 @@ export function ClassBatchWorkspace({
 
             {created ? (
               <Table
+                scroll={{ x: 720 }}
                 rowKey={(row) => row.enrollmentId}
                 dataSource={created.items}
                 pagination={false}
@@ -637,10 +622,10 @@ export function ClassBatchWorkspace({
           />
         ) : (
           <Table
+            scroll={{ x: 720 }}
             rowKey={(row) => row.id}
             loading={batches.isPending}
             dataSource={batches.data?.items ?? []}
-            scroll={{ x: 780 }}
             columns={columns}
             locale={{ emptyText: "还没有按班报名批次" }}
             pagination={{
@@ -709,7 +694,11 @@ function BatchEnrollment({
       headEnd={<Button onClick={back}>返回批次</Button>}
     >
       {detail.error ? (
-        <Alert type="error" title={detail.error.message} />
+        <Alert
+          type="error"
+          title={detail.error.message}
+          action={<Button onClick={() => void detail.refetch()}>重试</Button>}
+        />
       ) : detail.data ? (
         <EnrollmentSnapshot
           record={detail.data}
@@ -718,7 +707,13 @@ function BatchEnrollment({
       ) : (
         <LoadingBlock>正在读取报名详情…</LoadingBlock>
       )}
-      {unpaid.error && <Alert type="warning" title={unpaid.error.message} />}
+      {unpaid.error && (
+        <Alert
+          type="warning"
+          title={unpaid.error.message}
+          action={<Button onClick={() => void unpaid.refetch()}>重试</Button>}
+        />
+      )}
     </Panel>
   );
 }

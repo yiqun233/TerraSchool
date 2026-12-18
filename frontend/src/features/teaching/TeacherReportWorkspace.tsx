@@ -1,3 +1,4 @@
+import { FinanceDateRange } from "../finance/FinanceDateRange";
 import { useSchoolId } from "../../app/school";
 import { useState } from "react";
 import type { ColumnsType } from "antd/es/table";
@@ -113,6 +114,11 @@ export function TeacherReportWorkspace({
     },
   });
 
+  const validRange =
+    !!from &&
+    !!to &&
+    from <= to &&
+    Date.parse(to) - Date.parse(from) <= 365 * 86400000;
   const achievement = useQuery({
     queryKey: [
       "teacher-report-achievement",
@@ -121,11 +127,7 @@ export function TeacherReportWorkspace({
       to,
       teacherId,
     ],
-    enabled:
-      tab === "achievement" &&
-      Boolean(effectiveSchool) &&
-      Boolean(from) &&
-      Boolean(to),
+    enabled: tab === "achievement" && Boolean(effectiveSchool) && validRange,
     queryFn: async ({ signal }): Promise<AchievementReport> => {
       const { data, response } = await api.GET(
         "/api/teaching/reports/teacher-achievement",
@@ -152,11 +154,7 @@ export function TeacherReportWorkspace({
 
   const workload = useQuery({
     queryKey: ["teacher-report-workload", effectiveSchool, from, to, teacherId],
-    enabled:
-      tab === "workload" &&
-      Boolean(effectiveSchool) &&
-      Boolean(from) &&
-      Boolean(to),
+    enabled: tab === "workload" && Boolean(effectiveSchool) && validRange,
     queryFn: async ({ signal }): Promise<WorkloadReport> => {
       const { data, response } = await api.GET(
         "/api/teaching/reports/teacher-workload",
@@ -203,15 +201,26 @@ export function TeacherReportWorkspace({
     },
   });
 
+  const active = { achievement, workload, daily }[tab];
+  const valid = tab === "daily" ? !!day : validRange;
+  const [exporting, setExporting] = useState(false);
   async function exportDaily() {
-    if (!effectiveSchool) return;
-    const query = new URLSearchParams({ schoolId: effectiveSchool, date: day });
-    if (teacherId) query.set("teacherId", teacherId);
-    const ok = await downloadCsv(
-      `/api/teaching/reports/teacher-daily/export?${query.toString()}`,
-      `教师每日安排-${day}.csv`,
-    );
-    if (ok) setExported(`已导出 ${day} 的每日安排`);
+    if (!effectiveSchool || !daily.isSuccess || exporting) return;
+    setExporting(true);
+    try {
+      const query = new URLSearchParams({
+        schoolId: effectiveSchool,
+        date: day,
+      });
+      if (teacherId) query.set("teacherId", teacherId);
+      const ok = await downloadCsv(
+        `/api/teaching/reports/teacher-daily/export?${query.toString()}`,
+        `教师每日安排-${day}.csv`,
+      );
+      if (ok) setExported("已导出 " + day + " 的每日安排");
+    } finally {
+      setExporting(false);
+    }
   }
 
   if (capabilities.isPending)
@@ -376,18 +385,13 @@ export function TeacherReportWorkspace({
   function rangeToolbar() {
     return (
       <Space wrap>
-        <Input
-          type="date"
-          aria-label="开始日期"
-          value={from}
-          onChange={(event) => setFrom(event.target.value)}
-        />
-        <Typography.Text type="secondary">至</Typography.Text>
-        <Input
-          type="date"
-          aria-label="结束日期"
-          value={to}
-          onChange={(event) => setTo(event.target.value)}
+        <FinanceDateRange
+          range={{ from, to }}
+          onChange={(next) => {
+            setExported("");
+            setFrom(next.from);
+            setTo(next.to);
+          }}
         />
       </Space>
     );
@@ -400,11 +404,9 @@ export function TeacherReportWorkspace({
         description="按教师看课次、课时、出勤、课消与工作量；只读报表，跨度最多 366 天。"
         actions={
           <Button
-            onClick={() => {
-              void achievement.refetch();
-              void workload.refetch();
-              void daily.refetch();
-            }}
+            disabled={!valid}
+            loading={active.isFetching}
+            onClick={() => void active.refetch()}
           >
             刷新
           </Button>
@@ -436,7 +438,10 @@ export function TeacherReportWorkspace({
           placeholder="全部教师"
           value={teacherId ?? ""}
           options={teacherOptions}
-          onChange={(value) => setTeacherId(value ? value : undefined)}
+          onChange={(value) => {
+            setExported("");
+            setTeacherId(value || undefined);
+          }}
         />
         {tab === "daily" ? (
           <Space wrap>
@@ -444,13 +449,18 @@ export function TeacherReportWorkspace({
               type="date"
               aria-label="安排日期"
               value={day}
-              onChange={(event) => setDay(event.target.value)}
+              onChange={(event) => {
+                setExported("");
+                setDay(event.target.value);
+              }}
             />
             {canExport ? (
               <Button
                 onClick={() => void exportDaily()}
-                loading={false}
-                disabled={!effectiveSchool}
+                loading={exporting}
+                disabled={
+                  !effectiveSchool || !daily.isSuccess || daily.isFetching
+                }
               >
                 导出 CSV
               </Button>
@@ -460,6 +470,23 @@ export function TeacherReportWorkspace({
           rangeToolbar()
         )}
       </Toolbar>
+      {teachers.error && (
+        <Alert
+          type="warning"
+          title="教师选项加载失败"
+          action={<Button onClick={() => void teachers.refetch()}>重试</Button>}
+        />
+      )}
+      {!valid && (
+        <Alert
+          type="warning"
+          title={
+            tab === "daily"
+              ? "请选择安排日期"
+              : "请选择有效的起止日期，最多 366 天"
+          }
+        />
+      )}
       {exported ? (
         <Alert
           type="success"
@@ -472,54 +499,67 @@ export function TeacherReportWorkspace({
       ) : null}
       <Tabs
         activeKey={tab}
-        onChange={(key) => setTab(key as TabKey)}
+        onChange={(key) => {
+          setExported("");
+          setTab(key as TabKey);
+        }}
         items={[
           {
             key: "achievement",
             label: "教师业绩",
             children: (
               <>
-                <StatStrip
-                  items={[
-                    { label: "教师数", value: achievementRows.length },
-                    { label: "课次合计", value: achievementTotals.lessons },
-                    {
-                      label: "课时合计",
-                      value: achievementTotals.hours.toFixed(2),
-                    },
-                    {
-                      label: "课消金额合计",
-                      value: `¥${achievementTotals.consumption.toFixed(2)}`,
-                    },
-                    {
-                      label: "活动酬劳合计",
-                      value: `¥${achievementTotals.activityPay.toFixed(2)}`,
-                    },
-                  ]}
-                />
-                <Panel ariaLabel="教师业绩">
-                  {achievement.error ? (
-                    <StateBlock
-                      title="教师业绩加载失败"
-                      hint={achievement.error.message}
-                      action={
-                        <Button onClick={() => void achievement.refetch()}>
-                          重试
-                        </Button>
-                      }
-                    />
-                  ) : (
-                    <Table<AchievementRow>
-                      rowKey={(row) => row.teacherId ?? "unassigned"}
-                      loading={achievement.isPending}
-                      dataSource={achievementRows}
-                      columns={achievementColumns}
-                      locale={{ emptyText: "该区间没有课次或活动" }}
-                      pagination={false}
-                      size="middle"
-                    />
-                  )}
-                </Panel>
+                {valid && (
+                  <>
+                    {achievement.isSuccess && (
+                      <StatStrip
+                        items={[
+                          { label: "教师数", value: achievementRows.length },
+                          {
+                            label: "课次合计",
+                            value: achievementTotals.lessons,
+                          },
+                          {
+                            label: "课时合计",
+                            value: achievementTotals.hours.toFixed(2),
+                          },
+                          {
+                            label: "课消金额合计",
+                            value: `¥${achievementTotals.consumption.toFixed(2)}`,
+                          },
+                          {
+                            label: "活动酬劳合计",
+                            value: `¥${achievementTotals.activityPay.toFixed(2)}`,
+                          },
+                        ]}
+                      />
+                    )}
+                    <Panel ariaLabel="教师业绩">
+                      {achievement.error ? (
+                        <StateBlock
+                          title="教师业绩加载失败"
+                          hint={achievement.error.message}
+                          action={
+                            <Button onClick={() => void achievement.refetch()}>
+                              重试
+                            </Button>
+                          }
+                        />
+                      ) : (
+                        <Table<AchievementRow>
+                          scroll={{ x: 1050 }}
+                          rowKey={(row) => row.teacherId ?? "unassigned"}
+                          loading={achievement.isPending}
+                          dataSource={achievementRows}
+                          columns={achievementColumns}
+                          locale={{ emptyText: "该区间没有课次或活动" }}
+                          pagination={false}
+                          size="middle"
+                        />
+                      )}
+                    </Panel>
+                  </>
+                )}
               </>
             ),
           },
@@ -528,47 +568,54 @@ export function TeacherReportWorkspace({
             label: "工作量",
             children: (
               <>
-                <StatStrip
-                  items={[
-                    { label: "教师数", value: workloadRows.length },
-                    { label: "课次合计", value: workloadTotals.lessons },
-                    {
-                      label: "课时合计",
-                      value: workloadTotals.hours.toFixed(2),
-                    },
-                    {
-                      label: "活动时长（分钟）",
-                      value: workloadTotals.minutes,
-                    },
-                    {
-                      label: "请假时长（小时）",
-                      value: workloadTotals.leaveHours.toFixed(2),
-                    },
-                  ]}
-                />
-                <Panel ariaLabel="教师工作量">
-                  {workload.error ? (
-                    <StateBlock
-                      title="教师工作量加载失败"
-                      hint={workload.error.message}
-                      action={
-                        <Button onClick={() => void workload.refetch()}>
-                          重试
-                        </Button>
-                      }
-                    />
-                  ) : (
-                    <Table<WorkloadRow>
-                      rowKey={(row) => row.teacherId ?? "unassigned"}
-                      loading={workload.isPending}
-                      dataSource={workloadRows}
-                      columns={workloadColumns}
-                      locale={{ emptyText: "该区间没有课次或活动" }}
-                      pagination={false}
-                      size="middle"
-                    />
-                  )}
-                </Panel>
+                {valid && (
+                  <>
+                    {workload.isSuccess && (
+                      <StatStrip
+                        items={[
+                          { label: "教师数", value: workloadRows.length },
+                          { label: "课次合计", value: workloadTotals.lessons },
+                          {
+                            label: "课时合计",
+                            value: workloadTotals.hours.toFixed(2),
+                          },
+                          {
+                            label: "活动时长（分钟）",
+                            value: workloadTotals.minutes,
+                          },
+                          {
+                            label: "请假时长（小时）",
+                            value: workloadTotals.leaveHours.toFixed(2),
+                          },
+                        ]}
+                      />
+                    )}
+                    <Panel ariaLabel="教师工作量">
+                      {workload.error ? (
+                        <StateBlock
+                          title="教师工作量加载失败"
+                          hint={workload.error.message}
+                          action={
+                            <Button onClick={() => void workload.refetch()}>
+                              重试
+                            </Button>
+                          }
+                        />
+                      ) : (
+                        <Table<WorkloadRow>
+                          scroll={{ x: 1050 }}
+                          rowKey={(row) => row.teacherId ?? "unassigned"}
+                          loading={workload.isPending}
+                          dataSource={workloadRows}
+                          columns={workloadColumns}
+                          locale={{ emptyText: "该区间没有课次或活动" }}
+                          pagination={false}
+                          size="middle"
+                        />
+                      )}
+                    </Panel>
+                  </>
+                )}
               </>
             ),
           },
@@ -577,36 +624,46 @@ export function TeacherReportWorkspace({
             label: "每日安排",
             children: (
               <>
-                <StatStrip
-                  items={[
-                    { label: "课节数", value: dailyRows.length },
-                    { label: "教师数", value: daily.data?.teacherCount ?? 0 },
-                    { label: "在班学员数合计", value: dailyStudents },
-                  ]}
-                />
-                <Panel ariaLabel="教师每日安排">
-                  {daily.error ? (
-                    <StateBlock
-                      title="每日安排加载失败"
-                      hint={daily.error.message}
-                      action={
-                        <Button onClick={() => void daily.refetch()}>
-                          重试
-                        </Button>
-                      }
-                    />
-                  ) : (
-                    <Table<DailyLesson>
-                      rowKey={(row) => row.lessonId!}
-                      loading={daily.isPending}
-                      dataSource={dailyRows}
-                      columns={dailyColumns}
-                      locale={{ emptyText: `${day} 没有排课` }}
-                      pagination={false}
-                      size="middle"
-                    />
-                  )}
-                </Panel>
+                {valid && (
+                  <>
+                    {daily.isSuccess && (
+                      <StatStrip
+                        items={[
+                          { label: "课节数", value: dailyRows.length },
+                          {
+                            label: "教师数",
+                            value: daily.data?.teacherCount ?? 0,
+                          },
+                          { label: "在班学员数合计", value: dailyStudents },
+                        ]}
+                      />
+                    )}
+                    <Panel ariaLabel="教师每日安排">
+                      {daily.error ? (
+                        <StateBlock
+                          title="每日安排加载失败"
+                          hint={daily.error.message}
+                          action={
+                            <Button onClick={() => void daily.refetch()}>
+                              重试
+                            </Button>
+                          }
+                        />
+                      ) : (
+                        <Table<DailyLesson>
+                          scroll={{ x: 1050 }}
+                          rowKey={(row) => row.lessonId!}
+                          loading={daily.isPending}
+                          dataSource={dailyRows}
+                          columns={dailyColumns}
+                          locale={{ emptyText: `${day} 没有排课` }}
+                          pagination={false}
+                          size="middle"
+                        />
+                      )}
+                    </Panel>
+                  </>
+                )}
               </>
             ),
           },

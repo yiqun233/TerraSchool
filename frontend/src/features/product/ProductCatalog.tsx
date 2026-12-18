@@ -1,3 +1,4 @@
+import { QueryContent } from "../../shared/ui/Page";
 import { useSchoolId } from "../../app/school";
 import { useEffect, useRef, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
@@ -99,7 +100,7 @@ export function ProductCatalogWorkspace({
   );
   const catalog = useQuery({
     queryKey: ["product-catalog", current],
-    enabled: !!current,
+    enabled: !!school && !!capabilities.data?.canRead && !capabilities.error,
     queryFn: async ({ signal }) => {
       const { data, response } = await api.GET("/api/product/catalog", {
         params: { query: { schoolId: current! } },
@@ -140,7 +141,7 @@ export function ProductCatalogWorkspace({
       <PageState
         title="课程与产品"
         stateTitle="没有课程产品读取权限"
-        stateHint="需要 PRODUCT_READ 权限；请联系机构管理员在“账号与权限”中开通。"
+        stateHint="请联系管理员开通课程与产品查看权限。"
       />
     );
   const schools = capabilities.data.schools ?? [];
@@ -153,6 +154,14 @@ export function ProductCatalogWorkspace({
       />
     );
 
+  if (!school)
+    return (
+      <PageState
+        title="课程与产品"
+        stateTitle="当前学校不在课程产品查看范围内"
+        stateHint="请切换学校或联系管理员。"
+      />
+    );
   return (
     <Page>
       <PageHeader
@@ -160,7 +169,7 @@ export function ProductCatalogWorkspace({
         description="课程、产品组与价格按学校维护。价格与课时由服务端校验，发布后不可改写；历史版本保留。"
         actions={
           <>
-            {school?.maintainable ? (
+            {school?.maintainable && catalog.isSuccess ? (
               <>
                 <Button
                   onClick={() => {
@@ -212,211 +221,235 @@ export function ProductCatalogWorkspace({
           />
         )}
         <Typography.Text type="secondary">
-          价格与课时由服务端校验，发布后不可改写
+          {catalog.isSuccess
+            ? "课程 " +
+              (catalog.data.curricula?.length ?? 0) +
+              " 门 · 产品组 " +
+              (catalog.data.groups?.length ?? 0) +
+              " 个 · 产品 " +
+              (catalog.data.products?.length ?? 0) +
+              " 个"
+            : null}
         </Typography.Text>
       </Toolbar>
       {error ? <Alert title={error} type="error" showIcon /> : null}
-      {catalog.error ? (
-        <Alert title={catalog.error.message} type="error" />
-      ) : null}
-      <Panel
-        head={
-          <span style={{ fontSize: "var(--ts-font-section)", fontWeight: 600 }}>
-            课程
-          </span>
-        }
+      <QueryContent
+        embedded
+        error={catalog.error}
+        errorTitle="课程与产品加载失败"
+        loading={catalog.isLoading}
+        onRetry={() => void catalog.refetch()}
       >
-        <Table
-          rowKey="id"
-          size="small"
-          loading={catalog.isPending}
-          dataSource={catalog.data?.curricula ?? []}
-          pagination={false}
-          columns={[
-            { title: "名称", dataIndex: "name" },
-            { title: "类型", dataIndex: "category" },
-            { title: "科目", dataIndex: "subject" },
-            {
-              title: "状态",
-              dataIndex: "active",
-              render: (active: boolean) =>
-                active ? (
-                  <StatusTag tone="ok">启用</StatusTag>
-                ) : (
-                  <StatusTag tone="neutral">停用</StatusTag>
-                ),
-            },
-          ]}
-          locale={{ emptyText: "该学校还没有课程" }}
-        />
-      </Panel>
-      <Panel
-        head={
-          <span style={{ fontSize: "var(--ts-font-section)", fontWeight: 600 }}>
-            产品组
-          </span>
-        }
-      >
-        <Table
-          rowKey="id"
-          size="small"
-          loading={catalog.isPending}
-          dataSource={catalog.data?.groups ?? []}
-          pagination={false}
-          columns={[
-            { title: "名称", dataIndex: "name" },
-            {
-              title: "状态",
-              dataIndex: "active",
-              render: (active: boolean) =>
-                active ? (
-                  <StatusTag tone="ok">启用</StatusTag>
-                ) : (
-                  <StatusTag tone="neutral">停用</StatusTag>
-                ),
-            },
-            {
-              // 编辑入口属于产品组本身：之前它挂在课程表上，点“编辑”会用课程 id 去改产品组。
-              title: "操作",
-              render: (_: unknown, group: ProductGroup) =>
-                school?.maintainable ? (
-                  <Button size="small" onClick={() => setEditingGroup(group)}>
-                    编辑
-                  </Button>
-                ) : null,
-            },
-          ]}
-          locale={{ emptyText: "该学校还没有产品组" }}
-        />
-      </Panel>
-      <Panel
-        head={
-          <span style={{ fontSize: "var(--ts-font-section)", fontWeight: 600 }}>
-            产品与价格
-          </span>
-        }
-      >
-        <Table
-          rowKey="id"
-          size="small"
-          loading={catalog.isPending}
-          dataSource={catalog.data?.products ?? []}
-          scroll={{ x: 900 }}
-          pagination={false}
-          columns={[
-            { title: "产品", dataIndex: "name" },
-            { title: "课程", dataIndex: "curriculumName" },
-            {
-              title: "产品组",
-              render: (_: unknown, product: CourseProduct) =>
-                school?.maintainable ? (
-                  <ProductGroupAssigner
-                    product={product}
-                    groups={catalog.data?.groups ?? []}
-                    onChanged={() => void catalog.refetch()}
-                    onUnauthorized={onUnauthorized}
-                  />
-                ) : (
-                  (product.groupName ?? "未分组")
-                ),
-            },
-            {
-              title: "课程组合",
-              render: (_: unknown, product: CourseProduct) =>
-                school?.maintainable ? (
-                  <Button size="small" onClick={() => setCurriculaFor(product)}>
-                    {(product.curricula ?? []).length > 1
-                      ? `${(product.curricula ?? []).length} 门课程`
-                      : "课程组合"}
-                  </Button>
-                ) : (
-                  (product.curricula ?? [])
-                    .map((item) => item.curriculumName)
-                    .join("、") || product.curriculumName
-                ),
-            },
-            {
-              title: "可售校区",
-              render: (_: unknown, product: CourseProduct) =>
-                school?.maintainable ? (
-                  <Button size="small" onClick={() => setCampusFor(product)}>
-                    可售校区
-                  </Button>
-                ) : (
-                  "全部校区"
-                ),
-            },
-            {
-              title: "结算模式",
-              dataIndex: "settlementMode",
-              render: (mode: number) => MODE_LABEL[mode] ?? mode,
-            },
-            {
-              title: "当前价格",
-              render: (_: unknown, product: CourseProduct) =>
-                product.publishedPrice
-                  ? product.publishedPrice.price === "0.00" &&
-                    product.publishedPrice.hours === "0.00"
-                    ? `仅服务费 ${product.publishedPrice.serviceFee} 元`
-                    : `${product.publishedPrice.price} 元 / ${product.publishedPrice.hours} 课时`
-                  : "未发布",
-            },
-            {
-              title: "状态",
-              dataIndex: "active",
-              render: (active: boolean) =>
-                active ? (
-                  <StatusTag tone="ok">在售</StatusTag>
-                ) : (
-                  <StatusTag tone="neutral">停售</StatusTag>
-                ),
-            },
-            {
-              title: "操作",
-              key: "actions",
-              render: (_: unknown, product: CourseProduct) => (
-                <Space>
-                  {school?.maintainable ? (
+        <Panel
+          head={
+            <span
+              style={{ fontSize: "var(--ts-font-section)", fontWeight: 600 }}
+            >
+              课程
+            </span>
+          }
+        >
+          <Table
+            scroll={{ x: 680 }}
+            rowKey="id"
+            size="small"
+            loading={catalog.isFetching}
+            dataSource={catalog.data?.curricula ?? []}
+            pagination={false}
+            columns={[
+              { title: "名称", dataIndex: "name" },
+              { title: "类型", dataIndex: "category" },
+              { title: "科目", dataIndex: "subject" },
+              {
+                title: "状态",
+                dataIndex: "active",
+                render: (active: boolean) =>
+                  active ? (
+                    <StatusTag tone="ok">启用</StatusTag>
+                  ) : (
+                    <StatusTag tone="neutral">停用</StatusTag>
+                  ),
+              },
+            ]}
+            locale={{ emptyText: "该学校还没有课程" }}
+          />
+        </Panel>
+        <Panel
+          head={
+            <span
+              style={{ fontSize: "var(--ts-font-section)", fontWeight: 600 }}
+            >
+              产品组
+            </span>
+          }
+        >
+          <Table
+            scroll={{ x: 620 }}
+            rowKey="id"
+            size="small"
+            loading={catalog.isFetching}
+            dataSource={catalog.data?.groups ?? []}
+            pagination={false}
+            columns={[
+              { title: "名称", dataIndex: "name" },
+              {
+                title: "状态",
+                dataIndex: "active",
+                render: (active: boolean) =>
+                  active ? (
+                    <StatusTag tone="ok">启用</StatusTag>
+                  ) : (
+                    <StatusTag tone="neutral">停用</StatusTag>
+                  ),
+              },
+              {
+                // 编辑入口属于产品组本身：之前它挂在课程表上，点“编辑”会用课程 id 去改产品组。
+                title: "操作",
+                render: (_: unknown, group: ProductGroup) =>
+                  school?.maintainable ? (
+                    <Button size="small" onClick={() => setEditingGroup(group)}>
+                      编辑
+                    </Button>
+                  ) : null,
+              },
+            ]}
+            locale={{ emptyText: "该学校还没有产品组" }}
+          />
+        </Panel>
+        <Panel
+          head={
+            <span
+              style={{ fontSize: "var(--ts-font-section)", fontWeight: 600 }}
+            >
+              产品与价格
+            </span>
+          }
+        >
+          <Table
+            rowKey="id"
+            size="small"
+            loading={catalog.isFetching}
+            dataSource={catalog.data?.products ?? []}
+            scroll={{ x: 1100 }}
+            pagination={false}
+            columns={[
+              { title: "产品", dataIndex: "name" },
+              { title: "课程", dataIndex: "curriculumName" },
+              {
+                title: "产品组",
+                render: (_: unknown, product: CourseProduct) =>
+                  school?.maintainable ? (
+                    <ProductGroupAssigner
+                      product={product}
+                      groups={catalog.data?.groups ?? []}
+                      onChanged={() => void catalog.refetch()}
+                      onUnauthorized={onUnauthorized}
+                    />
+                  ) : (
+                    (product.groupName ?? "未分组")
+                  ),
+              },
+              {
+                title: "课程组合",
+                render: (_: unknown, product: CourseProduct) =>
+                  school?.maintainable ? (
                     <Button
                       size="small"
-                      onClick={() => setDraftingFor(product)}
+                      onClick={() => setCurriculaFor(product)}
                     >
-                      起草价格
+                      {(product.curricula ?? []).length > 1
+                        ? `${(product.curricula ?? []).length} 门课程`
+                        : "课程组合"}
                     </Button>
-                  ) : null}
-                  <Button size="small" onClick={() => setHistoryFor(product)}>
-                    价格版本
-                  </Button>
-                </Space>
-              ),
-            },
-          ]}
-          locale={{ emptyText: "该学校还没有产品" }}
-        />
-      </Panel>
-      {current ? (
-        <>
-          <ClassModelPanel
-            schoolId={current}
-            canMaintain={!!school?.maintainable}
-            onUnauthorized={onUnauthorized}
+                  ) : (
+                    (product.curricula ?? [])
+                      .map((item) => item.curriculumName)
+                      .join("、") || product.curriculumName
+                  ),
+              },
+              {
+                title: "可售校区",
+                render: (_: unknown, product: CourseProduct) =>
+                  school?.maintainable ? (
+                    <Button size="small" onClick={() => setCampusFor(product)}>
+                      可售校区
+                    </Button>
+                  ) : (
+                    "请向产品管理员确认"
+                  ),
+              },
+              {
+                title: "结算模式",
+                dataIndex: "settlementMode",
+                render: (mode: number) => MODE_LABEL[mode] ?? mode,
+              },
+              {
+                title: "当前价格",
+                render: (_: unknown, product: CourseProduct) =>
+                  product.publishedPrice
+                    ? product.publishedPrice.price === "0.00" &&
+                      product.publishedPrice.hours === "0.00"
+                      ? `仅服务费 ${product.publishedPrice.serviceFee} 元`
+                      : `${product.publishedPrice.price} 元 / ${product.publishedPrice.hours} 课时`
+                    : "未发布",
+              },
+              {
+                title: "状态",
+                dataIndex: "active",
+                render: (active: boolean) =>
+                  active ? (
+                    <StatusTag tone="ok">在售</StatusTag>
+                  ) : (
+                    <StatusTag tone="neutral">停售</StatusTag>
+                  ),
+              },
+              {
+                title: "操作",
+                key: "actions",
+                render: (_: unknown, product: CourseProduct) => (
+                  <Space>
+                    {school?.maintainable ? (
+                      <Button
+                        size="small"
+                        onClick={() => setDraftingFor(product)}
+                      >
+                        起草价格
+                      </Button>
+                    ) : null}
+                    <Button size="small" onClick={() => setHistoryFor(product)}>
+                      价格版本
+                    </Button>
+                  </Space>
+                ),
+              },
+            ]}
+            locale={{ emptyText: "该学校还没有产品" }}
           />
-          <CampusPricePanel
-            schoolId={current}
-            products={(catalog.data?.products ?? []).map((item) => ({
-              id: item.id!,
-              name: item.name!,
-            }))}
-            canMaintain={!!school?.maintainable}
-            onUnauthorized={onUnauthorized}
-          />
-          <GoodsPanel
-            schoolId={current}
-            canMaintain={!!school?.maintainable}
-            onUnauthorized={onUnauthorized}
-          />
-        </>
-      ) : null}
+        </Panel>
+        {current ? (
+          <>
+            <ClassModelPanel
+              schoolId={current}
+              canMaintain={!!school?.maintainable}
+              onUnauthorized={onUnauthorized}
+            />
+            <CampusPricePanel
+              schoolId={current}
+              products={(catalog.data?.products ?? []).map((item) => ({
+                id: item.id!,
+                name: item.name!,
+              }))}
+              canMaintain={!!school?.maintainable}
+              onUnauthorized={onUnauthorized}
+            />
+            <GoodsPanel
+              schoolId={current}
+              canMaintain={!!school?.maintainable}
+              onUnauthorized={onUnauthorized}
+            />
+          </>
+        ) : null}
+      </QueryContent>
       {creatingCurriculum ? (
         <CurriculumCreator
           schools={schools.filter((item) => item.maintainable)}
@@ -1185,76 +1218,82 @@ export function PriceHistory({
       onClose={onClose}
     >
       {error ? <Alert title={error} type="error" /> : null}
-      {versions.error ? (
-        <Alert title={versions.error.message} type="error" />
-      ) : null}
-      <Table
-        rowKey="id"
-        size="small"
-        loading={versions.isPending}
-        dataSource={versions.data ?? []}
-        pagination={false}
-        columns={[
-          { title: "版本", dataIndex: "versionNo" },
-          {
-            title: "价格/课时",
-            render: (_: unknown, version: PriceVersion) =>
-              version.price === "0.00" && version.hours === "0.00"
-                ? `仅服务费 ${version.serviceFee} 元`
-                : `${version.price} 元 / ${version.hours} 课时`,
-          },
-          {
-            title: "有效期",
-            render: (_: unknown, version: PriceVersion) =>
-              `${version.effectiveFrom} ~ ${version.effectiveTo ?? "长期"}`,
-          },
-          {
-            title: "状态",
-            dataIndex: "status",
-            render: (status: string) => (
-              <Tag
-                color={
-                  status === "PUBLISHED"
-                    ? "green"
-                    : status === "DRAFT"
-                      ? "blue"
-                      : undefined
-                }
-              >
-                {STATUS_LABEL[status] ?? status}
-              </Tag>
-            ),
-          },
-          {
-            title: "操作",
-            key: "actions",
-            render: (_: unknown, version: PriceVersion) =>
-              canPublish ? (
-                version.status === "DRAFT" ? (
-                  <Button
-                    size="small"
-                    disabled={busy}
-                    onClick={() => void action(version, "publish")}
-                  >
-                    发布
-                  </Button>
-                ) : version.status === "PUBLISHED" ? (
-                  <Button
-                    size="small"
-                    danger
-                    disabled={busy}
-                    onClick={() => void action(version, "retire")}
-                  >
-                    停用
-                  </Button>
-                ) : null
-              ) : (
-                <Typography.Text type="secondary">无发布权限</Typography.Text>
+      <QueryContent
+        embedded
+        error={versions.error}
+        loading={versions.isLoading}
+        onRetry={() => void versions.refetch()}
+        errorTitle="价格版本加载失败"
+      >
+        <Table
+          scroll={{ x: 860 }}
+          rowKey="id"
+          size="small"
+          loading={versions.isPending}
+          dataSource={versions.data ?? []}
+          pagination={false}
+          columns={[
+            { title: "版本", dataIndex: "versionNo" },
+            {
+              title: "价格/课时",
+              render: (_: unknown, version: PriceVersion) =>
+                version.price === "0.00" && version.hours === "0.00"
+                  ? `仅服务费 ${version.serviceFee} 元`
+                  : `${version.price} 元 / ${version.hours} 课时`,
+            },
+            {
+              title: "有效期",
+              render: (_: unknown, version: PriceVersion) =>
+                `${version.effectiveFrom} ~ ${version.effectiveTo ?? "长期"}`,
+            },
+            {
+              title: "状态",
+              dataIndex: "status",
+              render: (status: string) => (
+                <Tag
+                  color={
+                    status === "PUBLISHED"
+                      ? "green"
+                      : status === "DRAFT"
+                        ? "blue"
+                        : undefined
+                  }
+                >
+                  {STATUS_LABEL[status] ?? status}
+                </Tag>
               ),
-          },
-        ]}
-        locale={{ emptyText: "该产品还没有价格版本" }}
-      />
+            },
+            {
+              title: "操作",
+              key: "actions",
+              render: (_: unknown, version: PriceVersion) =>
+                canPublish ? (
+                  version.status === "DRAFT" ? (
+                    <Button
+                      size="small"
+                      disabled={busy}
+                      onClick={() => void action(version, "publish")}
+                    >
+                      发布
+                    </Button>
+                  ) : version.status === "PUBLISHED" ? (
+                    <Button
+                      size="small"
+                      danger
+                      disabled={busy}
+                      onClick={() => void action(version, "retire")}
+                    >
+                      停用
+                    </Button>
+                  ) : null
+                ) : (
+                  <Typography.Text type="secondary">无发布权限</Typography.Text>
+                ),
+            },
+          ]}
+          locale={{ emptyText: "该产品还没有价格版本" }}
+        />
+      </QueryContent>
     </Drawer>
   );
 }

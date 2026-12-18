@@ -297,6 +297,7 @@ export function TrialWorkspace({
                   }
                 >
                   <Table<Course>
+                    scroll={{ x: 720 }}
                     size="small"
                     rowKey="id"
                     loading={courses.isLoading}
@@ -400,6 +401,7 @@ export function TrialWorkspace({
                     </Button>
                   </Space>
                   <Table<Booking>
+                    scroll={{ x: 1050 }}
                     size="small"
                     rowKey="id"
                     loading={bookings.isLoading}

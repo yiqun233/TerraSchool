@@ -1,3 +1,4 @@
+import { financeAmount } from "../finance/financeDisplay";
 import { useSchoolId } from "../../app/school";
 import { useState } from "react";
 import { useQuery } from "@tanstack/react-query";
@@ -88,7 +89,8 @@ export function SalesReportPage({
 
   const schools = capabilities.data?.schools ?? [];
   const current = schoolId ?? schools[0]?.id;
-  const ready = !!current && !!range.from && range.from <= range.to;
+  const ready =
+    !!current && !!range.from && !!range.to && range.from <= range.to;
 
   const report = useQuery<SalesReport>({
     queryKey: ["sales-report", current, range.from, range.to, groupBy],
@@ -179,6 +181,7 @@ export function SalesReportPage({
     {
       title: "实收金额",
       dataIndex: "collected",
+      render: financeAmount,
       align: "right",
       className: "ts-numeric",
       width: 120,
@@ -186,6 +189,7 @@ export function SalesReportPage({
     {
       title: "学费实收",
       dataIndex: "tuitionCollected",
+      render: financeAmount,
       align: "right",
       className: "ts-numeric",
       width: 120,
@@ -193,6 +197,7 @@ export function SalesReportPage({
     {
       title: "服务费实收",
       dataIndex: "serviceFeeCollected",
+      render: financeAmount,
       align: "right",
       className: "ts-numeric",
       width: 120,
@@ -207,6 +212,7 @@ export function SalesReportPage({
     {
       title: "退款金额",
       dataIndex: "refunded",
+      render: financeAmount,
       align: "right",
       className: "ts-numeric",
       width: 120,
@@ -214,6 +220,7 @@ export function SalesReportPage({
     {
       title: "净额",
       dataIndex: "net",
+      render: financeAmount,
       align: "right",
       className: "ts-numeric",
       width: 120,
@@ -221,6 +228,7 @@ export function SalesReportPage({
     {
       title: "学费净额",
       dataIndex: "tuitionNet",
+      render: financeAmount,
       align: "right",
       className: "ts-numeric",
       width: 120,
@@ -228,6 +236,7 @@ export function SalesReportPage({
     {
       title: "服务费净额",
       dataIndex: "serviceFeeNet",
+      render: financeAmount,
       align: "right",
       className: "ts-numeric",
       width: 120,
@@ -317,21 +326,21 @@ export function SalesReportPage({
           items={[
             {
               label: "实收金额",
-              value: data?.collected ?? "—",
+              value: financeAmount(data?.collected),
               detail: "收款 " + (data?.receiptCount ?? "—") + " 笔",
             },
             {
               label: "退款金额",
-              value: data?.refunded ?? "—",
+              value: financeAmount(data?.refunded),
               detail: "退款 " + (data?.refundCount ?? "—") + " 笔",
             },
-            { label: "净额", value: data?.net ?? "—" },
+            { label: "净额", value: financeAmount(data?.net) },
             {
               label: "学费 / 服务费实收",
               value:
-                (data?.tuitionCollected ?? "—") +
+                financeAmount(data?.tuitionCollected) +
                 " / " +
-                (data?.serviceFeeCollected ?? "—"),
+                financeAmount(data?.serviceFeeCollected),
             },
           ]}
         />
@@ -349,15 +358,15 @@ export function SalesReportPage({
               (data?.rows?.length ?? 0) === 0 ? null : (
                 <Typography.Text type="secondary">
                   {"合计：实收 " +
-                    (data?.collected ?? "—") +
+                    financeAmount(data?.collected) +
                     " 元 · 退款 " +
-                    (data?.refunded ?? "—") +
+                    financeAmount(data?.refunded) +
                     " 元 · 净额 " +
-                    (data?.net ?? "—") +
+                    financeAmount(data?.net) +
                     " 元 · 学费净额 " +
-                    (data?.tuitionNet ?? "—") +
+                    financeAmount(data?.tuitionNet) +
                     " 元 · 服务费净额 " +
-                    (data?.serviceFeeNet ?? "—") +
+                    financeAmount(data?.serviceFeeNet) +
                     " 元"}
                 </Typography.Text>
               )

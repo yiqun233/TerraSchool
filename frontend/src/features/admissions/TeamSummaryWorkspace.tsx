@@ -1,5 +1,5 @@
 import { useSchoolId } from "../../app/school";
-import { Alert, Button, Input, Space, Table, Typography } from "antd";
+import { Button, Input, Space, Table, Typography } from "antd";
 import { useQuery } from "@tanstack/react-query";
 import { useState } from "react";
 import { api, downloadCsv } from "../../shared/http";
@@ -9,7 +9,7 @@ import {
   PageHeader,
   Panel,
   StatStrip,
-  StateBlock,
+  QueryContent,
 } from "../../shared/ui/Page";
 import { CustomerSchoolSelect, useCustomerSchools } from "./customerSchools";
 
@@ -43,6 +43,12 @@ export function TeamSummaryWorkspace({
     isoDay(new Date(today.getFullYear(), today.getMonth(), 1)),
   );
   const [to, setTo] = useState(() => isoDay(today));
+  const invalid =
+    !from || !to
+      ? "请选择开始日期和结束日期"
+      : from > to
+        ? "结束日期不能早于开始日期"
+        : undefined;
   const [exporting, setExporting] = useState(false);
   const [notice, setNotice] = useState("");
 
@@ -64,7 +70,7 @@ export function TeamSummaryWorkspace({
 
   const summary = useQuery({
     queryKey: ["customer-team-summary", current, from, to],
-    enabled: !!current && !!from && !!to,
+    enabled: !!current && !invalid,
     queryFn: async ({ signal }) => {
       const { data, response } = await api.GET(
         "/api/admissions/customers/team-summary",
@@ -84,7 +90,8 @@ export function TeamSummaryWorkspace({
     },
   });
 
-  const total = summary.data?.total;
+  const total =
+    schools.error || summary.error ? undefined : summary.data?.total;
   const rows = summary.data?.rows ?? [];
 
   return (
@@ -93,14 +100,6 @@ export function TeamSummaryWorkspace({
         title="团队工作跟踪"
         description="按负责人查看区间内的登记、有效咨询、转学员与跟进情况。数据范围与客户列表同口径（本人 + 岗位范围），不是全校总盘。"
       />
-      {schools.error || summary.error ? (
-        <Alert
-          type="error"
-          title={(schools.error ?? summary.error)?.message}
-          showIcon
-          style={{ marginBottom: 12 }}
-        />
-      ) : null}
       <Panel ariaLabel="看板条件">
         <Space wrap>
           {!globalSchool && (
@@ -126,13 +125,16 @@ export function TeamSummaryWorkspace({
             onChange={(event) => setTo(event.target.value)}
           />
           <Button
+            disabled={!current || !!schools.error || !!invalid}
             onClick={() => void summary.refetch()}
             loading={summary.isFetching}
           >
             刷新
           </Button>
           <Button
-            disabled={!current}
+            disabled={
+              !current || !!invalid || !summary.isSuccess || summary.isFetching
+            }
             loading={exporting}
             onClick={() => void exportCsv()}
           >
@@ -163,15 +165,19 @@ export function TeamSummaryWorkspace({
         />
       ) : null}
       <Panel ariaLabel="团队明细">
-        {!current ? (
-          <StateBlock
-            title="没有可统计的学校"
-            hint="请先在组织目录建校并授权。"
-          />
-        ) : summary.isPending ? (
-          <Typography.Text type="secondary">正在统计…</Typography.Text>
-        ) : (
+        <QueryContent
+          embedded
+          error={schools.error ?? summary.error}
+          loading={schools.isPending || (!!current && summary.isLoading)}
+          onRetry={() => void (schools.error ? schools : summary).refetch()}
+          invalid={
+            !schools.isPending && !schools.error && !current
+              ? "没有可查看的学校"
+              : invalid
+          }
+        >
           <Table<Row>
+            scroll={{ x: 980 }}
             rowKey={(row) => row.ownerId ?? "pool"}
             loading={summary.isFetching}
             dataSource={rows}
@@ -215,7 +221,7 @@ export function TeamSummaryWorkspace({
               ) : null
             }
           />
-        )}
+        </QueryContent>
       </Panel>
     </Page>
   );

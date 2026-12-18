@@ -93,6 +93,11 @@ export function PermissionConsole() {
               label: "我的权限",
               children: (
                 <MineTab
+                  onRetry={() => {
+                    void catalog.refetch();
+                    void mine.refetch();
+                    if (schools.error) void schools.refetch();
+                  }}
                   permissions={permissions}
                   catalog={catalog.data ?? []}
                   catalogError={catalog.error}
@@ -133,6 +138,7 @@ export function PermissionConsole() {
 type PermissionFilter = "all" | "granted" | "missing";
 
 function MineTab({
+  onRetry,
   permissions,
   catalog,
   catalogError,
@@ -141,6 +147,7 @@ function MineTab({
   error,
   schoolNames,
 }: {
+  onRetry: () => void;
   permissions: CurrentPermissions | null;
   catalog: PermissionAction[];
   catalogError: Error | null;
@@ -160,11 +167,9 @@ function MineTab({
         hint={
           catalogError
             ? "动作目录加载失败，请刷新后重试。"
-            : "请刷新页面；如果仍然失败，请联系机构管理员。"
+            : "请重试，如果仍然失败，请联系机构管理员。"
         }
-        action={
-          <Button onClick={() => window.location.reload()}>刷新页面</Button>
-        }
+        action={<Button onClick={onRetry}>重试</Button>}
       />
     );
   }

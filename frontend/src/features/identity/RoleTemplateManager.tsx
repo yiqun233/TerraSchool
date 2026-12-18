@@ -1353,7 +1353,7 @@ export function RoleTemplateForm({
         ) : null}
         <Form.List name="departmentScopes">
           {(fields, { add, remove }) => (
-            <Space direction="vertical" style={{ width: "100%" }}>
+            <Space orientation="vertical" style={{ width: "100%" }}>
               {fields.map((field) => {
                 const scope = watchedDepartmentScopes[field.name];
                 const options = departmentOptionsForSchool(scope?.schoolId);
@@ -1588,7 +1588,7 @@ export function RoleTemplateForm({
         ) : null}
         <Form.List name="customerSourceScopes">
           {(fields, { add, remove }) => (
-            <Space direction="vertical" style={{ width: "100%" }}>
+            <Space orientation="vertical" style={{ width: "100%" }}>
               {fields.map((field) => {
                 const scope = watchedCustomerSourceScopes[field.name];
                 const options = customerSourceOptionsForSchool(scope?.schoolId);
@@ -1758,7 +1758,7 @@ export function RoleTemplateForm({
         </p>
         <Form.List name="amountTypeScopes">
           {(fields, { add, remove }) => (
-            <Space direction="vertical" style={{ width: "100%" }}>
+            <Space orientation="vertical" style={{ width: "100%" }}>
               {fields.map((field) => {
                 const scope = watchedAmountTypeScopes[field.name];
                 return (
@@ -1891,7 +1891,7 @@ export function RoleTemplateForm({
         </p>
         <Form.List name="channelEntityScopes">
           {(fields, { add, remove }) => (
-            <Space direction="vertical" style={{ width: "100%" }}>
+            <Space orientation="vertical" style={{ width: "100%" }}>
               {fields.map((field) => {
                 const scope = watchedChannelEntityScopes[field.name];
                 const options = channelEntityOptionsForSchool(scope?.schoolId);
@@ -2047,7 +2047,7 @@ export function RoleTemplateForm({
         ) : null}
         <Form.List name="teamScopes">
           {(fields, { add, remove }) => (
-            <Space direction="vertical" style={{ width: "100%" }}>
+            <Space orientation="vertical" style={{ width: "100%" }}>
               {fields.map((field) => (
                 <div
                   key={field.key}
@@ -2142,7 +2142,7 @@ export function RoleTemplateForm({
         ) : null}
         <Form.List name="campusScopes">
           {(fields, { add, remove }) => (
-            <Space direction="vertical" style={{ width: "100%" }}>
+            <Space orientation="vertical" style={{ width: "100%" }}>
               {fields.map((field) => {
                 const scope = watchedCampusScopes[field.name];
                 const options = campusOptionsForSchool(scope?.schoolId);

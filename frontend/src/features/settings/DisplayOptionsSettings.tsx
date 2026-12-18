@@ -59,7 +59,7 @@ function ChoiceEditor({
   const patch = (next: Partial<DisplayChoice>) =>
     onChange({ ...value, ...next });
   return (
-    <Space direction="vertical" size={12} style={{ width: "100%" }}>
+    <Space orientation="vertical" size={12} style={{ width: "100%" }}>
       <Space>
         <Switch
           checked={value.studentNoAuto}
@@ -325,8 +325,8 @@ export function DisplayOptionsSettings({
     );
   }
 
-  const effective = view.data?.effective;
-  const overrides = view.data?.overrides ?? [];
+  const effective = view.error ? undefined : view.data?.effective;
+  const overrides = view.error ? [] : (view.data?.overrides ?? []);
   const availableRoles = (view.data?.roles ?? []).filter(
     (role) => !overrides.some((item) => item.roleId === role.id),
   );
@@ -355,10 +355,20 @@ export function DisplayOptionsSettings({
       />
 
       {schools.error ? (
-        <Alert type="error" showIcon title={schools.error.message} />
+        <Alert
+          type="error"
+          showIcon
+          title={schools.error.message}
+          action={<Button onClick={() => void schools.refetch()}>重试</Button>}
+        />
       ) : null}
       {view.error ? (
-        <Alert type="error" showIcon title={view.error.message} />
+        <Alert
+          type="error"
+          showIcon
+          title={view.error.message}
+          action={<Button onClick={() => void view.refetch()}>重试</Button>}
+        />
       ) : null}
       {error ? <Alert type="error" showIcon title={error} /> : null}
 
@@ -379,6 +389,7 @@ export function DisplayOptionsSettings({
             <Button
               type="primary"
               loading={busy}
+              disabled={!view.isSuccess || view.isFetching || !draft}
               onClick={() => void saveSchool()}
             >
               保存学校级设置
@@ -395,6 +406,8 @@ export function DisplayOptionsSettings({
             title="还没有可设置的学校"
             hint="设置维护范围内没有学校时不能保存；请先确认学校与设置权限。"
           />
+        ) : view.error ? (
+          <StateBlock title="学校设置暂不可用" />
         ) : !view.data || !draft ? (
           <StateBlock title="正在读取本校设置" hint="请稍候…" />
         ) : (
@@ -420,7 +433,9 @@ export function DisplayOptionsSettings({
             aria-label="新增角色覆盖"
             style={{ minWidth: 220 }}
             value={undefined}
-            disabled={!canMaintain || availableRoles.length === 0}
+            disabled={
+              !canMaintain || !view.isSuccess || availableRoles.length === 0
+            }
             placeholder="选择角色新增覆盖"
             options={availableRoles.map((role) => ({
               value: role.id,
@@ -436,6 +451,7 @@ export function DisplayOptionsSettings({
         }
       >
         <Table
+          scroll={{ x: 760 }}
           rowKey="roleId"
           size="small"
           pagination={false}

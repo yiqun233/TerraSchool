@@ -530,7 +530,7 @@ export function RoomBatchDialog({
         </>
       ) : (
         <>
-          <Space direction="vertical" style={{ width: "100%" }} size="middle">
+          <Space orientation="vertical" style={{ width: "100%" }} size="middle">
             <Space align="start" wrap>
               <Checkbox
                 checked={changeCampus}
@@ -600,7 +600,7 @@ export function RoomBatchDialog({
                     title: "教室",
                     dataIndex: "roomName",
                     render: (name: string, item: Impact) => (
-                      <Space direction="vertical" size={0}>
+                      <Space orientation="vertical" size={0}>
                         <span>{name}</span>
                         <Typography.Text type="secondary">
                           {item.campusName || "未归属校区"}
@@ -633,7 +633,7 @@ export function RoomBatchDialog({
                           无教务读取权限，不返回数量与明细，请由教务复核
                         </Typography.Text>
                       ) : (item.lessons ?? []).length ? (
-                        <Space direction="vertical" size={0}>
+                        <Space orientation="vertical" size={0}>
                           {(item.lessons as Lesson[]).map((lesson) => (
                             <Typography.Text key={lesson.lessonId}>
                               {lesson.lessonDate} {lesson.startsAt}-

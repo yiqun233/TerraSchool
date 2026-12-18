@@ -1,16 +1,16 @@
 import { useSchoolId } from "../../app/school";
-import { Alert, Button, Space, Table, Typography } from "antd";
+import { Button, Space, Table, Typography } from "antd";
 import { useQuery } from "@tanstack/react-query";
 import { useMemo, useState } from "react";
 import { useNavigate } from "react-router-dom";
 import { api } from "../../shared/http";
 import type { components } from "../../shared/generated/api";
 import {
-  LoadingBlock,
   Page,
   PageHeader,
   Panel,
   StatStrip,
+  QueryContent,
   StateBlock,
   StatusTag,
   TableFooter,
@@ -91,7 +91,7 @@ export function FollowupPlanWorkspace({
     },
   });
 
-  const data = plans.data;
+  const data = schools.error || plans.error ? undefined : plans.data;
   const sections = useMemo(() => {
     const todayStart = shanghaiTodayStart();
     const tomorrowStart = todayStart + 24 * 60 * 60 * 1000;
@@ -181,14 +181,6 @@ export function FollowupPlanWorkspace({
         title="待跟进计划"
         description="按跟进时约定的下次跟进时间排序：逾期在最前，其次今天与未来。范围与客户列表同口径，只含本人与岗位范围、未合并的客户。计划时间在客户跟进记录里填写或清除。"
       />
-      {schools.error || plans.error ? (
-        <Alert
-          type="error"
-          title={(schools.error ?? plans.error)?.message}
-          showIcon
-          style={{ marginBottom: 12 }}
-        />
-      ) : null}
       <Panel ariaLabel="待跟进条件">
         <Space wrap>
           {!globalSchool && (
@@ -202,6 +194,7 @@ export function FollowupPlanWorkspace({
             />
           )}
           <Button
+            disabled={!current || !!schools.error}
             onClick={() => void plans.refetch()}
             loading={plans.isFetching}
           >
@@ -237,45 +230,51 @@ export function FollowupPlanWorkspace({
           ) : null
         }
       >
-        {!current ? (
-          <StateBlock
-            title="没有可查看的学校"
-            hint="请先在组织目录建校并授权。"
-          />
-        ) : plans.isPending ? (
-          <LoadingBlock />
-        ) : empty ? (
-          <StateBlock
-            title="当前范围内没有跟进计划"
-            hint="在客户跟进记录里填写下次跟进时间后，客户会出现在这里。"
-          />
-        ) : (
-          <Space orientation="vertical" size={16} style={{ width: "100%" }}>
-            {sections.map((section) =>
-              section.items.length === 0 ? null : (
-                <div key={section.key}>
-                  <Space style={{ marginBottom: 8 }}>
-                    <Typography.Text strong>{section.title}</Typography.Text>
-                    <Typography.Text type="secondary">
-                      本页 {section.items.length} 条
-                    </Typography.Text>
-                  </Space>
-                  <Table<PlanItem>
-                    rowKey={(row) => row.customerId ?? "unknown"}
-                    dataSource={section.items}
-                    pagination={false}
-                    size="small"
-                    onRow={(row) => ({
-                      onClick: () => openCustomer(row.customerId ?? ""),
-                      style: { cursor: "pointer" },
-                    })}
-                    columns={columns}
-                  />
-                </div>
-              ),
-            )}
-          </Space>
-        )}
+        <QueryContent
+          embedded
+          error={schools.error ?? plans.error}
+          loading={schools.isPending || (!!current && plans.isLoading)}
+          onRetry={() => void (schools.error ? schools : plans).refetch()}
+          invalid={
+            !schools.isPending && !schools.error && !current
+              ? "没有可查看的学校"
+              : undefined
+          }
+        >
+          {empty ? (
+            <StateBlock
+              title="当前范围内没有跟进计划"
+              hint="在客户跟进记录里填写下次跟进时间后，客户会出现在这里。"
+            />
+          ) : (
+            <Space orientation="vertical" size={16} style={{ width: "100%" }}>
+              {sections.map((section) =>
+                section.items.length === 0 ? null : (
+                  <div key={section.key}>
+                    <Space style={{ marginBottom: 8 }}>
+                      <Typography.Text strong>{section.title}</Typography.Text>
+                      <Typography.Text type="secondary">
+                        本页 {section.items.length} 条
+                      </Typography.Text>
+                    </Space>
+                    <Table<PlanItem>
+                      scroll={{ x: 960 }}
+                      rowKey={(row) => row.customerId ?? "unknown"}
+                      dataSource={section.items}
+                      pagination={false}
+                      size="small"
+                      onRow={(row) => ({
+                        onClick: () => openCustomer(row.customerId ?? ""),
+                        style: { cursor: "pointer" },
+                      })}
+                      columns={columns}
+                    />
+                  </div>
+                ),
+              )}
+            </Space>
+          )}
+        </QueryContent>
       </Panel>
     </Page>
   );

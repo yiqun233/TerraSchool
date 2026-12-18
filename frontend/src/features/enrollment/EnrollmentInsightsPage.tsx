@@ -1,3 +1,4 @@
+import { financeAmount } from "../finance/financeDisplay";
 import { useSchoolId } from "../../app/school";
 import { useState } from "react";
 import { useQuery } from "@tanstack/react-query";
@@ -176,9 +177,10 @@ export function EnrollmentInsightsPage({
       ),
   });
 
+  const invalidRange = Boolean(from && to && from > to);
   const trace = useQuery({
     queryKey: ["enrollment-trace", selected?.id, from, to],
-    enabled: Boolean(selected),
+    enabled: Boolean(selected) && !invalidRange,
     queryFn: () => {
       const query = new URLSearchParams();
       if (from) query.set("from", from);
@@ -227,9 +229,19 @@ export function EnrollmentInsightsPage({
       render: (v?: string) => v || "—",
     },
     { title: "课时", dataIndex: "hours", align: "right" },
-    { title: "金额", dataIndex: "amount", align: "right" },
+    {
+      title: "金额",
+      dataIndex: "amount",
+      render: financeAmount,
+      align: "right",
+    },
     { title: "已退课时", dataIndex: "cancelledHours", align: "right" },
-    { title: "已退金额", dataIndex: "cancelledAmount", align: "right" },
+    {
+      title: "已退金额",
+      dataIndex: "cancelledAmount",
+      render: financeAmount,
+      align: "right",
+    },
   ];
 
   const feeColumns: ColumnsType<ServiceFeeRow> = [
@@ -238,14 +250,24 @@ export function EnrollmentInsightsPage({
       dataIndex: "name",
       render: (v?: string) => v || "—",
     },
-    { title: "金额", dataIndex: "amount", align: "right" },
+    {
+      title: "金额",
+      dataIndex: "amount",
+      render: financeAmount,
+      align: "right",
+    },
   ];
 
   const listColumns: ColumnsType<EnrollmentRow> = [
     { title: "报名编号", dataIndex: "enrollmentNo" },
     { title: "学员", dataIndex: "studentName" },
     { title: "产品", dataIndex: "productName" },
-    { title: "净应收", dataIndex: "netAmount", align: "right" },
+    {
+      title: "净应收",
+      dataIndex: "netAmount",
+      render: financeAmount,
+      align: "right",
+    },
     {
       title: "状态",
       dataIndex: "status",
@@ -325,6 +347,7 @@ export function EnrollmentInsightsPage({
           />
         ) : (
           <Table
+            scroll={{ x: 880 }}
             rowKey="id"
             loading={enrollments.isPending}
             dataSource={enrollments.data?.items ?? []}
@@ -337,7 +360,10 @@ export function EnrollmentInsightsPage({
               total:
                 enrollments.data?.total ?? enrollments.data?.items.length ?? 0,
               showSizeChanger: false,
-              onChange: (next) => setPage(next - 1),
+              onChange: (next) => {
+                setSelected(undefined);
+                setPage(next - 1);
+              },
             }}
           />
         )}
@@ -359,24 +385,9 @@ export function EnrollmentInsightsPage({
               </Typography.Text>
             }
             headEnd={
-              <Space>
+              <Space wrap>
                 <Button size="small" onClick={() => void breakdown.refetch()}>
                   刷新
-                </Button>
-                <Button
-                  size="small"
-                  onClick={async () => {
-                    const query = new URLSearchParams();
-                    if (from) query.set("from", from);
-                    if (to) query.set("to", to);
-                    const ok = await downloadCsv(
-                      `/api/enrollment/enrollments/${selected.id}/trace/export?${query.toString()}`,
-                      `enrollment-trace-${selected.enrollmentNo ?? selected.id}.csv`,
-                    );
-                    if (ok) setMessage("已导出报名轨迹");
-                  }}
-                >
-                  导出轨迹
                 </Button>
               </Space>
             }
@@ -405,6 +416,7 @@ export function EnrollmentInsightsPage({
                   ]}
                 />
                 <Table
+                  scroll={{ x: 780 }}
                   rowKey={(row) =>
                     `${row.courseName ?? ""}-${row.amount ?? ""}`
                   }
@@ -416,6 +428,7 @@ export function EnrollmentInsightsPage({
                 />
                 {breakdown.data.serviceFees.length ? (
                   <Table
+                    scroll={{ x: 520 }}
                     rowKey={(row) => `${row.name ?? ""}-${row.amount ?? ""}`}
                     dataSource={breakdown.data.serviceFees}
                     columns={feeColumns}
@@ -451,7 +464,7 @@ export function EnrollmentInsightsPage({
             ariaLabel="报名轨迹"
             head={<Typography.Text strong>报名轨迹</Typography.Text>}
             headEnd={
-              <Space>
+              <Space wrap>
                 <Input
                   aria-label="轨迹起始日期"
                   type="date"
@@ -464,13 +477,35 @@ export function EnrollmentInsightsPage({
                   value={to}
                   onChange={(event) => setTo(event.target.value)}
                 />
-                <Button size="small" onClick={() => void trace.refetch()}>
+                <Button
+                  disabled={invalidRange}
+                  size="small"
+                  onClick={() => void trace.refetch()}
+                >
                   筛选
+                </Button>
+                <Button
+                  disabled={invalidRange || trace.isFetching || !!trace.error}
+                  size="small"
+                  onClick={async () => {
+                    const query = new URLSearchParams();
+                    if (from) query.set("from", from);
+                    if (to) query.set("to", to);
+                    const ok = await downloadCsv(
+                      `/api/enrollment/enrollments/${selected.id}/trace/export?${query.toString()}`,
+                      `enrollment-trace-${selected.enrollmentNo ?? selected.id}.csv`,
+                    );
+                    if (ok) setMessage("已导出报名轨迹");
+                  }}
+                >
+                  导出轨迹
                 </Button>
               </Space>
             }
           >
-            {trace.error ? (
+            {invalidRange ? (
+              <StateBlock title="结束日期不能早于开始日期" />
+            ) : trace.error ? (
               <StateBlock
                 title="轨迹加载失败"
                 hint={trace.error.message}
@@ -487,6 +522,7 @@ export function EnrollmentInsightsPage({
               />
             ) : (
               <Table
+                scroll={{ x: 850 }}
                 rowKey={(row, index) =>
                   `${row.happenedAt}-${row.action ?? ""}-${index}`
                 }

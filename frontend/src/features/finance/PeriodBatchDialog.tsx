@@ -170,10 +170,12 @@ export function PeriodBatchDialog({
       open
       width={820}
       onCancel={onClose}
+      keyboard={!busy}
+      closable={!busy}
       mask={{ closable: !busy }}
       footer={null}
     >
-      <Space direction="vertical" size="middle" style={{ width: "100%" }}>
+      <Space orientation="vertical" size="middle" style={{ width: "100%" }}>
         <Radio.Group
           value={operation}
           onChange={(event) => {
@@ -215,7 +217,7 @@ export function PeriodBatchDialog({
             setPreview(null);
             setResult(null);
           }}
-          addonBefore="年份"
+          prefix="年份"
         />
         <Select
           mode="multiple"

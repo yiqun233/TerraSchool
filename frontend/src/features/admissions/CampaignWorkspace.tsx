@@ -327,6 +327,7 @@ export function CampaignWorkspace({
           />
         ) : (
           <Table<Campaign>
+            scroll={{ x: 960 }}
             rowKey={(row) => row.id!}
             loading={list.isLoading}
             dataSource={list.data ?? []}

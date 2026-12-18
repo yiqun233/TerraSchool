@@ -397,7 +397,7 @@ export function AuthorizationForm({
         <Alert
           type="info"
           showIcon
-          message="这是租户最高管理员账号。普通权限规则不能收窄其机构级权限；如需限制，须通过受控的管理员身份交接处理。"
+          title="这是租户最高管理员账号。普通权限规则不能收窄其机构级权限；如需限制，须通过受控的管理员身份交接处理。"
           style={{ marginBottom: 16 }}
         />
       ) : null}
@@ -405,7 +405,7 @@ export function AuthorizationForm({
         <Alert
           type="warning"
           showIcon
-          message="账号已停用，预览仅展示恢复后配置；停用期间所有权限均不生效。"
+          title="账号已停用，预览仅展示恢复后配置；停用期间所有权限均不生效。"
           style={{ marginBottom: 16 }}
         />
       ) : null}

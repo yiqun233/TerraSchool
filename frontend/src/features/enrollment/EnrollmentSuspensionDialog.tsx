@@ -1,3 +1,4 @@
+import { QueryContent } from "../../shared/ui/Page";
 import { useRef, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { Alert, Button, Form, Input, Modal, Select, Table } from "antd";
@@ -111,7 +112,8 @@ export function EnrollmentSuspensionDialog({
       okText="提交停课申请"
       confirmLoading={busy}
       closable={!busy}
-      mask={{ closable: !busy }}
+      keyboard={!busy}
+      mask={{ closable: false }}
       cancelButtonProps={{ disabled: busy }}
       width={880}
     >
@@ -166,64 +168,73 @@ export function EnrollmentSuspensionDialog({
           />
         </Form.Item>
       </Form>
-      <Table
-        rowKey={(row) => row.id ?? ""}
-        size="small"
+      <QueryContent
+        embedded
         loading={suspensions.isPending}
-        dataSource={rows}
-        pagination={false}
-        locale={{ emptyText: "该报名还没有停课记录" }}
-        columns={[
-          {
-            title: "停课区间",
-            dataIndex: "suspendFrom",
-            render: (_: unknown, row) =>
-              `${row.suspendFrom ?? "—"} → ${row.resumedOn ?? row.plannedResumeOn ?? "—"}`,
-          },
-          {
-            title: "原因",
-            dataIndex: "reasonKind",
-            render: (value: string, row) =>
-              `${SUSPENSION_REASON_LABEL[value] ?? value}${row.reason ? `：${row.reason}` : ""}`,
-          },
-          {
-            title: "顺延",
-            dataIndex: "extensionDays",
-            render: (value: number | null | undefined, row) =>
-              value == null
-                ? "—"
-                : `${value} 天（${row.validUntilBefore ?? "—"} → ${row.validUntilAfter ?? "—"}）`,
-          },
-          {
-            title: "状态",
-            dataIndex: "status",
-            render: (value: string) => (
-              <StatusTag tone={tone(value)}>
-                {SUSPENSION_STATUS_LABEL[value] ?? value}
-              </StatusTag>
-            ),
-          },
-          {
-            title: "操作",
-            key: "actions",
-            render: (_: unknown, row: SuspensionView) =>
-              row.status === "PENDING" ? (
-                <span className="ts-actions">
-                  <Button size="small" onClick={() => setApplying(row)}>
-                    应用停课
+        error={suspensions.error}
+        onRetry={() => void suspensions.refetch()}
+      >
+        {" "}
+        <Table
+          scroll={{ x: 640 }}
+          rowKey={(row) => row.id ?? ""}
+          size="small"
+          loading={suspensions.isPending}
+          dataSource={rows}
+          pagination={false}
+          locale={{ emptyText: "该报名还没有停课记录" }}
+          columns={[
+            {
+              title: "停课区间",
+              dataIndex: "suspendFrom",
+              render: (_: unknown, row) =>
+                `${row.suspendFrom ?? "—"} → ${row.resumedOn ?? row.plannedResumeOn ?? "—"}`,
+            },
+            {
+              title: "原因",
+              dataIndex: "reasonKind",
+              render: (value: string, row) =>
+                `${SUSPENSION_REASON_LABEL[value] ?? value}${row.reason ? `：${row.reason}` : ""}`,
+            },
+            {
+              title: "顺延",
+              dataIndex: "extensionDays",
+              render: (value: number | null | undefined, row) =>
+                value == null
+                  ? "—"
+                  : `${value} 天（${row.validUntilBefore ?? "—"} → ${row.validUntilAfter ?? "—"}）`,
+            },
+            {
+              title: "状态",
+              dataIndex: "status",
+              render: (value: string) => (
+                <StatusTag tone={tone(value)}>
+                  {SUSPENSION_STATUS_LABEL[value] ?? value}
+                </StatusTag>
+              ),
+            },
+            {
+              title: "操作",
+              key: "actions",
+              render: (_: unknown, row: SuspensionView) =>
+                row.status === "PENDING" ? (
+                  <span className="ts-actions">
+                    <Button size="small" onClick={() => setApplying(row)}>
+                      应用停课
+                    </Button>
+                    <Button size="small" onClick={() => setCanceling(row)}>
+                      撤销申请
+                    </Button>
+                  </span>
+                ) : row.status === "ACTIVE" ? (
+                  <Button size="small" onClick={() => setResuming(row)}>
+                    提前复课
                   </Button>
-                  <Button size="small" onClick={() => setCanceling(row)}>
-                    撤销申请
-                  </Button>
-                </span>
-              ) : row.status === "ACTIVE" ? (
-                <Button size="small" onClick={() => setResuming(row)}>
-                  提前复课
-                </Button>
-              ) : null,
-          },
-        ]}
-      />
+                ) : null,
+            },
+          ]}
+        />
+      </QueryContent>
       {applying ? (
         <SimpleActionModal
           title="应用停课"
@@ -350,7 +361,8 @@ function SimpleActionModal({
       okText={okText}
       confirmLoading={busy}
       closable={!busy}
-      mask={{ closable: !busy }}
+      keyboard={!busy}
+      mask={{ closable: false }}
       cancelButtonProps={{ disabled: busy }}
     >
       {error ? <Alert type="error" title={error} /> : null}

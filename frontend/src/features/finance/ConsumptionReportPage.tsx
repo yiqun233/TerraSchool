@@ -1,10 +1,11 @@
+import { financeAmount } from "../finance/financeDisplay";
+import { FinanceDateRange } from "../finance/FinanceDateRange";
 import { useSchoolId } from "../../app/school";
 import { useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import {
   Alert,
   Button,
-  Input,
   Segmented,
   Select,
   Space,
@@ -288,18 +289,21 @@ export function ConsumptionReportPage({
     {
       title: "应收",
       dataIndex: "price",
+      render: financeAmount,
       align: "right",
       className: "ts-numeric",
     },
     {
       title: "已退",
       dataIndex: "refundedAmount",
+      render: financeAmount,
       align: "right",
       className: "ts-numeric",
     },
     {
       title: "课次消费",
       dataIndex: "consumedAmount",
+      render: financeAmount,
       align: "right",
       className: "ts-numeric",
     },
@@ -312,24 +316,28 @@ export function ConsumptionReportPage({
     {
       title: "服务费消费",
       dataIndex: "serviceFeeAmount",
+      render: financeAmount,
       align: "right",
       className: "ts-numeric",
     },
     {
       title: "额外消费",
       dataIndex: "extraAmount",
+      render: financeAmount,
       align: "right",
       className: "ts-numeric",
     },
     {
       title: "差额",
       dataIndex: "differenceAmount",
+      render: financeAmount,
       align: "right",
       className: "ts-numeric",
     },
     {
       title: "净消费合计",
       dataIndex: "netConsumption",
+      render: financeAmount,
       align: "right",
       className: "ts-numeric",
     },
@@ -342,6 +350,7 @@ export function ConsumptionReportPage({
     {
       title: "剩余应收",
       dataIndex: "remainingReceivable",
+      render: financeAmount,
       align: "right",
       className: "ts-numeric",
     },
@@ -359,6 +368,7 @@ export function ConsumptionReportPage({
                 void detail.refetch();
                 void summary.refetch();
               }}
+              disabled={!validRange}
               loading={detail.isFetching || summary.isFetching}
             >
               刷新
@@ -398,22 +408,11 @@ export function ConsumptionReportPage({
             }}
           />
         )}
-        <Input
-          aria-label="开始日期"
-          type="date"
-          value={range.from}
-          onChange={(event) => {
-            setRange((value) => ({ ...value, from: event.target.value }));
+        <FinanceDateRange
+          range={range}
+          onChange={(next) => {
             setPage(0);
-          }}
-        />
-        <Input
-          aria-label="结束日期"
-          type="date"
-          value={range.to}
-          onChange={(event) => {
-            setRange((value) => ({ ...value, to: event.target.value }));
-            setPage(0);
+            setRange(next);
           }}
         />
         <Select
@@ -439,10 +438,20 @@ export function ConsumptionReportPage({
         />
       </Toolbar>
       {detail.error ? (
-        <Alert type="error" showIcon title={detail.error.message} />
+        <Alert
+          type="error"
+          showIcon
+          action={<Button onClick={() => void detail.refetch()}>重试</Button>}
+          title={detail.error.message}
+        />
       ) : null}
       {summary.error ? (
-        <Alert type="error" showIcon title={summary.error.message} />
+        <Alert
+          type="error"
+          showIcon
+          action={<Button onClick={() => void summary.refetch()}>重试</Button>}
+          title={summary.error.message}
+        />
       ) : null}
       {!range.from || !range.to || range.from > range.to ? (
         <Alert type="warning" showIcon title="请选择有效的起止日期" />
@@ -454,12 +463,18 @@ export function ConsumptionReportPage({
         <>
           <StatStrip
             items={[
-              { label: "课次消费", value: total?.lessonAmount ?? "0.00" },
-              { label: "服务费消费", value: total?.serviceFeeAmount ?? "0.00" },
-              { label: "额外消费", value: total?.extraAmount ?? "0.00" },
-              { label: "已退", value: total?.refundedAmount ?? "0.00" },
-              { label: "差额", value: total?.differenceAmount ?? "0.00" },
-              { label: "净消费合计", value: total?.netConsumption ?? "0.00" },
+              { label: "课次消费", value: financeAmount(total?.lessonAmount) },
+              {
+                label: "服务费消费",
+                value: financeAmount(total?.serviceFeeAmount),
+              },
+              { label: "额外消费", value: financeAmount(total?.extraAmount) },
+              { label: "已退", value: financeAmount(total?.refundedAmount) },
+              { label: "差额", value: financeAmount(total?.differenceAmount) },
+              {
+                label: "净消费合计",
+                value: financeAmount(total?.netConsumption),
+              },
             ]}
           />
           <Table<ConsumptionRow>
@@ -485,7 +500,7 @@ export function ConsumptionReportPage({
                   {"共 " +
                     (detail.data?.total ?? 0) +
                     " 个报名；净消费合计 " +
-                    (total?.netConsumption ?? "0.00")}
+                    financeAmount(total?.netConsumption)}
                 </Typography.Text>
               )
             }
@@ -513,36 +528,42 @@ export function ConsumptionReportPage({
               {
                 title: "课次金额",
                 dataIndex: "lessonAmount",
+                render: financeAmount,
                 align: "right",
                 className: "ts-numeric",
               },
               {
                 title: "服务费金额",
                 dataIndex: "serviceFeeAmount",
+                render: financeAmount,
                 align: "right",
                 className: "ts-numeric",
               },
               {
                 title: "额外消费",
                 dataIndex: "extraAmount",
+                render: financeAmount,
                 align: "right",
                 className: "ts-numeric",
               },
               {
                 title: "已退金额",
                 dataIndex: "refundedAmount",
+                render: financeAmount,
                 align: "right",
                 className: "ts-numeric",
               },
               {
                 title: "差额",
                 dataIndex: "differenceAmount",
+                render: financeAmount,
                 align: "right",
                 className: "ts-numeric",
               },
               {
                 title: "净消费合计",
                 dataIndex: "netConsumption",
+                render: financeAmount,
                 align: "right",
                 className: "ts-numeric",
               },

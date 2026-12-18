@@ -1,14 +1,17 @@
+import { financeAmount } from "../finance/financeDisplay";
+import { FinanceDateRange } from "../finance/FinanceDateRange";
 import { useSchoolId } from "../../app/school";
 import { useState } from "react";
 import type { ColumnsType } from "antd/es/table";
 import { useQuery } from "@tanstack/react-query";
-import { Button, Input, Select, Space, Table, Typography } from "antd";
+import { Button, Select, Space, Table, Typography } from "antd";
 import { api } from "../../shared/http";
 import {
   LoadingBlock,
   Page,
   PageHeader,
   Panel,
+  QueryContent,
   StatStrip,
   StateBlock,
   Toolbar,
@@ -54,9 +57,10 @@ export function PerformancePage({
   const schools = capabilities.data?.schools ?? [];
   const effectiveSchool = schoolId ?? schools[0]?.id;
 
+  const validRange = !!from && !!to && from <= to;
   const performance = useQuery({
     queryKey: ["consultant-performance", effectiveSchool, from, to],
-    enabled: Boolean(effectiveSchool),
+    enabled: Boolean(effectiveSchool) && validRange,
     queryFn: async ({ signal }): Promise<ConsultantPerformance[]> => {
       const { data, response } = await api.GET(
         "/api/enrollment/reports/consultant-performance",
@@ -128,7 +132,7 @@ export function PerformancePage({
     {
       title: "合同金额",
       dataIndex: "amount",
-      render: (value: string) => `${value} 元`,
+      render: (value: string) => `${financeAmount(value)} 元`,
     },
     { title: "课时", dataIndex: "hours" },
   ];
@@ -140,6 +144,7 @@ export function PerformancePage({
         description="按报名时间统计课程顾问的报名数、合同金额与课时；未指定顾问的报名归入“未指定顾问”。"
         actions={
           <Button
+            disabled={!validRange || !effectiveSchool}
             onClick={() => void performance.refetch()}
             loading={performance.isFetching}
           >
@@ -161,43 +166,41 @@ export function PerformancePage({
           />
         )}
         <Space>
-          <Input
-            aria-label="开始日期"
-            style={{ width: 130 }}
-            value={from}
-            onChange={(event) => setFrom(event.target.value)}
-          />
-          <Typography.Text type="secondary">至</Typography.Text>
-          <Input
-            aria-label="结束日期"
-            style={{ width: 130 }}
-            value={to}
-            onChange={(event) => setTo(event.target.value)}
+          <FinanceDateRange
+            range={{ from, to }}
+            onChange={(next) => {
+              setFrom(next.from);
+              setTo(next.to);
+            }}
           />
         </Space>
         <Typography.Text type="secondary">
-          默认本月；金额与课时为十进制文本
+          按报名日期统计，默认显示本月
         </Typography.Text>
       </Toolbar>
-      <StatStrip
-        items={[
-          { label: "顾问数", value: rows.length },
-          { label: "报名数", value: totals.enrollments },
-          { label: "合同金额", value: `${totals.amount.toFixed(2)} 元` },
-          { label: "课时", value: totals.hours.toFixed(2) },
-        ]}
-      />
-      <Panel ariaLabel="顾问业绩">
-        {performance.error ? (
-          <StateBlock
-            title="业绩加载失败"
-            hint={performance.error.message}
-            action={
-              <Button onClick={() => void performance.refetch()}>重试</Button>
-            }
-          />
-        ) : (
+      <QueryContent
+        embedded
+        errorTitle="统计数据加载失败"
+        invalid={!validRange ? "请选择有效的起止日期" : undefined}
+        error={performance.error}
+        loading={performance.isLoading}
+        onRetry={() => void performance.refetch()}
+      >
+        {" "}
+        <StatStrip
+          items={[
+            { label: "顾问数", value: rows.length },
+            { label: "报名数", value: totals.enrollments },
+            {
+              label: "合同金额",
+              value: `${financeAmount(totals.amount.toFixed(2))} 元`,
+            },
+            { label: "课时", value: totals.hours.toFixed(2) },
+          ]}
+        />
+        <Panel ariaLabel="顾问业绩">
           <Table
+            scroll={{ x: 750 }}
             rowKey={(row) =>
               row.consultantId ?? row.consultantName ?? "unknown"
             }
@@ -207,8 +210,8 @@ export function PerformancePage({
             locale={{ emptyText: "该期间没有报名记录" }}
             pagination={false}
           />
-        )}
-      </Panel>
+        </Panel>
+      </QueryContent>{" "}
     </Page>
   );
 }

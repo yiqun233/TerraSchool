@@ -183,13 +183,13 @@ export function BrandingSettings() {
     <Page>
       <PageHeader
         title="品牌与外观"
-        description="只更换品牌色与系统显示名。布局、字体、圆角和状态色由平台锁定；保存后立即生效，并保留最近版本供平台回滚。"
+        description="维护品牌色、系统显示名和标志。保存后立即生效，平台保留最近版本供回滚。"
         actions={
           <div className={styles.actions}>
             <Button
               onClick={() => void save()}
               loading={saving}
-              disabled={!changed}
+              disabled={!changed || !!logoBusy}
             >
               保存
             </Button>
@@ -284,7 +284,7 @@ export function BrandingSettings() {
               <label className={styles.fileButton}>
                 <Button
                   loading={logoBusy === "WIDE"}
-                  disabled={logoBusy !== null}
+                  disabled={saving || logoBusy !== null}
                 >
                   上传横版 Logo
                 </Button>
@@ -292,7 +292,7 @@ export function BrandingSettings() {
                   type="file"
                   accept="image/png,image/jpeg"
                   aria-label="上传横版 Logo"
-                  disabled={logoBusy !== null}
+                  disabled={saving || logoBusy !== null}
                   onChange={(event) => {
                     const file = event.target.files?.[0];
                     event.target.value = "";
@@ -321,7 +321,7 @@ export function BrandingSettings() {
               <label className={styles.fileButton}>
                 <Button
                   loading={logoBusy === "MARK"}
-                  disabled={logoBusy !== null}
+                  disabled={saving || logoBusy !== null}
                 >
                   上传方形 Logo
                 </Button>
@@ -329,7 +329,7 @@ export function BrandingSettings() {
                   type="file"
                   accept="image/png,image/jpeg"
                   aria-label="上传方形 Logo"
-                  disabled={logoBusy !== null}
+                  disabled={saving || logoBusy !== null}
                   onChange={(event) => {
                     const file = event.target.files?.[0];
                     event.target.value = "";

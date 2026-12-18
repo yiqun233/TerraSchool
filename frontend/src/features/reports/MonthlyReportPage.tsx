@@ -1,3 +1,4 @@
+import { financeAmount } from "../finance/financeDisplay";
 import { useSchoolId } from "../../app/school";
 import { useState } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
@@ -39,7 +40,10 @@ function formatTime(value?: string) {
   if (!value) return "—";
   const date = new Date(value);
   if (Number.isNaN(date.getTime())) return value;
-  return date.toLocaleString("zh-CN", { hour12: false });
+  return date.toLocaleString("zh-CN", {
+    hour12: false,
+    timeZone: "Asia/Shanghai",
+  });
 }
 
 function metricOf(
@@ -60,6 +64,7 @@ function metricText(
   const metric = metricOf(report, blockKey, metricKey);
   if (!metric?.value) return "—";
   if (!metric.unit) return metric.value;
+  if (metric.unit === "元") return financeAmount(metric.value) + " 元";
   return metric.unit === "%"
     ? metric.value + "%"
     : metric.value + " " + metric.unit;
@@ -218,6 +223,8 @@ export function MonthlyReportPage({
     {
       title: "本月",
       dataIndex: "value",
+      render: (value: string | undefined, row: MonthlyMetric) =>
+        row.unit === "元" ? financeAmount(value) : (value ?? "—"),
       align: "right",
       className: "ts-numeric",
       width: 128,
@@ -225,6 +232,8 @@ export function MonthlyReportPage({
     {
       title: "上月",
       dataIndex: "previous",
+      render: (value: string | undefined, row: MonthlyMetric) =>
+        row.unit === "元" ? financeAmount(value) : (value ?? "—"),
       align: "right",
       className: "ts-numeric",
       width: 128,
@@ -232,6 +241,8 @@ export function MonthlyReportPage({
     {
       title: "变化",
       dataIndex: "change",
+      render: (value: string | undefined, row: MonthlyMetric) =>
+        row.unit === "元" ? financeAmount(value) : (value ?? "—"),
       align: "right",
       className: "ts-numeric",
       width: 128,
@@ -309,7 +320,7 @@ export function MonthlyReportPage({
         ) : null}
         {data?.finalizedAt ? (
           <Typography.Text type="secondary">
-            定稿于 {formatTime(data.finalizedAt)}
+            定稿于 {formatTime(data.finalizedAt)}（北京时间）
             {data.finalizedByName ? " · " + data.finalizedByName : ""}
           </Typography.Text>
         ) : null}

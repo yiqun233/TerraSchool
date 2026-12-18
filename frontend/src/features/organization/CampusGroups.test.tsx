@@ -507,20 +507,15 @@ describe("校区分组维护", () => {
     expect(screen.queryByRole("button", { name: "管理学校" })).toBeNull();
   });
 
-  it("没有本校组织维护权时分组和批量入口只读", async () => {
+  it("没有本校组织维护权时分组只读且隐藏批量操作", async () => {
     permissionsState.canManageAuthorizations = true;
     permissionsState.maintainableSchoolIds = [];
     view(<OrganizationDirectory />);
     await screen.findByRole("heading", { name: "学校甲" });
     expect(screen.getByRole("button", { name: "查看分组" })).toBeTruthy();
-    expect(
-      (screen.getByRole("button", { name: "批量停用" }) as HTMLButtonElement)
-        .disabled,
-    ).toBe(true);
-    expect(
-      (screen.getByRole("button", { name: "批量恢复" }) as HTMLButtonElement)
-        .disabled,
-    ).toBe(true);
+    for (const name of ["批量停用", "批量恢复", "设置分组"]) {
+      expect(screen.queryByRole("button", { name })).toBeNull();
+    }
     // 档案入口仍由授权管理权限决定，不使用 maintainableSchoolIds。
     expect(screen.getByRole("button", { name: "管理学校" })).toBeTruthy();
   });

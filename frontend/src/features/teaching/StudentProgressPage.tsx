@@ -227,6 +227,7 @@ export function StudentProgressPage({
           />
         ) : (
           <Table
+            scroll={{ x: 1020 }}
             rowKey={(row) => `${row.enrollmentId}:${row.curriculumId}`}
             loading={progress.isPending}
             dataSource={rows}

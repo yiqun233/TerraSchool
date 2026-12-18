@@ -224,6 +224,7 @@ export function TrialRequestWorkspace({
           }
         >
           <Table<TrialRequest>
+            scroll={{ x: 960 }}
             size="small"
             rowKey="id"
             loading={requests.isLoading}

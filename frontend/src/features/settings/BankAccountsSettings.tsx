@@ -67,7 +67,7 @@ export function BankAccountsSettings({
 
   const schools = useQuery({
     queryKey: ["bank-account-schools"],
-    enabled: canRead,
+    enabled: canRead && !globalSchool,
     queryFn: async ({ signal }) => {
       const { data, response } = await api.GET("/api/funds/capabilities", {
         signal,
@@ -177,7 +177,7 @@ export function BankAccountsSettings({
             )}
             <Button
               type="primary"
-              disabled={!canMaintain || !schoolId}
+              disabled={!canMaintain || !schoolId || !accounts.isSuccess}
               onClick={() => setCreating(true)}
             >
               新增账号
@@ -187,10 +187,20 @@ export function BankAccountsSettings({
       />
 
       {schools.error ? (
-        <Alert type="error" showIcon title={schools.error.message} />
+        <Alert
+          type="error"
+          showIcon
+          title={schools.error.message}
+          action={<Button onClick={() => void schools.refetch()}>重试</Button>}
+        />
       ) : null}
       {accounts.error ? (
-        <Alert type="error" showIcon title={accounts.error.message} />
+        <Alert
+          type="error"
+          showIcon
+          title={accounts.error.message}
+          action={<Button onClick={() => void accounts.refetch()}>重试</Button>}
+        />
       ) : null}
 
       <Panel
@@ -210,10 +220,11 @@ export function BankAccountsSettings({
           />
         ) : (
           <Table
+            scroll={{ x: 920 }}
             rowKey="id"
             size="small"
             loading={accounts.isFetching}
-            dataSource={accounts.data ?? []}
+            dataSource={accounts.error ? [] : (accounts.data ?? [])}
             pagination={false}
             columns={[
               { title: "开户名", dataIndex: "accountName" },

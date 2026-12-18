@@ -231,3 +231,19 @@ it("报表接口 401 时交给外壳处理登录失效", async () => {
   await waitFor(() => expect(onUnauthorized).toHaveBeenCalled());
   expect(await screen.findByText("教师业绩加载失败")).toBeTruthy();
 });
+
+it("刷新教师业绩只请求当前页签，失败时隐藏旧统计并允许重试", async () => {
+  serve();
+  renderWorkspace();
+  await screen.findByText("张老师");
+  get.mockClear();
+  get.mockRejectedValueOnce(new Error("连接中断"));
+  await userEvent.click(screen.getByRole("button", { name: /刷\s*新/ }));
+  expect(await screen.findByText("教师业绩加载失败")).toBeTruthy();
+  expect(screen.queryByLabelText("关键指标")).toBeNull();
+  expect(get.mock.calls.map(([path]) => path)).toEqual([
+    "/api/teaching/reports/teacher-achievement",
+  ]);
+  await userEvent.click(screen.getByRole("button", { name: /重\s*试/ }));
+  expect(await screen.findByText("张老师")).toBeTruthy();
+});

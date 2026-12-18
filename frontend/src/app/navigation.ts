@@ -543,7 +543,10 @@ export const TENANT_NAV: NavItem[] = [
     section: "收入分析",
     enabled: true,
     title: "班级收入",
-    visible: (permissions) => granted(permissions, "FINANCE_REPORT_READ"),
+    visible: (permissions) =>
+      granted(permissions, "PERIOD_READ") &&
+      granted(permissions, "TEACHING_READ") &&
+      granted(permissions, "FINANCE_REPORT_READ"),
   },
   {
     path: "/finance/school-revenue",
@@ -552,7 +555,9 @@ export const TENANT_NAV: NavItem[] = [
     section: "收入分析",
     enabled: true,
     title: "学校收入",
-    visible: (permissions) => granted(permissions, "FINANCE_REPORT_READ"),
+    visible: (permissions) =>
+      granted(permissions, "PERIOD_READ") &&
+      granted(permissions, "FINANCE_REPORT_READ"),
   },
   {
     path: "/finance/consumption",
@@ -561,7 +566,10 @@ export const TENANT_NAV: NavItem[] = [
     section: "教学分析",
     enabled: true,
     title: "学员消费",
-    visible: (permissions) => granted(permissions, "FINANCE_REPORT_READ"),
+    visible: (permissions) =>
+      granted(permissions, "FUNDS_READ") &&
+      granted(permissions, "TEACHING_READ") &&
+      granted(permissions, "FINANCE_REPORT_READ"),
   },
   {
     path: "/finance/balance-check",
@@ -570,7 +578,9 @@ export const TENANT_NAV: NavItem[] = [
     section: "资金对账",
     enabled: true,
     title: "资金课时对账",
-    visible: (permissions) => granted(permissions, "FINANCE_REPORT_READ"),
+    visible: (permissions) =>
+      granted(permissions, "FUNDS_READ") &&
+      granted(permissions, "FINANCE_REPORT_READ"),
   },
   {
     path: "/finance/settlement-preview",

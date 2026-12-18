@@ -1,3 +1,5 @@
+import { teachingRangeError } from "./roomBookingClient";
+import { TeachingDates, FilterErrors } from "./TeachingFilters";
 import { useSchoolId } from "../../app/school";
 import { useMemo, useState } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
@@ -126,7 +128,7 @@ export function RoomBookingWorkspace({
 
   const departments = useQuery({
     queryKey: ["organization-departments", current],
-    enabled: Boolean(current),
+    enabled: Boolean(current && canMaintain && creating),
     retry: false,
     queryFn: async () => listDepartments(current!),
   });
@@ -135,9 +137,10 @@ export function RoomBookingWorkspace({
     label: item.name,
   }));
 
+  const rangeError = teachingRangeError(from, to);
   const bookings = useQuery({
     queryKey: ["room-bookings", current, from, to, roomId, status],
-    enabled: Boolean(current),
+    enabled: Boolean(current && !rangeError),
     retry: false,
     queryFn: async () => listRoomBookings(current!, from, to, roomId, status),
   });
@@ -161,18 +164,7 @@ export function RoomBookingWorkspace({
   function search() {
     setFormError("");
     setNotice("");
-    if (!DATE_PATTERN.test(from) || !DATE_PATTERN.test(to)) {
-      setFormError("日期格式应为 YYYY-MM-DD。");
-      return;
-    }
-    if (to < from) {
-      setFormError("结束日期不能早于开始日期。");
-      return;
-    }
-    if (spanDays(from, to) > 62) {
-      setFormError("一次最多查看 62 天，请缩小日期范围。");
-      return;
-    }
+    if (rangeError || !current) return;
     reload();
   }
 
@@ -363,7 +355,13 @@ export function RoomBookingWorkspace({
     return (
       <Page>
         <PageHeader title="教室预订" description="登记与撤销教室的行政占用" />
-        <StateBlock title="无法读取权限" hint="请稍后重试或联系管理员。" />
+        <StateBlock
+          action={
+            <Button onClick={() => void capabilities.refetch()}>重试</Button>
+          }
+          title="无法读取权限"
+          hint="请稍后重试或联系管理员。"
+        />
       </Page>
     );
 
@@ -390,18 +388,7 @@ export function RoomBookingWorkspace({
               placeholder="选择学校"
             />
           )}
-          <Input
-            style={{ width: 140 }}
-            value={from}
-            onChange={(event) => setFrom(event.target.value)}
-            placeholder="开始日期 YYYY-MM-DD"
-          />
-          <Input
-            style={{ width: 140 }}
-            value={to}
-            onChange={(event) => setTo(event.target.value)}
-            placeholder="结束日期 YYYY-MM-DD"
-          />
+          <TeachingDates from={from} to={to} onFrom={setFrom} onTo={setTo} />
           <Select
             style={{ width: 200 }}
             allowClear
@@ -418,11 +405,16 @@ export function RoomBookingWorkspace({
             onChange={setStatus}
             options={BOOKING_STATUS_OPTIONS}
           />
-          <Button type="primary" onClick={search}>
+          <Button
+            type="primary"
+            disabled={!current || !!rangeError}
+            loading={bookings.isFetching}
+            onClick={search}
+          >
             查询
           </Button>
           <Button
-            disabled={!current}
+            disabled={!current || !!rangeError}
             onClick={() => void exportCsv()}
             loading={exporting}
           >
@@ -435,6 +427,7 @@ export function RoomBookingWorkspace({
           ) : null}
         </Space>
       </Toolbar>
+      <FilterErrors queries={{ 教室: rooms }} />
       {formError ? <Alert title={formError} type="warning" showIcon /> : null}
       {notice ? <Alert title={notice} type="success" showIcon /> : null}
       <Alert
@@ -444,21 +437,31 @@ export function RoomBookingWorkspace({
         description="撤销预订后该时段立刻可排课；直接改课次覆盖已预订时段会被拒绝。"
         style={{ marginBottom: 12 }}
       />
-      <StatStrip
-        items={[
-          { label: "覆盖日期", value: days },
-          { label: "预订条数", value: rows.length },
-          { label: "涉及教室", value: roomCount },
-          { label: "查询跨度", value: `${span} 天` },
-        ]}
-      />
+      {!rangeError && bookings.isSuccess && (
+        <StatStrip
+          items={[
+            { label: "覆盖日期", value: days },
+            { label: "预订条数", value: rows.length },
+            { label: "涉及教室", value: roomCount },
+            { label: "查询跨度", value: `${span} 天` },
+          ]}
+        />
+      )}
       <Panel head="预订清单">
-        {!current ? (
+        {rangeError ? (
+          <StateBlock title={rangeError} />
+        ) : !current ? (
           <StateBlock title="请选择学校" hint="教室预订按学校隔离。" />
         ) : bookings.isLoading ? (
           <LoadingBlock>正在读取教室预订</LoadingBlock>
         ) : bookings.isError ? (
-          <StateBlock title="查询失败" hint={problemMessage(bookings.error)} />
+          <StateBlock
+            action={
+              <Button onClick={() => void bookings.refetch()}>重试</Button>
+            }
+            title="查询失败"
+            hint={problemMessage(bookings.error)}
+          />
         ) : rows.length === 0 ? (
           <StateBlock
             title="该条件下没有预订"
@@ -470,13 +473,17 @@ export function RoomBookingWorkspace({
             size="middle"
             columns={columns}
             dataSource={rows}
+            scroll={{ x: 960 }}
             pagination={{ pageSize: 20, showSizeChanger: false }}
           />
         )}
       </Panel>
       <Drawer
         title="登记教室预订"
-        width={480}
+        size={480}
+        closable={!saving}
+        keyboard={!saving}
+        mask={{ closable: !saving }}
         forceRender
         open={creating}
         onClose={() => {
@@ -615,6 +622,7 @@ export function RoomBookingWorkspace({
           >
             <Input placeholder="现场联系人及电话" />
           </Form.Item>
+          <FilterErrors queries={{ 部门: departments }} />
           <Form.Item name="departmentId" label="申请部门（可空）">
             <Select
               allowClear

@@ -1,23 +1,16 @@
+import { FinanceDateRange } from "../finance/FinanceDateRange";
+import { QueryContent } from "../../shared/ui/Page";
+import { financeAmount } from "../finance/financeDisplay";
 import { useSchoolId } from "../../app/school";
 import { useState } from "react";
 import { useQuery } from "@tanstack/react-query";
-import {
-  Alert,
-  Button,
-  Input,
-  Segmented,
-  Select,
-  Space,
-  Table,
-  Typography,
-} from "antd";
+import { Button, Segmented, Select, Space, Table, Typography } from "antd";
 import type { TableColumnsType } from "antd";
 import { api, downloadCsv } from "../../shared/http";
 import {
   Page,
   PageHeader,
   PageState,
-  LoadingBlock,
   StatStrip,
   Toolbar,
 } from "../../shared/ui/Page";
@@ -83,9 +76,10 @@ export function CollectionSummaryPage({
     false,
   );
 
+  const validRange = !!range.from && !!range.to && range.from <= range.to;
   const summary = useQuery({
     queryKey: ["collection-summary", current, range.from, range.to, groupBy],
-    enabled: !!current && !!range.from && !!range.to && range.from <= range.to,
+    enabled: !!current && validRange,
     queryFn: async ({ signal }) => {
       const { data, response } = await api.GET(
         "/api/finance/reports/collection-summary",
@@ -179,6 +173,7 @@ export function CollectionSummaryPage({
           <Space>
             <Button
               onClick={() => void summary.refetch()}
+              disabled={!validRange}
               loading={summary.isFetching}
             >
               刷新
@@ -202,21 +197,11 @@ export function CollectionSummaryPage({
             onChange={(value) => setSchoolId(value)}
           />
         )}
-        <Input
-          aria-label="开始日期"
-          type="date"
-          value={range.from}
-          onChange={(event) =>
-            setRange((value) => ({ ...value, from: event.target.value }))
-          }
-        />
-        <Input
-          aria-label="结束日期"
-          type="date"
-          value={range.to}
-          onChange={(event) =>
-            setRange((value) => ({ ...value, to: event.target.value }))
-          }
+        <FinanceDateRange
+          range={range}
+          onChange={(next) => {
+            setRange(next);
+          }}
         />
         <Segmented
           value={groupBy}
@@ -227,80 +212,91 @@ export function CollectionSummaryPage({
           onChange={(value) => setGroupBy(value as GroupBy)}
         />
       </Toolbar>
-      {summary.error ? (
-        <Alert type="error" showIcon title={summary.error.message} />
-      ) : null}
-      {!range.from || !range.to || range.from > range.to ? (
-        <Alert type="warning" showIcon title="请选择有效的起止日期" />
-      ) : null}
-      {summary.isLoading && <LoadingBlock>正在加载报表…</LoadingBlock>}
-      {summary.isSuccess && (
-        <>
-          <StatStrip
-            items={[
-              {
-                label: "实收合计",
-                value: summary.data?.receiptTotal ?? "0.00",
-              },
-              { label: "退款合计", value: summary.data?.refundTotal ?? "0.00" },
-              { label: "净额", value: summary.data?.netTotal ?? "0.00" },
-            ]}
-          />
-          <Table<CollectionSummaryRow>
-            rowKey={(row) =>
-              row.day + "-" + row.method + "-" + (row.campusId ?? "none")
-            }
-            size="small"
-            loading={summary.isFetching}
-            dataSource={rows}
-            pagination={{ pageSize: 50, showSizeChanger: false }}
-            scroll={{ x: 960 }}
-            columns={[
-              ...groupColumns,
-              {
-                title: "实收笔数",
-                dataIndex: "receiptCount",
-                align: "right",
-                className: "ts-numeric",
-              },
-              {
-                title: "实收金额",
-                dataIndex: "receiptAmount",
-                align: "right",
-                className: "ts-numeric",
-              },
-              {
-                title: "退款笔数",
-                dataIndex: "refundCount",
-                align: "right",
-                className: "ts-numeric",
-              },
-              {
-                title: "退款金额",
-                dataIndex: "refundAmount",
-                align: "right",
-                className: "ts-numeric",
-              },
-              {
-                title: "净额",
-                dataIndex: "netAmount",
-                align: "right",
-                className: "ts-numeric",
-              },
-            ]}
-            footer={() =>
-              rows.length === 0 ? null : (
-                <Typography.Text type="secondary">
-                  {"共 " +
-                    rows.length +
-                    " 行；净额合计 " +
-                    (summary.data?.netTotal ?? "0.00")}
-                </Typography.Text>
-              )
-            }
-          />
-        </>
-      )}
+      <QueryContent
+        embedded
+        invalid={validRange ? undefined : "请选择有效的起止日期"}
+        loading={summary.isLoading}
+        error={summary.error}
+        onRetry={() => void summary.refetch()}
+      >
+        {" "}
+        {summary.isSuccess && (
+          <>
+            <StatStrip
+              items={[
+                {
+                  label: "实收合计",
+                  value: financeAmount(summary?.data?.receiptTotal),
+                },
+                {
+                  label: "退款合计",
+                  value: financeAmount(summary?.data?.refundTotal),
+                },
+                {
+                  label: "净额",
+                  value: financeAmount(summary?.data?.netTotal),
+                },
+              ]}
+            />
+            <Table<CollectionSummaryRow>
+              rowKey={(row) =>
+                row.day + "-" + row.method + "-" + (row.campusId ?? "none")
+              }
+              size="small"
+              loading={summary.isFetching}
+              dataSource={rows}
+              pagination={{ pageSize: 50, showSizeChanger: false }}
+              scroll={{ x: 960 }}
+              columns={[
+                ...groupColumns,
+                {
+                  title: "实收笔数",
+                  dataIndex: "receiptCount",
+                  align: "right",
+                  className: "ts-numeric",
+                },
+                {
+                  title: "实收金额",
+                  dataIndex: "receiptAmount",
+                  render: financeAmount,
+                  align: "right",
+                  className: "ts-numeric",
+                },
+                {
+                  title: "退款笔数",
+                  dataIndex: "refundCount",
+                  align: "right",
+                  className: "ts-numeric",
+                },
+                {
+                  title: "退款金额",
+                  dataIndex: "refundAmount",
+                  render: financeAmount,
+                  align: "right",
+                  className: "ts-numeric",
+                },
+                {
+                  title: "净额",
+                  dataIndex: "netAmount",
+                  render: financeAmount,
+                  align: "right",
+                  className: "ts-numeric",
+                },
+              ]}
+              footer={() =>
+                rows.length === 0 ? null : (
+                  <Typography.Text type="secondary">
+                    {"共 " +
+                      rows.length +
+                      " 行；净额合计 " +
+                      financeAmount(summary?.data?.netTotal)}
+                  </Typography.Text>
+                )
+              }
+            />
+          </>
+        )}
+      </QueryContent>{" "}
     </Page>
   );
 }

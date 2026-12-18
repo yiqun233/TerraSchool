@@ -99,7 +99,7 @@ it("按学校展示实收、退款、净额与学费服务费拆分", async () =
   expect(await screen.findByText(/^合计：实收/)).toBeTruthy();
   expect(screen.getAllByText("测试学校").length).toBeGreaterThan(0);
   const stats = within(screen.getByLabelText("关键指标"));
-  expect(stats.getByText("1000.00")).toBeTruthy();
+  expect(stats.getByText("1,000.00")).toBeTruthy();
   expect(stats.getByText("200.00")).toBeTruthy();
   expect(stats.getByText("800.00")).toBeTruthy();
   expect(stats.getByText("900.00 / 100.00")).toBeTruthy();

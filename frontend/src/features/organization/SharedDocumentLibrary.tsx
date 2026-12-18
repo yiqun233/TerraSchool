@@ -1,5 +1,5 @@
 import { useSchoolId } from "../../app/school";
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useRef, useState } from "react";
 import {
   Alert,
   App as AntApp,
@@ -14,7 +14,7 @@ import {
   Table,
   Typography,
 } from "antd";
-import { useQuery } from "@tanstack/react-query";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useSession } from "../../app/session";
 import { api, csrf, saveBlob, SessionExpired } from "../../shared/http";
 import { newRequestId } from "../../shared/ids";
@@ -191,11 +191,7 @@ export function SharedDocumentLibrary({
   const [schoolId, setSchoolId, globalSchool] = useSchoolId();
   const [categoryFilter, setCategoryFilter] = useState<string>();
   const [statusFilter, setStatusFilter] = useState<string>();
-  const [categories, setCategories] = useState<CategoryView[]>([]);
-  const [documents, setDocuments] = useState<DocumentView[]>([]);
-  const [loading, setLoading] = useState(false);
-  const [error, setError] = useState("");
-
+  const client = useQueryClient();
   const [categoryOpen, setCategoryOpen] = useState(false);
   const [editingCategory, setEditingCategory] = useState<CategoryView>();
   const [categoryError, setCategoryError] = useState("");
@@ -209,10 +205,6 @@ export function SharedDocumentLibrary({
   const [uploadError, setUploadError] = useState("");
   const [uploadBusy, setUploadBusy] = useState(false);
   const [versionTarget, setVersionTarget] = useState<DocumentView>();
-  const [versions, setVersions] = useState<VersionView[]>([]);
-  const [versionsLoading, setVersionsLoading] = useState(false);
-  const [versionsError, setVersionsError] = useState("");
-
   const [categoryForm] = Form.useForm<CategoryForm>();
   const [documentForm] = Form.useForm<DocumentForm>();
   const visibility = Form.useWatch("visibility", documentForm);
@@ -230,7 +222,7 @@ export function SharedDocumentLibrary({
 
   const schools = useQuery({
     queryKey: ["document-library-schools", identityKey, readableKey],
-    enabled: canRead && !!permissions,
+    enabled: canRead && !!permissions && !globalSchool,
     queryFn: async ({ signal }) => {
       const { data, response } = await api.GET(
         "/api/organization/school-options",
@@ -246,15 +238,19 @@ export function SharedDocumentLibrary({
         }));
     },
   });
-  const schoolOptions = schools.data ?? [];
-  const activeSchoolId = schoolId || schoolOptions[0]?.value || "";
+  const schoolOptions = schools.error ? [] : (schools.data ?? []);
+  const requestedSchool = schoolId || schoolOptions[0]?.value;
   const activeSchool = schoolOptions.find(
-    (school) => school.value === activeSchoolId,
+    (school) => school.value === requestedSchool,
   );
+  // 全局学校已经按 DOCUMENT_READ 校验，组织选项仅用于独立学校选择。
+  const activeSchoolId = globalSchool
+    ? (schoolId ?? "")
+    : (activeSchool?.value ?? "");
 
   const overview = useQuery({
     queryKey: ["document-library-campuses", identityKey, activeSchoolId],
-    enabled: canRead && !!activeSchoolId,
+    enabled: canRead && canMaintain && !!activeSchoolId,
     queryFn: async ({ signal }) => {
       const { data, response } = await api.GET("/api/organization/overview", {
         signal,
@@ -271,71 +267,68 @@ export function SharedDocumentLibrary({
   });
   const campusOptions = overview.data ?? [];
 
-  const load = useCallback(async () => {
-    if (!activeSchoolId) return;
-    setLoading(true);
-    setError("");
-    try {
-      const categoryParams = new URLSearchParams({
-        schoolId: activeSchoolId,
-      });
-      if (canMaintain) categoryParams.set("includeInactive", "true");
-      const documentParams = new URLSearchParams({
-        schoolId: activeSchoolId,
-      });
-      if (categoryFilter) documentParams.set("categoryId", categoryFilter);
-      if (statusFilter) documentParams.set("status", statusFilter);
-      const [loadedCategories, loadedDocuments] = await Promise.all([
-        fetchJson<CategoryView[]>(
-          `/api/organization/document-categories?${categoryParams.toString()}`,
-        ),
-        fetchJson<DocumentView[]>(
-          `/api/organization/documents?${documentParams.toString()}`,
-        ),
-      ]);
-      setCategories(loadedCategories);
-      setDocuments(loadedDocuments);
-    } catch (failure) {
-      setError(describeFailure(failure, "无法读取共享文档。", onUnauthorized));
-    } finally {
-      setLoading(false);
-    }
-  }, [
-    activeSchoolId,
-    canMaintain,
-    categoryFilter,
-    statusFilter,
-    onUnauthorized,
-  ]);
-
-  useEffect(() => {
-    void load();
-  }, [load]);
-
-  const loadVersions = useCallback(
-    async (document: DocumentView) => {
-      setVersionsLoading(true);
-      setVersionsError("");
+  const libraryKey = ["document-library", identityKey, activeSchoolId];
+  const library = useQuery({
+    queryKey: [...libraryKey, canMaintain, categoryFilter, statusFilter],
+    enabled: canRead && !!activeSchoolId,
+    retry: false,
+    queryFn: async () => {
       try {
-        setVersions(
-          await fetchJson<VersionView[]>(
-            `/api/organization/documents/${document.id}/versions`,
+        const categoryParams = new URLSearchParams({
+          schoolId: activeSchoolId,
+        });
+        if (canMaintain) categoryParams.set("includeInactive", "true");
+        const documentParams = new URLSearchParams({
+          schoolId: activeSchoolId,
+        });
+        if (categoryFilter) documentParams.set("categoryId", categoryFilter);
+        if (statusFilter) documentParams.set("status", statusFilter);
+        const [loadedCategories, loadedDocuments] = await Promise.all([
+          fetchJson<CategoryView[]>(
+            `/api/organization/document-categories?${categoryParams.toString()}`,
           ),
-        );
+          fetchJson<DocumentView[]>(
+            `/api/organization/documents?${documentParams.toString()}`,
+          ),
+        ]);
+        return { categories: loadedCategories, documents: loadedDocuments };
       } catch (failure) {
-        setVersionsError(
-          describeFailure(failure, "无法读取版本历史。", onUnauthorized),
+        throw new Error(
+          describeFailure(failure, "无法读取共享文档。", onUnauthorized),
         );
-      } finally {
-        setVersionsLoading(false);
       }
     },
-    [onUnauthorized],
-  );
-
-  useEffect(() => {
-    if (versionTarget) void loadVersions(versionTarget);
-  }, [versionTarget, loadVersions]);
+  });
+  const categories = library.error ? [] : (library.data?.categories ?? []);
+  const documents = library.error ? [] : (library.data?.documents ?? []);
+  const loading = library.isFetching;
+  const error = library.error?.message;
+  const load = () => client.invalidateQueries({ queryKey: libraryKey });
+  const history = useQuery({
+    queryKey: [
+      "document-library-versions",
+      identityKey,
+      activeSchoolId,
+      versionTarget?.id,
+    ],
+    enabled: canRead && !!activeSchoolId && !!versionTarget,
+    retry: false,
+    gcTime: 0,
+    queryFn: async () => {
+      try {
+        return await fetchJson<VersionView[]>(
+          "/api/organization/documents/" + versionTarget!.id + "/versions",
+        );
+      } catch (failure) {
+        throw new Error(
+          describeFailure(failure, "无法读取版本历史。", onUnauthorized),
+        );
+      }
+    },
+  });
+  const versionsError = history.error?.message;
+  const versionsLoading = history.isFetching;
+  const versions = history.data ?? [];
 
   async function sendJson(path: string, method: "POST" | "PUT", body: unknown) {
     const token = await csrf();
@@ -666,13 +659,25 @@ export function SharedDocumentLibrary({
         stateHint="请联系机构管理员分配“共享文档查看”权限。"
       />
     );
-  if (schools.isPending) return <PageState title="共享文档库" loading />;
+  if (!globalSchool && schools.isPending)
+    return <PageState title="共享文档库" loading />;
+  if (!globalSchool && schools.error)
+    return (
+      <PageState
+        title="共享文档库"
+        stateTitle="学校列表加载失败"
+        stateHint={schools.error.message}
+        action={<Button onClick={() => void schools.refetch()}>重试</Button>}
+      />
+    );
   if (!activeSchoolId)
     return (
       <PageState
         title="共享文档库"
         description="分校存放制度、表格与培训资料，供本机构人员查阅下载。"
-        stateTitle="当前账号没有可访问的学校"
+        stateTitle={
+          schoolId ? "当前学校不在文档查看范围内" : "当前账号没有可访问的学校"
+        }
         stateHint="共享文档按学校隔离；请先确认账号的学校范围。"
       />
     );
@@ -685,7 +690,7 @@ export function SharedDocumentLibrary({
     <Page>
       <PageHeader
         title="共享文档库"
-        description={`${activeSchool?.label ?? ""}的制度、表格与培训资料。文档按分类归档，保留历史版本。`}
+        description={`${activeSchool?.label ?? "当前学校"}的制度、表格与培训资料。文档按分类归档，保留历史版本。`}
         actions={
           canMaintain ? (
             <Button type="primary" onClick={openCreateDocument}>
@@ -775,14 +780,19 @@ export function SharedDocumentLibrary({
                 ) : null}
               </div>
             ))}
-            {categories.length === 0 ? (
+            {!error && !loading && categories.length === 0 ? (
               <p className={styles.hint}>
-                还没有分类；维护者可先建分类，再归档文档。
+                {canMaintain
+                  ? "还没有分类，请先新建分类。"
+                  : "暂无可查看的分类。"}
               </p>
             ) : null}
           </div>
         </Panel>
-        <Panel ariaLabel="文档列表" head={`文档（${documents.length}）`}>
+        <Panel
+          ariaLabel="文档列表"
+          head={error || loading ? "文档" : `文档（${documents.length}）`}
+        >
           {error ? (
             <Alert
               type="error"
@@ -796,159 +806,160 @@ export function SharedDocumentLibrary({
               }
               style={{ marginBottom: 12 }}
             />
-          ) : null}
-          <Table<DocumentView>
-            rowKey="id"
-            loading={loading}
-            dataSource={documents}
-            pagination={{ pageSize: 10, hideOnSinglePage: true }}
-            locale={{
-              emptyText: canMaintain
-                ? "这个范围内还没有文档；可以新建草稿或调整筛选。"
-                : "当前没有已发布的文档。",
-            }}
-            scroll={{ x: 980 }}
-            columns={[
-              {
-                title: "标题",
-                dataIndex: "title",
-                width: 260,
-                render: (title: string, document) => (
-                  <Space orientation="vertical" size={0}>
-                    <Typography.Text strong>{title}</Typography.Text>
-                    {document.description ? (
-                      <Typography.Text type="secondary">
-                        {document.description}
-                      </Typography.Text>
-                    ) : null}
-                  </Space>
-                ),
-              },
-              {
-                title: "分类",
-                dataIndex: "categoryName",
-                width: 120,
-                render: (name?: string) => name ?? "—",
-              },
-              {
-                title: "可见范围",
-                width: 160,
-                render: (_: unknown, document) =>
-                  document.visibility === "CAMPUS"
-                    ? `指定校区 · ${document.campusName ?? "—"}`
-                    : "全校",
-              },
-              {
-                title: "状态",
-                dataIndex: "status",
-                width: 100,
-                render: (status: DocumentView["status"]) => (
-                  <StatusTag tone={STATUS_TONE[status]}>
-                    {STATUS_LABEL[status]}
-                  </StatusTag>
-                ),
-              },
-              {
-                title: "当前版本",
-                width: 190,
-                render: (_: unknown, document) =>
-                  document.currentVersionId ? (
+          ) : (
+            <Table<DocumentView>
+              rowKey="id"
+              loading={loading}
+              dataSource={documents}
+              pagination={{ pageSize: 10, hideOnSinglePage: true }}
+              locale={{
+                emptyText: canMaintain
+                  ? "这个范围内还没有文档；可以新建草稿或调整筛选。"
+                  : "当前没有已发布的文档。",
+              }}
+              scroll={{ x: 980 }}
+              columns={[
+                {
+                  title: "标题",
+                  dataIndex: "title",
+                  width: 260,
+                  render: (title: string, document) => (
                     <Space orientation="vertical" size={0}>
-                      <Typography.Text>
-                        v{document.currentVersionNo} ·{" "}
-                        {document.currentVersionName}
-                      </Typography.Text>
-                      <Typography.Text type="secondary">
-                        {formatSize(document.currentVersionSize)}
-                      </Typography.Text>
+                      <Typography.Text strong>{title}</Typography.Text>
+                      {document.description ? (
+                        <Typography.Text type="secondary">
+                          {document.description}
+                        </Typography.Text>
+                      ) : null}
                     </Space>
-                  ) : (
-                    "还没有版本"
                   ),
-              },
-              {
-                title: "版本数",
-                dataIndex: "versionCount",
-                width: 80,
-              },
-              {
-                title: "更新时间",
-                dataIndex: "updatedAt",
-                width: 160,
-                render: (value: string) => formatTime(value),
-              },
-              {
-                title: "操作",
-                key: "actions",
-                width: 280,
-                render: (_: unknown, document) => (
-                  <Space wrap>
-                    {document.currentVersionId ? (
+                },
+                {
+                  title: "分类",
+                  dataIndex: "categoryName",
+                  width: 120,
+                  render: (name?: string) => name ?? "—",
+                },
+                {
+                  title: "可见范围",
+                  width: 160,
+                  render: (_: unknown, document) =>
+                    document.visibility === "CAMPUS"
+                      ? `指定校区 · ${document.campusName ?? "—"}`
+                      : "全校",
+                },
+                {
+                  title: "状态",
+                  dataIndex: "status",
+                  width: 100,
+                  render: (status: DocumentView["status"]) => (
+                    <StatusTag tone={STATUS_TONE[status]}>
+                      {STATUS_LABEL[status]}
+                    </StatusTag>
+                  ),
+                },
+                {
+                  title: "当前版本",
+                  width: 190,
+                  render: (_: unknown, document) =>
+                    document.currentVersionId ? (
+                      <Space orientation="vertical" size={0}>
+                        <Typography.Text>
+                          v{document.currentVersionNo} ·{" "}
+                          {document.currentVersionName}
+                        </Typography.Text>
+                        <Typography.Text type="secondary">
+                          {formatSize(document.currentVersionSize)}
+                        </Typography.Text>
+                      </Space>
+                    ) : (
+                      "还没有版本"
+                    ),
+                },
+                {
+                  title: "版本数",
+                  dataIndex: "versionCount",
+                  width: 80,
+                },
+                {
+                  title: "更新时间",
+                  dataIndex: "updatedAt",
+                  width: 160,
+                  render: (value: string) => formatTime(value),
+                },
+                {
+                  title: "操作",
+                  key: "actions",
+                  width: 280,
+                  render: (_: unknown, document) => (
+                    <Space wrap>
+                      {document.currentVersionId ? (
+                        <Button
+                          size="small"
+                          disabled={
+                            document.status !== "PUBLISHED" && !canMaintain
+                          }
+                          onClick={() =>
+                            void download(
+                              document.id,
+                              document.currentVersionId as string,
+                              document.currentVersionName ?? document.title,
+                            )
+                          }
+                        >
+                          下载
+                        </Button>
+                      ) : null}
                       <Button
                         size="small"
-                        disabled={
-                          document.status !== "PUBLISHED" && !canMaintain
-                        }
-                        onClick={() =>
-                          void download(
-                            document.id,
-                            document.currentVersionId as string,
-                            document.currentVersionName ?? document.title,
-                          )
-                        }
+                        onClick={() => setVersionTarget(document)}
                       >
-                        下载
+                        版本
                       </Button>
-                    ) : null}
-                    <Button
-                      size="small"
-                      onClick={() => setVersionTarget(document)}
-                    >
-                      版本
-                    </Button>
-                    {canMaintain && document.status !== "ARCHIVED" ? (
-                      <Button
-                        size="small"
-                        onClick={() => {
-                          setUploadTarget(document);
-                          setUploadFile(undefined);
-                          setUploadError("");
-                        }}
-                      >
-                        上传新版本
-                      </Button>
-                    ) : null}
-                    {canMaintain && document.status !== "ARCHIVED" ? (
-                      <Button
-                        size="small"
-                        onClick={() => openEditDocument(document)}
-                      >
-                        编辑
-                      </Button>
-                    ) : null}
-                    {canMaintain && document.status === "DRAFT" ? (
-                      <Button
-                        size="small"
-                        type="primary"
-                        onClick={() => confirmStatus(document, "PUBLISHED")}
-                      >
-                        发布
-                      </Button>
-                    ) : null}
-                    {canMaintain && document.status === "PUBLISHED" ? (
-                      <Button
-                        size="small"
-                        danger
-                        onClick={() => confirmStatus(document, "ARCHIVED")}
-                      >
-                        归档
-                      </Button>
-                    ) : null}
-                  </Space>
-                ),
-              },
-            ]}
-          />
+                      {canMaintain && document.status !== "ARCHIVED" ? (
+                        <Button
+                          size="small"
+                          onClick={() => {
+                            setUploadTarget(document);
+                            setUploadFile(undefined);
+                            setUploadError("");
+                          }}
+                        >
+                          上传新版本
+                        </Button>
+                      ) : null}
+                      {canMaintain && document.status !== "ARCHIVED" ? (
+                        <Button
+                          size="small"
+                          onClick={() => openEditDocument(document)}
+                        >
+                          编辑
+                        </Button>
+                      ) : null}
+                      {canMaintain && document.status === "DRAFT" ? (
+                        <Button
+                          size="small"
+                          type="primary"
+                          onClick={() => confirmStatus(document, "PUBLISHED")}
+                        >
+                          发布
+                        </Button>
+                      ) : null}
+                      {canMaintain && document.status === "PUBLISHED" ? (
+                        <Button
+                          size="small"
+                          danger
+                          onClick={() => confirmStatus(document, "ARCHIVED")}
+                        >
+                          归档
+                        </Button>
+                      ) : null}
+                    </Space>
+                  ),
+                },
+              ]}
+            />
+          )}
         </Panel>
       </div>
 
@@ -1118,64 +1129,69 @@ export function SharedDocumentLibrary({
             type="error"
             showIcon
             title={versionsError}
+            action={
+              <Button onClick={() => void history.refetch()}>重试</Button>
+            }
             style={{ marginBottom: 12 }}
           />
-        ) : null}
-        <Table<VersionView>
-          rowKey="id"
-          size="small"
-          loading={versionsLoading}
-          dataSource={versions}
-          pagination={false}
-          locale={{ emptyText: "还没有上传版本。" }}
-          columns={[
-            {
-              title: "版本",
-              width: 110,
-              render: (_: unknown, version) => (
-                <Space size={4}>
-                  <span>v{version.versionNo}</span>
-                  {version.current ? (
-                    <StatusTag tone="ok">当前</StatusTag>
-                  ) : null}
-                </Space>
-              ),
-            },
-            { title: "文件", dataIndex: "name" },
-            { title: "类型", dataIndex: "contentType", width: 150 },
-            {
-              title: "大小",
-              dataIndex: "size",
-              width: 100,
-              render: (size: number) => formatSize(size),
-            },
-            {
-              title: "上传时间",
-              dataIndex: "uploadedAt",
-              width: 170,
-              render: (value: string) => formatTime(value),
-            },
-            {
-              title: "操作",
-              width: 90,
-              render: (_: unknown, version) => (
-                <Button
-                  size="small"
-                  disabled={
-                    !versionTarget ||
-                    (versionTarget.status !== "PUBLISHED" && !canMaintain)
-                  }
-                  onClick={() =>
-                    versionTarget &&
-                    void download(versionTarget.id, version.id, version.name)
-                  }
-                >
-                  下载
-                </Button>
-              ),
-            },
-          ]}
-        />
+        ) : (
+          <Table<VersionView>
+            scroll={{ x: 760 }}
+            rowKey="id"
+            size="small"
+            loading={versionsLoading}
+            dataSource={versions}
+            pagination={false}
+            locale={{ emptyText: "还没有上传版本。" }}
+            columns={[
+              {
+                title: "版本",
+                width: 110,
+                render: (_: unknown, version) => (
+                  <Space size={4}>
+                    <span>v{version.versionNo}</span>
+                    {version.current ? (
+                      <StatusTag tone="ok">当前</StatusTag>
+                    ) : null}
+                  </Space>
+                ),
+              },
+              { title: "文件", dataIndex: "name" },
+              { title: "类型", dataIndex: "contentType", width: 150 },
+              {
+                title: "大小",
+                dataIndex: "size",
+                width: 100,
+                render: (size: number) => formatSize(size),
+              },
+              {
+                title: "上传时间",
+                dataIndex: "uploadedAt",
+                width: 170,
+                render: (value: string) => formatTime(value),
+              },
+              {
+                title: "操作",
+                width: 90,
+                render: (_: unknown, version) => (
+                  <Button
+                    size="small"
+                    disabled={
+                      !versionTarget ||
+                      (versionTarget.status !== "PUBLISHED" && !canMaintain)
+                    }
+                    onClick={() =>
+                      versionTarget &&
+                      void download(versionTarget.id, version.id, version.name)
+                    }
+                  >
+                    下载
+                  </Button>
+                ),
+              },
+            ]}
+          />
+        )}
       </Modal>
     </Page>
   );

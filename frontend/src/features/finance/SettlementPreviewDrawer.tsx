@@ -1,3 +1,4 @@
+import { QueryContent } from "../../shared/ui/Page";
 import { useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import {
@@ -198,7 +199,7 @@ export function SettlementPreviewDrawer({
   ];
 
   return (
-    <Drawer open width={800} title="结算试算" onClose={onClose}>
+    <Drawer open size={800} title="结算试算" onClose={onClose}>
       <Segmented
         block
         value={mode}
@@ -208,124 +209,139 @@ export function SettlementPreviewDrawer({
         }))}
         onChange={(value) => setMode(value as string)}
       />
-      {preview.error ? (
-        <Alert type="error" showIcon title={preview.error.message} />
-      ) : null}
-      {preview.data ? (
-        <>
-          <Typography.Paragraph type="secondary">
-            {preview.data.modeLabel +
-              "：实际单价按剩余应收口径折算，尾差 = 实际单价 × 剩余可消费课时 − 剩余应收。"}
-          </Typography.Paragraph>
-          {preview.data.periodLocked ? (
-            <Alert
-              type="warning"
-              showIcon
-              title="当前财务月已锁定：预览不受影响，但锁定月内不能再写结算调整记录。"
+      <QueryContent
+        embedded
+        errorTitle="结算试算失败"
+        loading={preview.isLoading}
+        error={preview.error}
+        onRetry={() => void preview.refetch()}
+      >
+        {" "}
+        {preview.data ? (
+          <>
+            <Typography.Paragraph type="secondary">
+              {preview.data.modeLabel +
+                "：实际单价按剩余应收口径折算，尾差 = 实际单价 × 剩余可消费课时 − 剩余应收。"}
+            </Typography.Paragraph>
+            {preview.data.periodLocked ? (
+              <Alert
+                type="warning"
+                showIcon
+                title="当前财务月已锁定：预览不受影响，但锁定月内不能再写结算调整记录。"
+              />
+            ) : null}
+            <StatStrip
+              items={[
+                { label: "实际费用", value: preview.data.actualFee },
+                { label: "剩余应收", value: preview.data.receivable },
+                { label: "尾差", value: preview.data.difference },
+                { label: "实际单价", value: preview.data.unitPrice },
+              ]}
             />
-          ) : null}
-          <StatStrip
-            items={[
-              { label: "实际费用", value: preview.data.actualFee },
-              { label: "剩余应收", value: preview.data.receivable },
-              { label: "尾差", value: preview.data.difference },
-              { label: "实际单价", value: preview.data.unitPrice },
-            ]}
-          />
-          <Descriptions
-            size="small"
-            column={2}
-            items={[
-              {
-                key: "price",
-                label: "报名原价",
-                children: preview.data.originalPrice,
-              },
-              {
-                key: "discount",
-                label: "报名优惠",
-                children: preview.data.discount,
-              },
-              { key: "net", label: "净价", children: preview.data.netPrice },
-              {
-                key: "fee",
-                label: "服务费",
-                children: preview.data.serviceFee,
-              },
-              {
-                key: "hours",
-                label: "购买课时",
-                children: preview.data.purchasedHours,
-              },
-              {
-                key: "cancelled",
-                label: "已退课时",
-                children: preview.data.cancelledHours,
-              },
-              {
-                key: "consumed",
-                label: "已消费课时",
-                children: preview.data.consumedHours,
-              },
-              {
-                key: "remaining",
-                label: "剩余可消费课时",
-                children: preview.data.remainingHours,
-              },
-              {
-                key: "consumedAmount",
-                label: "已消费金额",
-                children: preview.data.consumedAmount,
-              },
-              {
-                key: "refunded",
-                label: "已退金额",
-                children: preview.data.refundedAmount,
-              },
-              {
-                key: "serviceRefunded",
-                label: "服务费已退",
-                children: preview.data.serviceFeeRefunded,
-              },
-              {
-                key: "period",
-                label: "财务月",
-                children: preview.data.financePeriod ?? "—",
-              },
-            ]}
-          />
-          <Typography.Title level={5}>课程折算依据</Typography.Title>
-          <Table<SettlementCourseBasis>
-            rowKey={(row) => row.curriculumId ?? row.curriculumName ?? "none"}
-            size="small"
-            pagination={false}
-            dataSource={preview.data.courses}
-            columns={courseColumns}
-            scroll={{ x: 720 }}
-          />
-          <Typography.Title level={5}>退款来源与计算依据</Typography.Title>
-          <Table<SettlementRefundBasis>
-            rowKey={(row) => row.cancellationId}
-            size="small"
-            pagination={false}
-            dataSource={preview.data.refunds}
-            columns={refundColumns}
-            scroll={{ x: 960 }}
-            locale={{ emptyText: "该报名还没有退课时记录" }}
-          />
-        </>
-      ) : null}
+            <Descriptions
+              size="small"
+              column={2}
+              items={[
+                {
+                  key: "price",
+                  label: "报名原价",
+                  children: preview.data.originalPrice,
+                },
+                {
+                  key: "discount",
+                  label: "报名优惠",
+                  children: preview.data.discount,
+                },
+                { key: "net", label: "净价", children: preview.data.netPrice },
+                {
+                  key: "fee",
+                  label: "服务费",
+                  children: preview.data.serviceFee,
+                },
+                {
+                  key: "hours",
+                  label: "购买课时",
+                  children: preview.data.purchasedHours,
+                },
+                {
+                  key: "cancelled",
+                  label: "已退课时",
+                  children: preview.data.cancelledHours,
+                },
+                {
+                  key: "consumed",
+                  label: "已消费课时",
+                  children: preview.data.consumedHours,
+                },
+                {
+                  key: "remaining",
+                  label: "剩余可消费课时",
+                  children: preview.data.remainingHours,
+                },
+                {
+                  key: "consumedAmount",
+                  label: "已消费金额",
+                  children: preview.data.consumedAmount,
+                },
+                {
+                  key: "refunded",
+                  label: "已退金额",
+                  children: preview.data.refundedAmount,
+                },
+                {
+                  key: "serviceRefunded",
+                  label: "服务费已退",
+                  children: preview.data.serviceFeeRefunded,
+                },
+                {
+                  key: "period",
+                  label: "财务月",
+                  children: preview.data.financePeriod ?? "—",
+                },
+              ]}
+            />
+            <Typography.Title level={5}>课程折算依据</Typography.Title>
+            <Table<SettlementCourseBasis>
+              rowKey={(row) => row.curriculumId ?? row.curriculumName ?? "none"}
+              size="small"
+              pagination={false}
+              dataSource={preview.data.courses}
+              columns={courseColumns}
+              scroll={{ x: 720 }}
+            />
+            <Typography.Title level={5}>退款来源与计算依据</Typography.Title>
+            <Table<SettlementRefundBasis>
+              rowKey={(row) => row.cancellationId}
+              size="small"
+              pagination={false}
+              dataSource={preview.data.refunds}
+              columns={refundColumns}
+              scroll={{ x: 960 }}
+              locale={{ emptyText: "该报名还没有退课时记录" }}
+            />
+          </>
+        ) : null}
+      </QueryContent>{" "}
       <Typography.Title level={5}>结算调整记录</Typography.Title>
-      <Table<SettlementAdjustmentView>
-        rowKey={(row) => row.id}
-        size="small"
-        loading={adjustments.isFetching}
-        pagination={false}
-        dataSource={adjustments.data ?? []}
-        columns={adjustmentColumns}
-        scroll={{ x: 900 }}
-        locale={{ emptyText: "退课时后会自动留一条 4/5 模式的结算调整记录" }}
-      />
+      <QueryContent
+        embedded
+        errorTitle="结算调整记录读取失败"
+        error={adjustments.error}
+        loading={adjustments.isLoading}
+        onRetry={() => void adjustments.refetch()}
+      >
+        {" "}
+        <Table<SettlementAdjustmentView>
+          rowKey={(row) => row.id}
+          size="small"
+          loading={adjustments.isFetching}
+          pagination={false}
+          dataSource={adjustments.data ?? []}
+          columns={adjustmentColumns}
+          scroll={{ x: 900 }}
+          locale={{ emptyText: "退课时后会自动留一条 4/5 模式的结算调整记录" }}
+        />
+      </QueryContent>{" "}
       <Typography.Paragraph type="secondary">
         <Tag>口径说明</Tag>
         模式 4 用「（原价 − 优惠 − 已退金额）÷（总课时 − 已退课时）」；模式 5

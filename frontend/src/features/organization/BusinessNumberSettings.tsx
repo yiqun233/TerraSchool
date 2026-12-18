@@ -340,12 +340,27 @@ export function BusinessNumberSettings({
         title="业务编号规则"
         description="配置学员、报名、合同、收据和退款编号。规则只影响后续正式生成的编号。"
       />
-      {error ? <Alert type="error" showIcon message={error} /> : null}
+      {error ? <Alert type="error" showIcon title={error} /> : null}
       {capabilities.error || schools.error || rules.error ? (
         <Alert
           type="error"
           showIcon
-          message="编号规则暂不可用"
+          title="编号规则暂不可用"
+          action={
+            <Button
+              onClick={() =>
+                void (
+                  capabilities.error
+                    ? capabilities
+                    : schools.error
+                      ? schools
+                      : rules
+                ).refetch()
+              }
+            >
+              重试
+            </Button>
+          }
           description={
             capabilities.error?.message ||
             schools.error?.message ||
@@ -390,18 +405,22 @@ export function BusinessNumberSettings({
           <Alert
             showIcon
             type="info"
-            message="学校规则可覆盖租户默认。显示“继承”时，后续租户规则调整会同步生效。"
+            title="学校规则可覆盖租户默认。显示“继承”时，后续租户规则调整会同步生效。"
             style={{ marginBottom: 16 }}
           />
         ) : null}
         {activeScope === "SCHOOL" && !activeSchoolId ? (
-          <Alert type="warning" message="当前账号没有可维护的学校。" />
+          <Alert type="warning" title="当前账号没有可维护的学校。" />
         ) : null}
         <Table<NumberRule>
           rowKey="kind"
           loading={rules.isPending || rules.isFetching}
           pagination={false}
-          dataSource={rules.data ?? []}
+          dataSource={
+            rules.error || schools.error || capabilities.error
+              ? []
+              : (rules.data ?? [])
+          }
           scroll={{ x: 900 }}
           columns={[
             { title: "编号类型", dataIndex: "label" },
@@ -475,18 +494,25 @@ export function BusinessNumberSettings({
             存量号码保持原样。下表列出学员、合同和收退款凭证之间重复的号码，迁移预检也会保留这些来源记录。
           </Typography.Paragraph>
           {conflicts.error ? (
-            <Alert type="error" message={conflicts.error.message} />
+            <Alert
+              type="error"
+              title={conflicts.error.message}
+              action={
+                <Button onClick={() => void conflicts.refetch()}>重试</Button>
+              }
+            />
           ) : (
             <>
               {conflicts.data?.omittedConflicts ? (
                 <Alert
                   type="warning"
                   showIcon
-                  message={`共 ${conflicts.data.totalConflicts} 个重复号码，当前显示前 500 个；另有 ${conflicts.data.omittedConflicts} 个未展开。`}
+                  title={`共 ${conflicts.data.totalConflicts} 个重复号码，当前显示前 500 个；另有 ${conflicts.data.omittedConflicts} 个未展开。`}
                   style={{ marginBottom: 12 }}
                 />
               ) : null}
               <Table
+                scroll={{ x: 760 }}
                 rowKey="number"
                 size="small"
                 loading={conflicts.isPending || conflicts.isFetching}
@@ -515,7 +541,7 @@ export function BusinessNumberSettings({
         open={!!editing}
         onCancel={() => setEditing(undefined)}
         footer={null}
-        destroyOnClose
+        destroyOnHidden
       >
         <Form form={form} layout="vertical" onFinish={previewChange}>
           <Form.Item
@@ -531,7 +557,7 @@ export function BusinessNumberSettings({
             <Alert
               type="info"
               showIcon
-              message="学员号由租户统一递增，不含年份，也不支持学校或校区单独计数。"
+              title="学员号由租户统一递增，不含年份，也不支持学校或校区单独计数。"
               style={{ marginBottom: 16 }}
             />
           ) : null}
@@ -578,7 +604,7 @@ export function BusinessNumberSettings({
               ]}
             />
           </Form.Item>
-          {error ? <Alert type="error" message={error} /> : null}
+          {error ? <Alert type="error" title={error} /> : null}
           <Space>
             <Button onClick={() => setEditing(undefined)}>取消</Button>
             <Button type="primary" htmlType="submit" loading={busy}>
@@ -606,7 +632,7 @@ export function BusinessNumberSettings({
             <Alert
               type={impact.existingNumbersChanged ? "warning" : "info"}
               showIcon
-              message={impact.effectBoundary}
+              title={impact.effectBoundary}
               style={{ marginBottom: 16 }}
             />
             <Typography.Paragraph>
@@ -614,6 +640,7 @@ export function BusinessNumberSettings({
               ；样例基于今天日期，不会消耗流水。
             </Typography.Paragraph>
             <Table
+              scroll={{ x: 720 }}
               rowKey={(row) =>
                 `${row.schoolId ?? "tenant"}:${row.campusId ?? ""}`
               }
@@ -652,12 +679,22 @@ export function BusinessNumberSettings({
         footer={null}
         width={760}
       >
+        {history.error && (
+          <Alert
+            type="error"
+            title={history.error.message}
+            action={
+              <Button onClick={() => void history.refetch()}>重试</Button>
+            }
+          />
+        )}
         <Table<RuleHistory>
+          scroll={{ x: 720 }}
           rowKey="id"
           size="small"
           loading={history.isPending || history.isFetching}
           pagination={{ pageSize: 10 }}
-          dataSource={history.data ?? []}
+          dataSource={history.error ? [] : (history.data ?? [])}
           columns={[
             { title: "版本", dataIndex: "version" },
             {

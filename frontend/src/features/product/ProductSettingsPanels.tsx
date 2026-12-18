@@ -14,7 +14,7 @@ import {
   Tag,
   Typography,
 } from "antd";
-import { Panel, StatusTag } from "../../shared/ui/Page";
+import { Panel, StatusTag, QueryContent } from "../../shared/ui/Page";
 import { csrf } from "../../shared/http";
 import { newRequestId } from "../../shared/ids";
 
@@ -201,7 +201,7 @@ export function ClassModelPanel({
   return (
     <Panel
       head={
-        <Space>
+        <Space wrap>
           <span style={{ fontSize: "var(--ts-font-section)", fontWeight: 600 }}>
             班型目录
           </span>
@@ -213,7 +213,7 @@ export function ClassModelPanel({
     >
       {error ? <Alert title={error} type="error" showIcon /> : null}
       {notice ? <Alert title={notice} type="success" showIcon /> : null}
-      <Space style={{ marginBottom: 8 }}>
+      <Space wrap style={{ marginBottom: 8 }}>
         {canMaintain ? (
           <>
             <Button
@@ -234,65 +234,73 @@ export function ClassModelPanel({
           刷新
         </Button>
       </Space>
-      <Table
-        rowKey="id"
-        size="small"
-        loading={models.isPending}
-        dataSource={models.data ?? []}
-        pagination={false}
-        columns={[
-          { title: "编码", dataIndex: "code", width: 140 },
-          { title: "名称", dataIndex: "name" },
-          {
-            title: "默认容量",
-            dataIndex: "defaultCapacity",
-            width: 110,
-            render: (value: number) => (value > 0 ? value : "未配置"),
-          },
-          {
-            title: "结算模式",
-            dataIndex: "settlementMode",
-            width: 220,
-            render: (mode: number) => MODE_LABEL[mode] ?? mode,
-          },
-          {
-            title: "状态",
-            dataIndex: "active",
-            width: 90,
-            render: (active: boolean) =>
-              active ? (
-                <StatusTag tone="ok">启用</StatusTag>
-              ) : (
-                <StatusTag tone="neutral">停用</StatusTag>
-              ),
-          },
-          {
-            title: "说明",
-            dataIndex: "memo",
-            render: (memo?: string) => memo || "—",
-          },
-          {
-            title: "操作",
-            width: 150,
-            render: (_: unknown, model: ClassModel) =>
-              canMaintain ? (
-                <Space>
-                  <Button size="small" onClick={() => setEditing(model)}>
-                    编辑
-                  </Button>
-                  <Button
-                    size="small"
-                    danger
-                    onClick={() => void remove(model)}
-                  >
-                    删除
-                  </Button>
-                </Space>
-              ) : null,
-          },
-        ]}
-        locale={{ emptyText: "该学校还没有班型，可新建或导入旧值" }}
-      />
+      <QueryContent
+        embedded
+        errorTitle="班型加载失败"
+        error={models.error}
+        loading={models.isLoading}
+        onRetry={() => void models.refetch()}
+      >
+        <Table
+          scroll={{ x: 860 }}
+          rowKey="id"
+          size="small"
+          dataSource={models.data ?? []}
+          pagination={false}
+          columns={[
+            { title: "编码", dataIndex: "code", width: 140 },
+            { title: "名称", dataIndex: "name" },
+            {
+              title: "默认容量",
+              dataIndex: "defaultCapacity",
+              width: 110,
+              render: (value: number) => (value > 0 ? value : "未配置"),
+            },
+            {
+              title: "结算模式",
+              dataIndex: "settlementMode",
+              width: 220,
+              render: (mode: number) => MODE_LABEL[mode] ?? mode,
+            },
+            {
+              title: "状态",
+              dataIndex: "active",
+              width: 90,
+              render: (active: boolean) =>
+                active ? (
+                  <StatusTag tone="ok">启用</StatusTag>
+                ) : (
+                  <StatusTag tone="neutral">停用</StatusTag>
+                ),
+            },
+            {
+              title: "说明",
+              dataIndex: "memo",
+              render: (memo?: string) => memo || "—",
+            },
+            {
+              title: "操作",
+              width: 150,
+              render: (_: unknown, model: ClassModel) =>
+                canMaintain ? (
+                  <Space wrap>
+                    <Button size="small" onClick={() => setEditing(model)}>
+                      编辑
+                    </Button>
+                    <Button
+                      size="small"
+                      danger
+                      onClick={() => void remove(model)}
+                    >
+                      删除
+                    </Button>
+                  </Space>
+                ) : null,
+            },
+          ]}
+          locale={{ emptyText: "该学校还没有班型，可新建或导入旧值" }}
+        />
+      </QueryContent>
       {creating ? (
         <ClassModelEditor
           schoolId={schoolId}
@@ -446,7 +454,7 @@ export function GoodsPanel({
   return (
     <Panel
       head={
-        <Space>
+        <Space wrap>
           <span style={{ fontSize: "var(--ts-font-section)", fontWeight: 600 }}>
             商品目录
           </span>
@@ -457,7 +465,7 @@ export function GoodsPanel({
       }
     >
       {error ? <Alert title={error} type="error" showIcon /> : null}
-      <Space style={{ marginBottom: 8 }}>
+      <Space wrap style={{ marginBottom: 8 }}>
         {canMaintain ? (
           <Button
             onClick={() => {
@@ -472,58 +480,66 @@ export function GoodsPanel({
           刷新
         </Button>
       </Space>
-      <Table
-        rowKey="id"
-        size="small"
-        loading={goods.isPending}
-        dataSource={goods.data ?? []}
-        pagination={false}
-        columns={[
-          { title: "编码", dataIndex: "code", width: 140 },
-          { title: "名称", dataIndex: "name" },
-          {
-            title: "类型",
-            dataIndex: "kind",
-            width: 100,
-            render: (kind: string) => (kind === "MATERIAL" ? "实物" : "服务"),
-          },
-          { title: "单价", dataIndex: "unitPrice", width: 120 },
-          {
-            title: "可退",
-            dataIndex: "refundable",
-            width: 90,
-            render: (refundable: boolean) =>
-              refundable ? <Tag color="green">可退</Tag> : <Tag>不可退</Tag>,
-          },
-          {
-            title: "可退规则",
-            dataIndex: "refundNote",
-            render: (v?: string) => v || "—",
-          },
-          {
-            title: "状态",
-            dataIndex: "active",
-            width: 90,
-            render: (active: boolean) =>
-              active ? (
-                <StatusTag tone="ok">上架</StatusTag>
-              ) : (
-                <StatusTag tone="neutral">下架</StatusTag>
-              ),
-          },
-          {
-            title: "操作",
-            width: 90,
-            render: (_: unknown, item: Goods) =>
-              canMaintain ? (
-                <Button size="small" onClick={() => setEditing(item)}>
-                  编辑
-                </Button>
-              ) : null,
-          },
-        ]}
-        locale={{ emptyText: "该学校还没有商品" }}
-      />
+      <QueryContent
+        embedded
+        errorTitle="商品加载失败"
+        error={goods.error}
+        loading={goods.isLoading}
+        onRetry={() => void goods.refetch()}
+      >
+        <Table
+          scroll={{ x: 800 }}
+          rowKey="id"
+          size="small"
+          dataSource={goods.data ?? []}
+          pagination={false}
+          columns={[
+            { title: "编码", dataIndex: "code", width: 140 },
+            { title: "名称", dataIndex: "name" },
+            {
+              title: "类型",
+              dataIndex: "kind",
+              width: 100,
+              render: (kind: string) => (kind === "MATERIAL" ? "实物" : "服务"),
+            },
+            { title: "单价", dataIndex: "unitPrice", width: 120 },
+            {
+              title: "可退",
+              dataIndex: "refundable",
+              width: 90,
+              render: (refundable: boolean) =>
+                refundable ? <Tag color="green">可退</Tag> : <Tag>不可退</Tag>,
+            },
+            {
+              title: "可退规则",
+              dataIndex: "refundNote",
+              render: (v?: string) => v || "—",
+            },
+            {
+              title: "状态",
+              dataIndex: "active",
+              width: 90,
+              render: (active: boolean) =>
+                active ? (
+                  <StatusTag tone="ok">上架</StatusTag>
+                ) : (
+                  <StatusTag tone="neutral">下架</StatusTag>
+                ),
+            },
+            {
+              title: "操作",
+              width: 90,
+              render: (_: unknown, item: Goods) =>
+                canMaintain ? (
+                  <Button size="small" onClick={() => setEditing(item)}>
+                    编辑
+                  </Button>
+                ) : null,
+            },
+          ]}
+          locale={{ emptyText: "该学校还没有商品" }}
+        />
+      </QueryContent>
       {creating ? (
         <GoodsEditor
           schoolId={schoolId}
@@ -763,7 +779,7 @@ export function CampusPricePanel({
   }
 
   async function save() {
-    if (!version) return;
+    if (!editable || !version) return;
     const overrides = Object.entries(edits)
       .filter(([, value]) => value.price.trim() !== "")
       .map(([campusId, value]) => ({
@@ -787,7 +803,14 @@ export function CampusPricePanel({
         },
       );
       setNotice("已保存本版本校区差异价。");
-      await queryClient.invalidateQueries({ queryKey: ["campus-prices"] });
+      await Promise.all([
+        queryClient.invalidateQueries({
+          queryKey: ["campus-prices", version.id],
+        }),
+        queryClient.invalidateQueries({
+          queryKey: ["campus-price-versions", currentProduct],
+        }),
+      ]);
     } catch (failure) {
       setError(errorText(failure, onUnauthorized));
     } finally {
@@ -795,12 +818,27 @@ export function CampusPricePanel({
     }
   }
 
-  const editable = canMaintain && version?.status === "DRAFT";
+  function refreshPrices() {
+    if (currentProduct) void versions.refetch();
+    if (currentVersion) void prices.refetch();
+    void campuses.refetch();
+  }
+  const editable =
+    canMaintain &&
+    !saving &&
+    version?.status === "DRAFT" &&
+    versions.isSuccess &&
+    prices.isSuccess &&
+    campuses.isSuccess &&
+    campuses.data.length > 0 &&
+    !versions.isFetching &&
+    !prices.isFetching &&
+    !campuses.isFetching;
 
   return (
     <Panel
       head={
-        <Space>
+        <Space wrap>
           <span style={{ fontSize: "var(--ts-font-section)", fontWeight: 600 }}>
             校区差异价
           </span>
@@ -816,6 +854,7 @@ export function CampusPricePanel({
         <Select
           aria-label="产品"
           style={{ width: 240 }}
+          disabled={saving}
           value={currentProduct}
           placeholder="选择产品"
           options={products.map((item) => ({
@@ -823,6 +862,8 @@ export function CampusPricePanel({
             label: item.name,
           }))}
           onChange={(value) => {
+            setNotice("");
+            setError("");
             setProductId(value);
             setVersionId(undefined);
           }}
@@ -830,13 +871,18 @@ export function CampusPricePanel({
         <Select
           aria-label="价格版本"
           style={{ width: 240 }}
+          disabled={saving}
           value={currentVersion}
           placeholder="选择价格版本"
           options={(versions.data ?? []).map((item) => ({
             value: item.id,
-            label: `第 ${item.versionNo} 版 · ${item.status}`,
+            label: `第 ${item.versionNo} 版 · ${item.status === "DRAFT" ? "草稿" : item.status === "PUBLISHED" ? "已发布" : item.status}`,
           }))}
-          onChange={(value) => setVersionId(value)}
+          onChange={(value) => {
+            setNotice("");
+            setError("");
+            setVersionId(value);
+          }}
         />
         <Typography.Text type="secondary">
           {version
@@ -844,75 +890,90 @@ export function CampusPricePanel({
             : "先选择产品与版本"}
         </Typography.Text>
       </Space>
-      <Table
-        rowKey="id"
-        size="small"
-        loading={prices.isPending || campuses.isPending}
-        dataSource={campuses.data ?? []}
-        pagination={false}
-        columns={[
-          { title: "校区", dataIndex: "name" },
-          {
-            title: "覆盖价（元，留空用基准价）",
-            width: 240,
-            render: (_: unknown, campus: CampusOption) => (
-              <Input
-                value={edits[campus.id]?.price ?? ""}
-                disabled={!editable}
-                placeholder={version?.price ?? ""}
-                onChange={(event) =>
-                  patch(campus.id, "price", event.target.value)
-                }
-              />
-            ),
-          },
-          {
-            title: "覆盖课时（留空继承）",
-            width: 200,
-            render: (_: unknown, campus: CampusOption) => (
-              <Input
-                value={edits[campus.id]?.hours ?? ""}
-                disabled={!editable}
-                placeholder={version?.hours ?? ""}
-                onChange={(event) =>
-                  patch(campus.id, "hours", event.target.value)
-                }
-              />
-            ),
-          },
-          {
-            title: "覆盖服务费（留空继承）",
-            width: 200,
-            render: (_: unknown, campus: CampusOption) => (
-              <Input
-                value={edits[campus.id]?.serviceFee ?? ""}
-                disabled={!editable}
-                placeholder={version?.serviceFee ?? ""}
-                onChange={(event) =>
-                  patch(campus.id, "serviceFee", event.target.value)
-                }
-              />
-            ),
-          },
-          {
-            title: "取值",
-            width: 100,
-            render: (_: unknown, campus: CampusOption) =>
-              edits[campus.id]?.price ? (
-                <Tag color="blue">已覆盖</Tag>
-              ) : (
-                <Tag>基准价</Tag>
+      <QueryContent
+        embedded
+        errorTitle="校区差异价加载失败"
+        error={versions.error ?? campuses.error ?? prices.error}
+        loading={versions.isLoading || prices.isLoading || campuses.isLoading}
+        invalid={
+          !currentProduct
+            ? "请先新建产品"
+            : versions.isSuccess && !version
+              ? "请选择有效的价格版本或先起草价格"
+              : undefined
+        }
+        onRetry={refreshPrices}
+      >
+        <Table
+          scroll={{ x: 960 }}
+          rowKey="id"
+          size="small"
+          dataSource={campuses.data ?? []}
+          pagination={false}
+          columns={[
+            { title: "校区", dataIndex: "name" },
+            {
+              title: "覆盖价（元，留空用基准价）",
+              width: 240,
+              render: (_: unknown, campus: CampusOption) => (
+                <Input
+                  value={edits[campus.id]?.price ?? ""}
+                  disabled={!editable}
+                  placeholder={version?.price ?? ""}
+                  onChange={(event) =>
+                    patch(campus.id, "price", event.target.value)
+                  }
+                />
               ),
-          },
-        ]}
-        locale={{ emptyText: "该学校还没有校区" }}
-      />
+            },
+            {
+              title: "覆盖课时（留空继承）",
+              width: 200,
+              render: (_: unknown, campus: CampusOption) => (
+                <Input
+                  value={edits[campus.id]?.hours ?? ""}
+                  disabled={!editable}
+                  placeholder={version?.hours ?? ""}
+                  onChange={(event) =>
+                    patch(campus.id, "hours", event.target.value)
+                  }
+                />
+              ),
+            },
+            {
+              title: "覆盖服务费（留空继承）",
+              width: 200,
+              render: (_: unknown, campus: CampusOption) => (
+                <Input
+                  value={edits[campus.id]?.serviceFee ?? ""}
+                  disabled={!editable}
+                  placeholder={version?.serviceFee ?? ""}
+                  onChange={(event) =>
+                    patch(campus.id, "serviceFee", event.target.value)
+                  }
+                />
+              ),
+            },
+            {
+              title: "取值",
+              width: 100,
+              render: (_: unknown, campus: CampusOption) =>
+                edits[campus.id]?.price ? (
+                  <Tag color="blue">已覆盖</Tag>
+                ) : (
+                  <Tag>基准价</Tag>
+                ),
+            },
+          ]}
+          locale={{ emptyText: "该学校还没有校区" }}
+        />
+      </QueryContent>
       {canMaintain && version && version.status !== "DRAFT" ? (
         <Typography.Text type="secondary">
           已发布版本不可改写差异价：请起草新版本后维护。
         </Typography.Text>
       ) : null}
-      <Space style={{ marginTop: 12 }}>
+      <Space wrap style={{ marginTop: 12 }}>
         <Button
           type="primary"
           disabled={!editable}
@@ -921,12 +982,7 @@ export function CampusPricePanel({
         >
           保存校区差异价
         </Button>
-        <Button
-          onClick={() => {
-            void prices.refetch();
-            void campuses.refetch();
-          }}
-        >
+        <Button disabled={saving} onClick={refreshPrices}>
           刷新
         </Button>
       </Space>

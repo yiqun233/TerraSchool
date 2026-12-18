@@ -1,3 +1,5 @@
+import { useSession } from "../../app/session";
+import { visibleNavigation } from "../../app/navigation";
 import { Tabs } from "antd";
 import { useLocation, useNavigate, useSearchParams } from "react-router-dom";
 import { Page, PageHeader } from "../../shared/ui/Page";
@@ -25,6 +27,12 @@ export function ServiceRecordsWorkspace({
 }: {
   onUnauthorized: () => void;
 }) {
+  const { permissions } = useSession();
+  const tabs = visibleNavigation(permissions, false)
+    .filter(
+      (item) => item.enabled && Object.values(SECTION_PATH).includes(item.path),
+    )
+    .map((item) => ({ key: item.path, label: item.label }));
   const location = useLocation();
   const navigate = useNavigate();
   const [params] = useSearchParams();
@@ -40,15 +48,13 @@ export function ServiceRecordsWorkspace({
         title={embedded ? "学员服务记录" : "学员服务"}
         description="访谈登记、考试组织与成绩、续费意愿跟踪；按学校与数据范围隔离，提交与发布后留痕可查。"
       />
-      {embedded ? null : (
+      {embedded || tabs.length < 2 ? null : (
         <Tabs
-          activeKey={section}
-          onChange={(key) => navigate(SECTION_PATH[key as Section])}
-          items={[
-            { key: "interviews", label: "访谈登记" },
-            { key: "exams", label: "考试与成绩" },
-            { key: "renewals", label: "续费意愿" },
-          ]}
+          activeKey={SECTION_PATH[section]}
+          onChange={(path) =>
+            navigate({ pathname: path, search: location.search })
+          }
+          items={tabs}
         />
       )}
       {section === "interviews" ? (

@@ -288,6 +288,7 @@ export function ApprovalConfigSettings({
   }
 
   function openPolicy(type: TypeView) {
+    if (!policies.isSuccess || policies.isFetching) return;
     const existing = (policies.data ?? []).find(
       (policy) => policy.action === type.action,
     );
@@ -375,10 +376,38 @@ export function ApprovalConfigSettings({
       />
 
       {capabilities.error ? (
-        <Alert type="error" showIcon title={capabilities.error.message} />
+        <Alert
+          type="error"
+          showIcon
+          title={capabilities.error.message}
+          action={
+            <Button onClick={() => void capabilities.refetch()}>重试</Button>
+          }
+        />
       ) : null}
+      {departments.error && (
+        <Alert
+          type="error"
+          title={departments.error.message}
+          action={
+            <Button onClick={() => void departments.refetch()}>重试</Button>
+          }
+        />
+      )}
+      {policies.error && (
+        <Alert
+          type="error"
+          title={policies.error.message}
+          action={<Button onClick={() => void policies.refetch()}>重试</Button>}
+        />
+      )}
       {types.error ? (
-        <Alert type="error" showIcon title={types.error.message} />
+        <Alert
+          type="error"
+          showIcon
+          title={types.error.message}
+          action={<Button onClick={() => void types.refetch()}>重试</Button>}
+        />
       ) : null}
 
       <Panel
@@ -398,17 +427,20 @@ export function ApprovalConfigSettings({
           />
         ) : (
           <Table
+            scroll={{ x: 880 }}
             rowKey="action"
             size="small"
             loading={types.isFetching}
-            dataSource={types.data ?? []}
+            dataSource={
+              types.error || capabilities.error ? [] : (types.data ?? [])
+            }
             pagination={false}
             columns={[
               {
                 title: "审批类型",
                 dataIndex: "name",
                 render: (value: string, type: TypeView) => (
-                  <Space direction="vertical" size={0}>
+                  <Space orientation="vertical" size={0}>
                     <span>{value}</span>
                     <span className={styles.sectionHint}>{type.action}</span>
                   </Space>
@@ -459,7 +491,9 @@ export function ApprovalConfigSettings({
                     </Button>
                     <Button
                       size="small"
-                      disabled={!canManage}
+                      disabled={
+                        !canManage || !policies.isSuccess || policies.isFetching
+                      }
                       onClick={() => openPolicy(type)}
                     >
                       配置节点
@@ -560,6 +594,7 @@ export function ApprovalConfigSettings({
               />
             ) : (
               <Table
+                scroll={{ x: 680 }}
                 rowKey={(row) => String(row.stageNumber)}
                 size="small"
                 pagination={false}
@@ -631,6 +666,7 @@ export function ApprovalConfigSettings({
           ) : null}
           {impactResult?.schools?.length ? (
             <Table
+              scroll={{ x: 680 }}
               style={{ marginTop: 12 }}
               rowKey={(row) => row.schoolId ?? ""}
               size="small"

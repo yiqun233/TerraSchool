@@ -199,7 +199,7 @@ export async function listRooms(schoolId: string): Promise<RoomBrief[]> {
   return Array.isArray(data) ? (data as RoomBrief[]) : [];
 }
 
-/** 部门下拉：只取启用中的部门，读不到时由调用方降级为可手填。 */
+/** 部门下拉：部门选填，接口失败时允许重试。 */
 export async function listDepartments(
   schoolId: string,
 ): Promise<DepartmentBrief[]> {
@@ -210,11 +210,12 @@ export async function listDepartments(
       { credentials: "same-origin" },
     );
   } catch {
-    return [];
+    throw new Error("无法读取部门列表");
   }
   if (response.status === 401)
     throw new SessionExpired("登录已失效，请重新登录");
-  if (!response.ok) return [];
+  if (response.status === 403) return [];
+  if (!response.ok) throw new Error("无法读取部门列表");
   const data = await response.json();
   const items = Array.isArray(data?.items) ? data.items : [];
   return items.map((item: { id: string; name: string }) => ({
@@ -257,3 +258,10 @@ export function weekdayLabel(dateText: string) {
 
 export const DATE_PATTERN = /^\d{4}-\d{2}-\d{2}$/;
 export const TIME_PATTERN = /^([01]\d|2[0-3]):[0-5]\d$/;
+
+export function teachingRangeError(from: string, to: string) {
+  if (!from || !to) return "请选择开始和结束日期";
+  const span = spanDays(from, to);
+  if (span < 1) return "结束日期不能早于开始日期。";
+  if (span > 62) return "一次最多查看 62 天，请缩小日期范围。";
+}

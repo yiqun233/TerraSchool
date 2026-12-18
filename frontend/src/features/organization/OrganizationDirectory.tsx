@@ -868,13 +868,21 @@ export function OrganizationDirectory() {
         title="组织目录"
         description={
           canManageProfile
-            ? "左侧选择学校，右侧查看校区、部门与人员。误建的学校可以在“管理学校”里删除，在回收站恢复。"
-            : "左侧选择学校，右侧查看这所学校的校区、部门与人员。"
+            ? "从组织树选择学校，查看校区、部门与人员。误建的学校可以在“管理学校”里删除，在回收站恢复。"
+            : "从组织树选择学校，查看这所学校的校区、部门与人员。"
         }
         actions={
           <>
             <SchoolCreator onClosed={refreshAfterProvision} />
-            <Button loading={overview.isFetching} onClick={refetch}>
+            <Button
+              loading={
+                overview.isFetching ||
+                (deletedView
+                  ? deletedSchools.isFetching
+                  : hasCriteria && directory.isFetching)
+              }
+              onClick={refetch}
+            >
               刷新
             </Button>
           </>
@@ -916,6 +924,8 @@ export function OrganizationDirectory() {
               style={{ minWidth: 180 }}
               onChange={(value) => {
                 setSchoolFilter(value);
+                if (value)
+                  selectLocation({ key: "SCHOOL:" + value, tab: "CAMPUS" });
                 setResultPage(0);
               }}
             />

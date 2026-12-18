@@ -1,3 +1,5 @@
+import { useFinanceRequest } from "../finance/useFinanceRequest";
+import { financeAmount } from "../finance/financeDisplay";
 import { useSchoolId } from "../../app/school";
 import { useState } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
@@ -114,7 +116,9 @@ export function MonthSettlementPage({
   const [schoolId, setSchoolId, globalSchool] = useSchoolId();
   const [period, setPeriod] = useState(currentPeriod);
   const [message, setMessage] = useState<string>();
+  const request = useFinanceRequest();
   const [busy, setBusy] = useState(false);
+  const [decision, setDecision] = useState<MonthSettlementView | "snapshot">();
   const [reopen, setReopen] = useState<MonthSettlementView>();
   const [reopenReason, setReopenReason] = useState("");
 
@@ -189,6 +193,7 @@ export function MonthSettlementPage({
       code?: string;
     }>,
   ) {
+    if (busy) return false;
     setBusy(true);
     setMessage(undefined);
     try {
@@ -204,6 +209,7 @@ export function MonthSettlementPage({
         setMessage(problemMessage(response.status, code, action));
         return;
       }
+      request.complete();
       setMessage(action + "成功。");
       await Promise.all([
         queryClient.invalidateQueries({ queryKey: ["month-settlements"] }),
@@ -211,6 +217,7 @@ export function MonthSettlementPage({
           queryKey: ["month-settlement-preview"],
         }),
       ]);
+      return true;
     } catch {
       setMessage("无法获取安全令牌或网络中断，请重试。");
     } finally {
@@ -219,12 +226,16 @@ export function MonthSettlementPage({
   }
 
   async function solidly() {
-    await run("固化月结快照", async (headers) => {
+    return run("固化月结快照", async (headers) => {
       const { response, error } = await api.POST(
         "/api/finance/month-settlements",
         {
           headers,
-          body: { requestId: crypto.randomUUID(), schoolId: current!, period },
+          body: {
+            requestId: request.idFor("snapshot", current, period),
+            schoolId: current!,
+            period,
+          },
         },
       );
       return { response, code: (error as { code?: string } | undefined)?.code };
@@ -232,14 +243,14 @@ export function MonthSettlementPage({
   }
 
   async function confirm(row: MonthSettlementView) {
-    await run("确认月结", async (headers) => {
+    return run("确认月结", async (headers) => {
       const { response, error } = await api.POST(
         "/api/finance/month-settlements/{id}/confirm",
         {
           params: { path: { id: row.id } },
           headers,
           body: {
-            requestId: crypto.randomUUID(),
+            requestId: request.idFor("confirm", row.id, row.version),
             expectedVersion: row.version,
           },
         },
@@ -256,14 +267,14 @@ export function MonthSettlementPage({
       return;
     }
     const row = reopen;
-    await run("重开月结", async (headers) => {
+    const ok = await run("重开月结", async (headers) => {
       const { response, error } = await api.POST(
         "/api/finance/month-settlements/{id}/reopen",
         {
           params: { path: { id: row.id } },
           headers,
           body: {
-            requestId: crypto.randomUUID(),
+            requestId: request.idFor("reopen", row.id, row.version, reason),
             reason,
             expectedVersion: row.version,
           },
@@ -271,8 +282,10 @@ export function MonthSettlementPage({
       );
       return { response, code: (error as { code?: string } | undefined)?.code };
     });
-    setReopen(undefined);
-    setReopenReason("");
+    if (ok) {
+      setReopen(undefined);
+      setReopenReason("");
+    }
   }
 
   if (capabilities.error)
@@ -306,6 +319,8 @@ export function MonthSettlementPage({
 
   const data = preview.isSuccess && validPeriod ? preview.data : undefined;
   const settlement = data?.settlement ?? null;
+  const schoolName = schools.find((s) => s.id === current)?.name;
+  const target = decision === "snapshot" ? data : decision;
   const historyRows = history.isSuccess ? (history.data ?? []) : [];
   const historyColumns: TableColumnsType<MonthSettlementView> = [
     { title: "期间", dataIndex: "period", width: 96 },
@@ -323,24 +338,28 @@ export function MonthSettlementPage({
     {
       title: "应收",
       dataIndex: "receivable",
+      render: financeAmount,
       align: "right",
       className: "ts-numeric",
     },
     {
       title: "实收",
       dataIndex: "collected",
+      render: financeAmount,
       align: "right",
       className: "ts-numeric",
     },
     {
       title: "退费",
       dataIndex: "refunded",
+      render: financeAmount,
       align: "right",
       className: "ts-numeric",
     },
     {
       title: "余额",
       dataIndex: "balance",
+      render: financeAmount,
       align: "right",
       className: "ts-numeric",
     },
@@ -367,7 +386,11 @@ export function MonthSettlementPage({
             <Button
               size="small"
               disabled={busy}
-              onClick={() => void confirm(row)}
+              onClick={(e) => {
+                e.stopPropagation();
+                setMessage(undefined);
+                setDecision(row);
+              }}
             >
               确认
             </Button>
@@ -378,6 +401,7 @@ export function MonthSettlementPage({
               danger
               disabled={busy}
               onClick={() => {
+                setMessage(undefined);
                 setReopen(row);
                 setReopenReason("");
               }}
@@ -398,7 +422,11 @@ export function MonthSettlementPage({
         actions={
           <Space>
             <Button
-              onClick={() => void preview.refetch()}
+              disabled={!validPeriod || busy}
+              onClick={() => {
+                void preview.refetch();
+                void history.refetch();
+              }}
               loading={preview.isFetching}
             >
               刷新
@@ -407,7 +435,10 @@ export function MonthSettlementPage({
               <Button
                 type="primary"
                 disabled={busy || !data || preview.isFetching || !!settlement}
-                onClick={() => void solidly()}
+                onClick={() => {
+                  setMessage(undefined);
+                  setDecision("snapshot");
+                }}
               >
                 {settlement ? "本月已固化" : "固化为快照"}
               </Button>
@@ -416,7 +447,10 @@ export function MonthSettlementPage({
               <Button
                 type="primary"
                 disabled={busy}
-                onClick={() => void confirm(settlement)}
+                onClick={() => {
+                  setMessage(undefined);
+                  setDecision(settlement);
+                }}
               >
                 确认月结
               </Button>
@@ -426,6 +460,7 @@ export function MonthSettlementPage({
                 danger
                 disabled={busy}
                 onClick={() => {
+                  setMessage(undefined);
                   setReopen(settlement);
                   setReopenReason("");
                 }}
@@ -454,7 +489,10 @@ export function MonthSettlementPage({
           type="month"
           style={{ width: 160 }}
           value={period}
-          onChange={(event) => setPeriod(event.target.value)}
+          onChange={(event) => {
+            setMessage(undefined);
+            setPeriod(event.target.value);
+          }}
         />
         {!validPeriod ? (
           <Typography.Text type="danger">
@@ -473,7 +511,12 @@ export function MonthSettlementPage({
         ) : null}
       </Toolbar>
       {preview.error ? (
-        <Alert type="error" showIcon title={preview.error.message} />
+        <Alert
+          type="error"
+          showIcon
+          action={<Button onClick={() => void preview.refetch()}>重试</Button>}
+          title={preview.error.message}
+        />
       ) : null}
       {message ? (
         <Alert
@@ -490,12 +533,18 @@ export function MonthSettlementPage({
           {" "}
           <StatStrip
             items={[
-              { label: "应收", value: data?.receivable ?? "0.00" },
-              { label: "原始应收", value: data?.receivableOriginal ?? "0.00" },
-              { label: "调整", value: data?.receivableAdjustment ?? "0.00" },
-              { label: "实收", value: data?.collected ?? "0.00" },
-              { label: "退费", value: data?.refunded ?? "0.00" },
-              { label: "余额", value: data?.balance ?? "0.00" },
+              { label: "应收", value: financeAmount(data.receivable) },
+              {
+                label: "原始应收",
+                value: financeAmount(data.receivableOriginal),
+              },
+              {
+                label: "调整",
+                value: financeAmount(data.receivableAdjustment),
+              },
+              { label: "实收", value: financeAmount(data.collected) },
+              { label: "退费", value: financeAmount(data.refunded) },
+              { label: "余额", value: financeAmount(data.balance) },
               { label: "购买课时", value: data?.lessonsPurchased ?? "0.00" },
               { label: "消费课时", value: data?.lessonsConsumed ?? "0.00" },
               { label: "剩余课时", value: data?.lessonsRemaining ?? "0.00" },
@@ -552,7 +601,12 @@ export function MonthSettlementPage({
                 setPeriod(row.period);
               }
             },
-            onClick: () => setPeriod(row.period),
+            onClick: (e) => {
+              if (!(e.target as HTMLElement).closest("button")) {
+                setMessage(undefined);
+                setPeriod(row.period);
+              }
+            },
             style: { cursor: "pointer" },
           })}
           columns={historyColumns}
@@ -590,8 +644,49 @@ export function MonthSettlementPage({
         />
       ) : null}
       <Modal
+        open={!!decision}
+        title={decision === "snapshot" ? "固化月结快照？" : "确认月结？"}
+        okText={decision === "snapshot" ? "确认固化" : "确认月结"}
+        cancelText="取消"
+        confirmLoading={busy}
+        okButtonProps={{
+          disabled:
+            !target ||
+            busy ||
+            (decision === "snapshot" && (preview.isFetching || !!settlement)),
+        }}
+        onCancel={() => setDecision(undefined)}
+        onOk={async () => {
+          if (!decision || !target || busy) return;
+          const ok = await (decision === "snapshot"
+            ? solidly()
+            : confirm(decision));
+          if (ok) setDecision(undefined);
+        }}
+      >
+        <p>
+          {schoolName} · {target?.period}
+        </p>
+        <p>
+          应收 ¥{financeAmount(target?.receivable)}，实收 ¥
+          {financeAmount(target?.collected)}，退费 ¥
+          {financeAmount(target?.refunded)}，余额 ¥
+          {financeAmount(target?.balance)}
+        </p>
+        <Alert
+          type="warning"
+          showIcon
+          title={
+            decision === "snapshot"
+              ? "将按当前期间生成草稿快照，核对后仍需确认月结。"
+              : "确认后快照金额和课时只读。重开需要单独授权，已锁月期间不能重开。"
+          }
+        />
+        {message && <Alert type="info" title={message} />}
+      </Modal>
+      <Modal
         open={!!reopen}
-        title={"重开 " + (reopen?.period ?? "") + " 月结"}
+        title={schoolName + " · 重开 " + (reopen?.period ?? "") + " 月结"}
         okText="确认重开"
         cancelText="取消"
         okButtonProps={{ danger: true, disabled: busy }}
@@ -605,7 +700,9 @@ export function MonthSettlementPage({
           <Typography.Text type="secondary">
             重开会把已确认快照退回草稿，之后可重新固化和确认；已锁月的月份会被拒绝。
           </Typography.Text>
+          {message && <Alert type="warning" title={message} />}
           <Input.TextArea
+            disabled={busy}
             aria-label="重开原因"
             rows={3}
             maxLength={200}

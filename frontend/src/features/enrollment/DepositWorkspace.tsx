@@ -1,3 +1,4 @@
+import { financeAmount } from "../finance/financeDisplay";
 import { useSchoolId } from "../../app/school";
 import { useRef, useState } from "react";
 import type { ColumnsType } from "antd/es/table";
@@ -210,7 +211,8 @@ export function DepositWorkspace({
       title: "金额",
       dataIndex: "amount",
       align: "right",
-      render: (value: string | undefined) => `${value ?? "0.00"} 元`,
+      render: (value: string | undefined) =>
+        `${financeAmount(value ?? "0.00")} 元`,
     },
     {
       title: "收款方式",
@@ -381,14 +383,19 @@ export function DepositWorkspace({
           逾期只提示，不改变定金状态
         </Typography.Text>
       </Toolbar>
-      <StatStrip
-        items={[
-          { label: "本页定金单", value: rows.length },
-          { label: "持有中", value: holdCount },
-          { label: "已逾期", value: overdueCount },
-          { label: "本页金额", value: `${amountTotal.toFixed(2)} 元` },
-        ]}
-      />
+      {!deposits.error && deposits.data && (
+        <StatStrip
+          items={[
+            { label: "本页定金单", value: rows.length },
+            { label: "持有中", value: holdCount },
+            { label: "已逾期", value: overdueCount },
+            {
+              label: "本页金额",
+              value: `${financeAmount(amountTotal.toFixed(2))} 元`,
+            },
+          ]}
+        />
+      )}
       <Panel
         ariaLabel="定金单列表"
         footer={
@@ -793,8 +800,9 @@ function ApplyDepositDialog({
       {error ? <Alert type="error" title={error} showIcon /> : null}
       <Space orientation="vertical" style={{ width: "100%", marginTop: 8 }}>
         <Typography.Paragraph>
-          客户：{row.customerName ?? "—"}，金额：{row.amount ?? "0.00"} 元
-          ，到期日：{row.expiresAt ?? "未设置"}
+          客户：{row.customerName ?? "—"}，金额：
+          {financeAmount(row.amount ?? "0.00")} 元 ，到期日：
+          {row.expiresAt ?? "未设置"}
         </Typography.Paragraph>
         <label>
           抵扣的报名
@@ -907,8 +915,9 @@ function RefundDepositDialog({
       {error ? <Alert type="error" title={error} showIcon /> : null}
       <Space orientation="vertical" style={{ width: "100%", marginTop: 8 }}>
         <Typography.Paragraph>
-          客户：{row.customerName ?? "—"}，金额：{row.amount ?? "0.00"} 元
-          ，收款方式：{row.method ?? "—"}
+          客户：{row.customerName ?? "—"}，金额：
+          {financeAmount(row.amount ?? "0.00")} 元 ，收款方式：
+          {row.method ?? "—"}
         </Typography.Paragraph>
         <label>
           退款原因

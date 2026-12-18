@@ -764,6 +764,7 @@ export function AdmissionSourcesWorkspace({
             />
           ) : null}
           <Table<Category>
+            scroll={{ x: 780 }}
             rowKey={(item) => item.id!}
             loading={tree.isFetching}
             dataSource={tree.error ? [] : orderedCategories}
@@ -952,6 +953,7 @@ export function AdmissionSourcesWorkspace({
                 title={`共 ${importPreview.totalRows} 行，可导入 ${importPreview.validRows} 行，错误 ${importPreview.invalidRows} 行。确认前不会写入。`}
               />
               <Table<ImportRowResult>
+                scroll={{ x: 760 }}
                 size="small"
                 rowKey={(row) => row.rowNumber!}
                 dataSource={importPreview.rows ?? []}

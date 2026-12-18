@@ -306,13 +306,28 @@ export function ExportColumnRulesSettings({
       />
 
       {schools.error ? (
-        <Alert type="error" showIcon title={schools.error.message} />
+        <Alert
+          type="error"
+          showIcon
+          title={schools.error.message}
+          action={<Button onClick={() => void schools.refetch()}>重试</Button>}
+        />
       ) : null}
       {catalog.error ? (
-        <Alert type="error" showIcon title={catalog.error.message} />
+        <Alert
+          type="error"
+          showIcon
+          title={catalog.error.message}
+          action={<Button onClick={() => void catalog.refetch()}>重试</Button>}
+        />
       ) : null}
       {view.error ? (
-        <Alert type="error" showIcon title={view.error.message} />
+        <Alert
+          type="error"
+          showIcon
+          title={view.error.message}
+          action={<Button onClick={() => void view.refetch()}>重试</Button>}
+        />
       ) : null}
       {error ? <Alert type="error" showIcon title={error} /> : null}
 
@@ -351,7 +366,13 @@ export function ExportColumnRulesSettings({
             type="primary"
             loading={busy}
             disabled={
-              !schoolId || !exportType || !roleId || selected.length === 0
+              !view.isSuccess ||
+              view.isFetching ||
+              !catalog.isSuccess ||
+              !schoolId ||
+              !exportType ||
+              !roleId ||
+              selected.length === 0
             }
             onClick={() => void save()}
           >
@@ -403,11 +424,12 @@ export function ExportColumnRulesSettings({
         head={<h2 className={styles.sectionTitle}>已有配置</h2>}
       >
         <Table
+          scroll={{ x: 820 }}
           rowKey={(item) => `${item.exportType}:${item.roleId}`}
           size="small"
           loading={view.isFetching}
           pagination={false}
-          dataSource={view.data?.rules ?? []}
+          dataSource={view.error ? [] : (view.data?.rules ?? [])}
           columns={columns}
           locale={{ emptyText: "本校还没有导出列限制；所有角色导出全列" }}
         />

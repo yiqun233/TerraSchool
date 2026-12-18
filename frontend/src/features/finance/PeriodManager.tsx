@@ -96,6 +96,10 @@ export function PeriodManager({
     AMOUNT_TYPES,
     false,
   );
+  const validRange =
+    !!receiptRange.from &&
+    !!receiptRange.to &&
+    receiptRange.from <= receiptRange.to;
   const periods = useQuery({
     queryKey: ["finance-periods", current, year],
     enabled: !!current,
@@ -138,7 +142,7 @@ export function PeriodManager({
       receiptRange.from,
       receiptRange.to,
     ],
-    enabled: !!current && receiptRange.from <= receiptRange.to,
+    enabled: !!current && validRange,
     queryFn: async ({ signal }) => {
       const { data, response } = await api.GET(
         "/api/finance/reports/receipt-daily",
@@ -188,7 +192,7 @@ export function PeriodManager({
     ],
     enabled:
       !!current &&
-      receiptRange.from <= receiptRange.to &&
+      validRange &&
       Date.parse(`${receiptRange.to}T00:00:00Z`) -
         Date.parse(`${receiptRange.from}T00:00:00Z`) <=
         30 * 24 * 60 * 60 * 1000,
@@ -257,7 +261,20 @@ export function PeriodManager({
         actions={
           <Space>
             <Button
-              onClick={() => void periods.refetch()}
+              onClick={() => {
+                void periods.refetch();
+                void reconciliation.refetch();
+                if (overviewDay) void dailyOverview.refetch();
+                if (validRange) {
+                  void receiptTotals.refetch();
+                  if (
+                    Date.parse(receiptRange.to) -
+                      Date.parse(receiptRange.from) <=
+                    30 * 86400000
+                  )
+                    void classConsumption.refetch();
+                }
+              }}
               loading={periods.isFetching}
             >
               刷新
@@ -292,7 +309,11 @@ export function PeriodManager({
           onChange={(value) => setYear(value)}
         />
         <Typography.Text type="secondary">
-          已锁定 {locked.length} 个月；锁定后该月资金与消费事实不可写入
+          {periods.isSuccess
+            ? `已锁定 ${locked.length} 个月`
+            : periods.isError
+              ? "锁定状态读取失败"
+              : "正在读取锁定状态…"}
         </Typography.Text>
       </Toolbar>
       {error ? <Alert title={error} type="error" showIcon /> : null}
@@ -301,15 +322,100 @@ export function PeriodManager({
           收款、分配、释放、退课时、现金退款与课次关闭；按业务日期归属自然月
         </Descriptions.Item>
       </Descriptions>
+      {periods.error ? (
+        <Alert
+          type="error"
+          title={periods.error.message}
+          showIcon
+          action={
+            <Button
+              size="small"
+              onClick={() => {
+                void periods.refetch();
+                void reconciliation.refetch();
+                if (overviewDay) void dailyOverview.refetch();
+                if (validRange) {
+                  void receiptTotals.refetch();
+                  if (
+                    Date.parse(receiptRange.to) -
+                      Date.parse(receiptRange.from) <=
+                    30 * 86400000
+                  )
+                    void classConsumption.refetch();
+                }
+              }}
+            >
+              重试
+            </Button>
+          }
+        />
+      ) : null}
+      {!periods.error && (
+        <Table
+          rowKey="period"
+          scroll={{ x: 620 }}
+          size="small"
+          loading={periods.isPending || periods.isFetching}
+          dataSource={periods.error ? [] : (periods.data ?? [])}
+          locale={{ emptyText: "该年度还没有财务期间记录" }}
+          pagination={false}
+          columns={[
+            { title: "期间", dataIndex: "period" },
+            {
+              title: "状态",
+              dataIndex: "status",
+              render: (status: string) =>
+                status === "LOCKED" ? (
+                  <Tag color="red">已锁定</Tag>
+                ) : (
+                  <Tag color="green">开放</Tag>
+                ),
+            },
+            {
+              title: "锁定人",
+              dataIndex: "lockedBy",
+              render: (value?: string) => value ?? "—",
+            },
+            {
+              title: "原因",
+              dataIndex: "reason",
+              render: (value?: string) => value ?? "—",
+            },
+            {
+              title: "操作",
+              key: "actions",
+              render: (_: unknown, period: PeriodView) =>
+                (
+                  period.status === "LOCKED"
+                    ? school?.canUnlock
+                    : school?.canLock
+                ) ? (
+                  <Button
+                    size="small"
+                    danger={period.status !== "LOCKED"}
+                    onClick={() =>
+                      setTarget({ period, lock: period.status !== "LOCKED" })
+                    }
+                  >
+                    {period.status === "LOCKED" ? "解锁" : "锁定"}
+                  </Button>
+                ) : null,
+            },
+          ]}
+        />
+      )}
       {reconciliation.error ? (
         <Alert
           type="error"
           title={reconciliation.error.message}
+          action={
+            <Button onClick={() => void reconciliation.refetch()}>重试</Button>
+          }
           showIcon
           style={{ marginTop: 12 }}
         />
       ) : null}
-      {reconciliation.data ? (
+      {reconciliation.isSuccess && reconciliation.data ? (
         <Card
           title="资金总账对账（累计）"
           size="small"
@@ -377,7 +483,7 @@ export function PeriodManager({
         extra={
           <Button
             size="small"
-            disabled={!receiptTotals.data}
+            disabled={!receiptTotals.isSuccess || !receiptTotals.data}
             onClick={() =>
               downloadFinanceReportCsv(
                 `收款日报-${receiptRange.from}-${receiptRange.to}.csv`,
@@ -430,7 +536,7 @@ export function PeriodManager({
             }
           />
         </Space>
-        {receiptRange.from > receiptRange.to ? (
+        {!validRange ? (
           <Alert
             type="warning"
             title="结束日期不能早于开始日期"
@@ -442,6 +548,9 @@ export function PeriodManager({
           <Alert
             type="error"
             title={receiptTotals.error.message}
+            action={
+              <Button onClick={() => void receiptTotals.refetch()}>重试</Button>
+            }
             showIcon
             style={{ marginTop: 12 }}
           />
@@ -526,6 +635,9 @@ export function PeriodManager({
           <Alert
             type="error"
             title={dailyOverview.error.message}
+            action={
+              <Button onClick={() => void dailyOverview.refetch()}>重试</Button>
+            }
             showIcon
             style={{ marginTop: 12 }}
           />
@@ -576,7 +688,7 @@ export function PeriodManager({
         extra={
           <Button
             size="small"
-            disabled={!classConsumption.data}
+            disabled={!classConsumption.isSuccess || !classConsumption.data}
             onClick={() =>
               downloadFinanceReportCsv(
                 `班级课次消费-${receiptRange.from}-${receiptRange.to}.csv`,
@@ -595,7 +707,7 @@ export function PeriodManager({
         }
         style={{ marginTop: 12 }}
       >
-        {receiptRange.from > receiptRange.to ||
+        {!validRange ||
         Date.parse(`${receiptRange.to}T00:00:00Z`) -
           Date.parse(`${receiptRange.from}T00:00:00Z`) >
           30 * 24 * 60 * 60 * 1000 ? (
@@ -609,6 +721,11 @@ export function PeriodManager({
           <Alert
             type="error"
             title={classConsumption.error.message}
+            action={
+              <Button onClick={() => void classConsumption.refetch()}>
+                重试
+              </Button>
+            }
             showIcon
             style={{ marginTop: 12 }}
           />
@@ -651,70 +768,9 @@ export function PeriodManager({
           按课次日期汇总已固化的课次消费，不含期初已消耗，也不等同于班级收入、确收或现金实收；收入归属尚未确定。
         </Typography.Text>
       </Card>
-      {periods.error ? (
-        <Alert
-          type="error"
-          title={periods.error.message}
-          showIcon
-          action={
-            <Button size="small" onClick={() => void periods.refetch()}>
-              重试
-            </Button>
-          }
-        />
-      ) : null}
-      <Table
-        rowKey="period"
-        scroll={{ x: 620 }}
-        size="small"
-        loading={periods.isPending || periods.isFetching}
-        dataSource={periods.error ? [] : (periods.data ?? [])}
-        locale={{ emptyText: "该年度还没有财务期间记录" }}
-        pagination={false}
-        columns={[
-          { title: "期间", dataIndex: "period" },
-          {
-            title: "状态",
-            dataIndex: "status",
-            render: (status: string) =>
-              status === "LOCKED" ? (
-                <Tag color="red">已锁定</Tag>
-              ) : (
-                <Tag color="green">开放</Tag>
-              ),
-          },
-          {
-            title: "锁定人",
-            dataIndex: "lockedBy",
-            render: (value?: string) => value ?? "—",
-          },
-          {
-            title: "原因",
-            dataIndex: "reason",
-            render: (value?: string) => value ?? "—",
-          },
-          {
-            title: "操作",
-            key: "actions",
-            render: (_: unknown, period: PeriodView) =>
-              (
-                period.status === "LOCKED" ? school?.canUnlock : school?.canLock
-              ) ? (
-                <Button
-                  size="small"
-                  danger={period.status !== "LOCKED"}
-                  onClick={() =>
-                    setTarget({ period, lock: period.status !== "LOCKED" })
-                  }
-                >
-                  {period.status === "LOCKED" ? "解锁" : "锁定"}
-                </Button>
-              ) : null,
-          },
-        ]}
-      />
       {target && current ? (
         <PeriodActionModal
+          schoolName={school?.name}
           schoolId={current}
           period={target.period}
           lock={target.lock}
@@ -741,6 +797,7 @@ export function PeriodManager({
 }
 
 export function PeriodActionModal({
+  schoolName,
   schoolId,
   period,
   lock,
@@ -750,6 +807,7 @@ export function PeriodActionModal({
   onError,
 }: {
   schoolId: string;
+  schoolName?: string;
   period: PeriodView;
   lock: boolean;
   onUnauthorized: () => void;
@@ -841,9 +899,12 @@ export function PeriodActionModal({
       title={`${lock ? "锁定" : "解锁"} ${period.period}`}
       open
       onCancel={onCancel}
+      keyboard={!busy}
+      closable={!busy}
       mask={{ closable: !busy }}
       footer={null}
     >
+      <p>归属学校 · {schoolName}</p>
       <Alert
         type={lock ? "warning" : "info"}
         showIcon

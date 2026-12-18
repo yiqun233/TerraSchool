@@ -254,6 +254,7 @@ export function PromotionWorkspace({
           />
         ) : (
           <Table<PromotionView>
+            scroll={{ x: 1040 }}
             rowKey={(row) => row.id!}
             loading={list.isLoading}
             dataSource={list.data ?? []}
@@ -461,6 +462,7 @@ function CouponPanel({
           />
         ) : (
           <Table<CouponView>
+            scroll={{ x: 850 }}
             rowKey={(row) => row.id!}
             size="small"
             loading={coupons.isLoading}

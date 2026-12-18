@@ -1,5 +1,7 @@
+import { SchoolContext } from "../../app/school";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import {
+  act,
   fireEvent,
   render,
   screen,
@@ -321,4 +323,52 @@ describe("共享文档库", () => {
     expect(body.get("requestId")).toEqual(expect.any(String));
     expect((body.get("file") as File).name).toBe("制度.pdf");
   });
+});
+
+it("切回全部分类后，延迟返回的分类结果不会覆盖当前列表", async () => {
+  let resolve!: (value: Response) => void;
+  const delayed = new Promise<Response>((done) => {
+    resolve = done;
+  });
+  fetchMock.mockImplementation(async (path: string) => {
+    if (path.includes("/document-categories")) return jsonResponse(categories);
+    if (path.includes("categoryId=")) return delayed;
+    return jsonResponse([publishedDocument]);
+  });
+  renderPage();
+  await screen.findByText("员工手册");
+  fireEvent.click(screen.getByRole("button", { name: /制度汇编/ }));
+  await waitFor(() =>
+    expect(
+      fetchMock.mock.calls.some(([url]) => String(url).includes("categoryId=")),
+    ).toBe(true),
+  );
+  fireEvent.click(screen.getByText("全部分类"));
+  await screen.findByText("员工手册");
+  await act(async () => {
+    resolve(jsonResponse([{ ...publishedDocument, title: "过期分类结果" }]));
+    await delayed;
+  });
+  expect(screen.queryByText("过期分类结果")).toBeNull();
+  expect(screen.getByText("员工手册")).toBeTruthy();
+});
+
+it("全局学校已有文档查看授权时，查阅不依赖组织维护选项", async () => {
+  sessionState.readableSchoolIds = [];
+  render(
+    <AntApp>
+      <QueryClientProvider client={new QueryClient()}>
+        <SchoolContext.Provider value={["school-a", vi.fn()]}>
+          <SharedDocumentLibrary onUnauthorized={vi.fn()} />
+        </SchoolContext.Provider>
+      </QueryClientProvider>
+    </AntApp>,
+  );
+  await screen.findByText("员工手册");
+  expect(get).not.toHaveBeenCalled();
+  expect(
+    fetchMock.mock.calls.some(([path]) =>
+      String(path).includes("documents?schoolId=school-a"),
+    ),
+  ).toBe(true);
 });

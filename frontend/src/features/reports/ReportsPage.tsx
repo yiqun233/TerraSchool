@@ -1,3 +1,7 @@
+import { financeAmount } from "../finance/financeDisplay";
+import { csrf } from "../../shared/http";
+import { Popconfirm } from "antd";
+import { FinanceDateRange } from "../finance/FinanceDateRange";
 import { useSchoolId } from "../../app/school";
 import { useMemo, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
@@ -7,7 +11,7 @@ import {
   Checkbox,
   Input,
   Modal,
-  Segmented,
+  Tabs,
   Select,
   Space,
   Table,
@@ -282,7 +286,11 @@ function metricColumns<T extends { metrics: Metrics }>(
       key,
       align: "right" as const,
       render: (_: unknown, row: T) =>
-        metricCell(row.metrics[key as keyof Metrics]),
+        metricCell(
+          key.endsWith("Amount")
+            ? financeAmount(row.metrics[key as keyof Metrics])
+            : row.metrics[key as keyof Metrics],
+        ),
     }));
 }
 
@@ -332,7 +340,11 @@ export function ReportsPage({
     page: number;
   }>();
   const [templateKey, setTemplateKey] = useState("DAILY");
-  const [draft, setDraft] = useState<TemplateColumn[]>([]);
+  const [edited, setEdited] = useState<TemplateColumn[]>();
+  const [feedback, setFeedback] = useState<{
+    type: "error" | "success";
+    text: string;
+  }>();
   const [saving, setSaving] = useState(false);
 
   const capabilities = useQuery({
@@ -479,22 +491,35 @@ export function ReportsPage({
         "/api/reports/templates/" + templateKey + "?" + query.toString(),
         onUnauthorized,
       );
-      setDraft(view.columns);
+
       return view;
     },
   });
 
+  const draft = edited ?? template.data?.columns ?? [];
+  function setDraft(change: (list: TemplateColumn[]) => TemplateColumn[]) {
+    setEdited((prev) => change(prev ?? template.data?.columns ?? []));
+  }
+  const active = {
+    daily,
+    summary,
+    academic,
+    attendance,
+    room,
+    templates: template,
+  }[tab];
   const reportParams = useMemo(
     () =>
       JSON.stringify({
-        ...(campusId ? { campusId } : {}),
-        ...(asOf ? { asOf } : {}),
-        ...(teacherName ? { teacherName } : {}),
-        groupBy,
+        ...(["daily", "academic", "attendance"].includes(tab) && campusId
+          ? { campusId }
+          : {}),
+        ...(tab === "attendance" && asOf ? { asOf } : {}),
+        ...(tab === "attendance" && teacherName ? { teacherName } : {}),
+        ...(tab === "summary" ? { groupBy } : {}),
       }),
-    [campusId, asOf, teacherName, groupBy],
+    [tab, campusId, asOf, teacherName, groupBy],
   );
-
   const canExport = !!permissions?.grantedActions?.includes("REPORT_EXPORT");
   const canMaintain = !!permissions?.grantedActions?.includes(
     "REPORT_TEMPLATE_MAINTAIN",
@@ -502,15 +527,7 @@ export function ReportsPage({
 
   function exportButton(exportType: string) {
     if (!canExport || !current || !validRange) return null;
-    const active = {
-      daily,
-      summary,
-      academic,
-      attendance,
-      room,
-      templates: template,
-    }[tab];
-    if (!active.isSuccess) return null;
+    if (!active.isSuccess || active.isFetching) return null;
     return (
       <PersistentCsvExportButton
         exportType={exportType as never}
@@ -523,34 +540,59 @@ export function ReportsPage({
     );
   }
 
-  function saveTemplate() {
-    if (!current) return;
-    setSaving(true);
-    void fetch(
-      "/api/reports/templates/" + templateKey + "?schoolId=" + current,
-      {
-        method: "PUT",
-        credentials: "same-origin",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ columns: draft }),
-      },
+  async function writeTemplate(reset: boolean) {
+    if (
+      !current ||
+      !canMaintain ||
+      !template.isSuccess ||
+      saving ||
+      template.isFetching
     )
-      .then(async (response) => {
-        if (!response.ok) throw new Error("保存列模板失败");
-        await template.refetch();
-      })
-      .catch((error: Error) => window.alert(error.message))
-      .finally(() => setSaving(false));
+      return;
+    setSaving(true);
+    setFeedback(undefined);
+    try {
+      const token = await csrf();
+      const response = await fetch(
+        "/api/reports/templates/" +
+          templateKey +
+          "?schoolId=" +
+          encodeURIComponent(current),
+        {
+          method: reset ? "DELETE" : "PUT",
+          credentials: "same-origin",
+          headers: {
+            "Content-Type": "application/json",
+            [token.headerName!]: token.token!,
+          },
+          body: reset ? undefined : JSON.stringify({ columns: draft }),
+        },
+      );
+      if (response.status === 401) {
+        onUnauthorized();
+        return;
+      }
+      if (!response.ok) {
+        setFeedback({
+          type: "error",
+          text: reset
+            ? "恢复默认模板失败，请核对权限后重试。"
+            : "保存模板失败，请核对列配置及权限。",
+        });
+        return;
+      }
+      setEdited(undefined);
+      await template.refetch();
+      setFeedback({
+        type: "success",
+        text: reset ? "已恢复默认模板" : "列模板已保存",
+      });
+    } catch {
+      setFeedback({ type: "error", text: "请求未完成，请刷新核对模板。" });
+    } finally {
+      setSaving(false);
+    }
   }
-
-  function resetTemplate() {
-    if (!current) return;
-    void fetch(
-      "/api/reports/templates/" + templateKey + "?schoolId=" + current,
-      { method: "DELETE", credentials: "same-origin" },
-    ).then(() => void template.refetch());
-  }
-
   if (capabilities.error)
     return (
       <PageState
@@ -598,14 +640,17 @@ export function ReportsPage({
     <Page>
       <PageHeader
         title="统计报表"
-        description="统一按「学校/校区 × 日期段 + 登记、报名、收款、退费、课次、耗课、在读学员」口径汇总；导出走持久任务，条件随任务保存。金额两位小数，日期按 Asia/Shanghai 日界。"
+        description="按学校和日期查看招生、财务及教务数据。统计日期以北京时间为准。"
         actions={
-          <Space>
+          <Space wrap>
             <Button
-              onClick={() => void capabilities.refetch()}
-              loading={capabilities.isFetching}
+              onClick={() => void active.refetch()}
+              disabled={
+                saving || (tab === "templates" ? !!edited : !validRange)
+              }
+              loading={active.isFetching}
             >
-              刷新范围
+              刷新报表
             </Button>
           </Space>
         }
@@ -624,35 +669,35 @@ export function ReportsPage({
               setSchoolId(value);
               setCampusId(undefined);
               setRoomCampuses([]);
+              setEdited(undefined);
+              setFeedback(undefined);
+              setDrill(undefined);
             }}
           />
         )}
-        <Input
-          aria-label="开始日期"
-          type="date"
-          value={range.from}
-          onChange={(event) =>
-            setRange((value) => ({ ...value, from: event.target.value }))
-          }
-        />
-        <Input
-          aria-label="结束日期"
-          type="date"
-          value={range.to}
-          onChange={(event) =>
-            setRange((value) => ({ ...value, to: event.target.value }))
-          }
-        />
-        <Segmented
-          value={tab}
-          options={TABS.map((item) => ({
-            value: item.value,
-            label: item.label,
-          }))}
-          onChange={(value) => setTab(value as TabKey)}
-        />
+        {tab !== "templates" && (
+          <FinanceDateRange
+            range={range}
+            onChange={(next) => {
+              setDrill(undefined);
+              setRange(next);
+            }}
+          />
+        )}
       </Toolbar>
-      {!validRange ? (
+      <Tabs
+        activeKey={tab}
+        items={TABS.map((item) => ({
+          key: item.value,
+          label: item.label,
+          disabled: saving,
+        }))}
+        onChange={(key) => {
+          setTab(key as TabKey);
+          setDrill(undefined);
+        }}
+      />
+      {tab !== "templates" && !validRange ? (
         <Alert type="warning" showIcon title="请选择有效的起止日期" />
       ) : null}
 
@@ -661,14 +706,21 @@ export function ReportsPage({
           ariaLabel="每日运营概况"
           head={<Typography.Title level={4}>每日运营概况</Typography.Title>}
           headEnd={
-            <Space>
+            <Space wrap>
               {campusSelect}
               {exportButton("REPORT_DAILY")}
             </Space>
           }
         >
           {daily.error ? (
-            <Alert type="error" showIcon title={daily.error.message} />
+            <Alert
+              type="error"
+              showIcon
+              action={
+                <Button onClick={() => void daily.refetch()}>重试</Button>
+              }
+              title={daily.error.message}
+            />
           ) : null}
           {daily.isLoading && <LoadingBlock>正在加载报表…</LoadingBlock>}
           {daily.isSuccess && (
@@ -681,11 +733,11 @@ export function ReportsPage({
                   },
                   {
                     label: "收款金额",
-                    value: daily.data?.totals.receiptAmount ?? "0.00",
+                    value: financeAmount(daily.data?.totals.receiptAmount),
                   },
                   {
                     label: "退费金额",
-                    value: daily.data?.totals.refundAmount ?? "0.00",
+                    value: financeAmount(daily.data?.totals.refundAmount),
                   },
                   { label: "课次", value: daily.data?.totals.lessonCount ?? 0 },
                   {
@@ -746,7 +798,7 @@ export function ReportsPage({
           ariaLabel="多维经营汇总表"
           head={<Typography.Title level={4}>多维经营汇总表</Typography.Title>}
           headEnd={
-            <Space>
+            <Space wrap>
               <Select
                 aria-label="分组维度"
                 style={{ width: 140 }}
@@ -762,14 +814,29 @@ export function ReportsPage({
                 style={{ width: 140 }}
                 value={module}
                 options={MODULES}
-                onChange={(value) => setModule(value)}
+                onChange={(value) => {
+                  setModule(value);
+                  setDrill(undefined);
+                }}
               />
+              {canExport && module && (
+                <Typography.Text type="secondary">
+                  导出包含全部指标。
+                </Typography.Text>
+              )}
               {exportButton("REPORT_SUMMARY")}
             </Space>
           }
         >
           {summary.error ? (
-            <Alert type="error" showIcon title={summary.error.message} />
+            <Alert
+              type="error"
+              showIcon
+              action={
+                <Button onClick={() => void summary.refetch()}>重试</Button>
+              }
+              title={summary.error.message}
+            />
           ) : null}
           {summary.isLoading && <LoadingBlock>正在加载报表…</LoadingBlock>}
           {summary.isSuccess && (
@@ -783,7 +850,7 @@ export function ReportsPage({
                   },
                   {
                     label: "收款金额",
-                    value: summary.data?.totals.receiptAmount ?? "0.00",
+                    value: financeAmount(summary.data?.totals.receiptAmount),
                   },
                   {
                     label: "课次",
@@ -813,7 +880,7 @@ export function ReportsPage({
                     key: "drill",
                     width: 160,
                     render: (_: unknown, row: { groupKey: string }) => (
-                      <Space>
+                      <Space wrap>
                         <Select
                           size="small"
                           placeholder="选择指标"
@@ -847,14 +914,21 @@ export function ReportsPage({
           ariaLabel="教务综合情况"
           head={<Typography.Title level={4}>教务综合情况</Typography.Title>}
           headEnd={
-            <Space>
+            <Space wrap>
               {campusSelect}
               {exportButton("REPORT_ACADEMIC")}
             </Space>
           }
         >
           {academic.error ? (
-            <Alert type="error" showIcon title={academic.error.message} />
+            <Alert
+              type="error"
+              showIcon
+              action={
+                <Button onClick={() => void academic.refetch()}>重试</Button>
+              }
+              title={academic.error.message}
+            />
           ) : null}
           {academic.isLoading && <LoadingBlock>正在加载报表…</LoadingBlock>}
           {academic.isSuccess && (
@@ -1005,7 +1079,14 @@ export function ReportsPage({
           }
         >
           {attendance.error ? (
-            <Alert type="error" showIcon title={attendance.error.message} />
+            <Alert
+              type="error"
+              showIcon
+              action={
+                <Button onClick={() => void attendance.refetch()}>重试</Button>
+              }
+              title={attendance.error.message}
+            />
           ) : null}
           {attendance.isLoading && <LoadingBlock>正在加载报表…</LoadingBlock>}
           {attendance.isSuccess && (
@@ -1117,81 +1198,104 @@ export function ReportsPage({
                 }))}
                 onChange={(value) => setRoomCampuses(value)}
               />
-              <Button onClick={() => window.print()}>打印（A4）</Button>
-              {exportButton("REPORT_ROOM")}
+              <Button
+                disabled={!room.isSuccess || room.isFetching}
+                onClick={() => window.print()}
+              >
+                打印（A4）
+              </Button>
+              {canExport && roomCampuses.length > 0 ? (
+                <Typography.Text type="secondary">
+                  导出仅支持全校，请清空校区筛选后导出。可打印当前筛选结果。
+                </Typography.Text>
+              ) : (
+                exportButton("REPORT_ROOM")
+              )}
             </Space>
           }
         >
           {room.error ? (
-            <Alert type="error" showIcon title={room.error.message} />
+            <Alert
+              type="error"
+              showIcon
+              action={<Button onClick={() => void room.refetch()}>重试</Button>}
+              title={room.error.message}
+            />
           ) : null}
-          <div className={styles.printArea}>
-            <Typography.Paragraph type="secondary">
-              共 {(room.data?.days ?? []).length}{" "}
-              个日期段；打印版式按校区、日期、教室顺序排列，A4 纵向。
-            </Typography.Paragraph>
-            {(room.data?.days ?? []).map((day) => (
-              <section
-                key={day.day + day.campusName}
-                className={styles.dayBlock}
-              >
-                <Typography.Title level={5}>
-                  {day.day} · {day.campusName}
-                </Typography.Title>
-                <Table<RoomRow>
-                  rowKey={(row) => row.roomId + day.day}
-                  size="small"
-                  pagination={false}
-                  dataSource={day.rooms}
-                  expandable={{
-                    expandedRowRender: (row) => (
-                      <Table<RoomSlot>
-                        rowKey={(slot) =>
-                          row.roomId + slot.startsAt + slot.className
-                        }
-                        size="small"
-                        pagination={false}
-                        dataSource={row.slots}
-                        columns={[
-                          { title: "开始", dataIndex: "startsAt", width: 90 },
-                          { title: "结束", dataIndex: "endsAt", width: 90 },
-                          { title: "班级", dataIndex: "className", width: 200 },
-                          {
-                            title: "教师",
-                            dataIndex: "teacherName",
-                            width: 120,
-                          },
-                          { title: "主题", dataIndex: "topic", width: 220 },
-                          { title: "状态", dataIndex: "status", width: 100 },
-                        ]}
-                      />
-                    ),
-                  }}
-                  columns={[
-                    { title: "教室", dataIndex: "roomName", width: 200 },
-                    {
-                      title: "容量",
-                      dataIndex: "capacity",
-                      align: "right",
-                      width: 90,
-                    },
-                    {
-                      title: "课次",
-                      dataIndex: "lessonCount",
-                      align: "right",
-                      width: 90,
-                    },
-                    {
-                      title: "占用课时",
-                      dataIndex: "busyHours",
-                      align: "right",
-                      width: 120,
-                    },
-                  ]}
-                />
-              </section>
-            ))}
-          </div>
+          {room.isLoading && <LoadingBlock>正在加载教室安排…</LoadingBlock>}
+          {room.isSuccess && (
+            <div className={styles.printArea}>
+              <Typography.Paragraph type="secondary">
+                共 {(room.data?.days ?? []).length}{" "}
+                个日期段；打印版式按校区、日期、教室顺序排列，A4 纵向。
+              </Typography.Paragraph>
+              {(room.data?.days ?? []).map((day) => (
+                <section
+                  key={day.day + day.campusName}
+                  className={styles.dayBlock}
+                >
+                  <Typography.Title level={5}>
+                    {day.day} · {day.campusName}
+                  </Typography.Title>
+                  <Table<RoomRow>
+                    rowKey={(row) => row.roomId + day.day}
+                    size="small"
+                    pagination={false}
+                    dataSource={day.rooms}
+                    expandable={{
+                      expandedRowRender: (row) => (
+                        <Table<RoomSlot>
+                          rowKey={(slot) =>
+                            row.roomId + slot.startsAt + slot.className
+                          }
+                          size="small"
+                          pagination={false}
+                          dataSource={row.slots}
+                          columns={[
+                            { title: "开始", dataIndex: "startsAt", width: 90 },
+                            { title: "结束", dataIndex: "endsAt", width: 90 },
+                            {
+                              title: "班级",
+                              dataIndex: "className",
+                              width: 200,
+                            },
+                            {
+                              title: "教师",
+                              dataIndex: "teacherName",
+                              width: 120,
+                            },
+                            { title: "主题", dataIndex: "topic", width: 220 },
+                            { title: "状态", dataIndex: "status", width: 100 },
+                          ]}
+                        />
+                      ),
+                    }}
+                    columns={[
+                      { title: "教室", dataIndex: "roomName", width: 200 },
+                      {
+                        title: "容量",
+                        dataIndex: "capacity",
+                        align: "right",
+                        width: 90,
+                      },
+                      {
+                        title: "课次",
+                        dataIndex: "lessonCount",
+                        align: "right",
+                        width: 90,
+                      },
+                      {
+                        title: "占用课时",
+                        dataIndex: "busyHours",
+                        align: "right",
+                        width: 120,
+                      },
+                    ]}
+                  />
+                </section>
+              ))}
+            </div>
+          )}
         </Panel>
       ) : null}
 
@@ -1200,7 +1304,7 @@ export function ReportsPage({
           ariaLabel="报表列模板"
           head={<Typography.Title level={4}>各校报表列模板</Typography.Title>}
           headEnd={
-            <Space>
+            <Space wrap>
               <Select
                 aria-label="报表"
                 style={{ width: 190 }}
@@ -1212,124 +1316,164 @@ export function ReportsPage({
                   { value: "ATTENDANCE", label: "考勤统计" },
                   { value: "ROOM", label: "教室每日安排" },
                 ]}
-                onChange={(value) => setTemplateKey(value)}
+                disabled={saving}
+                onChange={(value) => {
+                  setEdited(undefined);
+                  setFeedback(undefined);
+                  setTemplateKey(value);
+                }}
               />
               <Button
                 type="primary"
-                disabled={!canMaintain || !draft.length}
+                disabled={
+                  !canMaintain ||
+                  !draft.length ||
+                  !template.isSuccess ||
+                  template.isFetching
+                }
                 loading={saving}
-                onClick={saveTemplate}
+                onClick={() => void writeTemplate(false)}
               >
                 保存模板
               </Button>
-              <Button disabled={!canMaintain} onClick={resetTemplate}>
-                恢复默认
-              </Button>
+              <Popconfirm
+                title="恢复默认列模板？"
+                description="当前学校所选报表的自定义列、别名和排序将被替换。"
+                okText="确认恢复"
+                cancelText="取消"
+                onConfirm={() => writeTemplate(true)}
+              >
+                <Button
+                  disabled={
+                    !canMaintain ||
+                    saving ||
+                    !template.isSuccess ||
+                    template.isFetching
+                  }
+                >
+                  恢复默认
+                </Button>
+              </Popconfirm>{" "}
             </Space>
           }
         >
+          {feedback && <Alert type={feedback.type} title={feedback.text} />}
           {template.error ? (
-            <Alert type="error" showIcon title={template.error.message} />
+            <Alert
+              type="error"
+              showIcon
+              action={
+                <Button onClick={() => void template.refetch()}>重试</Button>
+              }
+              title={template.error.message}
+            />
           ) : null}
           <Typography.Paragraph type="secondary">
             列模板按学校保存：勾选可见列、修改表头别名、调整顺序；导出与预览都会使用同一套列配置。
           </Typography.Paragraph>
-          <Table<TemplateColumn>
-            rowKey={(row) => row.key}
-            size="small"
-            pagination={false}
-            loading={template.isFetching}
-            dataSource={draft}
-            columns={[
-              {
-                title: "可见",
-                key: "visible",
-                width: 70,
-                render: (_: unknown, row: TemplateColumn, index: number) => (
-                  <Checkbox
-                    checked={row.visible}
-                    aria-label={"可见 " + row.key}
-                    onChange={(event) =>
-                      setDraft((list) =>
-                        list.map((item, at) =>
-                          at === index
-                            ? { ...item, visible: event.target.checked }
-                            : item,
-                        ),
-                      )
-                    }
-                  />
-                ),
-              },
-              { title: "列", dataIndex: "key", width: 200 },
-              {
-                title: "表头别名",
-                key: "label",
-                render: (_: unknown, row: TemplateColumn, index: number) => (
-                  <Input
-                    aria-label={"别名 " + row.key}
-                    value={row.label}
-                    onChange={(event) =>
-                      setDraft((list) =>
-                        list.map((item, at) =>
-                          at === index
-                            ? { ...item, label: event.target.value }
-                            : item,
-                        ),
-                      )
-                    }
-                  />
-                ),
-              },
-              {
-                title: "顺序",
-                key: "order",
-                width: 200,
-                render: (_: unknown, _row: TemplateColumn, index: number) => (
-                  <Space>
-                    <Button
-                      size="small"
-                      disabled={index === 0}
-                      onClick={() =>
-                        setDraft((list) => {
-                          const next = [...list];
-                          [next[index - 1], next[index]] = [
-                            next[index],
-                            next[index - 1],
-                          ];
-                          return next.map((item, at) => ({
-                            ...item,
-                            order: at,
-                          }));
-                        })
+          {!template.error && (
+            <Table<TemplateColumn>
+              scroll={{ x: 680 }}
+              rowKey={(row) => row.key}
+              size="small"
+              pagination={false}
+              loading={template.isFetching}
+              dataSource={draft}
+              columns={[
+                {
+                  title: "可见",
+                  key: "visible",
+                  width: 70,
+                  render: (_: unknown, row: TemplateColumn, index: number) => (
+                    <Checkbox
+                      disabled={!canMaintain || saving}
+                      checked={row.visible}
+                      aria-label={"可见 " + row.key}
+                      onChange={(event) =>
+                        setDraft((list) =>
+                          list.map((item, at) =>
+                            at === index
+                              ? { ...item, visible: event.target.checked }
+                              : item,
+                          ),
+                        )
                       }
-                    >
-                      上移
-                    </Button>
-                    <Button
-                      size="small"
-                      disabled={index === draft.length - 1}
-                      onClick={() =>
-                        setDraft((list) => {
-                          const next = [...list];
-                          [next[index], next[index + 1]] = [
-                            next[index + 1],
-                            next[index],
-                          ];
-                          return next.map((item, at) => ({
-                            ...item,
-                            order: at,
-                          }));
-                        })
+                    />
+                  ),
+                },
+                { title: "列", dataIndex: "key", width: 200 },
+                {
+                  title: "表头别名",
+                  key: "label",
+                  render: (_: unknown, row: TemplateColumn, index: number) => (
+                    <Input
+                      disabled={!canMaintain || saving}
+                      aria-label={"别名 " + row.key}
+                      value={row.label}
+                      onChange={(event) =>
+                        setDraft((list) =>
+                          list.map((item, at) =>
+                            at === index
+                              ? { ...item, label: event.target.value }
+                              : item,
+                          ),
+                        )
                       }
-                    >
-                      下移
-                    </Button>
-                  </Space>
-                ),
-              },
-            ]}
-          />
+                    />
+                  ),
+                },
+                {
+                  title: "顺序",
+                  key: "order",
+                  width: 200,
+                  render: (_: unknown, _row: TemplateColumn, index: number) => (
+                    <Space wrap>
+                      <Button
+                        size="small"
+                        disabled={!canMaintain || saving || index === 0}
+                        onClick={() =>
+                          setDraft((list) => {
+                            const next = [...list];
+                            [next[index - 1], next[index]] = [
+                              next[index],
+                              next[index - 1],
+                            ];
+                            return next.map((item, at) => ({
+                              ...item,
+                              order: at,
+                            }));
+                          })
+                        }
+                      >
+                        上移
+                      </Button>
+                      <Button
+                        size="small"
+                        disabled={
+                          !canMaintain || saving || index === draft.length - 1
+                        }
+                        onClick={() =>
+                          setDraft((list) => {
+                            const next = [...list];
+                            [next[index], next[index + 1]] = [
+                              next[index + 1],
+                              next[index],
+                            ];
+                            return next.map((item, at) => ({
+                              ...item,
+                              order: at,
+                            }));
+                          })
+                        }
+                      >
+                        下移
+                      </Button>
+                    </Space>
+                  ),
+                },
+              ]}
+            />
+          )}
         </Panel>
       ) : null}
 
@@ -1345,37 +1489,54 @@ export function ReportsPage({
         onCancel={() => setDrill(undefined)}
       >
         {details.error ? (
-          <Alert type="error" showIcon title={details.error.message} />
+          <Alert
+            type="error"
+            showIcon
+            action={
+              <Button onClick={() => void details.refetch()}>重试</Button>
+            }
+            title={details.error.message}
+          />
         ) : null}
-        <Table
-          rowKey={(row) =>
-            row.occurredOn + row.studentNo + row.className + row.description
-          }
-          size="small"
-          loading={details.isFetching}
-          dataSource={details.data?.rows ?? []}
-          pagination={{
-            current: drill?.page ?? 1,
-            pageSize: 20,
-            total: details.data?.total ?? 0,
-            onChange: (page) =>
-              setDrill((current) => (current ? { ...current, page } : current)),
-          }}
-          columns={[
-            { title: "日期", dataIndex: "occurredOn", width: 110 },
-            { title: "学员编号", dataIndex: "studentNo", width: 120 },
-            { title: "学员", dataIndex: "studentName", width: 120 },
-            { title: "班级", dataIndex: "className", width: 180 },
-            { title: "说明", dataIndex: "description", width: 220 },
-            { title: "金额", dataIndex: "amount", align: "right", width: 120 },
-            {
-              title: "数量",
-              dataIndex: "quantity",
-              align: "right",
-              width: 100,
-            },
-          ]}
-        />
+        {!details.error && (
+          <Table
+            scroll={{ x: 900 }}
+            rowKey={(row) =>
+              row.occurredOn + row.studentNo + row.className + row.description
+            }
+            size="small"
+            loading={details.isFetching}
+            dataSource={details.data?.rows ?? []}
+            pagination={{
+              current: drill?.page ?? 1,
+              pageSize: 20,
+              total: details.data?.total ?? 0,
+              onChange: (page) =>
+                setDrill((current) =>
+                  current ? { ...current, page } : current,
+                ),
+            }}
+            columns={[
+              { title: "日期", dataIndex: "occurredOn", width: 110 },
+              { title: "学员编号", dataIndex: "studentNo", width: 120 },
+              { title: "学员", dataIndex: "studentName", width: 120 },
+              { title: "班级", dataIndex: "className", width: 180 },
+              { title: "说明", dataIndex: "description", width: 220 },
+              {
+                title: "金额",
+                dataIndex: "amount",
+                align: "right",
+                width: 120,
+              },
+              {
+                title: "数量",
+                dataIndex: "quantity",
+                align: "right",
+                width: 100,
+              },
+            ]}
+          />
+        )}
       </Modal>
     </Page>
   );

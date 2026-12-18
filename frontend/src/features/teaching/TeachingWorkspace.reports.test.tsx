@@ -164,6 +164,7 @@ it("展示逐报名累计消费与剩余课时对账", async () => {
     throw new Error("unexpected path " + path);
   });
   renderWithClient(<TeachingWorkspace onUnauthorized={vi.fn()} />);
+  fireEvent.click(await screen.findByRole("tab", { name: "消费对账" }));
   expect(await screen.findByText("学员消费与课时对账")).toBeTruthy();
   expect(await screen.findByText("学员甲")).toBeTruthy();
   expect(screen.getByText("200.00")).toBeTruthy();
@@ -217,6 +218,7 @@ it("按课次展示考勤状态统计", async () => {
   });
 
   renderWithClient(<TeachingWorkspace onUnauthorized={vi.fn()} />);
+  fireEvent.click(await screen.findByRole("tab", { name: "考勤统计" }));
   expect(await screen.findByText("课次考勤统计")).toBeTruthy();
   expect(await screen.findByText("统计班")).toBeTruthy();
   expect(screen.getByRole("columnheader", { name: "部分缺勤" })).toBeTruthy();
@@ -278,7 +280,7 @@ it("按学校展示教务综合候选汇总并明确期间口径", async () => {
 
   await userEvent
     .setup({ pointerEventsCheck: 0 })
-    .click(await screen.findByRole("button", { name: "加载教务汇总" }));
+    .click(await screen.findByRole("tab", { name: "教务汇总" }));
 
   expect(await screen.findByText("教务综合情况（候选口径）")).toBeTruthy();
   expect(
@@ -301,7 +303,7 @@ it("按学校展示教务综合候选汇总并明确期间口径", async () => {
 
 it("同课程转班提交已批准单据和稳定请求身份", async () => {
   vi.clearAllMocks();
-  vi.spyOn(window, "prompt").mockReturnValue("同课程调整");
+
   csrf.mockResolvedValue({ headerName: "X-CSRF", token: "csrf-token" });
   post.mockResolvedValue({ response: { ok: true, status: 200 } });
   get.mockImplementation(async (path: string) => {
@@ -381,6 +383,9 @@ it("同课程转班提交已批准单据和稳定请求身份", async () => {
       .disabled,
   ).toBe(false);
   await user.click(await screen.findByRole("button", { name: /转\s*班/ }));
+  expect(post).not.toHaveBeenCalled();
+  fillText(await screen.findByLabelText("转班原因"), "同课程调整");
+  await user.click(screen.getByRole("button", { name: "确认转班" }));
   await waitFor(() => expect(post).toHaveBeenCalledTimes(1));
   expect(post).toHaveBeenCalledWith(
     "/api/teaching/enrollments/{id}/transfer",

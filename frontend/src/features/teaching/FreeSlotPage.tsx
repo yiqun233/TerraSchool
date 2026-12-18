@@ -1,3 +1,4 @@
+import { TeachingDates, FilterErrors } from "./TeachingFilters";
 import { useSchoolId } from "../../app/school";
 import { useState } from "react";
 import { useQuery } from "@tanstack/react-query";
@@ -213,6 +214,10 @@ export function FreeSlotPage({
       setFormError("请选择校区，或指定一名教师");
       return;
     }
+    if (!from || !to) {
+      setFormError("请选择开始和结束日期");
+      return;
+    }
     if (from > to) {
       setFormError("开始日期不能晚于结束日期");
       return;
@@ -231,7 +236,7 @@ export function FreeSlotPage({
       return;
     }
     setFormError("");
-    setSubmitted({
+    const next: Submitted = {
       kind,
       campusId: campusId ?? "",
       teacherId: kind === "TEACHER" ? teacherId : undefined,
@@ -241,7 +246,12 @@ export function FreeSlotPage({
       fromTime,
       toTime,
       durationMinutes: duration,
-    });
+    };
+    if (JSON.stringify(submitted) === JSON.stringify(next)) {
+      void slots.refetch();
+      return;
+    }
+    setSubmitted(next);
   }
 
   const columns: ColumnsType<SlotRow> = [
@@ -286,7 +296,13 @@ export function FreeSlotPage({
     return (
       <Page>
         <PageHeader title="空闲查询" description="按教师或教室反查可用时段" />
-        <StateBlock title="无法读取权限" hint="请稍后重试或联系管理员。" />
+        <StateBlock
+          action={
+            <Button onClick={() => void capabilities.refetch()}>重试</Button>
+          }
+          title="无法读取权限"
+          hint="请稍后重试或联系管理员。"
+        />
       </Page>
     );
 
@@ -348,18 +364,7 @@ export function FreeSlotPage({
               placeholder="全部教师（可指定）"
             />
           ) : null}
-          <Input
-            style={{ width: 140 }}
-            value={from}
-            onChange={(event) => setFrom(event.target.value)}
-            placeholder="开始日期 YYYY-MM-DD"
-          />
-          <Input
-            style={{ width: 140 }}
-            value={to}
-            onChange={(event) => setTo(event.target.value)}
-            placeholder="结束日期 YYYY-MM-DD"
-          />
+          <TeachingDates from={from} to={to} onFrom={setFrom} onTo={setTo} />
           <Select
             style={{ width: 110 }}
             allowClear
@@ -389,11 +394,12 @@ export function FreeSlotPage({
             onChange={(value) => setDurationMinutes(value ?? 60)}
             addonAfter="分钟"
           />
-          <Button type="primary" onClick={search}>
+          <Button type="primary" loading={slots.isFetching} onClick={search}>
             查询
           </Button>
         </Space>
       </Toolbar>
+      <FilterErrors queries={{ 教师: teachers, 校区: campuses }} />
       {formError ? <Alert title={formError} type="warning" showIcon /> : null}
       <Alert
         type="info"
@@ -402,17 +408,25 @@ export function FreeSlotPage({
         description="教室侧还会排除已停用或不在有效期内的教室；教师侧的「在模板内」表示该段完整落在教师可授时段内。"
         style={{ marginBottom: 12 }}
       />
-      <StatStrip
-        items={[
-          { label: "覆盖日期", value: days.length },
-          { label: "可用时段", value: rows.length },
-          {
-            label: "最短时长",
-            value: submitted?.durationMinutes ?? durationMinutes,
-          },
-        ]}
-      />
-      <Panel head="可用时段">
+      {submitted && slots.isSuccess && (
+        <StatStrip
+          items={[
+            { label: "覆盖日期", value: days.length },
+            { label: "可用时段", value: rows.length },
+            {
+              label: "最短时长",
+              value: submitted?.durationMinutes ?? durationMinutes,
+            },
+          ]}
+        />
+      )}
+      <Panel
+        head={
+          submitted
+            ? `可用时段 · ${submitted.kind === "ROOM" ? "教室" : "教师"} · ${submitted.from} 至 ${submitted.to} · ${submitted.fromTime}–${submitted.toTime}`
+            : "可用时段"
+        }
+      >
         {!submitted ? (
           <StateBlock
             title="设置条件后点「查询」"
@@ -422,6 +436,7 @@ export function FreeSlotPage({
           <LoadingBlock>正在计算空闲时段</LoadingBlock>
         ) : slots.isError ? (
           <StateBlock
+            action={<Button onClick={() => void slots.refetch()}>重试</Button>}
             title="查询失败"
             hint={errorMessage(slots.error, onUnauthorized)}
           />

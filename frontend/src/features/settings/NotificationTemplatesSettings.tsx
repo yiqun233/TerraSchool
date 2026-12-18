@@ -1,5 +1,5 @@
 import { useSchoolId } from "../../app/school";
-import { useEffect, useState } from "react";
+import { useEffect, useState, useRef } from "react";
 import { useQuery } from "@tanstack/react-query";
 import {
   Alert,
@@ -139,7 +139,11 @@ export function NotificationTemplatesSettings({
     },
   });
 
+  const detailRequest = useRef(0);
+  const [detailError, setDetailError] = useState("");
   async function openEditor(type: TypeView) {
+    const request = ++detailRequest.current;
+    setDetailError("");
     setEditing(type);
     setView(undefined);
     setCandidateSearch("");
@@ -152,29 +156,33 @@ export function NotificationTemplatesSettings({
           params: { query: { schoolId: schoolId!, kind: type.kind! } },
         },
       );
+      if (request !== detailRequest.current) return;
       if (response.status === 401) {
         onUnauthorized();
         return;
       }
       if (!response.ok || !data) {
-        message.error("无法读取该校该类型的现有配置。");
+        setDetailError("无法读取该校该类型的现有配置。");
         return;
       }
       setView(data);
       setTitle(data.titleTemplate ?? "");
       setBody(data.bodyTemplate ?? "");
     } catch {
-      message.error("网络中断，未能读取模板详情；可稍后重试。");
+      if (request !== detailRequest.current) return;
+      setDetailError("网络中断，未能读取模板详情；可稍后重试。");
     }
   }
 
   function closeEditor() {
+    if (saving) return;
+    detailRequest.current++;
     setEditing(undefined);
     setView(undefined);
   }
 
   async function saveTemplate() {
-    if (!editing) return;
+    if (!editing || !view || saving) return;
     setSaving(true);
     try {
       const token = await csrf();
@@ -260,7 +268,8 @@ export function NotificationTemplatesSettings({
   }
 
   async function addRecipient(candidate: Candidate) {
-    if (!editing) return;
+    if (!editing || !view || saving) return;
+    setSaving(true);
     try {
       const token = await csrf();
       const {
@@ -290,10 +299,14 @@ export function NotificationTemplatesSettings({
       void types.refetch();
     } catch {
       message.error("无法获取安全令牌或网络中断，请重试。");
+    } finally {
+      setSaving(false);
     }
   }
 
   async function removeRecipient(recipient: Recipient) {
+    if (!editing || !view || saving) return;
+    setSaving(true);
     try {
       const token = await csrf();
       const {
@@ -320,6 +333,8 @@ export function NotificationTemplatesSettings({
       void types.refetch();
     } catch {
       message.error("无法获取安全令牌或网络中断，请重试。");
+    } finally {
+      setSaving(false);
     }
   }
 
@@ -378,10 +393,22 @@ export function NotificationTemplatesSettings({
       />
 
       {capabilities.error ? (
-        <Alert type="error" showIcon title={capabilities.error.message} />
+        <Alert
+          type="error"
+          showIcon
+          title={capabilities.error.message}
+          action={
+            <Button onClick={() => void capabilities.refetch()}>重试</Button>
+          }
+        />
       ) : null}
       {types.error ? (
-        <Alert type="error" showIcon title={types.error.message} />
+        <Alert
+          type="error"
+          showIcon
+          title={types.error.message}
+          action={<Button onClick={() => void types.refetch()}>重试</Button>}
+        />
       ) : null}
 
       <Panel
@@ -401,17 +428,20 @@ export function NotificationTemplatesSettings({
           />
         ) : (
           <Table
+            scroll={{ x: 900 }}
             rowKey="kind"
             size="small"
             loading={types.isFetching}
-            dataSource={types.data ?? []}
+            dataSource={
+              types.error || capabilities.error ? [] : (types.data ?? [])
+            }
             pagination={false}
             columns={[
               {
                 title: "类型",
                 dataIndex: "label",
                 render: (value: string, type: TypeView) => (
-                  <Space direction="vertical" size={0}>
+                  <Space orientation="vertical" size={0}>
                     <span>{value}</span>
                     <span className={styles.sectionHint}>{type.kind}</span>
                   </Space>
@@ -464,13 +494,26 @@ export function NotificationTemplatesSettings({
 
       <Drawer
         open={!!editing}
-        width={640}
+        size={640}
         title={`配置：${editing?.label ?? ""}`}
+        closable={!saving}
         onClose={closeEditor}
         destroyOnHidden
       >
-        {editing ? (
-          <Space direction="vertical" size="middle" style={{ width: "100%" }}>
+        {editing && !view ? (
+          detailError ? (
+            <Alert
+              type="error"
+              title={detailError}
+              action={
+                <Button onClick={() => void openEditor(editing)}>重试</Button>
+              }
+            />
+          ) : (
+            <StateBlock title="正在读取模板详情" />
+          )
+        ) : editing ? (
+          <Space orientation="vertical" size="middle" style={{ width: "100%" }}>
             <Alert
               type="info"
               showIcon
@@ -486,7 +529,7 @@ export function NotificationTemplatesSettings({
                 value={title}
                 maxLength={120}
                 showCount
-                disabled={!canManage}
+                disabled={!canManage || saving}
                 onChange={(event) => setTitle(event.target.value)}
               />
             </div>
@@ -498,22 +541,33 @@ export function NotificationTemplatesSettings({
                 rows={6}
                 maxLength={500}
                 showCount
-                disabled={!canManage}
+                disabled={!canManage || saving}
                 onChange={(event) => setBody(event.target.value)}
               />
             </div>
             <Button
               type="primary"
               loading={saving}
-              disabled={!canManage}
+              disabled={!canManage || saving}
               onClick={() => void saveTemplate()}
             >
               保存模板
             </Button>
 
+            {candidates.error && (
+              <Alert
+                type="error"
+                title={candidates.error.message}
+                action={
+                  <Button onClick={() => void candidates.refetch()}>
+                    重试
+                  </Button>
+                }
+              />
+            )}
             <Panel head={<h3 className={styles.sectionTitle}>额外接收人</h3>}>
               <Space
-                direction="vertical"
+                orientation="vertical"
                 size="small"
                 style={{ width: "100%" }}
               >
@@ -535,7 +589,7 @@ export function NotificationTemplatesSettings({
                       <Button
                         size="small"
                         danger
-                        disabled={!canManage}
+                        disabled={!canManage || saving}
                         onClick={() => void removeRecipient(recipient)}
                       >
                         移除
@@ -546,7 +600,7 @@ export function NotificationTemplatesSettings({
                 <Select
                   showSearch
                   allowClear
-                  disabled={!canManage}
+                  disabled={!canManage || saving}
                   value={undefined}
                   placeholder="搜索并添加接收人"
                   style={{ width: "100%" }}

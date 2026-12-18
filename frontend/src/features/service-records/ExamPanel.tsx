@@ -1,3 +1,4 @@
+import { QueryContent } from "../../shared/ui/Page";
 import { useSchoolId } from "../../app/school";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import {
@@ -377,21 +378,18 @@ export function ExamPanel({
         </Space>
       }
       footer={
-        list.data ? (
+        !list.error && list.data ? (
           <Typography.Text type="secondary">
-            共 {list.data.total} 场考试；成绩发布后，拥有 EXAM_READ
-            的教师可查分。
+            共 {list.data.total} 场考试；成绩发布后，有查阅权限的教师可查分。
           </Typography.Text>
         ) : null
       }
     >
       <PanelError message={message} onClose={() => setMessage("")} />
-      {list.error ? (
-        <PanelError message={errorText(list.error)} onClose={() => undefined} />
-      ) : null}
+
       {!canMaintain ? (
         <Typography.Paragraph type="secondary">
-          当前角色只能查阅已发布的成绩；组织考试与录分需要 EXAM_MAINTAIN。
+          当前角色只能查阅已发布的成绩；如需组织考试或录分，请联系管理员开通权限。
         </Typography.Paragraph>
       ) : null}
       <Space wrap style={{ marginBottom: 12 }}>
@@ -411,22 +409,28 @@ export function ExamPanel({
           style={{ width: 130 }}
         />
       </Space>
-      <Table
-        rowKey="id"
-        size="small"
-        loading={list.isPending}
-        columns={columns}
-        dataSource={list.data?.items ?? []}
-        scroll={{ x: 1000 }}
-        locale={{ emptyText: "暂无考试" }}
-        pagination={{
-          current: page + 1,
-          pageSize: 20,
-          total: list.data?.total ?? 0,
-          showSizeChanger: false,
-          onChange: (next) => setPage(next - 1),
-        }}
-      />
+      <QueryContent
+        embedded
+        error={list.error}
+        loading={list.isLoading}
+        onRetry={() => void list.refetch()}
+      >
+        <Table
+          rowKey="id"
+          size="small"
+          columns={columns}
+          dataSource={list.data?.items ?? []}
+          scroll={{ x: 1000 }}
+          locale={{ emptyText: "暂无考试" }}
+          pagination={{
+            current: page + 1,
+            pageSize: 20,
+            total: list.data?.total ?? 0,
+            showSizeChanger: false,
+            onChange: (next) => setPage(next - 1),
+          }}
+        />
+      </QueryContent>
 
       <Modal
         title={editing ? "编辑考试" : "新建考试"}

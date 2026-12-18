@@ -1,3 +1,4 @@
+import { QueryContent } from "../../shared/ui/Page";
 import { useSchoolId } from "../../app/school";
 import { useState } from "react";
 import { useQuery } from "@tanstack/react-query";
@@ -129,6 +130,12 @@ export function ExternalWritebacksPage({
 
   const schools = capabilities.data?.schools ?? [];
 
+  const invalidRange =
+    !range.from || !range.to
+      ? "请选择起始日期和结束日期"
+      : range.from > range.to
+        ? "结束日期不能早于起始日期"
+        : undefined;
   const writebacks = useQuery({
     queryKey: [
       "external-writebacks",
@@ -139,7 +146,7 @@ export function ExternalWritebacksPage({
       range.to,
       page,
     ],
-    enabled: !!range.from && !!range.to && range.from <= range.to,
+    enabled: capabilities.isSuccess && !invalidRange,
     queryFn: async ({ signal }): Promise<WritebackPage> => {
       const query = new URLSearchParams();
       if (schoolId) query.set("schoolId", schoolId);
@@ -170,8 +177,9 @@ export function ExternalWritebacksPage({
   });
 
   function reload() {
-    setPage(0);
-    void writebacks.refetch();
+    if (invalidRange) return;
+    if (page === 0) void writebacks.refetch();
+    else setPage(0);
   }
 
   function exportCsv() {
@@ -302,10 +310,24 @@ export function ExternalWritebacksPage({
         description="记录发布、调课、换教室、取消与考勤确认时对外部课表系统的回写尝试。按 DEC-038 不接入外部系统，因此只会出现“未配置”记录，不代表外部系统已同步。"
         actions={
           <Space>
-            <Button onClick={reload} loading={writebacks.isFetching}>
+            <Button
+              disabled={!!invalidRange}
+              onClick={reload}
+              loading={writebacks.isFetching}
+            >
               刷新
             </Button>
-            <Button onClick={exportCsv}>导出 CSV</Button>
+            <Button
+              onClick={exportCsv}
+              disabled={
+                lessonInput.trim() !== lessonId ||
+                !writebacks.isSuccess ||
+                writebacks.isFetching ||
+                !!invalidRange
+              }
+            >
+              导出 CSV
+            </Button>
           </Space>
         }
       />
@@ -382,51 +404,52 @@ export function ExternalWritebacksPage({
         title="外部系统未接入（DEC-038）"
         description="当前不会向 CLASSIN、ZWWL 等外部系统发起任何请求；课次操作只记录“外部同步未配置”这一事实。真实对接上线后，同一日志表会承接成功与失败结果。"
       />
-      {range.from && range.to && range.from > range.to ? (
-        <Alert type="warning" showIcon title="结束日期不能早于起始日期" />
-      ) : null}
-      {writebacks.error ? (
-        <Alert type="error" showIcon title={writebacks.error.message} />
-      ) : null}
-      <StatStrip
-        items={[
-          { label: "记录总数", value: total },
-          { label: "本页未配置", value: notConfigured },
-          {
-            label: "本页涉及课次",
-            value: new Set(rows.map((row) => row.lessonId)).size,
-          },
-          { label: "时间范围", value: range.from + " 至 " + range.to },
-        ]}
-      />
-      <Panel
-        ariaLabel="外部回写日志列表"
-        footer={
-          writebacks.error ? undefined : (
-            <TableFooter
-              total={total}
-              page={page}
-              pageSize={PAGE_SIZE}
-              onChange={setPage}
-              noun="回写日志"
-            />
-          )
-        }
+      <QueryContent
+        invalid={invalidRange}
+        error={writebacks.error}
+        loading={writebacks.isLoading}
+        onRetry={() => void writebacks.refetch()}
       >
-        <Table<WritebackRow>
-          rowKey={(row) => row.id}
-          size="small"
-          loading={writebacks.isPending}
-          dataSource={rows}
-          columns={columns}
-          pagination={false}
-          scroll={{ x: 1880 }}
-          locale={{
-            emptyText:
-              "该筛选下没有外部回写记录；课次发布、调课、换教室、取消或考勤确认后会写入“未配置”事实",
-          }}
+        <StatStrip
+          items={[
+            { label: "记录总数", value: total },
+            { label: "本页未配置", value: notConfigured },
+            {
+              label: "本页涉及课次",
+              value: new Set(rows.map((row) => row.lessonId)).size,
+            },
+            { label: "时间范围", value: range.from + " 至 " + range.to },
+          ]}
         />
-      </Panel>
+        <Panel
+          ariaLabel="外部回写日志列表"
+          footer={
+            writebacks.error ? undefined : (
+              <TableFooter
+                total={total}
+                page={page}
+                pageSize={PAGE_SIZE}
+                onChange={setPage}
+                noun="回写日志"
+              />
+            )
+          }
+        >
+          <Table<WritebackRow>
+            rowKey={(row) => row.id}
+            size="small"
+            loading={writebacks.isPending}
+            dataSource={rows}
+            columns={columns}
+            pagination={false}
+            scroll={{ x: 1880 }}
+            locale={{
+              emptyText:
+                "该筛选下没有外部回写记录；课次发布、调课、换教室、取消或考勤确认后会写入“未配置”事实",
+            }}
+          />
+        </Panel>
+      </QueryContent>
       <Typography.Paragraph type="secondary">
         请求与响应摘要只保留课次、时间等业务标识，不含姓名、手机号、证书等敏感信息。
         导出上限 5000 行，超过请缩小日期范围。

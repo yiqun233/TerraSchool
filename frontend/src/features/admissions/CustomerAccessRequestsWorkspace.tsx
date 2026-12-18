@@ -221,6 +221,7 @@ export function CustomerAccessRequestsWorkspace({
           />
         ) : (
           <Table<Request>
+            scroll={{ x: 980 }}
             rowKey={(row) => row.id!}
             loading={list.isFetching}
             dataSource={items}
