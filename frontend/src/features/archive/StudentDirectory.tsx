@@ -1,3 +1,4 @@
+import { EmbeddedServiceRecords } from "../service-records/EmbeddedServiceRecords";
 import { StudentReviewDialog } from "./StudentReviewDialog";
 import { REVIEW_LABEL } from "./reviewLabels";
 import { StudentFilters } from "./StudentFilters";
@@ -40,8 +41,6 @@ import { newRequestId } from "../../shared/ids";
 import { PersistentCsvExportButton } from "../shared/PersistentCsvExportButton";
 import { StudentPortalPanel } from "./StudentPortalPanel";
 import { StudentFollowupPanel } from "./StudentFollowupPanel";
-import { InterviewPanel } from "../service-records/InterviewPanel";
-import { RenewalPanel } from "../service-records/RenewalPanel";
 
 type StudentProfile = components["schemas"]["StudentProfile"];
 type StudentFormField = {
@@ -2366,16 +2365,9 @@ export function StudentDetail({
                 studentId={id}
                 onUnauthorized={onUnauthorized}
               />
-              <InterviewPanel
-                compact
-                fixedSchoolId={detail.data.schoolId}
-                fixedStudentId={id}
-                onUnauthorized={onUnauthorized}
-              />
-              <RenewalPanel
-                compact
-                fixedSchoolId={detail.data.schoolId}
-                fixedStudentId={id}
+              <EmbeddedServiceRecords
+                schoolId={detail.data.schoolId}
+                studentId={id}
                 onUnauthorized={onUnauthorized}
               />
             </>

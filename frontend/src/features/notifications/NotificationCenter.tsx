@@ -1,15 +1,7 @@
+import styles from "./NotificationCenter.module.css";
 import { useState } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import {
-  Alert,
-  Badge,
-  Button,
-  Drawer,
-  List,
-  Space,
-  Tag,
-  Typography,
-} from "antd";
+import { Alert, Badge, Button, Drawer, Space, Tag, Typography } from "antd";
 import { useNavigate } from "react-router-dom";
 import { api, csrf } from "../../shared/http";
 import type { CurrentPermissions } from "../../app/session";
@@ -79,7 +71,7 @@ export function NotificationCenter({
         open={open}
         onClose={() => setOpen(false)}
         title="业务通知"
-        width={440}
+        size={440}
         destroyOnHidden
         extra={
           hasSettingsAccess ? (
@@ -96,45 +88,46 @@ export function NotificationCenter({
         }
       >
         {error || list.error ? (
-          <Alert type="error" title={error || list.error?.message} />
+          <Alert
+            type="error"
+            title={error || list.error?.message}
+            action={
+              list.error ? (
+                <Button onClick={() => void list.refetch()}>重试</Button>
+              ) : undefined
+            }
+          />
         ) : null}
-        {list.isLoading ? (
+        {list.error ? null : list.isLoading ? (
           <Typography.Text type="secondary">正在读取通知…</Typography.Text>
         ) : rows.length === 0 ? (
           <Typography.Text type="secondary">暂无通知</Typography.Text>
         ) : (
-          <List
-            dataSource={rows}
-            renderItem={(item) => (
-              <List.Item
-                style={{ cursor: item.businessUrl ? "pointer" : "default" }}
-                onClick={() => void openBusinessItem(item)}
-              >
-                <List.Item.Meta
-                  title={
-                    <Space wrap>
-                      <Typography.Text strong={!item.read}>
-                        {item.title}
-                      </Typography.Text>
-                      {!item.read ? <Tag color="red">未读</Tag> : null}
-                      {item.todoStatus === "OPEN" ? (
-                        <Tag color="blue">待处理</Tag>
-                      ) : null}
-                    </Space>
-                  }
-                  description={
-                    <>
-                      {item.body}
-                      <br />
-                      <Typography.Text type="secondary">
-                        {item.createdAt}
-                      </Typography.Text>
-                    </>
-                  }
-                />
-              </List.Item>
-            )}
-          />
+          <ul className={styles.items}>
+            {rows.map((item) => (
+              <li key={item.id}>
+                <button
+                  type="button"
+                  disabled={!item.id}
+                  onClick={() => void openBusinessItem(item)}
+                >
+                  <Space wrap>
+                    <Typography.Text strong={!item.read}>
+                      {item.title}
+                    </Typography.Text>
+                    {!item.read && <Tag color="red">未读</Tag>}
+                    {item.todoStatus === "OPEN" && (
+                      <Tag color="blue">待处理</Tag>
+                    )}
+                  </Space>
+                  <span>{item.body}</span>
+                  <Typography.Text type="secondary">
+                    {item.createdAt}
+                  </Typography.Text>
+                </button>
+              </li>
+            ))}
+          </ul>
         )}
       </Drawer>
     </>

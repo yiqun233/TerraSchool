@@ -84,7 +84,11 @@ export function PortalNotifications({
                   borderBottom: "1px solid rgba(0, 0, 0, 0.06)",
                 }}
               >
-                <Space direction="vertical" size={4} style={{ width: "100%" }}>
+                <Space
+                  orientation="vertical"
+                  size={4}
+                  style={{ width: "100%" }}
+                >
                   <Space size={8} wrap>
                     <Typography.Text strong={!item.read}>
                       {item.title}

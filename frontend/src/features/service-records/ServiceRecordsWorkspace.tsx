@@ -1,5 +1,5 @@
 import { useSession } from "../../app/session";
-import { visibleNavigation } from "../../app/navigation";
+import { findNav, visibleNavigation } from "../../app/navigation";
 import { Tabs } from "antd";
 import { useLocation, useNavigate, useSearchParams } from "react-router-dom";
 import { Page, PageHeader } from "../../shared/ui/Page";
@@ -36,16 +36,17 @@ export function ServiceRecordsWorkspace({
   const location = useLocation();
   const navigate = useNavigate();
   const [params] = useSearchParams();
-  const section = sectionOf(location.pathname);
+  const current = findNav(location.pathname);
+  const section = sectionOf(current?.path ?? location.pathname);
   const schoolId = params.get("schoolId") ?? undefined;
   const studentId = params.get("studentId") ?? undefined;
   const classId = params.get("classId") ?? undefined;
   const embedded = !!(studentId || classId);
 
   return (
-    <Page>
+    <Page key={JSON.stringify([schoolId, studentId, classId])}>
       <PageHeader
-        title={embedded ? "学员服务记录" : "学员服务"}
+        title={current?.title ?? "学员服务记录"}
         description="访谈登记、考试组织与成绩、续费意愿跟踪；按学校与数据范围隔离，提交与发布后留痕可查。"
       />
       {embedded || tabs.length < 2 ? null : (

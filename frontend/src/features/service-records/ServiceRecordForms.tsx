@@ -187,11 +187,13 @@ export function ClassSelect({
   value,
   onChange,
   multiple,
+  disabled,
 }: {
   schoolId?: string;
   value?: string | string[];
   onChange?: (value: string | string[] | undefined) => void;
   multiple?: boolean;
+  disabled?: boolean;
 }) {
   const classes = useClassOptions(schoolId);
   const options = (classes.data ?? []).map((item: ClassOption) => ({
@@ -205,7 +207,7 @@ export function ClassSelect({
       allowClear
       value={value}
       onChange={onChange}
-      disabled={!schoolId}
+      disabled={disabled || !schoolId}
       placeholder={schoolId ? "选择班级" : "先选择学校"}
       options={options}
       notFoundContent={classes.isPending ? "正在读取…" : "该学校暂无班级"}

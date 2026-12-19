@@ -100,7 +100,7 @@ export function StudentFollowupPanel({
       <Alert
         type={forbidden ? "info" : "error"}
         showIcon
-        message={
+        title={
           forbidden
             ? "需要「学习跟进查看」权限才能查看该学员的回访记录。"
             : "学习跟进读取失败，请稍后重试。"
@@ -118,7 +118,7 @@ export function StudentFollowupPanel({
         <Alert
           type="warning"
           showIcon
-          message={message}
+          title={message}
           style={{ marginBottom: 12 }}
           closable
           onClose={() => setMessage("")}

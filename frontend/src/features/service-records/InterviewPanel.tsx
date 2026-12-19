@@ -60,6 +60,7 @@ export function InterviewPanel({
   onUnauthorized,
   fixedSchoolId,
   fixedStudentId,
+  fixedClassId,
   compact,
 }: PanelProps) {
   const permissions = useSession().permissions;
@@ -94,7 +95,7 @@ export function InterviewPanel({
       "service-interviews",
       schoolId,
       studentFilter,
-      classFilter,
+      fixedClassId ?? classFilter,
       statusFilter,
       createdBy,
       range,
@@ -105,7 +106,7 @@ export function InterviewPanel({
       listInterviews({
         schoolId,
         studentId: studentFilter,
-        classId: classFilter,
+        classId: fixedClassId ?? classFilter,
         status: statusFilter,
         createdBy: createdBy.trim() || undefined,
         from: range?.[0],
@@ -127,7 +128,8 @@ export function InterviewPanel({
     setEditing(undefined);
     form.resetFields();
     form.setFieldsValue({
-      target: fixedStudentId ? "STUDENT" : "STUDENT",
+      target: fixedClassId && !fixedStudentId ? "CLASS" : "STUDENT",
+      classId: fixedClassId,
       studentId: fixedStudentId,
       method: "IN_PERSON",
     });
@@ -345,7 +347,7 @@ export function InterviewPanel({
   return (
     <Panel
       ariaLabel="访谈登记"
-      head={compact ? undefined : "访谈登记"}
+      head={fixedClassId ? "本班访谈" : compact ? "学员访谈" : "访谈登记"}
       headEnd={
         <Space wrap>
           {!fixedSchoolId
@@ -386,7 +388,7 @@ export function InterviewPanel({
         </Typography.Paragraph>
       ) : null}
       <Space wrap style={{ marginBottom: 12 }}>
-        {!fixedStudentId ? (
+        {!fixedStudentId && !fixedClassId ? (
           <StudentSelect
             schoolId={schoolId}
             value={studentFilter}
@@ -396,14 +398,16 @@ export function InterviewPanel({
             }}
           />
         ) : null}
-        <ClassSelect
-          schoolId={schoolId}
-          value={classFilter}
-          onChange={(value) => {
-            setClassFilter((value as string) || undefined);
-            setPage(0);
-          }}
-        />
+        {!fixedClassId && (
+          <ClassSelect
+            schoolId={schoolId}
+            value={classFilter}
+            onChange={(value) => {
+              setClassFilter((value as string) || undefined);
+              setPage(0);
+            }}
+          />
+        )}
         <Select
           aria-label="访谈状态"
           allowClear
@@ -493,7 +497,7 @@ export function InterviewPanel({
             rules={[{ required: true }]}
           >
             <Segmented
-              disabled={!!fixedStudentId}
+              disabled={!!fixedStudentId || !!fixedClassId}
               options={[
                 { value: "STUDENT", label: "学员" },
                 { value: "CLASS", label: "班级" },
@@ -506,7 +510,7 @@ export function InterviewPanel({
               label="访谈班级"
               rules={[{ required: true }]}
             >
-              <ClassSelect schoolId={schoolId} />
+              <ClassSelect disabled={!!fixedClassId} schoolId={schoolId} />
             </Form.Item>
           ) : (
             <Form.Item
@@ -514,7 +518,10 @@ export function InterviewPanel({
               label="访谈学员"
               rules={[{ required: true }]}
             >
-              <StudentSelect schoolId={schoolId} disabled={!!fixedStudentId} />
+              <StudentSelect
+                schoolId={schoolId}
+                disabled={!!fixedStudentId || !!fixedClassId}
+              />
             </Form.Item>
           )}
           <Form.Item

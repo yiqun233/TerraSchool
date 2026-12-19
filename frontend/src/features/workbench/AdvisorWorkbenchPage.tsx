@@ -309,7 +309,7 @@ export function AdvisorWorkbenchPage({
       title: "班级",
       dataIndex: "className",
       render: (value: string, row) => (
-        <Space direction="vertical" size={0}>
+        <Space orientation="vertical" size={0}>
           <Typography.Text>{value}</Typography.Text>
           <Typography.Text type="secondary">{row.classId}</Typography.Text>
         </Space>
@@ -355,7 +355,7 @@ export function AdvisorWorkbenchPage({
     {
       title: "学员",
       render: (_: unknown, row) => (
-        <Space direction="vertical" size={0}>
+        <Space orientation="vertical" size={0}>
           <Typography.Text>{row.name}</Typography.Text>
           <Typography.Text type="secondary">{row.studentNo}</Typography.Text>
         </Space>
@@ -401,7 +401,7 @@ export function AdvisorWorkbenchPage({
     {
       title: "学员",
       render: (_: unknown, row) => (
-        <Space direction="vertical" size={0}>
+        <Space orientation="vertical" size={0}>
           <Typography.Text>{row.studentName}</Typography.Text>
           <Typography.Text type="secondary">{row.studentNo}</Typography.Text>
         </Space>
@@ -533,7 +533,7 @@ export function AdvisorWorkbenchPage({
       />
     </Panel>
   ) : (
-    <Space direction="vertical" size={16} style={{ width: "100%" }}>
+    <Space orientation="vertical" size={16} style={{ width: "100%" }}>
       {notice ? <Alert type="success" showIcon title={notice} /> : null}
       <Panel
         ariaLabel="我的班级"
@@ -709,7 +709,7 @@ export function AdvisorWorkbenchPage({
         confirmLoading={dispatching}
         destroyOnHidden
       >
-        <Space direction="vertical" size={12} style={{ width: "100%" }}>
+        <Space orientation="vertical" size={12} style={{ width: "100%" }}>
           <Typography.Text type="secondary">
             分派把
             {target?.resourceKind === "CLASS" ? "班级负责人" : "学员负责人"}

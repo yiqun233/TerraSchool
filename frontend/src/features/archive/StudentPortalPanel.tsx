@@ -105,7 +105,7 @@ export function StudentPortalPanel({
       <Alert
         type={forbidden ? "info" : "error"}
         showIcon
-        message={
+        title={
           forbidden
             ? "需要「学员账号维护」权限才能查看和维护门户账号与家长关系。"
             : "账号与家长信息读取失败，请稍后重试。"
@@ -125,7 +125,7 @@ export function StudentPortalPanel({
         <Alert
           type="warning"
           showIcon
-          message={message}
+          title={message}
           style={{ marginBottom: 12 }}
           closable
           onClose={() => setMessage("")}

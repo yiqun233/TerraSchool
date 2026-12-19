@@ -1,6 +1,9 @@
+import { classBatchAccess, classBatchMode } from "../shared/classBatchAccess";
 import { permissionsAtSchool, savedSchool, rememberSchool } from "./school";
 import { expect, it } from "vitest";
 import {
+  activeSection,
+  isSurveyResponse,
   findNav,
   navigationTree,
   TENANT_NAV,
@@ -304,4 +307,58 @@ it("收入和学员消费只在具备关联数据读取权限的学校展示", (
   expect(paths("TEACHING_READ", "FUNDS_READ")).toContain(
     "/finance/consumption",
   );
+});
+
+it("无权深链接不会把同组菜单指向不可进入的页面", () => {
+  const groups = navigationTree(
+    visibleNavigation(permissions(["CUSTOMER_READ"]), false),
+  );
+  expect(
+    activeSection(groups, findNav("/customers"))?.pages.map((p) => p.path),
+  ).toContain("/customers");
+  expect(activeSection(groups, findNav("/customers/import"))).toBeUndefined();
+});
+it("所有菜单链接只有一个对应分组，问卷填写支持尾斜杠", () => {
+  const groups = navigationTree([...TENANT_NAV, ...PORTAL_NAV]);
+  for (const item of [...TENANT_NAV, ...PORTAL_NAV].filter((i) => i.enabled)) {
+    const sections = groups
+      .flatMap((g) => g.sections)
+      .filter((s) => s.pages.includes(item));
+    expect(sections).toHaveLength(1);
+    expect(activeSection(groups, findNav(item.path))).toBe(sections[0]);
+  }
+  expect(isSurveyResponse("/SURVEYS/abc/")).toBe(true);
+  expect(isSurveyResponse("/surveys/")).toBe(false);
+  expect(isSurveyResponse("/surveys/abc/details")).toBe(false);
+});
+
+it("财务具备报名查看、收款和分配时可打开收费批次，不能新建报名", () => {
+  const actions = ["ENROLLMENT_READ", "FUNDS_RECEIPT", "FUNDS_ALLOCATE"];
+  const allowed = (list: string[]) =>
+    visibleNavigation(permissions(list), false).some(
+      (item) => item.path === "/enrollment/class-batches",
+    );
+  expect(allowed(actions)).toBe(true);
+  expect(classBatchMode(actions, "").title).toBe("按班逐条收费");
+  expect(classBatchMode([...actions, "ENROLLMENT_MAINTAIN"], "").title).toBe(
+    "按班报名",
+  );
+  expect(
+    classBatchMode([...actions, "ENROLLMENT_MAINTAIN"], "?intent=collect")
+      .title,
+  ).toBe("按班逐条收费");
+  expect(classBatchAccess(actions)).toMatchObject({
+    create: false,
+    collect: true,
+  });
+  for (const action of actions)
+    expect(allowed(actions.filter((item) => item !== action))).toBe(false);
+  expect(allowed(["ENROLLMENT_MAINTAIN"])).toBe(true);
+  expect(
+    classBatchAccess([
+      "ENROLLMENT_MAINTAIN",
+      "FUNDS_RECEIPT",
+      "ENROLLMENT_READ",
+    ]).collect,
+  ).toBe(false);
 });

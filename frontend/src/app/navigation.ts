@@ -1,3 +1,4 @@
+import { classBatchAccess } from "../shared/classBatchAccess";
 import type { CurrentPermissions } from "./session";
 
 export const TENANT_GROUPS = [
@@ -272,7 +273,10 @@ export const TENANT_NAV: NavItem[] = [
     section: "报名办理",
     enabled: true,
     title: "按班报名",
-    visible: (permissions) => granted(permissions, "ENROLLMENT_MAINTAIN"),
+    visible: (permissions) => {
+      const access = classBatchAccess(permissions?.grantedActions);
+      return access.create || access.collect;
+    },
   },
   {
     path: "/enrollment/changes",
@@ -803,9 +807,13 @@ export function isPortalAccount(accountKind?: string) {
   return accountKind === "STUDENT" || accountKind === "GUARDIAN";
 }
 
+export function isSurveyResponse(pathname: string) {
+  return /^\/surveys\/[^/]+\/*$/i.test(pathname);
+}
+
 export function findNav(pathname: string): NavItem | undefined {
   const path = pathname.toLowerCase().replace(/\/+$/, "");
-  const target = /^\/surveys\/[^/]+$/.test(path) ? "/surveys" : path;
+  const target = isSurveyResponse(path) ? "/surveys" : path;
   return [...TENANT_NAV, ...PORTAL_NAV].find((item) => item.path === target);
 }
 
@@ -827,6 +835,17 @@ export function navigationTree(items: NavItem[]) {
         ]
       : [];
   });
+}
+
+// 仅已授权的实际菜单项可以成为侧栏链接的目标。同组不可见的深链接不能覆盖入口。
+export function activeSection(
+  groups: ReturnType<typeof navigationTree>,
+  current?: NavItem,
+) {
+  if (!current) return undefined;
+  return groups
+    .find((group) => group.group === current.group)
+    ?.sections.find((section) => section.pages.includes(current));
 }
 
 export function visibleNavigation(

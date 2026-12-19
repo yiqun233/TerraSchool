@@ -1,0 +1,25 @@
+.items {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.items li + li {
+  border-top: 1px solid var(--ant-color-border-secondary, #e5e7eb);
+}
+.items button {
+  display: grid;
+  gap: 6px;
+  padding: 14px 8px;
+  width: 100%;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+  border: 0;
+  overflow-wrap: anywhere;
+}
+.items button:hover,
+.items button:focus-visible {
+  background: var(--ant-color-fill-quaternary, #f5f7fa);
+}

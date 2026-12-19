@@ -354,7 +354,13 @@ export function ExamPanel({
   return (
     <Panel
       ariaLabel="考试与成绩"
-      head={compact ? undefined : "考试与成绩"}
+      head={
+        fixedClassId
+          ? "本校考试与成绩（新建时默认选择本班）"
+          : compact
+            ? undefined
+            : "考试与成绩"
+      }
       headEnd={
         <Space wrap>
           {!fixedSchoolId

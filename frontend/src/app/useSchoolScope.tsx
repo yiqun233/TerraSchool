@@ -6,7 +6,7 @@ import { useLocation, useNavigate } from "react-router-dom";
 import { myPermissionsQuery } from "../shared/permissions";
 import { api } from "../shared/http";
 import { LoadingBlock } from "../shared/ui/Page";
-import { isPortalAccount, type NavItem } from "./navigation";
+import { isSurveyResponse, isPortalAccount, type NavItem } from "./navigation";
 import {
   SchoolContext,
   permissionsAtSchool,
@@ -71,8 +71,7 @@ export function useSchoolScope(current: NavItem | undefined) {
       "/settings/branding",
       "/teaching/my-payroll",
     ].includes(current.path) ||
-    (current.path === "/surveys" &&
-      /^\/surveys\/[^/]+\/?$/i.test(location.pathname));
+    (current.path === "/surveys" && isSurveyResponse(location.pathname));
   function allowed(value: string) {
     return (
       independent ||
@@ -100,7 +99,7 @@ export function useSchoolScope(current: NavItem | undefined) {
     const apply = () => {
       rememberSchool(identity, value);
       setSelected(value);
-      if (id && target !== value && location.search)
+      if ((id || target) && target !== value && location.search)
         navigate(location.pathname, { replace: true });
     };
     if (!id) {
@@ -108,7 +107,7 @@ export function useSchoolScope(current: NavItem | undefined) {
       return;
     }
     modal.confirm({
-      focusTriggerAfterClose: false,
+      focusable: { focusTriggerAfterClose: false },
       title: "切换至" + options.find((o) => o.value === value)?.label + "？",
       content: "当前页面将重新加载，未保存的填写内容和勾选会丢失。",
       okText: "切换学校",
@@ -141,6 +140,10 @@ export function useSchoolScope(current: NavItem | undefined) {
         onChange={change}
       />
     ) : null;
+  const scopedPermissions =
+    !independent && permissions && id
+      ? permissionsAtSchool(permissions, grants, id)
+      : null;
   function render(content: ReactNode, denied: boolean) {
     if (loading) return <LoadingBlock>正在确认权限和学校范围…</LoadingBlock>;
     if (failed && current?.path !== "/permissions")
@@ -232,10 +235,8 @@ export function useSchoolScope(current: NavItem | undefined) {
         key={identity + id}
         value={independent || !id ? null : [id, change]}
       >
-        {!independent && permissions && id ? (
-          <SchoolPermissions
-            permissions={permissionsAtSchool(permissions, grants, id)}
-          >
+        {scopedPermissions ? (
+          <SchoolPermissions permissions={scopedPermissions}>
             {content}
           </SchoolPermissions>
         ) : (
@@ -244,5 +245,5 @@ export function useSchoolScope(current: NavItem | undefined) {
       </SchoolContext.Provider>
     );
   }
-  return { picker, render, portal };
+  return { picker, render, portal, scopedPermissions };
 }

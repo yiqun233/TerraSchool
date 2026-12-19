@@ -1,3 +1,4 @@
+import { EmbeddedServiceRecords } from "../service-records/EmbeddedServiceRecords";
 import { usePageActions } from "../../app/session";
 import { useSchoolId } from "../../app/school";
 import { useRef, useState } from "react";
@@ -66,8 +67,6 @@ import {
 import { storedClashNotes } from "./clashNotes";
 import { ClassRestDayTab } from "./ClassRestDayTab";
 import { ClassSettingsPanel } from "./ClassSettingsPanel";
-import { ExamPanel } from "../service-records/ExamPanel";
-import { InterviewPanel } from "../service-records/InterviewPanel";
 import {
   AttendanceReportPanel,
   ResourceDailyPanel,
@@ -1830,26 +1829,23 @@ export function TeachingWorkspace({
                       />
                     ),
                   },
-                  {
-                    key: "service-records",
-                    label: "服务记录",
-                    children: (
-                      <>
-                        <InterviewPanel
-                          compact
-                          fixedSchoolId={current}
-                          fixedClassId={classId}
-                          onUnauthorized={onUnauthorized}
-                        />
-                        <ExamPanel
-                          compact
-                          fixedSchoolId={current}
-                          fixedClassId={classId}
-                          onUnauthorized={onUnauthorized}
-                        />
-                      </>
-                    ),
-                  },
+                  ...(classId &&
+                  (actions?.includes("SERVICE_INTERVIEW_READ") ||
+                    actions?.includes("EXAM_READ"))
+                    ? [
+                        {
+                          key: "service-records",
+                          label: "服务记录",
+                          children: (
+                            <EmbeddedServiceRecords
+                              classId={classId}
+                              schoolId={current}
+                              onUnauthorized={onUnauthorized}
+                            />
+                          ),
+                        },
+                      ]
+                    : []),
                   {
                     key: "class-settings",
                     label: "班级设置",

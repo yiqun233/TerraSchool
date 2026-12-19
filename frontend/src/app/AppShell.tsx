@@ -1,3 +1,4 @@
+import { classBatchMode } from "../shared/classBatchAccess";
 import { useSchoolScope } from "./useSchoolScope";
 import { Suspense, useEffect, useRef, useState } from "react";
 import { App as AntApp, Avatar, Button, Dropdown, Modal } from "antd";
@@ -7,7 +8,13 @@ import { ChangePasswordGate } from "../features/identity/ChangePasswordGate";
 import { NotificationCenter } from "../features/notifications/NotificationCenter";
 import { useTenantBranding } from "../shared/theme/TenantBrandingProvider";
 import { LoadingBlock } from "../shared/ui/Page";
-import { findNav, navigationTree, visibleNavigation } from "./navigation";
+import {
+  activeSection,
+  isSurveyResponse,
+  findNav,
+  navigationTree,
+  visibleNavigation,
+} from "./navigation";
 import { endSession, signOut, useSession } from "./session";
 import { currentEnvironment } from "../shared/env";
 import styles from "./app.module.css";
@@ -38,6 +45,16 @@ export function AppShell() {
         ? styles.envPreview
         : "";
   const current = findNav(location.pathname);
+  const scope = useSchoolScope(current);
+  const pageTitle =
+    current?.path === "/enrollment/class-batches" && scope.scopedPermissions
+      ? classBatchMode(
+          scope.scopedPermissions.grantedActions ?? [],
+          location.search,
+        ).title
+      : isSurveyResponse(location.pathname)
+        ? "填写问卷"
+        : current?.title;
   const displayName = branding.displayName || session.tenantName;
   const markText =
     (branding.displayName || session.tenantName || "T").trim().slice(0, 1) ||
@@ -74,10 +91,10 @@ export function AppShell() {
   }
 
   useEffect(() => {
-    document.title = current
-      ? `${current.title} · ${displayName}`
+    document.title = pageTitle
+      ? `${pageTitle} · ${displayName}`
       : `${displayName} · TeraSchool`;
-  }, [current, displayName]);
+  }, [pageTitle, displayName]);
 
   // favicon 跟随租户方形 Logo；没有 Logo 时保留浏览器默认，不伪造第二套品牌。
   useEffect(() => {
@@ -123,15 +140,9 @@ export function AppShell() {
     session.tenantAdmin,
     session.accountKind,
   );
-  const scope = useSchoolScope(current);
   const groups = navigationTree(items);
-  const active = groups
-    .find((g) => g.group === current?.group)
-    ?.sections.find((section) => section.name === current?.section);
-  const denied =
-    !!current &&
-    !items.includes(current) &&
-    location.pathname.toLowerCase().replace(/\/+$/, "") === current.path;
+  const active = activeSection(groups, current);
+  const denied = !!current && !active && !isSurveyResponse(location.pathname);
   const [expanded, setExpanded] = useState<string[]>([]);
   const [lastPath, setLastPath] = useState("");
   if (location.pathname !== lastPath) {
@@ -288,14 +299,14 @@ export function AppShell() {
               <>
                 <span className={styles.crumbPart}>{current.group}</span>
                 <i className={styles.crumbPart}>/</i>
-                {current.section !== current.title &&
-                  current.group !== current.title &&
-                  !current.title.includes(current.section) && (
+                {current.section !== pageTitle &&
+                  current.group !== pageTitle &&
+                  !pageTitle?.includes(current.section) && (
                     <span className={styles.crumbPart}>
                       {current.section} /
                     </span>
                   )}
-                <b className={styles.crumbPart}>{current.title}</b>
+                <b className={styles.crumbPart}>{pageTitle}</b>
               </>
             ) : (
               <b className={styles.crumbPart}>TeraSchool</b>
@@ -368,7 +379,9 @@ export function AppShell() {
                 aria-current={current === page ? "location" : undefined}
                 to={page.path}
               >
-                {page.label}
+                {page === current && page.path === "/enrollment/class-batches"
+                  ? pageTitle
+                  : page.label}
               </Link>
             ))}
           </div>

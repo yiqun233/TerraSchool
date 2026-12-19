@@ -1,3 +1,4 @@
+import { classBatchAccess } from "../../shared/classBatchAccess";
 import { workbenchLinks } from "../../app/navigation";
 import { useSession } from "../../app/session";
 import { useSchoolId } from "../../app/school";
@@ -132,6 +133,19 @@ export function WorkbenchPage({
     },
   });
 
+  const actions = permissions?.grantedActions;
+  const access = classBatchAccess(actions);
+  const batchEntries =
+    result.data?.batchEntries?.filter(
+      (entry) =>
+        entry.allowed &&
+        (entry.kind === "BATCH_COLLECT_CLASS"
+          ? access.collect
+          : entry.kind === "BATCH_ENROLL"
+            ? access.create
+            : entry.kind === "BATCH_COLLECT" &&
+              actions?.includes("RECEIPT_REVIEW")),
+    ) ?? [];
   if (!globalSchool && capabilities.isPending)
     return (
       <Page>
@@ -178,7 +192,7 @@ export function WorkbenchPage({
     {
       title: "学员 / 单号",
       render: (_: unknown, row) => (
-        <Space direction="vertical" size={0}>
+        <Space orientation="vertical" size={0}>
           <Typography.Text>{row.studentName || "—"}</Typography.Text>
           <Typography.Text type="secondary">
             {row.reference || "—"}
@@ -247,12 +261,10 @@ export function WorkbenchPage({
               <Dropdown
                 trigger={["click"]}
                 menu={{
-                  items: links
-                    .slice(4)
-                    .map((link) => ({
-                      key: link.path,
-                      label: <a href={link.path}>{link.label}</a>,
-                    })),
+                  items: links.slice(4).map((link) => ({
+                    key: link.path,
+                    label: <a href={link.path}>{link.label}</a>,
+                  })),
                 }}
               >
                 <Button>更多业务</Button>
@@ -272,37 +284,30 @@ export function WorkbenchPage({
           ]}
         />
       )}
-      {result.isSuccess &&
-        result.data.batchEntries?.some(
-          (e) => e.allowed && BATCH_ROUTE[e.kind],
-        ) && (
-          <Panel head={<strong>快捷办理</strong>}>
-            <div
-              style={{
-                display: "flex",
-                gap: 12,
-                flexWrap: "wrap",
-                padding: 16,
-              }}
-            >
-              {result.data.batchEntries
-                .filter((e) => e.allowed && BATCH_ROUTE[e.kind])
-                .map((entry) => (
-                  <Button
-                    key={entry.kind}
-                    type={
-                      entry.kind === "BATCH_COLLECT_CLASS"
-                        ? "primary"
-                        : "default"
-                    }
-                    href={BATCH_ROUTE[entry.kind]}
-                  >
-                    {entry.label}
-                  </Button>
-                ))}
-            </div>
-          </Panel>
-        )}
+      {result.isSuccess && batchEntries.length > 0 && (
+        <Panel head={<strong>快捷办理</strong>}>
+          <div
+            style={{
+              display: "flex",
+              gap: 12,
+              flexWrap: "wrap",
+              padding: 16,
+            }}
+          >
+            {batchEntries.map((entry) => (
+              <Button
+                key={entry.kind}
+                type={
+                  entry.kind === "BATCH_COLLECT_CLASS" ? "primary" : "default"
+                }
+                href={BATCH_ROUTE[entry.kind]}
+              >
+                {entry.label}
+              </Button>
+            ))}
+          </div>
+        </Panel>
+      )}
       {result.error ? (
         <Panel>
           <StateBlock
@@ -312,7 +317,7 @@ export function WorkbenchPage({
           />
         </Panel>
       ) : (
-        <Space direction="vertical" size={16} style={{ width: "100%" }}>
+        <Space orientation="vertical" size={16} style={{ width: "100%" }}>
           {result.isSuccess && !total && (
             <Panel>
               <StateBlock

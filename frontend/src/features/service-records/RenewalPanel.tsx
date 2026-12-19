@@ -82,7 +82,14 @@ export function RenewalPanel({
   const outcome = Form.useWatch("contactOutcome", handoffForm);
 
   const list = useQuery({
-    queryKey: ["service-renewals", schoolId, statusFilter, levelFilter, page],
+    queryKey: [
+      "service-renewals",
+      schoolId,
+      fixedStudentId,
+      statusFilter,
+      levelFilter,
+      page,
+    ],
     retry: false,
     queryFn: () =>
       listRenewals({
@@ -278,7 +285,7 @@ export function RenewalPanel({
   return (
     <Panel
       ariaLabel="续费意愿"
-      head={compact ? undefined : "续费意愿"}
+      head={compact && !fixedStudentId ? undefined : "续费意愿"}
       headEnd={
         <Space wrap>
           {!fixedSchoolId

@@ -1,3 +1,4 @@
+import { classBatchMode } from "../../shared/classBatchAccess";
 import { BatchFields } from "./BatchFields";
 import { EnrollmentSnapshot } from "./EnrollmentForms";
 import { usePageActions } from "../../app/session";
@@ -115,8 +116,6 @@ export function ClassBatchWorkspace({
 }: {
   onUnauthorized: () => void;
 }) {
-  const collectMode =
-    new URLSearchParams(window.location.search).get("intent") === "collect";
   const [schoolId, setSchoolId, globalSchool] = useSchoolId();
   const [studentId, setStudentId] = useState("");
   const [campusId, setCampusId] = useState("");
@@ -134,7 +133,8 @@ export function ClassBatchWorkspace({
   const [amounts, setAmounts] = useState<Record<string, string>>({});
   const [detailId, setDetailId] = useState<string>();
   const actions = usePageActions();
-  const canCollect = !actions || actions.includes("FUNDS_RECEIPT");
+  const { canCreate, canCollect, collectMode, title, readable } =
+    classBatchMode(actions, window.location.search);
   const [message, setMessage] = useState("");
   const requests = useRef(new Map<string, string>());
   function requestFor(key: string, body: unknown) {
@@ -169,7 +169,7 @@ export function ClassBatchWorkspace({
 
   const batches = useQuery({
     queryKey: ["class-batches", current, page],
-    enabled: Boolean(current),
+    enabled: Boolean(current) && readable,
     queryFn: async ({ signal }): Promise<BatchPage> => {
       const response = await fetch(
         `/api/enrollment/class-batches?schoolId=${encodeURIComponent(current!)}&page=${page}&size=${PAGE_SIZE}`,
@@ -306,7 +306,7 @@ export function ClassBatchWorkspace({
   if (capabilities.isPending)
     return (
       <Page>
-        <PageHeader title="按班报名" description="正在确认报名权限…" />
+        <PageHeader title={title} description="正在确认报名权限…" />
         <LoadingBlock>正在确认报名权限…</LoadingBlock>
       </Page>
     );
@@ -314,7 +314,7 @@ export function ClassBatchWorkspace({
     return (
       <Page>
         <PageHeader
-          title="按班报名"
+          title={title}
           description="一次选择多个班，逐班建立独立报名。"
         />
         <Panel>
@@ -332,7 +332,7 @@ export function ClassBatchWorkspace({
     return (
       <Page>
         <PageHeader
-          title="按班报名"
+          title={title}
           description="一次选择多个班，逐班建立独立报名。"
         />
         <Panel>
@@ -393,7 +393,7 @@ export function ClassBatchWorkspace({
           head={<strong>逐班核对 · {collecting.items.length} 条报名</strong>}
         >
           <Space
-            direction="vertical"
+            orientation="vertical"
             size={16}
             style={{ width: "100%", padding: 16 }}
           >
@@ -490,7 +490,7 @@ export function ClassBatchWorkspace({
   return (
     <Page>
       <PageHeader
-        title={collectMode ? "按班逐条收费" : "按班报名"}
+        title={title}
         description={
           collectMode
             ? "选择批次，核对每条报名后再确认收款。"
@@ -534,11 +534,11 @@ export function ClassBatchWorkspace({
         </Toolbar>
       )}
       {message && <Alert type="info" showIcon title={message} />}
-      {!collectMode && (
+      {canCreate && !collectMode && (
         <Panel
           head={<Typography.Text strong>新建按班报名批次</Typography.Text>}
         >
-          <Space direction="vertical" size={12} style={{ width: "100%" }}>
+          <Space orientation="vertical" size={12} style={{ width: "100%" }}>
             {current && (
               <BatchFields
                 schoolId={current}
@@ -612,7 +612,9 @@ export function ClassBatchWorkspace({
           </Typography.Text>
         }
       >
-        {batches.error ? (
+        {!readable ? (
+          <StateBlock title="查看批次需要报名查看权限" />
+        ) : batches.error ? (
           <StateBlock
             title="批次列表加载失败"
             hint={batches.error.message}
