@@ -24,11 +24,23 @@ header{padding-top:22px;padding-bottom:22px}h1{font-size:30px;margin:12px 0 6px}
 <div class="summary" id="stats"></div>
 <div class="notice">当前：基础业务闭环已有实现，完整 P0、真实迁移与生产交付尚未完成。下面的数量是追踪条目数；同一业务可能有多处入口，不能折算为项目完成百分比。</div>
 <div class="source-links" id="source-links"></div>
-<nav class="tabs" aria-label="总览视图"><button type="button" data-tab="features" aria-pressed="true">功能全景</button><button type="button" data-tab="route" aria-pressed="false">推进路线</button><button type="button" data-tab="questions" aria-pressed="false">待确认问题</button><button type="button" data-tab="materials" aria-pressed="false">资料与环境</button><button type="button" data-tab="maintain" aria-pressed="false">维护与归档</button></nav>
+<nav class="tabs" aria-label="总览视图"><button type="button" data-tab="features" aria-pressed="true">功能全景</button><button type="button" data-tab="qa" aria-pressed="false">验收进度</button><button type="button" data-tab="route" aria-pressed="false">推进路线</button><button type="button" data-tab="questions" aria-pressed="false">待确认问题</button><button type="button" data-tab="materials" aria-pressed="false">资料与环境</button><button type="button" data-tab="maintain" aria-pressed="false">维护与归档</button></nav>
 <section class="panel" id="features" aria-label="功能全景">
 <div class="filters"><label>搜索功能、缺口、编号<input id="search" type="search" placeholder="如：退款、F09、REQ-K01"></label><label>范围<select id="phase"><option value="">全部范围</option><option>P0</option><option>P1</option><option>P2</option><option>P3</option><option>支撑</option><option>未来</option></select></label><label>开发状态<select id="state"><option value="">全部状态</option><option>未开始</option><option>进行中</option><option>局部实现</option><option>已实现</option><option>暂缓</option></select></label><label>关注事项<select id="attention"><option value="">全部事项</option><option value="question">有待确认</option><option value="material">需核验资料</option><option value="acceptance">尚未验收</option></select></label><button type="button" class="action" id="reset">重置</button><span class="count" id="result-count" role="status"></span></div>
 <div style="display:flex;gap:10px;margin-bottom:16px"><button type="button" class="action" id="expand">展开全部</button><button type="button" class="action" id="collapse">收起全部</button></div>
 <div class="workspace"><aside class="module-nav" id="groups" aria-label="业务领域"></aside><div id="modules"></div></div></section>
+<section class="panel" id="qa" hidden aria-label="验收进度">
+<h2>第四阶段 · 全量业务测试</h2>
+<p id="qaSummary"></p><p id="qaSources" class="muted"></p><p id="qaLedger"></p>
+<p class="muted">功能点按编号计数。关联需求可能覆盖多项，开发状态和验证证据仅供参考。展开名称查看处置建议及台账缺口。<span id="qaDoc"></span></p>
+<div class="filters" id="qaFilters"><label>搜索<input type="search" id="qaSearch" placeholder="名称、编号、模块或缺口"></label>
+<label>对象<select id="qaKind"><option>功能点</option><option>补充核对</option></select></label>
+<label>批次<select id="qaBatch"></select></label><label>全集标记<select id="qaStatus"></select></label>
+<label>差异处置<select id="qaDisposition"></select></label><label>源码核对<select id="qaLevel"></select></label><label>关联开发状态<select id="qaState"></select></label><label>本轮结果<select id="qaResult"></select></label>
+<button type="button" class="action" id="qaReset">重置</button></div>
+<p id="qaCount" role="status"></p>
+<div class="table-wrap"><table><thead><tr><th>编号 / 批次</th><th>功能或核对对象</th><th>范围 / 全集标记</th><th>关联台账 / 既有验证</th><th>本轮结果 / 流水</th></tr></thead><tbody id="qaRows"></tbody></table></div>
+</section>
 <section class="panel" id="route" hidden aria-label="推进路线"><h2>按验收关口推进</h2><p class="muted">依赖：G1 → G2 → G3 / G4；G1 → G5；G3、G4、G5 → G6。G4 的招生、教务、经营三条链可分别准备。这里表示依赖顺序，不安排工期。</p><div class="roadmap" id="gates"></div><h2>执行任务与退出条件</h2><div class="table-wrap"><table><thead><tr><th>任务 / 关口</th><th>范围与依赖</th><th>当前状态</th><th>完成条件</th></tr></thead><tbody id="tasks"></tbody></table></div></section>
 <section class="panel" id="questions" hidden aria-label="待确认问题"><h2>业务问题持续登记</h2><p class="muted">已做部分功能仍可保留未决问题；没有明确结论不会自动关闭。领域、类型、重要度、紧急度随问题登记维护，档位由生成器按重要度与紧急度推导，正文不写死条数。</p><div class="filters"><label>搜索编号或问题<input id="question-search" type="search" placeholder="如：Q40、审批、迁移"></label><label>领域<select id="question-category"><option value="">全部领域</option></select></label><label>档位<select id="question-priority"><option value="">全部档位</option><option value="S">S 立即阻断</option><option value="A">A 本阶段必答</option><option value="B">B 排期处理</option><option value="C">C 观察</option></select></label><label>问题状态<select id="question-state"><option value="">全部状态</option><option>待确认</option><option>部分已确认</option><option>已确认</option></select></label><button type="button" class="action" id="question-reset">重置</button><span class="count" id="question-count" role="status"></span></div><div class="matrix" id="question-matrix" aria-label="未确认问题的领域与档位分布"></div><p class="matrix-note">数字只统计未确认的问题；点格子筛选该组合，点领域名或档位名只看该行或该档。</p><div class="question-grid" id="question-list"></div></section>
 <section class="panel" id="materials" hidden aria-label="资料与环境"><h2>资料与环境核验</h2><p class="muted">“需核验”表示现有证据仍不足以关闭相关验收，不表示资料完全不存在。先查仓库和参考资料；仅对实际缺失部分补充。</p><div class="question-grid" id="material-list"></div></section>
@@ -76,6 +88,65 @@ const link=(key,label)=>`<a href="${esc(documentUrl(data.sources[key]))}">${esc(
 $('source-links').innerHTML=link('ledger','功能台账（模块与细项）')+link('scope','业务范围与功能全集')+link('route','执行路线')+link('questions','未决事项登记')+link('guide','文档管理规范');
 $('maintenance-links').innerHTML=link('archive','归档索引')+link('guide','文档管理规范');
 $('footer').textContent=`本地离线视图 · 来源指纹 ${data.fingerprint} · 文档更新后须重新生成；本页不声称实时同步。`;
+function setupQA(){
+  const ledger=new Map(data.details.map(d=>[d.id,d]));
+  const points=data.qa.filter(q=>q.status!=='补充核对');
+  const pending=points.filter(q=>q.result!=='不纳入');
+  const counts=(rows,key)=>[...new Set(rows.map(q=>q[key]))].map(k=>k+' '+rows.filter(q=>q[key]===k).length).join(' · ');
+  $('qaSummary').textContent='功能点 '+points.length+' 项，排除 '+(points.length-pending.length)+' 项，已通过 '+pending.filter(q=>q.result==='通过').length+' / '+pending.length+'（含规划项）　'+counts(pending,'result');
+  $('qaSources').textContent='源码核对　'+counts(Object.values(data.comparison),'level');
+  $('qaLedger').textContent='台账 '+ledger.size+' 条　'+counts(data.details,'state')+'　｜　'+counts(data.details,'acceptance');
+  $('qaDoc').innerHTML=link('qa','查看清单和测试流水')+' · '+link('comparison','新旧源码对照')+' · '+link('gaps','差异复核')+' · '+link('confirm','业务确认单');
+  function options(id,values){
+    $(id).add(new Option('全部',''));
+    for(const v of new Set(values)) $(id).add(new Option(v,v));
+  }
+  options('qaDisposition',Object.values(data.gaps).map(g=>g.status));
+  options('qaLevel',Object.values(data.comparison).map(c=>c.level));
+  options('qaBatch',data.qa.map(q=>q.batch).sort((a,b)=>a.localeCompare(b,'zh',{numeric:true})));
+  options('qaStatus',points.map(q=>q.status));
+  options('qaState',[...data.details.map(d=>d.state),'未直接关联']);
+  options('qaResult',data.qa.map(q=>q.result));
+  function renderQA(){
+    const term=$('qaSearch').value.trim().toLowerCase();
+    const match=(id,v)=>!$(id).value||$(id).value===v;
+    const rows=data.qa.filter(q=>{
+      const d=ledger.get(q.req);
+      return (q.status==='补充核对')===($('qaKind').value==='补充核对') &&
+        match('qaDisposition',data.gaps[q.id]?.status)&&match('qaLevel',data.comparison[q.id]?.level)&&match('qaBatch',q.batch)&&match('qaStatus',q.status)&&match('qaState',d?.state||'未直接关联')&&
+        match('qaResult',q.result)&&[...Object.values(q),...Object.values(data.gaps[q.id]||{}),...Object.values(data.comparison[q.id]||{}),d?.parent,d?.gap,d?.current,d?.verification].join(' ').toLowerCase().includes(term);
+    });
+    $('qaCount').textContent='当前筛选 '+rows.length+' 项　'+counts(rows,'result');
+    $('qaRows').innerHTML=rows.map(q=>{
+      const d=ledger.get(q.req);
+      const c=data.comparison[q.id],g=data.gaps[q.id];
+      return '<tr><td>'+esc(q.id)+'<br>'+esc(q.batch)+(c?'<br><small>'+esc(c.level)+'</small>':'')+'</td><td><details><summary>'+esc(q.name)+'</summary>'+
+        (g?'<p><b>'+esc(g.status)+' · '+esc(g.basis)+'</b></p><p>'+esc(g.action)+'</p>':'')+
+        (c?'<div style="overflow-wrap:anywhere"><b>'+esc(c.level)+'</b><p>'+esc(c.note)+'</p><p>旧侧 '+esc(c.old)+'</p><p>新侧 '+esc(c.new)+'</p></div>':'')+
+        [q.section,q.disposal,d?.current,d?.gap,d?.questions,d?.evidence].filter(v=>v&&v!=='—').map(v=>'<p>'+esc(v)+'</p>').join('')+
+        '</details></td><td>'+esc(q.phase)+'<br>'+esc(q.status)+(g?'<br>'+esc(g.status):'')+'</td><td>'+(d?esc(d.parent+' / '+d.id)+'<br>'+esc(d.state+' · '+d.verification):'未直接关联')+
+        '</td><td>'+esc(q.result)+'<br>'+esc(q.ref)+'</td></tr>';
+    }).join('');
+  }
+  $('qaFilters').addEventListener('input',e=>{
+    if(e.target.id==='qaKind'){
+      $('qaDisposition').selectedIndex=0;
+      $('qaDisposition').disabled=$('qaKind').selectedIndex===1;
+      $('qaLevel').selectedIndex=0;
+      $('qaLevel').disabled=$('qaKind').selectedIndex===1;
+      $('qaStatus').selectedIndex=0;
+      $('qaStatus').disabled=$('qaKind').selectedIndex===1;
+    }
+    renderQA();
+  });
+  $('qaReset').onclick=()=>{
+    $('qaSearch').value='';
+    $('qaFilters').querySelectorAll('select').forEach(el=>{el.selectedIndex=0;el.disabled=false});
+    renderQA();
+  };
+  renderQA();
+}
+setupQA();
 function selectTab(name){document.querySelectorAll('[data-tab]').forEach(b=>b.setAttribute('aria-pressed',String(b.dataset.tab===name)));document.querySelectorAll('.panel').forEach(p=>p.hidden=p.id!==name)}
 document.querySelectorAll('[data-tab]').forEach(b=>b.addEventListener('click',()=>selectTab(b.dataset.tab)));
 function renderGroups(){ $('groups').innerHTML=groups.map(([name,ids],i)=>`<button type="button" data-group="${i}" class="${i===activeGroup?'active':''}" aria-pressed="${i===activeGroup}">${esc(name)} <span class="code">${ids.length}</span></button>`).join('');$('groups').querySelectorAll('button').forEach(b=>b.onclick=()=>{activeGroup=Number(b.dataset.group);renderGroups();renderFeatures()}) }

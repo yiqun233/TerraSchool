@@ -20,6 +20,10 @@ DOC = ROOT / "doc"
 PLAN = DOC / "04-执行计划"
 OUTPUT = PLAN / "开发总览.html"
 SOURCES = {
+    "gaps": PLAN / "功能缺口与业务差异复核.md",
+    "confirm": DOC / "05-决策与问题/第四阶段业务确认单.md",
+    "comparison": PLAN / "新旧源码对照.md",
+    "qa": PLAN / "功能交付统一验收清单.md",
     "scope": DOC / "01-业务需求/业务范围与功能全集.md",
     "ledger": PLAN / "功能台账.md",
     "route": PLAN / "后续开发执行路线.md",
@@ -267,6 +271,73 @@ def parse_alignment(text, scopes, by_id, module_ids, extra):
             require(module == "—", f"无 REQ 的功能点模块列应为「—」：{code}")
 
 
+def parse_qa(text, scopes, details):
+    ledger = {item["id"] for item in details}
+    extra = ledger - {point["req"] for point in scopes.values()}
+    rows, records = {}, {}
+    for line in text.splitlines():
+        if line.startswith("| QA-"):
+            record = cells(line)
+            key = record[0]
+            require(re.fullmatch(r"QA-\d{4,}", key) and key not in records and len(record) == 7
+                    and all(v and v != "—" for v in record[1:6]), f"验收流水重复或不完整：{key}")
+            records[key] = re.findall(r"[A-Z0-9.-]+", record[1])
+    for line in text.splitlines():
+        if not re.match(r"^\| (?:[A-Z]{1,2}\d|REQ-|SUP-|AI-)", line):
+            continue
+        values = cells(line)
+        require(len(values) == 5, f"验收列数错误：{values[0]}")
+        code, name, batch, result, ref = values
+        require(code not in rows and (code in scopes or code in extra), f"验收编号重复或未知：{code}")
+        point = scopes.get(code, dict(id=code, name=name, req=code, status="补充核对", phase="—"))
+        require(name == point["name"], f"验收名称与全集不一致：{code}")
+        require(re.fullmatch(r"4\.(?:[1-9]|1[012])", batch), f"验收批次错误：{code}")
+        if point["status"] == "已确认不纳入":
+            require(result == "不纳入", f"排除项状态不一致：{code}")
+        elif result != "未测试":
+            require(result in {"通过", "不通过", "待业务确认", "前置条件不足", "明确后置"}
+                    and code in records.get(ref, []), f"验收结果或流水依据错误：{code}")
+        rows[code] = dict(**point, batch=batch, result=result, ref=ref)
+    missing = (set(scopes) | extra) - rows.keys()
+    require(not missing, f"验收清单缺少编号：{sorted(missing)}")
+    return list(rows.values())
+
+
+def parse_gaps(text, scopes):
+    result = {}
+    for line in text.splitlines():
+        if not re.match(r"^\| [A-Z]{1,2}\d{2}-", line):
+            continue
+        row = cells(line)
+        require(len(row) == 5 and all(row), f"差异复核列不完整：{row[0]}")
+        code, name, status, basis, action = row
+        require(code in scopes and code not in result, f"差异编号错误：{code}")
+        require(name == scopes[code]["name"], f"差异名称不一致：{code}")
+        result[code] = dict(status=status, basis=basis, action=action)
+    require(result.keys() == scopes.keys(), "差异复核未覆盖全部功能")
+    return result
+
+
+def parse_comparison(text, scopes):
+    result = {}
+    for line in text.splitlines():
+        if not re.match(r"^\| [A-Z]{1,2}\d{2}-", line):
+            continue
+        row = cells(line)
+        require(len(row) == 5 and all(row), f"源码对照列不完整：{row[0]}")
+        code, level, old, new, note = row
+        require(code in scopes and code not in result, f"源码对照编号错误：{code}")
+        require(level in {"已读关键片段", "双侧静态比对", "旧侧待补证", "新侧未证实",
+                          "平台或规划", "样本已对照", "单侧已确认"}, f"核对深度错误：{code}")
+        if level in {"已读关键片段", "样本已对照", "双侧静态比对"}:
+            require("—" not in (old, new), f"缺少双侧证据：{code}")
+        if level in {"样本已对照", "单侧已确认"}:
+            require(re.search(r"(QA|DEC)-\d+", note), f"缺少样本或决策依据：{code}")
+        result[code] = dict(level=level, old=old, new=new, note=note)
+    require(result.keys() == scopes.keys(), f"源码对照缺项：{sorted(scopes.keys() - result.keys())}")
+    return result
+
+
 def build_data():
     texts = {key: path.read_text(encoding="utf-8") for key, path in SOURCES.items()}
     scopes = parse_scope(texts["scope"])
@@ -371,17 +442,58 @@ def build_data():
     dates = re.findall(r"\| 更新日期 \| (\d{4}-\d{2}-\d{2}) \|", "\n".join(texts.values()))
     require(dates, "未找到更新日期")
     updated = max(dates)
-    return dict(updated=updated, fingerprint=fingerprint, modules=modules, details=details,
+    return dict(gaps=parse_gaps(texts["gaps"], scopes),
+                comparison=parse_comparison(texts["comparison"], scopes),
+                qa=parse_qa(texts["qa"], scopes, details), updated=updated, fingerprint=fingerprint, modules=modules, details=details,
                 questions=[dict(**question, **decisions[code]) for code, question in questions.items()],
                 categories=CATEGORIES, materials=materials, tasks=tasks, gates=gates,
                 sources={key: Path(os.path.relpath(path, PLAN)).as_posix() for key, path in SOURCES.items()})
 
 
+def check_source_locations(comparison):
+    """仅在具备本机旧源码包时执行，常规文档生成不依赖旧库。"""
+    legacy = ROOT / "参考资料/analysis-v2/src-utf8"
+    require(legacy.is_dir(), "缺少旧系统源码包：参考资料/analysis-v2/src-utf8")
+    cache = {}
+    references = 0
+    for code, item in comparison.items():
+        for side in ("old", "new"):
+            root = legacy if side == "old" else ROOT
+            paths = re.findall(
+                r"((?:TSchool_|backend/|frontend/)[\w./-]+\.(?:java|tsx|ts|sql))(?::([\d,]+))?",
+                item[side],
+            )
+            if item["level"] in {"双侧静态比对", "已读关键片段"}:
+                require(paths, f"{code} 缺少 {side} 源码路径")
+            for name, numbers in paths:
+                base = ROOT / "参考资料" if name == "TSchool_SQLServer.sql" else root
+                path = (base / name).resolve()
+                require(path.is_relative_to(base) and path.is_file(), f"{code} 文件不存在：{name}")
+                if path not in cache:
+                    cache[path] = path.read_bytes().splitlines()
+                references += 1
+                for number in numbers.split(",") if numbers else []:
+                    require(number and 0 < int(number) <= len(cache[path]),
+                            f"{code} 行号超出范围：{name}:{number}")
+            if paths and side == "new":
+                main = (ROOT / paths[0][0]).resolve()
+                for number, statement in re.findall(r"(?:相关语句 |、)(\d+) ([^、；]+)", item[side]):
+                    line = int(number)
+                    require(0 < line <= len(cache[main]) and statement.encode() in cache[main][line - 1],
+                            f"{code} 语句已变化：{main.name}:{line}")
+    print(f"核对 {len(comparison)} 个功能点，{references} 处路径，{len(cache)} 个文件")
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--check", action="store_true")
+    parser.add_argument("--check-sources", action="store_true", help="检查本机新旧源码路径、行号和标注语句")
     args = parser.parse_args()
     data = build_data()
+    if args.check_sources:
+        check_source_locations(data["comparison"])
+        if not args.check:
+            return
     documents, document_fingerprint = bundle_documents(ROOT, OUTPUT)
     data["documents"] = documents
     data["fingerprint"] = hashlib.sha256((data["fingerprint"] + document_fingerprint).encode()).hexdigest()[:16]
