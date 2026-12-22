@@ -20,6 +20,7 @@ DOC = ROOT / "doc"
 PLAN = DOC / "04-执行计划"
 OUTPUT = PLAN / "开发总览.html"
 SOURCES = {
+    "baseline": PLAN / "4.1.3-业务规则代码对照与整改清单.md",
     "gaps": PLAN / "功能缺口与业务差异复核.md",
     "confirm": DOC / "05-决策与问题/第四阶段业务确认单.md",
     "comparison": PLAN / "新旧源码对照.md",
@@ -338,6 +339,61 @@ def parse_comparison(text, scopes):
     return result
 
 
+def attach_work(text, baseline, qa, gaps):
+    """只关联现有功能，保留规则和开发细项作为证据。"""
+    points = {p["id"]: p for p in qa if p["id"] in gaps}
+    rules = set(re.findall(r"^\| (R\d+) \|", baseline, re.M))
+    seen = set()
+    groups = []
+    for line in text.splitlines():
+        row = cells(line)
+        if len(row) != 6 or row[1] not in {"4.2", "业务联测"}:
+            continue
+        title, stage, state, action, codes, refs = row
+        require(state in {"已改待验", "部分已改", "需整改", "先验证", "待通道", "待样本", "已验证"}
+                and title and action and codes and refs, f"整改行不完整：{title}")
+        ids = [] if refs == "—" else refs.split()
+        for key in ids:
+            require(key in rules and key not in seen, f"整改规则重复或未知：{key}")
+            seen.add(key)
+        item = dict(title=title, stage=stage, state=state, action=action, refs=ids)
+        groups.append(item)
+        for code in codes.split():
+            require(code in points and points[code]["result"] not in {"不纳入", "明确后置"},
+                    f"整改引用无效或已排除：{code}")
+            linked = points[code].setdefault("work", [])
+            require(item not in linked, f"功能重复关联：{title}/{code}")
+            linked.append(item)
+    require(rules and rules == seen, f"整改规则未覆盖：{sorted(rules - seen)}")
+    for code, point in points.items():
+        state = point["result"]
+        if state in {"不纳入", "明确后置", "通过", "不通过"}:
+            point["focus"] = state
+            continue
+        work = point.get("work", [])
+        point["focus"] = work_focus(work, gaps[code]["status"])
+        point["stageFocus"] = {
+            stage: work_focus([item for item in work if item["stage"] == stage], gaps[code]["status"])
+            for stage in sorted({item["stage"] for item in work})
+        }
+    return groups
+
+
+def work_focus(work, disposition):
+    states = {item["state"] for item in work}
+    if states & {"需整改", "部分已改"}:
+        focus = "需补改"
+    elif states & {"待样本", "待通道"}:
+        focus = "待外部条件"
+    elif "已改待验" in states:
+        focus = "已改待验"
+    else:
+        focus = {"迁移阻塞": "待外部条件", "外部依赖": "待外部条件",
+                 "规划待做": "规划待评估", "需校样": "需校样",
+                 "待补旧证": "待补旧证"}.get(disposition, "按项复验") if not work else "先验证"
+    return focus
+
+
 def build_data():
     texts = {key: path.read_text(encoding="utf-8") for key, path in SOURCES.items()}
     scopes = parse_scope(texts["scope"])
@@ -442,9 +498,12 @@ def build_data():
     dates = re.findall(r"\| 更新日期 \| (\d{4}-\d{2}-\d{2}) \|", "\n".join(texts.values()))
     require(dates, "未找到更新日期")
     updated = max(dates)
-    return dict(gaps=parse_gaps(texts["gaps"], scopes),
+    gaps = parse_gaps(texts["gaps"], scopes)
+    qa = parse_qa(texts["qa"], scopes, details)
+    work = attach_work(texts["route"], texts["baseline"], qa, gaps)
+    return dict(gaps=gaps, work=work,
                 comparison=parse_comparison(texts["comparison"], scopes),
-                qa=parse_qa(texts["qa"], scopes, details), updated=updated, fingerprint=fingerprint, modules=modules, details=details,
+                qa=qa, updated=updated, fingerprint=fingerprint, modules=modules, details=details,
                 questions=[dict(**question, **decisions[code]) for code, question in questions.items()],
                 categories=CATEGORIES, materials=materials, tasks=tasks, gates=gates,
                 sources={key: Path(os.path.relpath(path, PLAN)).as_posix() for key, path in SOURCES.items()})
