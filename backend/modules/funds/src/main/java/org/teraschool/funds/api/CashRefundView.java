@@ -17,4 +17,8 @@ public record CashRefundView(
     UUID approvalId,
     String payee,
     String channel,
-    UUID recoveryReceiptId) {}
+    String originalPayer,
+    String bankTail,
+    UUID recoveryReceiptId,
+    String recoveredAmount,
+    java.util.List<UUID> recoveryReceiptIds) {}

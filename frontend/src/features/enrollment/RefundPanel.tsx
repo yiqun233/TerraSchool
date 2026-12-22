@@ -3,6 +3,7 @@ import { useRef, useState } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import {
   Alert,
+  Checkbox,
   Button,
   Descriptions,
   Form,
@@ -410,7 +411,21 @@ export function RefundPanel({
                   ),
                 },
                 { title: "原渠道", dataIndex: "channel" },
-                { title: "收款人", dataIndex: "payee" },
+                {
+                  title: "收款人",
+                  dataIndex: "payee",
+                  render: (_, r) => (
+                    <>
+                      {r.payee}{" "}
+                      {r.originalPayer && (
+                        <Tag color="orange">
+                          变更申请 · 原付款人 {r.originalPayer}
+                          {r.bankTail && " · 尾号 " + r.bankTail}
+                        </Tag>
+                      )}
+                    </>
+                  ),
+                },
                 { title: "凭据", dataIndex: "reference" },
                 {
                   title: "操作",
@@ -449,7 +464,16 @@ export function RefundPanel({
                           >
                             退款凭证
                           </Button>
-                          {refund.recoveryReceiptId ? (
+                          {Number(refund.recoveredAmount) > 0 &&
+                            Number(refund.recoveredAmount) <
+                              Number(refund.amount) && (
+                              <Tag color="orange">
+                                已追回 {refund.recoveredAmount} 元
+                              </Tag>
+                            )}
+                          {refund.recoveryReceiptId ||
+                          Number(refund.recoveredAmount) ===
+                            Number(refund.amount) ? (
                             <Tag color="green">已追回</Tag>
                           ) : (
                             canReconcileRefund && (
@@ -845,7 +869,8 @@ export function PrepareRefundModal({
   const [busy, setBusy] = useState(false);
   const request = useRef<{ key: string; id: string } | null>(null);
   const [form] = Form.useForm();
-
+  const changed = Form.useWatch("changed", form);
+  const channel = Form.useWatch(["destination", "channel"], form);
   async function save() {
     let values;
     try {
@@ -856,6 +881,7 @@ export function PrepareRefundModal({
     setBusy(true);
     try {
       const token = await csrf();
+      const destination = values.changed ? values.destination : undefined;
       const amount = String(values.amount);
       const refundSources = values.sources.map(
         (x: { receiptId: string; amount: number }) => ({
@@ -867,6 +893,7 @@ export function PrepareRefundModal({
         amount,
         refundSources,
         values.payee,
+        destination,
         values.reason,
       ]);
       if (request.current?.key !== key)
@@ -880,6 +907,7 @@ export function PrepareRefundModal({
           action: "CASH_REFUND",
           reason: values.reason,
           payee: values.payee,
+          destination,
           refundSources,
         },
       });
@@ -917,7 +945,7 @@ export function PrepareRefundModal({
           available +
           " 元。提交即冻结，审批通过后按原渠道分笔办理。"
         }
-        description="仅退给已核实的原付款人。单位款须退原单位，渠道或收款人变更请交财务专项审核。"
+        description="优先退原付款人或原单位。变更须追加独立财务复核，原单有未付退款时须先核实并终止。"
       />
       <Form form={form} layout="vertical" initialValues={{ sources: [{}] }}>
         <Form.Item
@@ -927,6 +955,67 @@ export function PrepareRefundModal({
         >
           <Input maxLength={100} />
         </Form.Item>
+        <Form.Item name="changed" valuePropName="checked">
+          <Checkbox>申请变更收款人或渠道</Checkbox>
+        </Form.Item>
+        {changed && (
+          <>
+            <Form.Item
+              name={["destination", "recipient"]}
+              preserve={false}
+              label="实际收款人或单位"
+              rules={[{ required: true, whitespace: true }]}
+            >
+              <Input maxLength={50} />
+            </Form.Item>
+            <Form.Item
+              name={["destination", "channel"]}
+              preserve={false}
+              label="实际退款渠道"
+              rules={[{ required: true }]}
+            >
+              <Select
+                options={[
+                  { value: "BANK", label: "银行转账" },
+                  { value: "CASH", label: "现金" },
+                ]}
+              />
+            </Form.Item>
+            {channel === "BANK" && (
+              <Form.Item
+                name={["destination", "bankTail"]}
+                preserve={false}
+                label="收款账号末四位"
+                rules={[
+                  {
+                    required: true,
+                    pattern: /^[0-9]{4}$/,
+                    message: "仅填写末四位数字",
+                  },
+                ]}
+              >
+                <Input maxLength={4} />
+              </Form.Item>
+            )}
+            <Form.Item
+              name={["destination", "reason"]}
+              preserve={false}
+              label="变更原因"
+              rules={[{ required: true, whitespace: true }]}
+            >
+              <Input maxLength={50} />
+            </Form.Item>
+            <Form.Item
+              name={["destination", "authorizationRef"]}
+              preserve={false}
+              label="身份核实及授权凭据编号"
+              rules={[{ required: true, whitespace: true }]}
+              extra="请勿填写完整账号或证件号码。"
+            >
+              <Input maxLength={40} />
+            </Form.Item>
+          </>
+        )}
         <Form.Item
           name="reason"
           label="退款原因及核验依据"
@@ -1075,7 +1164,10 @@ export function ConfirmPaidModal({
       />
       <Form form={form} layout="vertical" style={{ marginTop: 12 }}>
         <Typography.Paragraph>
-          {refund.channel} · {refund.payee}
+          {refund.channel} · {refund.payee}{" "}
+          {refund.bankTail && " · 尾号 " + refund.bankTail}
+          {refund.originalPayer &&
+            " · 特批变更，原付款人 " + refund.originalPayer}
         </Typography.Paragraph>
         <Form.Item
           label="核实结果"
@@ -1374,6 +1466,9 @@ function RecoveryButton({
   const [proof, setProof] = useState("");
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
+  const remainingCents =
+    Math.round(Number(refund.amount) * 100) -
+    Math.round(Number(refund.recoveredAmount ?? 0) * 100);
   async function confirm() {
     if (!receipt || !proof.trim() || !refund.id) return;
     setBusy(true);
@@ -1426,13 +1521,14 @@ function RecoveryButton({
         okButtonProps={{ disabled: !receipt || !proof.trim() }}
       >
         <p>
-          已付款 {refund.amount}{" "}
+          已付款 {refund.amount} 元，已追回 {refund.recoveredAmount ?? "0.00"}{" "}
+          元，待追回 {(remainingCents / 100).toFixed(2)}
           元。请先登记实际收回的款项，再由独立对账人核对原付款人和凭证。关联不会重复入账。
         </p>
         <Select
           style={{ width: "100%" }}
           aria-label="追回收款单"
-          placeholder="选择足额、未分配的追回收款"
+          placeholder="选择不超过待追回金额的未分配收款"
           value={receipt}
           onChange={setReceipt}
           options={receipts
@@ -1442,7 +1538,11 @@ function RecoveryButton({
                 r.studentId === refund.studentId &&
                 r.status === "CONFIRMED" &&
                 r.purpose !== "DEPOSIT" &&
-                Number(r.amount) === Number(refund.amount) &&
+                (!r.intendedEnrollmentId ||
+                  r.intendedEnrollmentId === refund.enrollmentId) &&
+                !refund.recoveryReceiptIds?.includes(r.id ?? "") &&
+                Number(r.amount) > 0 &&
+                Math.round(Number(r.amount) * 100) <= remainingCents &&
                 Number(r.availableAmount) === Number(r.amount),
             )
             .map((r) => ({

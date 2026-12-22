@@ -24,7 +24,46 @@ public record CreateApprovalRequest(
     String payee,
     String requestedHours,
     UUID refundSubjectId,
-    String additionalConsume) {
+    String additionalConsume,
+    RefundDestination destination) {
+  public record RefundDestination(
+      String recipient, String channel, String bankTail, String reason, String authorizationRef) {}
+
+  public CreateApprovalRequest(
+      UUID requestId,
+      UUID enrollmentId,
+      String action,
+      String amount,
+      String reason,
+      LocalDate requestedUntil,
+      UUID promotionId,
+      String couponCode,
+      UUID trialRequestId,
+      LocalDate requestedFrom,
+      java.util.List<RefundSource> refundSources,
+      String payee,
+      String requestedHours,
+      UUID refundSubjectId,
+      String additionalConsume) {
+    this(
+        requestId,
+        enrollmentId,
+        action,
+        amount,
+        reason,
+        requestedUntil,
+        promotionId,
+        couponCode,
+        trialRequestId,
+        requestedFrom,
+        refundSources,
+        payee,
+        requestedHours,
+        refundSubjectId,
+        additionalConsume,
+        null);
+  }
+
   public CreateApprovalRequest(
       UUID requestId,
       UUID enrollmentId,

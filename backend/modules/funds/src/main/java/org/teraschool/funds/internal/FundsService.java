@@ -929,6 +929,9 @@ public class FundsService
               throw new AccessDeniedException("无该收款权限");
             students.require(receipt.get("student_id", UUID.class));
             if (!schools.require(school).active()) throw new AccessDeniedException("学校已停用");
+            if (command != null
+                && sql.fetchOne("select 1 from funds.payment_recovery where receipt_id=?", id)
+                    != null) throw new FundsConflict("RECOVERY_ALREADY_RECORDED");
             var prior = reversalApplicationRow(id);
             if (command == null)
               return prior == null
@@ -1223,7 +1226,7 @@ public class FundsService
               actors.requireAmountTypeScopeInTransaction(enrollment.schoolId(), false);
           var query =
               "select f.id,f.enrollment_id,f.student_id,f.amount,f.status,f.reference,f.prepared_at,"
-                  + "f.paid_at,f.version,f.source_receipt_id,f.approval_id,f.phase,f.payee,f.channel from funds.cash_refund f "
+                  + "f.paid_at,f.version,f.source_receipt_id,f.approval_id,f.phase,f.payee,f.channel,f.original_payer,f.bank_tail from funds.cash_refund f "
                   + "left join funds.receipt r on r.id=f.source_receipt_id "
                   + "where f.enrollment_id=?"
                   + codedValueFilterAllowingMissing("r.purpose", amountTypes)
@@ -1776,6 +1779,13 @@ public class FundsService
                       source,
                       e.id())
                   == null)) throw new FundsConflict("REFUND_SOURCE_UNCLEAR");
+      var d = command.destination();
+      if (sql.fetchOne(
+              "select 1 from funds.cash_refund where source_receipt_id=? and status='PREPARED' and (? or original_payer is not null or payee is distinct from ?) limit 1",
+              source,
+              d != null,
+              payee)
+          != null) throw new FundsConflict("REFUND_DESTINATION_PENDING");
       var id = UUID.randomUUID();
       var reservation = UUID.randomUUID();
       sql.execute(
@@ -1786,7 +1796,7 @@ public class FundsService
           value,
           id);
       sql.execute(
-          "insert into funds.cash_refund(id,tenant_id,school_id,student_id,enrollment_id,reservation_id,amount,source_receipt_id,approval_id,applicant,payee,channel,phase) values (?,?,?,?,?,?,?,?,?,?,?,?,'PENDING')",
+          "insert into funds.cash_refund(id,tenant_id,school_id,student_id,enrollment_id,reservation_id,amount,source_receipt_id,approval_id,applicant,payee,channel,original_payer,bank_tail,phase) values (?,?,?,?,?,?,?,?,?,?,?,?,?,?,'PENDING')",
           id,
           actor.tenantId(),
           e.schoolId(),
@@ -1797,8 +1807,10 @@ public class FundsService
           source,
           approvalId,
           actor.accountId(),
-          payee,
-          receipt.get("method", String.class));
+          d == null ? payee : d.recipient().trim(),
+          d == null ? receipt.get("method", String.class) : d.channel(),
+          d == null ? null : payee,
+          d == null ? null : d.bankTail());
       audit(actor, "RESERVATION_CREATED", id, e.schoolId(), value, "approval");
       total = total.add(value);
     }
@@ -2008,7 +2020,7 @@ public class FundsService
     var row =
         sql.fetchOne(
             "select id,enrollment_id,student_id,school_id,reservation_id,amount,status,reference,"
-                + "prepared_at,paid_at,version,source_receipt_id,approval_id,phase,payee,channel from funds.cash_refund where id=?",
+                + "prepared_at,paid_at,version,source_receipt_id,approval_id,phase,payee,channel,original_payer,bank_tail from funds.cash_refund where id=?",
             id);
     if (row == null) throw new AccessDeniedException("退款单不存在或不可访问");
     return row;
@@ -2018,13 +2030,21 @@ public class FundsService
     var row =
         sql.fetchOne(
             "select id,enrollment_id,student_id,school_id,reservation_id,amount,status,reference,"
-                + "prepared_at,paid_at,version,source_receipt_id,approval_id,phase,payee,channel from funds.cash_refund where id=? for update",
+                + "prepared_at,paid_at,version,source_receipt_id,approval_id,phase,payee,channel,original_payer,bank_tail from funds.cash_refund where id=? for update",
             id);
     if (row == null) throw new AccessDeniedException("退款单不存在或不可访问");
     return row;
   }
 
   private CashRefundView cashRefundView(Record row) {
+    var links =
+        sql.fetch(
+            "select p.receipt_id,r.amount from funds.payment_recovery p join funds.receipt r on r.id=p.receipt_id where p.refund_id=? and r.status='CONFIRMED' order by p.created_at,p.receipt_id",
+            row.get("id", UUID.class));
+    var ids = links.getValues("receipt_id", UUID.class);
+    var total =
+        links.getValues("amount", BigDecimal.class).stream()
+            .reduce(BigDecimal.ZERO, BigDecimal::add);
     return new CashRefundView(
         row.get("id", UUID.class),
         row.get("enrollment_id", UUID.class),
@@ -2041,12 +2061,13 @@ public class FundsService
         row.get("approval_id", UUID.class),
         row.get("payee", String.class),
         row.get("channel", String.class),
-        "PAID".equals(row.get("status"))
-            ? sql.fetchOne(
-                    "select (select receipt_id from funds.payment_recovery where refund_id=?) recovered",
-                    row.get("id", UUID.class))
-                .get("recovered", UUID.class)
-            : null);
+        row.get("original_payer", String.class),
+        row.get("bank_tail", String.class),
+        ids.size() == 1 && total.compareTo(row.get("amount", BigDecimal.class)) == 0
+            ? ids.getFirst()
+            : null,
+        money(total),
+        ids);
   }
 
   private String instant(java.time.OffsetDateTime value) {
@@ -2402,6 +2423,14 @@ public class FundsService
 
   private UUID refundSource(
       EnrollmentAccess.EnrollmentRef enrollment, UUID source, BigDecimal amount) {
+    return refundSource(enrollment, source, amount, false);
+  }
+
+  private UUID refundSource(
+      EnrollmentAccess.EnrollmentRef enrollment,
+      UUID source,
+      BigDecimal amount,
+      boolean restoring) {
     if (source == null) throw new FundsConflict("REFUND_SOURCE_REQUIRED");
     var chosen = source;
     var receipt = requireReceiptForUpdate(chosen);
@@ -2414,13 +2443,24 @@ public class FundsService
         receipt
             .get("amount", BigDecimal.class)
             .subtract(activeAllocatedByReceipt(chosen))
-            .subtract(refundsUsingReceipt(chosen))
+            .subtract(refundsUsingReceipt(chosen, restoring))
             .subtract(reversedAmount(chosen));
     if (remaining.compareTo(amount) < 0) throw new FundsConflict("REFUND_SOURCE_INSUFFICIENT");
     return chosen;
   }
 
   private BigDecimal refundsUsingReceipt(UUID receiptId) {
+    return refundsUsingReceipt(receiptId, false);
+  }
+
+  private BigDecimal refundsUsingReceipt(UUID receiptId, boolean restoring) {
+    if (!restoring) {
+      var reserved =
+          sql.fetchOne(
+              "select r.amount from funds.payment_recovery p join funds.receipt r on r.id=p.receipt_id where p.receipt_id=? and not exists(select 1 from funds.allocation a where a.receipt_id=r.id)",
+              receiptId);
+      if (reserved != null) return reserved.get(0, BigDecimal.class);
+    }
     return sql.fetchOne(
             "select coalesce(sum(amount),0) from funds.cash_refund"
                 + " where source_receipt_id=? and status in ('PREPARED','PAID')",
@@ -2877,7 +2917,7 @@ public class FundsService
                       since)
                   != null) throw new FundsConflict("REVERSAL_DEPENDENCIES_CHANGED");
           if (sql.fetchOne(
-                  "select 1 from funds.cash_refund where enrollment_id=? and (status='PREPARED' or (status='PAID' and paid_at>=?::timestamptz and not exists(select 1 from funds.payment_recovery pr where pr.refund_id=cash_refund.id))) limit 1",
+                  "select 1 from funds.cash_refund where enrollment_id=? and (status='PREPARED' or (status='PAID' and paid_at>=?::timestamptz and amount<>(select coalesce(sum(rr.amount),0) from funds.payment_recovery pr join funds.receipt rr on rr.id=pr.receipt_id where pr.refund_id=cash_refund.id and rr.status='CONFIRMED'))) limit 1",
                   id,
                   since)
               != null) throw new FundsConflict("REVERSAL_PAYMENT_BLOCKED");
@@ -2895,7 +2935,7 @@ public class FundsService
             var remaining = value;
             for (var recovered :
                 sql.fetch(
-                    "select p.receipt_id,f.amount from funds.payment_recovery p join funds.cash_refund f on f.id=p.refund_id where f.enrollment_id=? and f.source_receipt_id=? and f.paid_at>=?::timestamptz and f.status='PAID' order by f.id",
+                    "select p.receipt_id,rr.amount from funds.payment_recovery p join funds.receipt rr on rr.id=p.receipt_id and rr.status='CONFIRMED' join funds.cash_refund f on f.id=p.refund_id where f.enrollment_id=? and f.source_receipt_id=? and f.paid_at>=?::timestamptz and f.status='PAID' order by f.id",
                     id,
                     receipt,
                     since)) {
@@ -2959,7 +2999,7 @@ public class FundsService
       UUID receipt,
       BigDecimal value,
       boolean execute) {
-    refundSource(e, receipt, value);
+    refundSource(e, receipt, value, true);
     if (reversalApplicationRow(receipt) != null)
       throw new FundsConflict("REVERSAL_DEPENDENCIES_CHANGED");
     if (!execute) return;
@@ -3007,14 +3047,24 @@ public class FundsService
             throw new FundsConflict("REFUND_ROLE_CONFLICT");
           var matched =
               sql.fetchOne(
-                  "select r.occurred_on from funds.receipt r join funds.cash_refund f on f.id=? where r.id=? and r.student_id=f.student_id and r.school_id=f.school_id and r.id<>f.source_receipt_id and r.amount=f.amount and r.status='CONFIRMED' and r.purpose<>'DEPOSIT' and (r.intended_enrollment_id is null or r.intended_enrollment_id=f.enrollment_id) and r.created_at>=f.paid_at and r.occurred_on between (f.paid_at at time zone 'Asia/Shanghai')::date and ? and not exists(select 1 from funds.allocation where receipt_id=r.id)",
+                  "select r.amount,r.occurred_on from funds.receipt r join funds.cash_refund f on f.id=? where r.id=? and r.student_id=f.student_id and r.school_id=f.school_id and r.id<>f.source_receipt_id and r.amount>0 and r.status='CONFIRMED' and r.purpose<>'DEPOSIT' and (r.intended_enrollment_id is null or r.intended_enrollment_id=f.enrollment_id) and r.created_at>=f.paid_at and r.occurred_on between (f.paid_at at time zone 'Asia/Shanghai')::date and ? and not exists(select 1 from funds.allocation where receipt_id=r.id)",
                   refundId,
                   receipt,
                   businessDate());
           if (matched == null || reversalApplicationRow(receipt) != null)
             throw new FundsConflict("RECOVERY_RECEIPT_MISMATCH");
           periods.requireOpen(e.schoolId(), matched.get("occurred_on", LocalDate.class));
-          refundSource(e, receipt, payment.get("amount", BigDecimal.class));
+          if (sql.fetchOne("select 1 from funds.payment_recovery where receipt_id=?", receipt)
+              != null) throw new FundsConflict("RECOVERY_ALREADY_RECORDED");
+          var total =
+              sql.fetchOne(
+                      "select coalesce(sum(r.amount),0) from funds.payment_recovery p join funds.receipt r on r.id=p.receipt_id where p.refund_id=?",
+                      refundId)
+                  .get(0, BigDecimal.class);
+          var value = matched.get("amount", BigDecimal.class);
+          if (total.add(value).compareTo(payment.get("amount", BigDecimal.class)) > 0)
+            throw new FundsConflict("RECOVERY_AMOUNT_EXCEEDED");
+          refundSource(e, receipt, value);
           if (sql.execute(
                   "insert into funds.payment_recovery(tenant_id,refund_id,receipt_id,reviewer,proof) values (?,?,?,?,?) on conflict do nothing",
                   actor.tenantId(),

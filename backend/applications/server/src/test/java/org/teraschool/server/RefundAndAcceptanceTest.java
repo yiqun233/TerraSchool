@@ -664,6 +664,65 @@ class RefundAndAcceptanceTest {
   }
 
   @Test
+  void changedDestinationRequiresSeparateFinanceReview() throws Exception {
+    var student = freshStudent();
+    var e = activeEnrollment(student);
+    var r = receipt(student, "1000");
+    asActor(OPS, () -> funds.allocate(new AllocateReceipt(r.id(), e.id(), "1000")));
+    cancelHours(e, "6", OPS);
+    var applicant = RefundFixture.user(TENANT, SCHOOL, "REFUND_APPLY");
+    java.util.function.Function<String, CreateApprovalRequest> change =
+        tail ->
+            new CreateApprovalRequest(
+                UUID.randomUUID(),
+                e.id(),
+                "CASH_REFUND",
+                "100",
+                "退费",
+                null,
+                null,
+                null,
+                null,
+                null,
+                List.of(new CreateApprovalRequest.RefundSource(r.id(), "100")),
+                "原单位",
+                null,
+                null,
+                null,
+                new CreateApprovalRequest.RefundDestination("授权方", "BANK", tail, "原账户注销", "授权书01"));
+    assertThatThrownBy(
+            () -> asActor(applicant, () -> cashApprovals.request(change.apply("123456"))))
+        .isInstanceOf(IllegalArgumentException.class);
+    var request = asActor(applicant, () -> cashApprovals.request(change.apply("1234")));
+    assertThatThrownBy(() -> asActor(applicant, () -> cashApprovals.request(change.apply("4567"))))
+        .hasMessage("REFUND_DESTINATION_PENDING");
+    var first = RefundFixture.user(TENANT, SCHOOL, "APPROVAL_DECIDE");
+    var pending =
+        asActor(
+            first,
+            () ->
+                cashApprovals.decide(
+                    request.id(), new DecideApproval(request.version(), "APPROVED", "已核实")));
+    assertThat(pending.status()).isEqualTo("PENDING");
+    var second = RefundFixture.user(TENANT, SCHOOL, "APPROVAL_DECIDE");
+    var decision = new DecideApproval(pending.version(), "APPROVED", "特批");
+    assertThatThrownBy(() -> asActor(second, () -> cashApprovals.decide(request.id(), decision)))
+        .isInstanceOf(org.springframework.security.access.AccessDeniedException.class);
+    EngineeringTest.update(
+        "insert into identity.account_permission(tenant_id,account_id,school_id,action,effect) values (?,?,?,'REFUND_RECONCILE','ALLOW')",
+        TENANT,
+        second,
+        SCHOOL);
+    assertThat(asActor(second, () -> cashApprovals.decide(request.id(), decision)).status())
+        .isEqualTo("APPROVED");
+    var refund = asActor(OPS, () -> fundsQueries.cashRefunds(e.id())).getFirst();
+    assertThat(refund.originalPayer()).isEqualTo("原单位");
+    assertThat(refund.payee()).isEqualTo("授权方");
+    assertThat(refund.channel()).isEqualTo("BANK");
+    assertThat(refund.bankTail()).isEqualTo("1234");
+  }
+
+  @Test
   void pendingHoldAndRoleSeparation() throws Exception {
     var student = freshStudent();
     var enrollment = activeEnrollment(student);
@@ -773,18 +832,21 @@ class RefundAndAcceptanceTest {
             funds.advanceHours(e.id(), original, new HoursReversal.ReversalStep(action, "核实原单", n));
     assertThatThrownBy(() -> asActor(OPS, () -> act.apply("SUBMIT", 1)))
         .hasMessage("REVERSAL_PAYMENT_BLOCKED");
-    var returned =
-        asActor(
-            OPS,
-            () ->
-                funds.createReceipt(
-                    new CreateReceipt(
-                        UUID.randomUUID(),
-                        SCHOOL,
-                        student,
-                        "200",
-                        "CASH",
-                        java.time.LocalDate.now(java.time.ZoneId.of("Asia/Shanghai")).toString())));
+    java.util.function.Function<String, org.teraschool.funds.api.Receipt> recover =
+        amount ->
+            asActor(
+                OPS,
+                () ->
+                    funds.createReceipt(
+                        new CreateReceipt(
+                            UUID.randomUUID(),
+                            SCHOOL,
+                            student,
+                            amount,
+                            "CASH",
+                            java.time.LocalDate.now(java.time.ZoneId.of("Asia/Shanghai"))
+                                .toString())));
+    var returned = recover.apply("80");
     java.util.function.Supplier<Boolean> confirm =
         () -> {
           funds.recordRecovery(paid.id(), new HoursReversal.Recovery(returned.id(), "现金收回001"));
@@ -793,6 +855,26 @@ class RefundAndAcceptanceTest {
     RefundFixture.as(reviewer, confirm);
     assertThatThrownBy(() -> RefundFixture.as(reviewer, confirm))
         .hasMessage("RECOVERY_ALREADY_RECORDED");
+    assertThatThrownBy(() -> asActor(OPS, () -> act.apply("SUBMIT", 1)))
+        .hasMessage("REVERSAL_PAYMENT_BLOCKED");
+    var excess = recover.apply("121");
+    assertThatThrownBy(
+            () ->
+                RefundFixture.as(
+                    reviewer,
+                    () -> {
+                      funds.recordRecovery(
+                          paid.id(), new HoursReversal.Recovery(excess.id(), "超额"));
+                      return true;
+                    }))
+        .hasMessage("RECOVERY_AMOUNT_EXCEEDED");
+    var rest = recover.apply("120");
+    RefundFixture.as(
+        reviewer,
+        () -> {
+          funds.recordRecovery(paid.id(), new HoursReversal.Recovery(rest.id(), "现金收回002"));
+          return true;
+        });
     asActor(OPS, () -> act.apply("SUBMIT", 1));
     assertThat(asActor(OPS, () -> act.apply("WITHDRAW", 1)).attempt()).isEqualTo(2);
     assertThatThrownBy(() -> asActor(OPS, () -> act.apply("SUBMIT", 1)))
@@ -806,7 +888,10 @@ class RefundAndAcceptanceTest {
       var who = RefundFixture.user(TENANT, SCHOOL, "HOURS_REVERSAL_" + action);
       RefundFixture.as(who, () -> act.apply(action, 3));
     }
-    assertThat(asActor(OPS, () -> fundsQueries.balance(student)).available()).isEqualTo("0.00");
+    assertThat(asActor(OPS, () -> fundsQueries.balance(student)).available()).isEqualTo("121.00");
+    var detail = asActor(OPS, () -> fundsQueries.cashRefunds(e.id())).getFirst();
+    assertThat(detail.recoveredAmount()).isEqualTo("200.00");
+    assertThat(detail.recoveryReceiptIds()).containsExactlyInAnyOrder(returned.id(), rest.id());
     assertThat(asActor(OPS, () -> fundsQueries.cashRefunds(e.id())).getFirst().status())
         .isEqualTo("PAID");
   }

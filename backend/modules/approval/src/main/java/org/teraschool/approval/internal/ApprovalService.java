@@ -948,12 +948,18 @@ public class ApprovalService
                 + (command.additionalConsume() == null
                     ? ""
                     : "|additional=" + command.additionalConsume()));
+    var destination = command.destination();
+    if (destination != null && !"CASH_REFUND".equals(action))
+      throw new IllegalArgumentException("仅退款可指定变更去向");
     var fingerprint =
         "CASH_REFUND".equals(action)
             ? fingerprint(
                 baseFingerprint,
                 Objects.toString(command.refundSources(), ""),
-                Objects.toString(command.payee(), ""))
+                destination == null
+                    ? Objects.toString(command.payee(), "")
+                    : JSON.writeValueAsString(
+                        java.util.Arrays.asList(command.payee(), destination)))
             : baseFingerprint;
     var permission = requestPermission(action);
     var apply = actors.requireAction(permission);
@@ -1046,6 +1052,8 @@ public class ApprovalService
               throw new ApprovalConflict("APPROVAL_STAGE_NO_APPROVER");
           }
           if (workflow.stages().isEmpty()) throw new ApprovalConflict("APPROVAL_NO_MATCHING_STAGE");
+          var stages = new java.util.ArrayList<>(workflow.stages());
+          if (destination != null) stages.add(new ApprovalPolicyStage(null, null));
           sql.execute(
               "insert into approval.request(id,tenant_id,school_id,action,enrollment_id,amount,reason,"
                   + "requested_by,requested_until,policy_id,policy_version,stage_count,promotion_id,"
@@ -1062,19 +1070,19 @@ public class ApprovalService
               requestedUntil,
               workflow.policyId(),
               workflow.policyVersion(),
-              workflow.stages().size(),
+              stages.size(),
               promotionId,
               couponCode,
               resolvedTrialRequestId,
               requestedFrom);
           sql.execute(
-              "update approval.request set risk_basis=?::jsonb,requested_hours=?,benefit_snapshot=?::jsonb where id=?",
+              "update approval.request set destination_review=?,risk_basis=?::jsonb,requested_hours=?,benefit_snapshot=?::jsonb where id=?",
+              destination != null,
               JSON.writeValueAsString(risk),
               requestedHours,
               benefitSnapshot(
                   action, enrollmentId, command.refundSubjectId(), command.additionalConsume()),
               id);
-          var stages = workflow.stages();
           for (int index = 0; index < stages.size(); index++) {
             var stage = stages.get(index);
             sql.execute(
@@ -1169,6 +1177,15 @@ public class ApprovalService
             throw new AccessDeniedException("当前审批节点指定了其他审批人");
           if (targetRole != null && !hasRoleAtSchool(decide.accountId(), targetRole, schoolId))
             throw new AccessDeniedException("当前账号不属于本审批节点指定角色");
+          if (stageNumber.equals(row.get("stage_count", Integer.class))
+              && "CASH_REFUND".equals(row.get("action"))
+              && sql.fetchOne(
+                      "select 1 from approval.request where id=? and destination_review", id)
+                  != null
+              && !actors
+                  .requireActionInTransaction("REFUND_RECONCILE")
+                  .schools()
+                  .contains(schoolId)) throw new AccessDeniedException("变更退款去向需要本校退款对账权限");
           var stageStatus = decision.equals("APPROVED") ? "APPROVED" : "REJECTED";
           var stageUpdated =
               sql.execute(
@@ -2702,6 +2719,31 @@ public class ApprovalService
   /** 配置页维护：审批配置维护或既有审批维护二者之一即可。 */
   private String refundSummary(CreateApprovalRequest command, String reason) {
     var summary = new StringBuilder("原付款人 ").append(text(command.payee(), 100, "原付款人"));
+    var d = command.destination();
+    if (d != null) {
+      var bank = "BANK".equals(d.channel());
+      if ((!bank && !"CASH".equals(d.channel()))
+          || (bank
+              ? d.bankTail() == null || !d.bankTail().matches("[0-9]{4}")
+              : d.bankTail() != null)) throw new IllegalArgumentException("核对退款渠道和银行尾号");
+      var recipient = text(d.recipient(), 50, "收款人");
+      var change = text(d.reason(), 50, "变更原因");
+      var proof = text(d.authorizationRef(), 40, "身份及授权凭据编号");
+      if (recipient == null
+          || change == null
+          || proof == null
+          || command.refundSources() == null
+          || command.refundSources().isEmpty())
+        throw new IllegalArgumentException("需指定原单、收款人、变更原因及身份授权凭据");
+      summary
+          .append(" · 去向特批 ")
+          .append(recipient)
+          .append(bank ? " 银行尾号" + d.bankTail() : " 现金")
+          .append(" · 变更原因 ")
+          .append(change)
+          .append(" · 身份授权凭据 ")
+          .append(proof);
+    }
     if (command.refundSources() != null)
       for (var part : command.refundSources()) {
         if (part == null || part.receiptId() == null) throw new IllegalArgumentException("缺少退款来源");

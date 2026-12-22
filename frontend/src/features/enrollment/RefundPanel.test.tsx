@@ -351,6 +351,8 @@ it("实际追回须用同一学员的新收款，原收款和定金不能重复�
             status: "PAID",
             studentId: "s",
             sourceReceiptId: "origin",
+            recoveredAmount: "80.00",
+            recoveryReceiptIds: ["used"],
             amount: "200.00",
           },
         ]
@@ -379,7 +381,9 @@ it("实际追回须用同一学员的新收款，原收款和定金不能重复�
         { ...receipt, id: "origin" },
         { ...receipt, id: "deposit", purpose: "DEPOSIT" },
         { ...receipt, id: "other", studentId: "other" },
-        { ...receipt, id: "recovered" },
+        { ...receipt, id: "excess" },
+        { ...receipt, id: "used", amount: "80", availableAmount: "80" },
+        { ...receipt, id: "recovered", amount: "120", availableAmount: "120" },
       ]}
       canReconcileRefund
       canReconcile={false}
@@ -389,9 +393,12 @@ it("实际追回须用同一学员的新收款，原收款和定金不能重复�
   );
   const user = userEvent.setup();
   await user.click(await screen.findByRole("button", { name: "核实追回" }));
+  expect(screen.getByText(/待追回 120.00/)).toBeTruthy();
   await user.click(screen.getByRole("combobox", { name: "追回收款单" }));
   expect(
-    screen.queryByText(/CASH.*origin|CASH.*deposit|CASH.*other/),
+    screen.queryByText(
+      /CASH.*origin|CASH.*deposit|CASH.*other|CASH.*used|CASH.*excess/,
+    ),
   ).toBeNull();
   await user.click(await screen.findByText(/CASH.*recovered/));
   await user.type(
@@ -454,4 +461,63 @@ it("项目退费驳回保留轮次及真实消费说明", async () => {
       }),
     ),
   );
+});
+
+it("变更去向附带授权和银行尾号", async () => {
+  vi.clearAllMocks();
+  csrf.mockResolvedValue({ headerName: "csrf", token: "token" });
+  post.mockResolvedValue({ response: { ok: true, status: 201 } });
+  const user = userEvent.setup({ pointerEventsCheck: 0 });
+  const done = vi.fn();
+  renderWithClient(
+    <PrepareRefundModal
+      enrollmentId="e1"
+      available="30"
+      receipts={[
+        {
+          id: "receipt123456",
+          method: "CASH",
+          occurredOn: "2026-02-10",
+          status: "CONFIRMED",
+          availableAmount: "30",
+        },
+        {
+          id: "receipt654321",
+          method: "CASH",
+          occurredOn: "2026-02-10",
+          purpose: "DEPOSIT",
+          status: "CONFIRMED",
+          availableAmount: "30",
+        },
+      ]}
+      onCancel={vi.fn()}
+      onDone={done}
+      onError={vi.fn()}
+    />,
+  );
+  await user.click(screen.getByText("申请变更收款人或渠道"));
+  await user.type(screen.getByLabelText("实际收款人或单位"), "代理人");
+  await user.click(screen.getByRole("combobox", { name: "实际退款渠道" }));
+  await user.click(await screen.findByText("银行转账"));
+  await user.type(screen.getByLabelText("收款账号末四位"), "1234");
+  await user.type(screen.getByLabelText("变更原因"), "销户");
+  await user.type(screen.getByLabelText("身份核实及授权凭据编号"), "A01");
+  await user.type(screen.getByLabelText("已核实的原付款人或单位"), "家长");
+  await user.type(screen.getByLabelText("退款原因及核验依据"), "已核对");
+  await user.type(screen.getByLabelText("申请总金额"), "20");
+  await user.click(screen.getByRole("combobox", { name: "原收款" }));
+  expect(screen.queryByText(/654321/)).toBeNull();
+  await user.click(
+    await screen.findByText("2026-02-10 CASH 可退 30 元 · 123456"),
+  );
+  await user.type(screen.getByLabelText("本来源金额"), "20");
+  await user.click(screen.getByRole("button", { name: "提交审批并冻结" }));
+  await waitFor(() => expect(done).toHaveBeenCalledOnce());
+  expect(post.mock.calls[0][1].body.destination).toEqual({
+    recipient: "代理人",
+    channel: "BANK",
+    bankTail: "1234",
+    reason: "销户",
+    authorizationRef: "A01",
+  });
 });
