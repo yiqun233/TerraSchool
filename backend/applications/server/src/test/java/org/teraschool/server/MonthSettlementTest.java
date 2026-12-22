@@ -144,6 +144,13 @@ class MonthSettlementTest {
     charge(ENROLLMENT_A, "ORIGINAL", "1000.00", "2026-10-03T11:00:00+08:00");
     charge(ENROLLMENT_A, "ADJUSTMENT", "-100.00", "2026-10-04T09:00:00+08:00");
     charge(ENROLLMENT_B, "ORIGINAL", "500.00", "2026-10-09T11:00:00+08:00");
+    // 整笔冲正保留原收款，月结实收仍只有下面的 600，不能再计入这 99 或列为正常退款。
+    receipt(STUDENT_A, SCHOOL, "99.00", "2026-10-09", "CONFIRMED");
+    EngineeringTest.update(
+        "insert into funds.receipt_reversal(id,tenant_id,school_id,student_id,receipt_id,amount,reason,period,reversed_by) select ?,tenant_id,school_id,student_id,id,amount,'重复','2026-10',? from funds.receipt where school_id=? and occurred_on='2026-10-09' and amount=99",
+        UUID.randomUUID(),
+        ADMIN,
+        SCHOOL);
     receipt(STUDENT_A, SCHOOL, "600.00", "2026-10-10", "CONFIRMED");
     receipt(STUDENT_A, SCHOOL, "300.00", "2026-10-11", "VOIDED");
     receipt(STUDENT_A, SCHOOL, "200.00", "2026-09-05", "CONFIRMED");

@@ -8,6 +8,7 @@ import { checked, errorMessage } from "../shared/commercial";
 type Values = {
   itemId: string;
   amount: string;
+  additionalConsume?: string;
   reason?: string;
   approvalId?: string;
 };
@@ -45,6 +46,7 @@ export function ServiceFeeRefundDialog({
           body: {
             itemId: values.itemId,
             amount: values.amount.trim(),
+            additionalConsume: values.additionalConsume?.trim() || undefined,
             reason: values.reason?.trim() || undefined,
             approvalId: values.approvalId?.trim() || undefined,
             requestId: pending.current.id,
@@ -100,10 +102,23 @@ export function ServiceFeeRefundDialog({
         >
           <Input inputMode="decimal" />
         </Form.Item>
+        <Form.Item
+          name="additionalConsume"
+          label="已审批的附带实际消费（元）"
+          rules={[{ pattern: /^\d{1,12}(\.\d{1,2})?$/ }]}
+        >
+          <Input inputMode="decimal" placeholder="无附带消费可留空" />
+        </Form.Item>
         <Form.Item name="reason" label="原因">
           <Input maxLength={200} />
         </Form.Item>
-        <Form.Item name="approvalId" label="审批单编号（按学校规则）">
+        <Form.Item
+          name="approvalId"
+          label="已批准的审批单编号"
+          rules={[
+            { required: true, whitespace: true, message: "项目退费须逐笔审批" },
+          ]}
+        >
           <Input />
         </Form.Item>
       </Form>

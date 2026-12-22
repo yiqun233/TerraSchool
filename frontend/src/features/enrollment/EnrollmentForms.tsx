@@ -1120,6 +1120,7 @@ export function EnrollmentDetail({
                           ) : null}
                           {allowed("RECEIPT_REVERSE") && (
                             <ReverseReceiptButton
+                              canApprove={allowed("RECEIPT_REVERSAL_APPROVE")}
                               receipt={receipt}
                               onDone={() => {
                                 if (readFunds) void receipts.refetch();
@@ -1156,8 +1157,11 @@ export function EnrollmentDetail({
             <RefundPanel
               canReadFunds={readFunds}
               canReconcile={allowed("TEACHING_READ")}
+              canOverride={allowed("REFUND_OVERRIDE")}
               canApplyRefund={allowed("REFUND_APPLY")}
+              reversalAllowed={allowed}
               canPayRefund={allowed("REFUND_PAY")}
+              canReconcileRefund={allowed("REFUND_RECONCILE")}
               enrollmentId={id}
               studentId={studentId!}
               schoolId={detail.data.schoolId!}
@@ -1830,6 +1834,9 @@ export function UnapproveButton({
 
 /** 现金收款冲正：原收款保留并新增负向流水，改由重录正确收款完成纠错。 */
 const REVERSAL_BLOCKERS: Record<string, string> = {
+  REVERSAL_SELF_APPROVAL: "不能审批自己发起的冲正。",
+  REVERSAL_MANUAL_REVIEW: "已有关联消费或退费，请交财务专项核查。",
+  REVERSAL_ALREADY_REQUESTED: "已有冲正申请，请重新打开查看。",
   RECEIPT_HAS_ALLOCATIONS: "该收款已有有效分配，请先释放分配再冲正。",
   RECEIPT_HAS_REFUNDS: "该收款已有退款占用，请先处理退款再冲正。",
   RECEIPT_ALREADY_REVERSED: "该收款已经冲正，不能重复冲正。",
@@ -1839,11 +1846,13 @@ const REVERSAL_BLOCKERS: Record<string, string> = {
 };
 
 export function ReverseReceiptButton({
+  canApprove = false,
   receipt,
   onDone,
   onError,
   onUnauthorized,
 }: {
+  canApprove?: boolean;
   receipt: Receipt;
   onDone: () => void;
   onError: (message: string) => void;
@@ -1852,6 +1861,34 @@ export function ReverseReceiptButton({
   const [busy, setBusy] = useState(false);
   const [open, setOpen] = useState(false);
   const [reason, setReason] = useState("");
+  const [proof, setProof] = useState("");
+  const [pending, setPending] = useState(false);
+  const [notice, setNotice] = useState("");
+  async function loadApplication() {
+    setBusy(true);
+    try {
+      const { data, response } = await api.GET(
+        "/api/funds/receipts/{id}/reversal-application",
+        { params: { path: { id: receipt.id! } } },
+      );
+      if (response.status === 401) {
+        onUnauthorized();
+        return;
+      }
+      if (!response.ok) {
+        onError("读取冲正申请失败。");
+        return;
+      }
+      setPending(!!data?.requestId);
+      setProof(data?.proof ?? "");
+      setReason(data?.reason ?? "");
+      setOpen(true);
+    } catch {
+      onError("无法读取冲正申请，请重试。");
+    } finally {
+      setBusy(false);
+    }
+  }
   const [blocking, setBlocking] = useState<{ code: string; message: string }>();
   const requestId = useRef<string | null>(null);
 
@@ -1862,17 +1899,24 @@ export function ReverseReceiptButton({
     setBlocking(undefined);
     try {
       const token = await csrf();
-      const { error: problem, response } = await api.POST(
-        "/api/funds/receipts/{id}/reverse",
-        {
-          params: { path: { id: receipt.id! } },
-          headers: { [token.headerName!]: token.token! },
-          body: {
-            requestId: requestId.current ?? newRequestId(),
-            reason: reason.trim(),
-          },
-        },
-      );
+      const { error: problem, response } = !pending
+        ? await api.POST("/api/funds/receipts/{id}/reversal-application", {
+            params: { path: { id: receipt.id! } },
+            headers: { [token.headerName!]: token.token! },
+            body: {
+              requestId: requestId.current ?? newRequestId(),
+              reason: reason.trim(),
+              proof: proof.trim(),
+            },
+          })
+        : await api.POST("/api/funds/receipts/{id}/reverse", {
+            params: { path: { id: receipt.id! } },
+            headers: { [token.headerName!]: token.token! },
+            body: {
+              requestId: requestId.current ?? newRequestId(),
+              reason: reason.trim(),
+            },
+          });
       const code = (problem as { code?: string } | undefined)?.code;
       if (response.status === 401) {
         onUnauthorized();
@@ -1892,6 +1936,7 @@ export function ReverseReceiptButton({
       }
       setOpen(false);
       requestId.current = null;
+      setNotice(pending ? "已整笔冲正" : "已申请，待他人复核");
       onDone();
     } catch {
       onError("无法获取安全令牌或网络中断，请重试。");
@@ -1909,26 +1954,47 @@ export function ReverseReceiptButton({
           setReason("");
           setBlocking(undefined);
           requestId.current = newRequestId();
-          setOpen(true);
+          void loadApplication();
         }}
       >
         现金冲正
       </Button>
+      {notice && <Tag role="status">{notice}</Tag>}
       {open ? (
         <Modal
           open
-          title="冲正现金收款"
+          title={pending ? "复核整笔现金冲正" : "申请整笔现金冲正"}
           onCancel={() => setOpen(false)}
           onOk={() => void reverseIt()}
-          okText="确认冲正"
+          okText={
+            pending
+              ? canApprove
+                ? "批准并冲正"
+                : "等待财务主管复核"
+              : "提交申请"
+          }
           confirmLoading={busy}
-          okButtonProps={{ danger: true, disabled: !reason.trim() }}
+          okButtonProps={{
+            danger: pending,
+            disabled:
+              !reason.trim() || !proof.trim() || (pending && !canApprove),
+          }}
         >
           <Typography.Paragraph type="secondary">
-            冲正保留原收款并追加一条负向流水，余额净额归零；请随后重新登记正确的收款。
-            冲正按原收款月份记账，该月已锁定时需先解锁。
+            原收款编号 <Typography.Text copyable>{receipt.id}</Typography.Text>
+            ，日期 {receipt.occurredOn}，金额 {receipt.amount}{" "}
+            元。冲正保留原单，由另一名财务主管复核后在原月整笔冲销。锁月需先申请解锁，处理后复核并复锁。仅在需要时重录正确收款。
           </Typography.Paragraph>
+          <Input
+            aria-label="凭证编号"
+            placeholder="凭证编号"
+            value={proof}
+            onChange={(e) => setProof(e.target.value)}
+            maxLength={200}
+            readOnly={pending}
+          />
           <Input.TextArea
+            readOnly={pending}
             aria-label="冲正原因"
             placeholder="填写冲正原因（写入审计）"
             value={reason}

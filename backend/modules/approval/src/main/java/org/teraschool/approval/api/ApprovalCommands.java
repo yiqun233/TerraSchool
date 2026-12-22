@@ -3,6 +3,10 @@ package org.teraschool.approval.api;
 import java.util.UUID;
 
 public interface ApprovalCommands {
+  java.util.List<PolicyRevision> revisions(UUID schoolId);
+
+  void reviewPolicy(UUID id, PolicyRevision.Decision decision);
+
   ApprovalPolicyView upsertPolicy(UpsertPolicy command);
 
   /** 维护审批类型目录（显示名、说明、业务域、启停）。 */

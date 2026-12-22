@@ -480,7 +480,7 @@ class GroupTrainingService implements GroupTrainingQueries, GroupTrainingCommand
   private void requireReceipt(UUID schoolId, UUID receiptId) {
     var exists =
         sql.fetchOne(
-            "select 1 from funds.receipt where id=? and school_id=? and status='CONFIRMED'",
+            "select 1 from funds.unreversed_receipt where id=? and school_id=? and status='CONFIRMED'",
             receiptId,
             schoolId);
     if (exists == null) throw new EnrollmentConflict("GROUP_RECEIPT_NOT_FOUND");

@@ -34,6 +34,9 @@ import org.teraschool.teaching.api.*;
 @SpringBootTest(webEnvironment = SpringBootTest.WebEnvironment.RANDOM_PORT)
 @Timeout(60)
 class CombinedInvariantTest {
+  @org.springframework.beans.factory.annotation.Autowired
+  org.teraschool.approval.api.ApprovalCommands cashApprovals;
+
   @Autowired TenantTransactions tx;
   @Autowired DSLContext sql;
   @Autowired SchoolAccess schoolAccess;
@@ -225,7 +228,12 @@ class CombinedInvariantTest {
               new CancelHoursAndReturnCommand(UUID.randomUUID(), "2", "预置退款", null));
           var cash =
               funds.prepareCashRefund(
-                  new PrepareCashRefund(UUID.randomUUID(), enrollment.id(), "200", null));
+                  new PrepareCashRefund(
+                      UUID.randomUUID(),
+                      enrollment.id(),
+                      "200",
+                      RefundFixture.approved(
+                          cashApprovals, tenant, school, enrollment.id(), "200")));
           return new Fixture(tenant, school, root, operator, student, enrollment, confirmed, cash);
         });
   }

@@ -418,6 +418,13 @@ BEGIN
     WHERE s.tenant_id=tenant_id_value AND s.student_no='DEMO-0004'
     RETURNING id INTO english_enrollment;
 
+  -- 合成报名与正式建单一样登记原始应收，避免退课时出现净应收为零。
+  INSERT INTO enrollment.charge(tenant_id,enrollment_id,kind,amount,reason)
+    SELECT tenant_id,id,'ORIGINAL',price,'演示报名原始应收' FROM enrollment.enrollment
+    WHERE tenant_id=tenant_id_value AND id IN
+      (sprint_enrollment_a,sprint_enrollment_b,math_enrollment,english_enrollment)
+    ON CONFLICT DO NOTHING;
+
   INSERT INTO enrollment.enrollment_course(tenant_id, enrollment_id, curriculum_id, hours, amount) VALUES
     (tenant_id_value, sprint_enrollment_a, math_id, 30, 2400),
     (tenant_id_value, sprint_enrollment_a, english_id, 30, 2400),

@@ -166,7 +166,7 @@ class ApprovalWorkflowTest {
         APPROVER,
         APPROVER_ROLE,
         SCHOOL);
-    for (var action : new String[] {"APPROVAL_READ", "APPROVAL_MANAGE"})
+    for (var action : new String[] {"APPROVAL_READ", "APPROVAL_MANAGE", "APPROVAL_CONFIG_MANAGE"})
       update(
           "insert into identity.account_permission(tenant_id,account_id,school_id,action,effect)"
               + " values (?,?,?,?,'ALLOW')",
@@ -242,7 +242,9 @@ class ApprovalWorkflowTest {
     asActor(
         MANAGER,
         () ->
-            approvalCommands.upsertPolicy(new UpsertPolicy(SCHOOL, action, freeBelow, true, null)));
+            publish(
+                new UpsertPolicy(
+                    SCHOOL, action, freeBelow, true, null, null, "9999", "999999", "9999")));
   }
 
   ApprovalRequestView request(EnrollmentView enrollment, String action, String amount) {
@@ -259,7 +261,13 @@ class ApprovalWorkflowTest {
                     "测试申请",
                     "ENROLLMENT_DEFER".equals(action)
                         ? java.time.LocalDate.parse(enrollment.validUntil()).plusDays(30)
-                        : null)));
+                        : null,
+                    null,
+                    null,
+                    null,
+                    null,
+                    null,
+                    "CASH_REFUND".equals(action) ? "家长" : null)));
   }
 
   private CreateApprovalRequest deferCommand(UUID requestId, UUID enrollmentId, String until) {
@@ -654,7 +662,7 @@ class ApprovalWorkflowTest {
         asActor(
             MANAGER,
             () ->
-                approvalCommands.upsertPolicy(
+                publish(
                     new UpsertPolicy(
                         SCHOOL,
                         "REFUND_HOURS",
@@ -764,7 +772,7 @@ class ApprovalWorkflowTest {
     asActor(
         MANAGER,
         () ->
-            approvalCommands.upsertPolicy(
+            publish(
                 new UpsertPolicy(
                     SCHOOL,
                     "REFUND_HOURS",
@@ -886,7 +894,7 @@ class ApprovalWorkflowTest {
                 asActor(
                     MANAGER,
                     () ->
-                        approvalCommands.upsertPolicy(
+                        publish(
                             new UpsertPolicy(
                                 SCHOOL, "REFUND_HOURS", "300", true, current.version() + 5))))
         .isInstanceOf(ApprovalConflict.class)
@@ -895,8 +903,7 @@ class ApprovalWorkflowTest {
         asActor(
             MANAGER,
             () ->
-                approvalCommands.upsertPolicy(
-                    new UpsertPolicy(SCHOOL, "REFUND_HOURS", "300", true, current.version())));
+                publish(new UpsertPolicy(SCHOOL, "REFUND_HOURS", "300", true, current.version())));
     assertThat(updated.freeBelow()).isEqualTo("300.00");
     assertThat(updated.version()).isEqualTo(current.version() + 1);
     assertThat(enrollment.id()).isNotNull();
@@ -935,5 +942,180 @@ class ApprovalWorkflowTest {
     assertThat(new BigDecimal(approved.amount()).compareTo(new BigDecimal("200.00"))).isZero();
     var view = asActor(APPROVER, () -> approvalQueries.requests(SCHOOL, "APPROVED"));
     assertThat(view).extracting(ApprovalRequestView::status).contains("APPROVED");
+  }
+
+  @Test
+  void sameDayCapsIncludeCurrentAndAllOperators() throws Exception {
+    var e = paidEnrollment(freshStudent());
+    policy("REFUND_HOURS", "100");
+    update(
+        "update approval.policy set refund_hours_limit=1,refund_daily_amount=150,refund_daily_hours=1.5 where school_id=? and action='REFUND_HOURS'",
+        SCHOOL);
+    assertThat(refund(e, "1", null).amount()).isEqualTo("100.00");
+    assertThat(
+            asActor(
+                    APPLICANT,
+                    () ->
+                        funds.cancelHoursAndReturnToAccount(
+                            e.id(),
+                            new CancelHoursAndReturnCommand(
+                                UUID.randomUUID(), "0.5", "跨人员累计", null)))
+                .amount())
+        .isEqualTo("150.00");
+    assertThatThrownBy(() -> refund(e, "0.01", null)).hasMessage("APPROVAL_REQUIRED");
+    policy("REFUND_HOURS", "0");
+  }
+
+  @Test
+  void onlyConfigManagersMayChangePolicy() {
+    var manager = RefundFixture.user(TENANT, SCHOOL, "APPROVAL_MANAGE");
+    assertThatThrownBy(
+            () ->
+                asActor(
+                    manager,
+                    () -> publish(new UpsertPolicy(SCHOOL, "REFUND_HOURS", "999", true, null))))
+        .isInstanceOf(org.springframework.security.access.AccessDeniedException.class);
+  }
+
+  private org.teraschool.approval.api.ApprovalPolicyView publish(UpsertPolicy cmd) {
+    var draft = approvalCommands.upsertPolicy(cmd);
+    var reviewer = RefundFixture.user(TENANT, SCHOOL, "APPROVAL_CONFIG_REVIEW");
+    RefundFixture.as(
+        reviewer,
+        () -> {
+          approvalCommands.reviewPolicy(
+              draft.pendingChangeId(),
+              new org.teraschool.approval.api.PolicyRevision.Decision(true, "复核通过"));
+          return true;
+        });
+    return approvalQueries.policies(SCHOOL).stream()
+        .filter(x -> cmd.action().equals(x.action()))
+        .findFirst()
+        .orElseThrow();
+  }
+
+  @Test
+  void reviewMustBeIndependentAndHoursOverrideExemption() throws Exception {
+    var author = RefundFixture.user(TENANT, SCHOOL, "APPROVAL_CONFIG_MANAGE");
+    update(
+        "insert into identity.account_permission(tenant_id,account_id,school_id,action,effect) values (?,?,?,'APPROVAL_CONFIG_REVIEW','ALLOW')",
+        TENANT,
+        author,
+        SCHOOL);
+    var current =
+        asActor(MANAGER, () -> approvalQueries.policies(SCHOOL)).stream()
+            .filter(p -> p.action().equals("REFUND_HOURS"))
+            .findFirst()
+            .orElse(null);
+    var change =
+        RefundFixture.as(
+            author,
+            () ->
+                approvalCommands.upsertPolicy(
+                    new UpsertPolicy(
+                        SCHOOL,
+                        "REFUND_HOURS",
+                        "500",
+                        true,
+                        null,
+                        List.of(new ApprovalPolicyStage(null, APPROVER, "HOURS", "2", List.of())),
+                        "5",
+                        "1000",
+                        "8")));
+    assertThat(
+            asActor(MANAGER, () -> approvalQueries.policies(SCHOOL)).stream()
+                .filter(p -> p.action().equals("REFUND_HOURS"))
+                .findFirst()
+                .orElse(null))
+        .isEqualTo(current);
+    var reviewer = RefundFixture.user(TENANT, SCHOOL, "APPROVAL_CONFIG_REVIEW");
+    Supplier<Boolean> approve =
+        () -> {
+          approvalCommands.reviewPolicy(
+              change.pendingChangeId(), new PolicyRevision.Decision(true, "核对完成"));
+          return true;
+        };
+    assertThatThrownBy(() -> RefundFixture.as(author, approve))
+        .hasMessage("APPROVAL_SELF_DECISION");
+    RefundFixture.as(reviewer, approve);
+    assertThatThrownBy(() -> RefundFixture.as(reviewer, approve)).hasMessage("VERSION_CONFLICT");
+    var enrollment = paidEnrollment(freshStudent());
+    assertThatThrownBy(() -> refund(enrollment, "2", null)).hasMessage("APPROVAL_REQUIRED");
+    refund(enrollment, "1", null);
+    assertThatThrownBy(() -> refund(enrollment, "1", null)).hasMessage("APPROVAL_REQUIRED");
+    policy("REFUND_HOURS", "0");
+  }
+
+  @Test
+  void roleFloorAndCumulativeManualDiscountAreInclusive() throws Exception {
+    var role = UUID.randomUUID();
+    update(
+        "insert into identity.permission_role(id,tenant_id,code,name) values (?,?,?,?)",
+        role,
+        TENANT,
+        "discount-role",
+        "优惠岗");
+    update(
+        "insert into identity.role_action(tenant_id,role_id,action,effect) values (?,?,'ENROLLMENT_DISCOUNT','ALLOW')",
+        TENANT,
+        role);
+    update(
+        "insert into identity.account_role(tenant_id,account_id,role_id,school_id) values (?,?,?,?)",
+        TENANT,
+        OPS,
+        role,
+        SCHOOL);
+    var terms = new DiscountTerms("BOTH", false, List.of(new DiscountTerms.RoleFloor(role, "90")));
+    asActor(
+        MANAGER,
+        () ->
+            publish(
+                new UpsertPolicy(
+                    SCHOOL,
+                    "ENROLLMENT_DISCOUNT",
+                    "150",
+                    true,
+                    null,
+                    null,
+                    null,
+                    null,
+                    null,
+                    terms)));
+    var draft =
+        asActor(
+            OPS,
+            () ->
+                enrollments.create(
+                    new CreateEnrollment(UUID.randomUUID(), freshStudent(), PRICE, "2026-02-10")));
+    var e =
+        asActor(OPS, () -> enrollments.approve(draft.id(), new EnrollmentVersion(draft.version())));
+    java.util.function.Function<String, EnrollmentView> apply =
+        amount ->
+            asActor(
+                OPS,
+                () ->
+                    enrollments.applyDiscount(
+                        e.id(), new ApplyDiscount(UUID.randomUUID(), amount, "岗位优惠")));
+    apply.apply("60");
+    assertThat(apply.apply("40").netAmount()).isEqualTo("900.00");
+    assertThatThrownBy(() -> apply.apply("0.01")).hasMessage("APPROVAL_REQUIRED");
+    asActor(
+        MANAGER,
+        () ->
+            publish(
+                new UpsertPolicy(
+                    SCHOOL,
+                    "ENROLLMENT_DISCOUNT",
+                    "110",
+                    true,
+                    null,
+                    null,
+                    null,
+                    null,
+                    null,
+                    new DiscountTerms(
+                        "BOTH", false, List.of(new DiscountTerms.RoleFloor(role, "80"))))));
+    assertThat(apply.apply("10").netAmount()).isEqualTo("890.00");
+    assertThatThrownBy(() -> apply.apply("0.01")).hasMessage("APPROVAL_REQUIRED");
   }
 }

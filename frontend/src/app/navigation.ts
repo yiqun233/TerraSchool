@@ -710,6 +710,7 @@ export const TENANT_NAV: NavItem[] = [
     title: "审批类型与节点",
     visible: (permissions) =>
       granted(permissions, "APPROVAL_CONFIG_READ") ||
+      granted(permissions, "APPROVAL_CONFIG_REVIEW") ||
       granted(permissions, "APPROVAL_CONFIG_MANAGE"),
   },
   {

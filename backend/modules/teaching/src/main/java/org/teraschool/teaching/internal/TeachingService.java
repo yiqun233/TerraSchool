@@ -1482,11 +1482,18 @@ public class TeachingService implements TeachingQueries, TeachingCommands, Consu
 
   @Override
   public Consumed consumed(UUID enrollmentId) {
+    return consumed(enrollmentId, null);
+  }
+
+  @Override
+  public Consumed consumed(UUID enrollmentId, UUID curriculumId) {
     var row =
         sql.fetchOne(
             "select coalesce(sum(hours),0) as hours, coalesce(sum(amount),0) as amount"
-                + " from teaching.consumption where enrollment_id=?",
-            enrollmentId);
+                + " from teaching.consumption where enrollment_id=? and (?::uuid is null or curriculum_id=?)",
+            enrollmentId,
+            curriculumId,
+            curriculumId);
     return new Consumed(
         enrollmentId,
         row == null ? BigDecimal.ZERO : row.get("hours", BigDecimal.class),
@@ -6450,7 +6457,7 @@ public class TeachingService implements TeachingQueries, TeachingCommands, Consu
                 basis.mode(),
                 basis.price(),
                 basis.hours(),
-                basis.curriculum());
+                basis.curriculum() == null ? lessonCurriculum : basis.curriculum());
           }
           int updated =
               sql.execute(
@@ -7553,5 +7560,13 @@ public class TeachingService implements TeachingQueries, TeachingCommands, Consu
 
   private static String placeholders(int count) {
     return String.join(",", Collections.nCopies(count, "?"));
+  }
+
+  public boolean transferredSince(UUID id, java.time.OffsetDateTime since) {
+    return sql.fetchOne(
+            "select 1 from teaching.class_transfer where enrollment_id=? and created_at>=?::timestamptz limit 1",
+            id,
+            since)
+        != null;
   }
 }

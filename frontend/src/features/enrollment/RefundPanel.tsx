@@ -1,6 +1,6 @@
 import { QueryContent, AccessDenied } from "../../shared/ui/Page";
 import { useRef, useState } from "react";
-import { useQuery } from "@tanstack/react-query";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
 import {
   Alert,
   Button,
@@ -20,7 +20,6 @@ import type { components } from "../../shared/generated/api";
 import { FormalReceiptDialog } from "./FormalReceiptDialog";
 import { ServiceFeeRefundDialog } from "./ServiceFeeRefundDialog";
 import { SettlementDetailPanels } from "./SettlementDetailPanels";
-import { businessError } from "../shared/commercial";
 import { newRequestId } from "../../shared/ids";
 import { BusinessAttachmentButton } from "../shared/BusinessAttachmentPanel";
 
@@ -28,6 +27,10 @@ type CashRefundView = components["schemas"]["CashRefundView"];
 type StudentBalance = components["schemas"]["StudentBalance"];
 
 const STATUS_LABEL: Record<string, string> = {
+  PENDING: "待审批 · 已冻结",
+  FAILED: "支付失败 · 已冻结",
+  UNKNOWN: "待对账 · 已冻结",
+  LEGACY: "旧单待财务核查",
   PREPARED: "待支付",
   PAID: "已支付",
   CANCELLED: "已取消",
@@ -73,7 +76,10 @@ export function RefundPanel({
   netAmount,
   version,
   canReadFunds = true,
+  canOverride = false,
   canApplyRefund = true,
+  reversalAllowed,
+  canReconcileRefund = false,
   canPayRefund = true,
   canReconcile = true,
   canMaintainGoods = false,
@@ -93,7 +99,10 @@ export function RefundPanel({
   /** 报名当前版本号；原售价纠错按它做并发校验。 */
   version?: number;
   canReadFunds?: boolean;
+  canOverride?: boolean;
   canApplyRefund?: boolean;
+  reversalAllowed?: (code: string) => boolean;
+  canReconcileRefund?: boolean;
   canPayRefund?: boolean;
   canReconcile?: boolean;
   canMaintainGoods?: boolean;
@@ -104,6 +113,16 @@ export function RefundPanel({
   onChanged: () => void;
 }) {
   const [error, setError] = useState("");
+  const client = useQueryClient();
+  function refreshReturns() {
+    void client.invalidateQueries({
+      queryKey: ["hours-reversals", enrollmentId],
+    });
+    void client.invalidateQueries({
+      queryKey: ["refund-approvals", schoolId, enrollmentId],
+    });
+    if (canReadFunds) void serviceFeeRefunds.refetch();
+  }
   const [cancelling, setCancelling] = useState(false);
   const [preparing, setPreparing] = useState(false);
   const [paying, setPaying] = useState<CashRefundView | null>(null);
@@ -242,16 +261,24 @@ export function RefundPanel({
     !reconciliation.data
       ? null
       : Math.max(0, Number(netAmount) - serviceFeeRefundable - consumedAmount);
-  const latestReceiptMonth = receipts.reduce(
-    (latest, item) =>
-      item.occurredOn && (!latest || item.occurredOn > latest)
-        ? item.occurredOn.slice(0, 7)
-        : latest,
-    "",
-  );
 
   return (
     <>
+      {canReadFunds && reversalAllowed && (
+        <HoursCorrections
+          key={enrollmentId}
+          id={enrollmentId}
+          allowed={reversalAllowed}
+          onChanged={() => {
+            void balance.refetch();
+            void fees.refetch();
+            void serviceFeeRefunds.refetch();
+            if (canReconcile) void reconciliation.refetch();
+            onChanged();
+          }}
+          onUnauthorized={onUnauthorized}
+        />
+      )}
       <Descriptions
         column={{ xs: 1, sm: 2, md: 3 }}
         size="small"
@@ -285,9 +312,7 @@ export function RefundPanel({
         </Descriptions.Item>
       </Descriptions>
       <Typography.Paragraph type="secondary" style={{ marginTop: 8 }}>
-        退款与冲正按原收款月份回记
-        {latestReceiptMonth ? `（当前收款月份 ${latestReceiptMonth}）` : ""}
-        ；该月已锁定需先在财务锁月解锁，系统不会改记到当月。
+        退课、退回账户和确认付款分别按业务发生月份记账。冲正另须核对原单月份和操作日是否开放。
       </Typography.Paragraph>
       {error ? (
         <Alert title={error} type="error" showIcon style={{ marginTop: 8 }} />
@@ -343,6 +368,7 @@ export function RefundPanel({
           onUnauthorized={onUnauthorized}
           onSaved={() => {
             setFeeRefund(false);
+            refreshReturns();
             void fees.refetch();
             if (canReadFunds) void balance.refetch();
             if (canReconcile) void reconciliation.refetch();
@@ -383,35 +409,62 @@ export function RefundPanel({
                     </Tag>
                   ),
                 },
+                { title: "原渠道", dataIndex: "channel" },
+                { title: "收款人", dataIndex: "payee" },
                 { title: "凭据", dataIndex: "reference" },
                 {
                   title: "操作",
                   key: "actions",
                   render: (_: unknown, refund: CashRefundView) => (
                     <Space wrap>
-                      {refund.status === "PREPARED" && canPayRefund ? (
+                      {refund.status === "UNKNOWN" &&
+                      canReconcileRefund &&
+                      canPayRefund ? (
+                        <Button size="small" onClick={() => setPaying(refund)}>
+                          核实结果
+                        </Button>
+                      ) : (refund.status === "PREPARED" ||
+                          refund.status === "FAILED") &&
+                        canPayRefund ? (
                         <>
                           <Button
                             size="small"
                             onClick={() => setPaying(refund)}
                           >
-                            确认已付
+                            登记支付结果
                           </Button>
                           <Button
                             size="small"
                             danger
                             onClick={() => void cancelRefund(refund)}
                           >
-                            取消
+                            确认未付并取消
                           </Button>
                         </>
                       ) : refund.status === "PAID" && refund.id ? (
-                        <Button
-                          size="small"
-                          onClick={() => setDocumentId(refund.id)}
-                        >
-                          退款凭证
-                        </Button>
+                        <>
+                          <Button
+                            size="small"
+                            onClick={() => setDocumentId(refund.id)}
+                          >
+                            退款凭证
+                          </Button>
+                          {refund.recoveryReceiptId ? (
+                            <Tag color="green">已追回</Tag>
+                          ) : (
+                            canReconcileRefund && (
+                              <RecoveryButton
+                                refund={refund}
+                                receipts={receipts}
+                                onChanged={() => {
+                                  void refunds.refetch();
+                                  onChanged();
+                                }}
+                                onUnauthorized={onUnauthorized}
+                              />
+                            )
+                          )}
+                        </>
                       ) : null}
                       {refund.id ? (
                         <BusinessAttachmentButton
@@ -498,12 +551,15 @@ export function RefundPanel({
       />
       {cancelling ? (
         <CancelHoursModal
+          canOverride={canOverride}
+          canReadApproval={reversalAllowed?.("APPROVAL_READ") ?? true}
           enrollmentId={enrollmentId}
           schoolId={schoolId}
           courses={courses}
           onCancel={() => setCancelling(false)}
           onDone={() => {
             setCancelling(false);
+            refreshReturns();
             if (canReadFunds) void balance.refetch();
             if (canReadFunds) void refunds.refetch();
             if (canReconcile) void reconciliation.refetch();
@@ -554,6 +610,8 @@ export function RefundPanel({
 }
 
 export function CancelHoursModal({
+  canReadApproval = true,
+  canOverride = false,
   enrollmentId,
   schoolId,
   courses = [],
@@ -561,6 +619,8 @@ export function CancelHoursModal({
   onDone,
   onError,
 }: {
+  canOverride?: boolean;
+  canReadApproval?: boolean;
   enrollmentId: string;
   schoolId?: string;
   courses?: components["schemas"]["CourseView"][];
@@ -571,7 +631,11 @@ export function CancelHoursModal({
   const [busy, setBusy] = useState(false);
   const [approvalId, setApprovalId] = useState<string>();
   const [form] = Form.useForm();
-  const approvals = useRefundApprovals(schoolId, enrollmentId, "REFUND_HOURS");
+  const approvals = useRefundApprovals(
+    canReadApproval ? schoolId : undefined,
+    enrollmentId,
+    "REFUND_HOURS",
+  );
 
   async function save() {
     let values;
@@ -580,10 +644,14 @@ export function CancelHoursModal({
     } catch {
       return;
     }
+    if (values.amount != null && (!approvalId || !values.reason?.trim())) {
+      onError("特殊退费需填写原因并选择他人已批准的审批单。");
+      return;
+    }
     setBusy(true);
     try {
       const token = await csrf();
-      const { response } = await api.POST(
+      const { response, error } = await api.POST(
         "/api/funds/enrollments/{id}/cancel-hours",
         {
           params: { path: { id: enrollmentId } },
@@ -592,14 +660,28 @@ export function CancelHoursModal({
             requestId: newRequestId(),
             hours: String(values.hours),
             reason: values.reason || undefined,
-            curriculumId: values.curriculumId || undefined,
-            amount: values.amount == null ? undefined : String(values.amount),
+            curriculumId:
+              values.curriculumId ||
+              (courses.length === 1 ? courses[0].curriculumId : undefined),
+            amount:
+              !canOverride || values.amount == null
+                ? undefined
+                : String(values.amount),
             approvalId: approvalId ?? undefined,
           },
         },
       );
       if (response.status === 409) {
-        onError("可退课时不足或请求重复，请核对后再提交。");
+        const code = (error as { code?: string } | undefined)?.code;
+        onError(
+          code === "PERIOD_LOCKED"
+            ? "退课当月已锁定。"
+            : code === "REFUND_SOURCE_UNCLEAR"
+              ? "历史消费或退课无法归属课程，请交财务复核。"
+              : code?.startsWith("APPROVAL_")
+                ? "请核对审批单的申请人、金额和审批状态。"
+                : "请核对可退课时、退费上限及重复请求。",
+        );
         return;
       }
       if (!response.ok) {
@@ -641,30 +723,39 @@ export function CancelHoursModal({
           <Input maxLength={200} disabled={busy} />
         </Form.Item>
         {courses.length > 1 ? (
-          <Form.Item label="退哪门课程（模式 2/3/5 必填）" name="curriculumId">
+          <Form.Item
+            label="退哪门课程"
+            name="curriculumId"
+            rules={[{ required: true, message: "请选择课程" }]}
+          >
             <Select
               allowClear
               options={courses.map((course) => ({
                 value: course.curriculumId,
-                label: `${course.curriculumName}（剩 ${course.hours} 课时 / ${course.amount} 元）`,
+                label: course.curriculumName,
               }))}
               disabled={busy}
-              placeholder="按总额退课时可留空"
+              placeholder="请选择本次退课的课程"
             />
           </Form.Item>
         ) : null}
-        <Form.Item
-          label="自定义退费额（元，可空）"
-          name="amount"
-          extra="模式 4/5 用它重算退课后单价"
-        >
-          <InputNumber
-            min={0.01}
-            precision={2}
-            style={{ width: "100%" }}
-            disabled={busy}
-          />
-        </Form.Item>
+        <Typography.Paragraph type="secondary">
+          默认按课程优惠后成交价与原购课时计算，最后一次扣除已消费和已退金额后结清。
+        </Typography.Paragraph>
+        {canOverride && (
+          <Form.Item
+            label="自定义退费额（元，可空）"
+            name="amount"
+            extra="改高或改低均需说明原因并由他人审批。"
+          >
+            <InputNumber
+              min={0.01}
+              precision={2}
+              style={{ width: "100%" }}
+              disabled={busy}
+            />
+          </Form.Item>
+        )}
         {approvals.error && (
           <Alert
             type="warning"
@@ -675,27 +766,46 @@ export function CancelHoursModal({
           />
         )}
         <Form.Item label="已批准的审批单（策略要求时必填）">
-          <Select
-            allowClear
-            value={approvalId}
-            onChange={(value) => setApprovalId(value)}
-            loading={approvals.isFetching}
-            options={(approvals.isSuccess ? approvals.data : []).map(
-              (item) => ({
-                value: item.id,
-                label: `${item.amount} 元 / ${item.reason ?? "无原因"}`,
-              }),
-            )}
-            placeholder="无需审批时可留空"
-            disabled={busy}
-            notFoundContent={
-              approvals.error
-                ? "审批单读取失败"
-                : approvals.isFetching
-                  ? "正在读取审批单…"
-                  : "没有可用的已批准审批单"
-            }
-          />
+          {!canReadApproval ? (
+            <Input
+              placeholder="填写已批准的审批单编号，免批可留空"
+              value={approvalId}
+              onChange={(e) =>
+                setApprovalId(e.target.value.trim() || undefined)
+              }
+              disabled={busy}
+            />
+          ) : (
+            <Select
+              allowClear
+              value={approvalId}
+              onChange={(value) => setApprovalId(value)}
+              loading={approvals.isFetching}
+              options={(approvals.isSuccess ? approvals.data : []).map(
+                (item) => ({
+                  value: item.id,
+                  label: [
+                    item.amount + " 元",
+                    item.requestedHours ? item.requestedHours + " 课时" : null,
+                    courses.find((c) => c.curriculumId === item.refundSubjectId)
+                      ?.curriculumName,
+                    item.reason,
+                  ]
+                    .filter(Boolean)
+                    .join(" / "),
+                }),
+              )}
+              placeholder="无需审批时可留空"
+              disabled={busy}
+              notFoundContent={
+                approvals.error
+                  ? "审批单读取失败"
+                  : approvals.isFetching
+                    ? "正在读取审批单…"
+                    : "没有可用的已批准审批单"
+              }
+            />
+          )}
         </Form.Item>
         <Button
           type="primary"
@@ -703,7 +813,8 @@ export function CancelHoursModal({
           loading={busy}
           disabled={
             busy ||
-            (!!approvalId &&
+            (canReadApproval &&
+              !!approvalId &&
               (!approvals.isSuccess ||
                 !approvals.data.some((item) => item.id === approvalId)))
           }
@@ -717,7 +828,6 @@ export function CancelHoursModal({
 
 export function PrepareRefundModal({
   enrollmentId,
-  schoolId,
   available,
   receipts = [],
   onCancel,
@@ -733,11 +843,8 @@ export function PrepareRefundModal({
   onError: (message: string) => void;
 }) {
   const [busy, setBusy] = useState(false);
-  const [approvalId, setApprovalId] = useState<string>();
-  const [sourceReceiptId, setSourceReceiptId] = useState<string>();
   const request = useRef<{ key: string; id: string } | null>(null);
   const [form] = Form.useForm();
-  const approvals = useRefundApprovals(schoolId, enrollmentId, "CASH_REFUND");
 
   async function save() {
     let values;
@@ -750,137 +857,141 @@ export function PrepareRefundModal({
     try {
       const token = await csrf();
       const amount = String(values.amount);
-      const key = JSON.stringify([amount, approvalId, sourceReceiptId]);
+      const refundSources = values.sources.map(
+        (x: { receiptId: string; amount: number }) => ({
+          receiptId: x.receiptId,
+          amount: String(x.amount),
+        }),
+      );
+      const key = JSON.stringify([
+        amount,
+        refundSources,
+        values.payee,
+        values.reason,
+      ]);
       if (request.current?.key !== key)
         request.current = { key, id: newRequestId() };
-      const { response, error: problem } = await api.POST(
-        "/api/funds/refunds",
-        {
-          headers: { [token.headerName!]: token.token! },
-          body: {
-            requestId: request.current.id,
-            enrollmentId,
-            amount,
-            approvalId,
-            sourceReceiptId,
-          },
+      const { response, error } = await api.POST("/api/approval/requests", {
+        headers: { [token.headerName!]: token.token! },
+        body: {
+          requestId: request.current.id,
+          enrollmentId,
+          amount,
+          action: "CASH_REFUND",
+          reason: values.reason,
+          payee: values.payee,
+          refundSources,
         },
-      );
-      if (response.status === 409) {
-        const details = (problem ??
-          (await response.json().catch(() => null))) as {
-          code?: string;
-        } | null;
-        onError(
-          details?.code === "APPROVAL_REQUIRED"
-            ? "该金额超过免批额度：请先申请并取得审批，再引用审批单准备退款。"
-            : businessError(details, "可用余额不足或请求重复，请核对后重试。"),
-        );
-        return;
-      }
+      });
       if (!response.ok) {
-        onError("准备退款失败，请核对现金退款权限。");
+        const code = (error as { code?: string } | undefined)?.code;
+        onError(
+          response.status === 403
+            ? "无本校退款申请权限。"
+            : code === "REFUND_SOURCE_TOTAL_MISMATCH"
+              ? "来源合计必须与申请金额一致。"
+              : "退款申请未成功，请核对原单、可退余额和审批配置。",
+        );
         return;
       }
       onDone();
     } catch {
-      onError("无法获取安全令牌或网络中断，请重试。");
+      onError("提交结果不明，请先刷新退款记录核实。");
     } finally {
       setBusy(false);
     }
   }
-
   return (
     <Modal
-      title="准备现金退款"
       open
-      onCancel={onCancel}
-      mask={{ closable: false }}
-      keyboard={!busy}
-      closable={!busy}
+      title="申请对外退款"
       footer={null}
+      onCancel={onCancel}
+      closable={!busy}
+      mask={{ closable: false }}
     >
-      <Typography.Text type="secondary">
-        当前可用余额：{available}
-      </Typography.Text>
-      <Form form={form} layout="vertical">
+      <Alert
+        type="info"
+        title={
+          "当前可用 " +
+          available +
+          " 元。提交即冻结，审批通过后按原渠道分笔办理。"
+        }
+        description="仅退给已核实的原付款人。单位款须退原单位，渠道或收款人变更请交财务专项审核。"
+      />
+      <Form form={form} layout="vertical" initialValues={{ sources: [{}] }}>
         <Form.Item
-          label="退款金额（元）"
+          name="payee"
+          label="已核实的原付款人或单位"
+          rules={[{ required: true, whitespace: true }]}
+        >
+          <Input maxLength={100} />
+        </Form.Item>
+        <Form.Item
+          name="reason"
+          label="退款原因及核验依据"
+          rules={[{ required: true, whitespace: true }]}
+        >
+          <Input maxLength={200} />
+        </Form.Item>
+        <Form.Item
           name="amount"
-          rules={[{ required: true, message: "请输入金额" }]}
+          label="申请总金额"
+          rules={[{ required: true }]}
         >
-          <InputNumber
-            min={0.01}
-            precision={2}
-            style={{ width: "100%" }}
-            disabled={busy}
-          />
+          <InputNumber min={0.01} precision={2} />
         </Form.Item>
-        {receipts.length ? (
-          <Form.Item label="原收款">
-            <Select
-              allowClear
-              value={sourceReceiptId}
-              onChange={setSourceReceiptId}
-              options={receipts
-                .filter(
-                  (item) =>
-                    item.status === "CONFIRMED" &&
-                    Number(item.availableAmount) > 0,
-                )
-                .map((item) => ({
-                  value: item.id,
-                  label: `${item.occurredOn} · 实收 ${item.amount} 元 · 可退 ${item.availableAmount} 元`,
-                }))}
-              placeholder="有多笔关联收据时请选择来源"
-              disabled={busy}
-            />
-          </Form.Item>
-        ) : null}
-        {approvals.error && (
-          <Alert
-            type="warning"
-            title={approvals.error.message}
-            action={
-              <Button onClick={() => void approvals.refetch()}>重试</Button>
-            }
-          />
-        )}
-        <Form.Item label="已批准的审批单（策略要求时必填）">
-          <Select
-            allowClear
-            value={approvalId}
-            onChange={(value) => setApprovalId(value)}
-            loading={approvals.isFetching}
-            options={(approvals.isSuccess ? approvals.data : []).map(
-              (item) => ({
-                value: item.id,
-                label: `${item.amount} 元 / ${item.reason ?? "无原因"}`,
-              }),
-            )}
-            placeholder="无需审批时可留空"
-            disabled={busy}
-            notFoundContent={
-              approvals.error
-                ? "审批单读取失败"
-                : approvals.isFetching
-                  ? "正在读取审批单…"
-                  : "没有可用的已批准审批单"
-            }
-          />
-        </Form.Item>
-        <Button
-          type="primary"
-          onClick={() => void save()}
-          loading={busy}
-          disabled={
-            busy ||
-            (!!approvalId &&
-              (!approvals.isSuccess ||
-                !approvals.data.some((item) => item.id === approvalId)))
-          }
-        >
-          冻结并生成退款单
+        <Form.List name="sources">
+          {(fields, { add, remove }) => (
+            <>
+              {fields.map((field) => (
+                <div key={field.key}>
+                  <Form.Item
+                    name={[field.name, "receiptId"]}
+                    label="原收款"
+                    rules={[{ required: true }]}
+                  >
+                    <Select
+                      options={receipts
+                        .filter(
+                          (r) =>
+                            r.status === "CONFIRMED" &&
+                            r.purpose !== "DEPOSIT" &&
+                            Number(r.availableAmount) > 0,
+                        )
+                        .map((r) => ({
+                          value: r.id,
+                          label:
+                            r.occurredOn +
+                            " " +
+                            r.method +
+                            " 可退 " +
+                            r.availableAmount +
+                            " 元 · " +
+                            r.id?.slice(-6),
+                        }))}
+                    />
+                  </Form.Item>
+                  <Space>
+                    <Form.Item
+                      name={[field.name, "amount"]}
+                      label="本来源金额"
+                      rules={[{ required: true }]}
+                    >
+                      <InputNumber min={0.01} precision={2} />
+                    </Form.Item>
+                    {fields.length > 1 && (
+                      <Button onClick={() => remove(field.name)}>移除</Button>
+                    )}
+                  </Space>
+                </div>
+              ))}
+              <Button onClick={() => add()}>添加来源</Button>
+            </>
+          )}
+        </Form.List>
+        <Button type="primary" loading={busy} onClick={() => void save()}>
+          提交审批并冻结
         </Button>
       </Form>
     </Modal>
@@ -911,13 +1022,27 @@ export function ConfirmPaidModal({
     setBusy(true);
     try {
       const token = await csrf();
-      const { response } = await api.POST("/api/funds/refunds/{id}/confirm", {
-        params: { path: { id: refund.id! } },
-        headers: { [token.headerName!]: token.token! },
-        body: { expectedVersion: refund.version, reference: values.reference },
-      });
+      const { response, error } = await api.POST(
+        "/api/funds/refunds/{id}/confirm",
+        {
+          params: { path: { id: refund.id! } },
+          headers: { [token.headerName!]: token.token! },
+          body: {
+            expectedVersion: refund.version,
+            reference: values.reference,
+            result: values.result === "PAID" ? undefined : values.result,
+          },
+        },
+      );
       if (response.status === 409) {
-        onError("退款单状态已变化，请刷新后再确认。");
+        const code = (error as { code?: string } | undefined)?.code;
+        onError(
+          code === "REFUND_ROLE_CONFLICT"
+            ? "本单申请人或审批人不能办理付款，请更换经办人。"
+            : code === "PERIOD_LOCKED"
+              ? "付款所属月份已锁定。"
+              : "状态已变化，请刷新核对，切勿重复付款。",
+        );
         return;
       }
       if (!response.ok) {
@@ -926,7 +1051,7 @@ export function ConfirmPaidModal({
       }
       onDone();
     } catch {
-      onError("无法获取安全令牌或网络中断，请重试。");
+      onError("提交结果不明，请先刷新并核对流水，不要重复付款。");
     } finally {
       setBusy(false);
     }
@@ -934,7 +1059,7 @@ export function ConfirmPaidModal({
 
   return (
     <Modal
-      title={`确认已支付 ${refund.amount} 元`}
+      title={`登记退款结果 ${refund.amount} 元`}
       open
       onCancel={onCancel}
       mask={{ closable: false }}
@@ -945,10 +1070,34 @@ export function ConfirmPaidModal({
       <Alert
         type="warning"
         showIcon
-        title="只在现金已实际交付后确认"
-        description="确认后账户扣减并记录现金退出；结果不确定时先核实单据，不要重复提交。"
+        title="按真实支付结果登记"
+        description="只有支付成功才扣减账户。支付失败或结果不明继续冻结，结果不明时禁止重付。"
       />
       <Form form={form} layout="vertical" style={{ marginTop: 12 }}>
+        <Typography.Paragraph>
+          {refund.channel} · {refund.payee}
+        </Typography.Paragraph>
+        <Form.Item
+          label="核实结果"
+          name="result"
+          rules={[{ required: true }]}
+          initialValue={refund.status === "UNKNOWN" ? undefined : "PAID"}
+        >
+          <Select
+            options={
+              refund.status === "UNKNOWN"
+                ? [
+                    { value: "VERIFIED_PAID", label: "对账已支付" },
+                    { value: "VERIFIED_UNPAID", label: "对账确认未付" },
+                  ]
+                : [
+                    { value: "PAID", label: "已实际支付" },
+                    { value: "FAILED", label: "支付失败，保留冻结" },
+                    { value: "UNKNOWN", label: "结果不明，冻结待查" },
+                  ]
+            }
+          />
+        </Form.Item>
         <Form.Item
           label="支付凭据"
           name="reference"
@@ -964,7 +1113,7 @@ export function ConfirmPaidModal({
           loading={busy}
           disabled={busy}
         >
-          确认已付
+          保存支付结果
         </Button>
       </Form>
     </Modal>
@@ -989,5 +1138,331 @@ export function BalanceView({
         {balance?.available ?? "—"}
       </Descriptions.Item>
     </Descriptions>
+  );
+}
+
+type Correction = components["schemas"]["HoursReversal"];
+const correctionSteps = [
+  "申请冲正",
+  "业务核实",
+  "财务审批",
+  "执行冲正",
+  "已冲正",
+];
+function HoursCorrections({
+  id,
+  allowed,
+  onChanged,
+  onUnauthorized,
+}: {
+  id: string;
+  allowed: (code: string) => boolean;
+  onChanged: () => void;
+  onUnauthorized: () => void;
+}) {
+  const [row, setRow] = useState<Correction>();
+  const [closure, setClosure] = useState("");
+  const [note, setNote] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState("");
+  const list = useQuery({
+    queryKey: ["hours-reversals", id],
+    queryFn: async ({ signal }) => {
+      const { response, data } = await api.GET(
+        "/api/funds/enrollments/{id}/hours-reversals",
+        { params: { path: { id } }, signal },
+      );
+      if (response.status === 401) onUnauthorized();
+      if (!response.ok || !data) throw new Error("冲正记录读取失败");
+      return data;
+    },
+  });
+  async function advance(item: Correction) {
+    setBusy(true);
+    setError("");
+    try {
+      const token = await csrf();
+      const { response, error } = await api.POST(
+        "/api/funds/enrollments/{id}/hours-reversals/{original}",
+        {
+          params: { path: { id, original: item.id! } },
+          headers: { [token.headerName!]: token.token! },
+          body: {
+            action:
+              closure ||
+              ["SUBMIT", "VERIFY", "APPROVE", "EXECUTE"][item.stage!],
+            attempt: item.attempt ?? 1,
+            note,
+          },
+        },
+      );
+      if (response.status === 401) {
+        onUnauthorized();
+        return;
+      }
+      if (!response.ok) {
+        const reasons: Record<string, string> = {
+          REVERSAL_STAGE_CHANGED: "办理进度已变化，请关闭窗口后重新查看。",
+          REVERSAL_INDEPENDENCE_REQUIRED: "请由未参与前序操作的独立人员办理。",
+          REVERSAL_PAYMENT_BLOCKED:
+            "请先终止未付退款并解冻，已支付的款项须专项处理。",
+          REVERSAL_DEPENDENCIES_CHANGED:
+            "退课后发生消课、转班或资金变动，请先核实关联业务。",
+          REFUND_SOURCE_INSUFFICIENT: "原收款或可用余额不足。",
+        };
+        setError(
+          reasons[(error as { code?: string } | undefined)?.code ?? ""] ??
+            "办理失败，请核实会计期间、权限和原收款。",
+        );
+        return;
+      }
+      setRow(undefined);
+      onChanged();
+    } catch (e) {
+      if (e instanceof SessionExpired) onUnauthorized();
+      else setError("未确认办理结果，请刷新记录后核实。");
+    } finally {
+      setBusy(false);
+      void list.refetch();
+    }
+  }
+  if (list.error)
+    return (
+      <Alert
+        type="warning"
+        title={list.error.message}
+        action={<Button onClick={() => void list.refetch()}>重试</Button>}
+      />
+    );
+  if (!list.data?.length) return null;
+  return (
+    <>
+      <Typography.Title level={5}>退课与项目退费冲正</Typography.Title>
+      <Table<Correction>
+        rowKey="id"
+        size="small"
+        pagination={{ pageSize: 4 }}
+        dataSource={list.data}
+        columns={[
+          {
+            title: "原单类型",
+            render: (_, r) => (r.kind === "SERVICE" ? "项目退费" : "退课"),
+          },
+          { title: "退费日期", dataIndex: "date" },
+          { title: "课时", dataIndex: "hours" },
+          { title: "退费金额（元）", dataIndex: "amount" },
+          { title: "回到账户（元）", dataIndex: "released" },
+          {
+            title: "下一步",
+            render: (_, r) => {
+              const stage = r.stage!;
+              const available =
+                stage < 4 &&
+                allowed(
+                  [
+                    "REFUND_APPLY",
+                    "HOURS_REVERSAL_VERIFY",
+                    "HOURS_REVERSAL_APPROVE",
+                    "HOURS_REVERSAL_EXECUTE",
+                  ][stage],
+                );
+              const open = (action = "") => {
+                setRow(r);
+                setNote("");
+                setError("");
+                setClosure(action);
+              };
+              return (
+                <Space wrap>
+                  {available ? (
+                    <Button onClick={() => open()}>
+                      {correctionSteps[stage]}
+                    </Button>
+                  ) : (
+                    correctionSteps[stage]
+                  )}
+                  {(stage === 1 || stage === 2) && (
+                    <>
+                      {available && (
+                        <Button
+                          danger
+                          onClick={() =>
+                            open(
+                              stage === 1 ? "REJECT_VERIFY" : "REJECT_APPROVE",
+                            )
+                          }
+                        >
+                          驳回
+                        </Button>
+                      )}
+                      {allowed("REFUND_APPLY") && (
+                        <Button onClick={() => open("WITHDRAW")}>
+                          撤回本人申请
+                        </Button>
+                      )}
+                    </>
+                  )}
+                  {stage === 0 && r.lastOutcome && (
+                    <Typography.Text type="secondary">
+                      {r.lastOutcome === "REJECT" ? "上次驳回" : "上次撤回"} ·{" "}
+                      {r.lastReason}
+                    </Typography.Text>
+                  )}
+                </Space>
+              );
+            },
+          },
+        ]}
+      />
+      <Modal
+        open={!!row}
+        title={
+          closure
+            ? closure === "WITHDRAW"
+              ? "撤回本人申请"
+              : "驳回冲正申请"
+            : correctionSteps[row?.stage ?? 0]
+        }
+        confirmLoading={busy}
+        okButtonProps={{ disabled: !note.trim() }}
+        okText="确认办理"
+        onOk={() => row && void advance(row)}
+        onCancel={() => setRow(undefined)}
+      >
+        <p>
+          {row?.kind === "SERVICE" ? "项目退费" : "退课"}原单 {row?.id}
+        </p>
+        <p>
+          整笔恢复{" "}
+          {row?.kind === "SERVICE"
+            ? "项目应收（已发生的额外消费保留）"
+            : row?.hours + " 课时和应收"}{" "}
+          {row?.amount} 元，按原收款恢复分配 {row?.released} 元。
+        </p>
+        {row?.proof && <p>申请凭据 · {row.proof}</p>}
+        <Input.TextArea
+          maxLength={200}
+          placeholder={
+            closure
+              ? "填写终止原因"
+              : row?.stage === 0
+                ? "填写冲正原因和凭证编号"
+                : "填写核实依据或办理意见"
+          }
+          value={note}
+          onChange={(e) => setNote(e.target.value)}
+        />
+        {error && <Alert type="error" title={error} />}
+      </Modal>
+    </>
+  );
+}
+
+function RecoveryButton({
+  refund,
+  receipts,
+  onChanged,
+  onUnauthorized,
+}: {
+  refund: components["schemas"]["CashRefundView"];
+  receipts: components["schemas"]["Receipt"][];
+  onChanged: () => void;
+  onUnauthorized: () => void;
+}) {
+  const [open, setOpen] = useState(false);
+  const [receipt, setReceipt] = useState<string>();
+  const [proof, setProof] = useState("");
+  const [error, setError] = useState("");
+  const [busy, setBusy] = useState(false);
+  async function confirm() {
+    if (!receipt || !proof.trim() || !refund.id) return;
+    setBusy(true);
+    try {
+      const t = await csrf();
+      const { response } = await api.POST("/api/funds/refunds/{id}/recovery", {
+        params: { path: { id: refund.id } },
+        headers: { [t.headerName!]: t.token! },
+        body: { receiptId: receipt, proof },
+      });
+      if (response.status === 401) {
+        onUnauthorized();
+        return;
+      }
+      if (!response.ok) {
+        setError(
+          "核实未通过，请核对原付款人、独立对账权限、收款时间及金额，检查有无重复关联。",
+        );
+        return;
+      }
+      setOpen(false);
+      onChanged();
+    } catch (e) {
+      if (e instanceof SessionExpired) onUnauthorized();
+      else setError("请刷新核对追回记录。");
+    } finally {
+      setBusy(false);
+    }
+  }
+  return (
+    <>
+      <Button
+        size="small"
+        onClick={() => {
+          setReceipt(undefined);
+          setProof("");
+          setError("");
+          setOpen(true);
+        }}
+      >
+        核实追回
+      </Button>
+      <Modal
+        title="关联实际追回的收款"
+        open={open}
+        confirmLoading={busy}
+        onCancel={() => setOpen(false)}
+        onOk={() => void confirm()}
+        okText="确认关联"
+        okButtonProps={{ disabled: !receipt || !proof.trim() }}
+      >
+        <p>
+          已付款 {refund.amount}{" "}
+          元。请先登记实际收回的款项，再由独立对账人核对原付款人和凭证。关联不会重复入账。
+        </p>
+        <Select
+          style={{ width: "100%" }}
+          aria-label="追回收款单"
+          placeholder="选择足额、未分配的追回收款"
+          value={receipt}
+          onChange={setReceipt}
+          options={receipts
+            .filter(
+              (r) =>
+                r.id !== refund.sourceReceiptId &&
+                r.studentId === refund.studentId &&
+                r.status === "CONFIRMED" &&
+                r.purpose !== "DEPOSIT" &&
+                Number(r.amount) === Number(refund.amount) &&
+                Number(r.availableAmount) === Number(r.amount),
+            )
+            .map((r) => ({
+              label: [
+                r.occurredOn,
+                r.methodLabel ?? r.method,
+                r.amount,
+                r.id,
+              ].join(" · "),
+              value: r.id!,
+            }))}
+        />
+        <Input.TextArea
+          value={proof}
+          onChange={(e) => setProof(e.target.value)}
+          placeholder="填写实际追回凭证及核实依据"
+          maxLength={200}
+        />
+        {error && <Alert type="error" title={error} />}
+      </Modal>
+    </>
   );
 }

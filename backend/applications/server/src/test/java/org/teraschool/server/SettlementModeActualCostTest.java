@@ -29,10 +29,17 @@ import org.teraschool.teaching.api.*;
  */
 @SpringBootTest(webEnvironment = SpringBootTest.WebEnvironment.RANDOM_PORT)
 class SettlementModeActualCostTest {
+  @Autowired org.teraschool.approval.api.ApprovalCommands refundApprovals;
+
+  UUID approvedAction(EnrollmentView enrollment, String amount, String action) {
+    return RefundFixture.approved(refundApprovals, TENANT, SCHOOL, enrollment.id(), amount, action);
+  }
+
   static final UUID TENANT = UUID.randomUUID(),
       SCHOOL = UUID.randomUUID(),
       CHINESE = UUID.randomUUID(),
       PRODUCT = UUID.randomUUID(),
+      REVIEWER = UUID.randomUUID(),
       OPS = UUID.randomUUID();
   static final String PASSWORD = UUID.randomUUID().toString();
 
@@ -80,6 +87,12 @@ class SettlementModeActualCostTest {
         TENANT,
         "actual-ops",
         encoder.encode(PASSWORD));
+    update(
+        "insert into identity.account(id,tenant_id,login,password_hash) values (?,?,?,?)",
+        REVIEWER,
+        TENANT,
+        "actual-review",
+        encoder.encode(PASSWORD));
     for (var action :
         new String[] {
           "PRODUCT_READ",
@@ -97,6 +110,7 @@ class SettlementModeActualCostTest {
           "ATTENDANCE_RECORD",
           "LESSON_CLOSE",
           "REFUND_READ",
+          "REFUND_OVERRIDE",
           "REFUND_APPLY"
         })
       update(
@@ -236,14 +250,20 @@ class SettlementModeActualCostTest {
     return asActor(OPS, () -> teachingQueries.reconciliation(enrollment.id())).consumedAmount();
   }
 
-  RefundResult refund(EnrollmentView enrollment, String hours, String amount) {
+  UUID approved(EnrollmentView enrollment, String amount, String hours) {
+    return RefundFixture.override(
+        refundApprovals, TENANT, SCHOOL, OPS, enrollment.id(), amount, null, hours);
+  }
+
+  RefundResult refund(EnrollmentView enrollment, String hours, String amount) throws Exception {
+    var approval = approved(enrollment, amount, hours);
     return asActor(
         OPS,
         () ->
             funds.cancelHoursAndReturnToAccount(
                 enrollment.id(),
                 new CancelHoursAndReturnCommand(
-                    UUID.randomUUID(), hours, "退课", null, null, amount)));
+                    UUID.randomUUID(), hours, "退课", approval, null, amount)));
   }
 
   @Test
@@ -261,7 +281,9 @@ class SettlementModeActualCostTest {
   void refundRequestFingerprintIncludesAmountCourseAndApproval() throws Exception {
     var enrollment = enrollment(4);
     var requestId = UUID.randomUUID();
-    var initial = new CancelHoursAndReturnCommand(requestId, "1.00", "防重摘要", null, null, "8.00");
+    var initial =
+        new CancelHoursAndReturnCommand(
+            requestId, "1.00", "防重摘要", approved(enrollment, "8.00", "1.00"), null, "8.00");
     var result = asActor(OPS, () -> funds.cancelHoursAndReturnToAccount(enrollment.id(), initial));
     assertThat(asActor(OPS, () -> funds.cancelHoursAndReturnToAccount(enrollment.id(), initial)))
         .isEqualTo(result);
@@ -286,7 +308,7 @@ class SettlementModeActualCostTest {
         org.junit.jupiter.params.provider.Arguments.of(2, "10.00", "20.00"),
         org.junit.jupiter.params.provider.Arguments.of(3, "10.00", "20.00"),
         org.junit.jupiter.params.provider.Arguments.of(4, "8.00", "16.00"),
-        org.junit.jupiter.params.provider.Arguments.of(5, "10.00", "20.00"));
+        org.junit.jupiter.params.provider.Arguments.of(5, "10.00", "20.50"));
   }
 
   @ParameterizedTest
@@ -318,17 +340,11 @@ class SettlementModeActualCostTest {
     assertThat(consume(enrollment, "1.00")).isEqualTo(expectedBeforeRefund);
     var command =
         new CancelHoursAndReturnCommand(
-            UUID.randomUUID(),
-            "10.00",
-            "同组模式算例部分退课",
-            null,
-            mode == 1 || mode == 4 ? null : CHINESE,
-            null);
+            UUID.randomUUID(), "10.00", "同组模式算例部分退课", null, CHINESE, null);
     var refund = asActor(OPS, () -> funds.cancelHoursAndReturnToAccount(enrollment.id(), command));
-    // 模式 1/4 按「价格 − 优惠」的净单价退，模式 2/3/5 按课程行金额退，两者单价口径不同。
-    var unitRefund = mode == 1 || mode == 4;
-    var expectedRefund = unitRefund ? "80.00" : "100.00";
-    var expectedNet = unitRefund ? "720.00" : "700.00";
+    // 退课统一按原课程净价，消费仍按冻结模式。
+    var expectedRefund = "80.00";
+    var expectedNet = "720.00";
     assertThat(refund.amount()).isEqualTo(expectedRefund);
     assertThat(refund.netAmount()).isEqualTo(expectedNet);
     assertThat(refund.hours()).isEqualTo("10.00");
@@ -362,6 +378,7 @@ class SettlementModeActualCostTest {
   @Test
   void modeFiveUsesNetCourseAmount() throws Exception {
     var enrollment = enrollment(5);
+    var approval = approved(enrollment, "200.00", "50.00");
     var refunded =
         asActor(
             OPS,
@@ -369,7 +386,7 @@ class SettlementModeActualCostTest {
                 funds.cancelHoursAndReturnToAccount(
                     enrollment.id(),
                     new CancelHoursAndReturnCommand(
-                        UUID.randomUUID(), "50.00", "退课", null, CHINESE, "200.00")));
+                        UUID.randomUUID(), "50.00", "退课", approval, CHINESE, "200.00")));
     assertThat(refunded.amount()).isEqualTo("200.00");
     assertThat(consume(enrollment, "1.00")).isEqualTo("16.00");
   }
@@ -444,7 +461,14 @@ class SettlementModeActualCostTest {
     // 再退 10 小时、200 元后，总价 600 / 净课时 90 = 6.67 元/课时。
     assertThat(consumePartial(enrollment, "1.00", 30)).isEqualTo("4.00");
     var request =
-        new CancelHoursAndReturnCommand(UUID.randomUUID(), "10.00", "组合算例退课", null, null, "200.00");
+        new CancelHoursAndReturnCommand(
+            UUID.randomUUID(),
+            "10.00",
+            "组合算例退课",
+            RefundFixture.override(
+                refundApprovals, TENANT, SCHOOL, OPS, enrollment.id(), "200.00", CHINESE, "10.00"),
+            CHINESE,
+            "200.00");
     var result = asActor(OPS, () -> funds.cancelHoursAndReturnToAccount(enrollment.id(), request));
     assertThat(asActor(OPS, () -> funds.cancelHoursAndReturnToAccount(enrollment.id(), request)))
         .isEqualTo(result);
@@ -543,7 +567,51 @@ class SettlementModeActualCostTest {
         .isInstanceOf(EnrollmentConflict.class)
         .hasMessage("SERVICE_FEE_ITEM_REQUIRED");
     var request =
-        new RefundServiceFeeCommand(UUID.randomUUID(), "10", "5", "材料已用", null, material.id());
+        new RefundServiceFeeCommand(
+            UUID.randomUUID(),
+            "10",
+            "5",
+            "材料已用",
+            RefundFixture.approved(
+                refundApprovals,
+                TENANT,
+                SCHOOL,
+                enrollment.id(),
+                "10",
+                "SERVICE_FEE_REFUND",
+                material.id(),
+                "5"),
+            material.id());
+    assertThatThrownBy(
+            () ->
+                asActor(
+                    OPS,
+                    () ->
+                        funds.refundServiceFee(
+                            enrollment.id(),
+                            new RefundServiceFeeCommand(
+                                UUID.randomUUID(),
+                                "10",
+                                "5",
+                                "错误项目",
+                                request.approvalId(),
+                                assessment.id()))))
+        .hasMessage("APPROVAL_MISMATCH");
+    assertThatThrownBy(
+            () ->
+                asActor(
+                    OPS,
+                    () ->
+                        funds.refundServiceFee(
+                            enrollment.id(),
+                            new RefundServiceFeeCommand(
+                                UUID.randomUUID(),
+                                "10",
+                                "4",
+                                "修改额外消费",
+                                request.approvalId(),
+                                material.id()))))
+        .hasMessage("APPROVAL_MISMATCH");
     var saved = asActor(OPS, () -> funds.refundServiceFee(enrollment.id(), request));
     assertThat(asActor(OPS, () -> funds.refundServiceFee(enrollment.id(), request)))
         .isEqualTo(saved);
@@ -581,7 +649,20 @@ class SettlementModeActualCostTest {
                           funds.refundServiceFee(
                               enrollment.id(),
                               new RefundServiceFeeCommand(
-                                  UUID.randomUUID(), "1", "0", "未消费项目", null, assessment.id())))
+                                  UUID.randomUUID(),
+                                  "1",
+                                  "0",
+                                  "未消费项目",
+                                  RefundFixture.approved(
+                                      refundApprovals,
+                                      TENANT,
+                                      SCHOOL,
+                                      enrollment.id(),
+                                      "1",
+                                      "SERVICE_FEE_REFUND",
+                                      assessment.id(),
+                                      "0"),
+                                  assessment.id())))
                   .amount())
           .isEqualTo("1.00");
     } finally {
@@ -638,7 +719,20 @@ class SettlementModeActualCostTest {
     asActor(OPS, () -> funds.allocate(new AllocateReceipt(receipt.id(), enrollment.id(), "1100")));
 
     var command =
-        new RefundServiceFeeCommand(UUID.randomUUID(), "100.00", "25.00", "服务费退费附带25元额外消费", null);
+        new RefundServiceFeeCommand(
+            UUID.randomUUID(),
+            "100.00",
+            "25.00",
+            "服务费退费附带25元额外消费",
+            RefundFixture.approved(
+                refundApprovals,
+                TENANT,
+                SCHOOL,
+                enrollment.id(),
+                "100",
+                "SERVICE_FEE_REFUND",
+                null,
+                "25"));
     var result = asActor(OPS, () -> funds.refundServiceFee(enrollment.id(), command));
     assertThat(asActor(OPS, () -> funds.refundServiceFee(enrollment.id(), command)))
         .isEqualTo(result);
@@ -649,26 +743,48 @@ class SettlementModeActualCostTest {
     assertThat(result.balanceTotal()).isEqualTo("75.00");
     assertThat(result.balanceAvailable()).isEqualTo("75.00");
     var reversalCommand =
-        new ReverseServiceFeeRefundCommand(UUID.randomUUID(), result.refundId(), "误操作冲正", null);
-    var reversed =
-        asActor(OPS, () -> funds.reverseServiceFeeRefund(enrollment.id(), reversalCommand));
-    assertThat(reversed.serviceFeeRefunded()).isEqualTo("0.00");
-    assertThat(reversed.netAmount()).isEqualTo("1100.00");
-    assertThat(reversed.allocated()).isEqualTo("1100.00");
-    assertThat(reversed.balanceTotal()).isEqualTo("0.00");
-    assertThat(asActor(OPS, () -> funds.reverseServiceFeeRefund(enrollment.id(), reversalCommand)))
-        .isEqualTo(reversed);
+        new ReverseServiceFeeRefundCommand(
+            UUID.randomUUID(),
+            result.refundId(),
+            "误操作冲正",
+            approvedAction(enrollment, "75", "SERVICE_FEE_REVERSAL"));
+
+    assertThatThrownBy(
+            () ->
+                asActor(OPS, () -> funds.reverseServiceFeeRefund(enrollment.id(), reversalCommand)))
+        .hasMessage("USE_STAGED_SERVICE_REVERSAL");
+    var id = enrollment.id();
+    var original = result.refundId();
+    var application =
+        asActor(
+            OPS,
+            () ->
+                funds.advanceHours(
+                    id, original, new HoursReversal.ReversalStep("SUBMIT", "误操作冲正，保留消费")));
+    assertThat(application.kind()).isEqualTo("SERVICE");
+    assertThat(application.released()).isEqualTo("75.00");
+    for (var action : List.of("VERIFY", "APPROVE", "EXECUTE")) {
+      var who = RefundFixture.user(TENANT, SCHOOL, "HOURS_REVERSAL_" + action);
+      RefundFixture.as(
+          who,
+          () ->
+              funds.advanceHours(
+                  id, original, new HoursReversal.ReversalStep(action, "核对原项目和消费记录")));
+    }
     assertThatThrownBy(
             () ->
                 asActor(
                     OPS,
                     () ->
-                        funds.reverseServiceFeeRefund(
-                            enrollment.id(),
-                            new ReverseServiceFeeRefundCommand(
-                                UUID.randomUUID(), result.refundId(), "再次冲正", null))))
-        .isInstanceOf(EnrollmentConflict.class)
-        .hasMessage("SERVICE_FEE_REFUND_ALREADY_REVERSED");
+                        funds.advanceHours(
+                            id, original, new HoursReversal.ReversalStep("SUBMIT", "重复申请"))))
+        .hasMessage("REVERSAL_STAGE_CHANGED");
+    assertThat(asActor(OPS, () -> funds.refundServiceFee(id, command)).netAmount())
+        .isEqualTo("1125.00");
+    assertThat(asActor(OPS, () -> funds.refundServiceFee(id, command)).allocated())
+        .isEqualTo("1100.00");
+    assertThat(asActor(OPS, () -> funds.refundServiceFee(id, command)).balanceTotal())
+        .isEqualTo("0.00");
     assertThatThrownBy(
             () ->
                 asActor(
@@ -684,6 +800,10 @@ class SettlementModeActualCostTest {
 
   /** 两门课程的报名：语文 + 数学各 50 课时 500 元。 */
   EnrollmentView enrollmentWithTwoCourses(int mode) throws Exception {
+    return enrollmentWithTwoCourses(mode, false);
+  }
+
+  EnrollmentView enrollmentWithTwoCourses(int mode, boolean unequal) throws Exception {
     var math = UUID.randomUUID();
     update(
         "insert into product.curriculum(id,tenant_id,school_id,name) values (?,?,?,?)",
@@ -701,13 +821,17 @@ class SettlementModeActualCostTest {
         "双课程包" + bundle,
         mode);
     update(
-        "insert into product.product_composition(tenant_id,product_id,curriculum_id,hours,amount) values (?,?,?,50,500),(?,?,?,50,500)",
+        "insert into product.product_composition(tenant_id,product_id,curriculum_id,hours,amount) values (?,?,?,?,?),(?,?,?,?,?)",
         TENANT,
         bundle,
         CHINESE,
+        unequal ? 40 : 50,
+        unequal ? 600 : 500,
         TENANT,
         bundle,
-        math);
+        math,
+        unequal ? 60 : 50,
+        unequal ? 400 : 500);
     var price =
         asActor(
             OPS,
@@ -745,9 +869,88 @@ class SettlementModeActualCostTest {
                         price.id(),
                         "2026-02-10",
                         List.of(
-                            new CourseLine(CHINESE, "50.00", "500.00"),
-                            new CourseLine(math, "50.00", "500.00")))));
+                            new CourseLine(CHINESE, unequal ? "40" : "50", unequal ? "600" : "500"),
+                            new CourseLine(
+                                math, unequal ? "60" : "50", unequal ? "400" : "500")))));
     return asActor(
         OPS, () -> enrollments.approve(created.id(), new EnrollmentVersion(created.version())));
+  }
+
+  RefundResult automatic(EnrollmentView e, String hours) {
+    return asActor(
+        OPS,
+        () ->
+            funds.cancelHoursAndReturnToAccount(
+                e.id(),
+                new CancelHoursAndReturnCommand(
+                    UUID.randomUUID(),
+                    hours,
+                    "按课程退",
+                    switch (hours) {
+                      case "30" ->
+                          RefundFixture.approved(
+                              refundApprovals,
+                              TENANT,
+                              SCHOOL,
+                              e.id(),
+                              "360",
+                              "REFUND_HOURS",
+                              CHINESE,
+                              null);
+                      case "18" ->
+                          RefundFixture.approved(
+                              refundApprovals,
+                              TENANT,
+                              SCHOOL,
+                              e.id(),
+                              "179.99",
+                              "REFUND_HOURS",
+                              CHINESE,
+                              null);
+                      default -> null;
+                    },
+                    CHINESE,
+                    null)));
+  }
+
+  @Test
+  void unequalCoursesKeepOriginalProportions() throws Exception {
+    var e = enrollmentWithTwoCourses(2, true);
+    asActor(
+        OPS,
+        () ->
+            enrollments.applyDiscount(e.id(), new ApplyDiscount(UUID.randomUUID(), "200", "整单优惠")));
+    assertThat(automatic(e, "10").amount()).isEqualTo("120.00");
+    assertThat(automatic(e, "30").amount()).isEqualTo("480.00");
+    assertThatThrownBy(() -> automatic(e, "1")).hasMessage("HOURS_EXCEED_REFUNDABLE");
+  }
+
+  @Test
+  void lastCancellationAbsorbsRounding() throws Exception {
+    var e = enrollmentWithTwoCourses(2);
+    asActor(
+        OPS,
+        () ->
+            enrollments.applyDiscount(e.id(), new ApplyDiscount(UUID.randomUUID(), "0.02", "分币")));
+    assertThat(automatic(e, "16").amount()).isEqualTo("160.00");
+    assertThat(automatic(e, "16").amount()).isEqualTo("320.00");
+    assertThat(automatic(e, "18").amount()).isEqualTo("499.99");
+  }
+
+  @Test
+  void overrideRequiresApprovalInBothDirections() throws Exception {
+    var e = enrollment(4);
+    for (var amount : List.of("9", "11")) {
+      assertThatThrownBy(
+              () ->
+                  asActor(
+                      OPS,
+                      () ->
+                          funds.cancelHoursAndReturnToAccount(
+                              e.id(),
+                              new CancelHoursAndReturnCommand(
+                                  UUID.randomUUID(), "1", "改额", null, null, amount))))
+          .hasMessage("APPROVAL_REQUIRED");
+    }
   }
 }

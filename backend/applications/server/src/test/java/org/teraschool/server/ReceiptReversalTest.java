@@ -28,6 +28,7 @@ class ReceiptReversalTest {
       CURRICULUM = UUID.randomUUID(),
       PRODUCT = UUID.randomUUID(),
       PRICE = UUID.randomUUID(),
+      APPLICANT = UUID.randomUUID(),
       OPS = UUID.randomUUID(),
       READER = UUID.randomUUID();
   static final String PASSWORD = UUID.randomUUID().toString();
@@ -77,8 +78,12 @@ class ReceiptReversalTest {
             .createDelegatingPasswordEncoder();
     for (var entry :
         Map.of(
-                OPS, "reversal-ops-" + LOGIN_SUFFIX,
-                READER, "reversal-reader-" + LOGIN_SUFFIX)
+                APPLICANT,
+                "reversal-applicant-" + LOGIN_SUFFIX,
+                OPS,
+                "reversal-ops-" + LOGIN_SUFFIX,
+                READER,
+                "reversal-reader-" + LOGIN_SUFFIX)
             .entrySet())
       update(
           "insert into identity.account(id,tenant_id,login,password_hash) values (?,?,?,?)",
@@ -94,6 +99,7 @@ class ReceiptReversalTest {
           "FUNDS_READ",
           "FUNDS_RECEIPT",
           "FUNDS_ALLOCATE",
+          "RECEIPT_REVERSAL_APPROVE",
           "RECEIPT_REVERSE",
           "BANK_ACCOUNT_MAINTAIN"
         })
@@ -104,6 +110,16 @@ class ReceiptReversalTest {
           OPS,
           SCHOOL,
           action);
+    update(
+        "insert into identity.account_permission(tenant_id,account_id,school_id,action,effect) values (?,?,?,'FUNDS_RECEIPT','ALLOW')",
+        TENANT,
+        APPLICANT,
+        SCHOOL);
+    update(
+        "insert into identity.account_permission(tenant_id,account_id,school_id,action,effect) values (?,?,?,'RECEIPT_REVERSE','ALLOW')",
+        TENANT,
+        APPLICANT,
+        SCHOOL);
     update(
         "insert into identity.account_permission(tenant_id,account_id,school_id,action,effect)"
             + " values (?,?,?,'FUNDS_READ','ALLOW')",
@@ -163,6 +179,34 @@ class ReceiptReversalTest {
                     UUID.randomUUID(), SCHOOL, student, amount, method, "2026-02-10")));
   }
 
+  void apply(UUID id, String reason) {
+    var request = new ReversalApplication(UUID.randomUUID(), reason, "凭证-001");
+    assertThat(asActor(APPLICANT, () -> funds.reversalApplication(id, request))).isEqualTo(request);
+    assertThat(asActor(OPS, () -> funds.reversalApplication(id, null))).isEqualTo(request);
+  }
+
+  @Test
+  void requiresProofAndOtherReviewer() {
+    var id = receipt(freshStudent(), "100", "CASH").id();
+    assertThatThrownBy(() -> reverse(id, UUID.randomUUID(), "错收"))
+        .hasMessage("REVERSAL_APPLICATION_REQUIRED");
+    assertThatThrownBy(
+            () ->
+                asActor(
+                    OPS,
+                    () ->
+                        funds.reversalApplication(
+                            id, new ReversalApplication(UUID.randomUUID(), "错收", " "))))
+        .isInstanceOf(IllegalArgumentException.class);
+    asActor(
+        OPS,
+        () ->
+            funds.reversalApplication(
+                id, new ReversalApplication(UUID.randomUUID(), "错收", "凭证-2")));
+    assertThatThrownBy(() -> reverse(id, UUID.randomUUID(), "错收"))
+        .hasMessage("REVERSAL_SELF_APPROVAL");
+  }
+
   ReceiptReversal reverse(UUID receiptId, UUID requestId, String reason) {
     return asActor(
         OPS, () -> funds.reverseReceipt(receiptId, new ReverseReceipt(requestId, reason)));
@@ -220,6 +264,7 @@ class ReceiptReversalTest {
         .hasMessage("RECEIPT_HAS_ALLOCATIONS");
 
     asActor(OPS, () -> funds.releaseAllocation(allocation.id()));
+    apply(receipt.id(), "释放后冲正");
     var reversal = reverse(receipt.id(), UUID.randomUUID(), "释放后冲正");
     assertThat(reversal.amount()).isEqualTo("1000.00");
     assertThat(reversal.period()).isEqualTo("2026-02");
@@ -232,6 +277,7 @@ class ReceiptReversalTest {
     var receipt = receipt(student, "1000", "CASH");
     assertThat(asActor(OPS, () -> fundsQueries.balance(student)).total()).isEqualTo("1000.00");
 
+    apply(receipt.id(), "收错金额，重录");
     var reversal = reverse(receipt.id(), UUID.randomUUID(), "收错金额，重录");
     assertThat(reversal.receiptId()).isEqualTo(receipt.id());
     assertThat(reversal.reason()).isEqualTo("收错金额，重录");
@@ -276,6 +322,7 @@ class ReceiptReversalTest {
     var student = freshStudent();
     var receipt = receipt(student, "1000", "CASH");
     var requestId = UUID.randomUUID();
+    apply(receipt.id(), "重放测试");
     var first = reverse(receipt.id(), requestId, "重放测试");
     var replay = reverse(receipt.id(), requestId, "重放测试");
     assertThat(replay.id()).isEqualTo(first.id());
@@ -317,6 +364,7 @@ class ReceiptReversalTest {
           SCHOOL,
           "2026-02");
     }
+    apply(receipt.id(), "解锁后冲正");
     var reversal = reverse(receipt.id(), UUID.randomUUID(), "解锁后冲正");
     assertThat(reversal.period()).isEqualTo("2026-02");
   }
@@ -339,6 +387,7 @@ class ReceiptReversalTest {
   void httpReversalEndpointReturnsRecord() throws Exception {
     var student = freshStudent();
     var receipt = receipt(student, "1000", "CASH");
+    apply(receipt.id(), "HTTP 冲正");
     var mapper = JsonMapper.builder().build();
     var client =
         HttpClient.newBuilder()
@@ -376,6 +425,38 @@ class ReceiptReversalTest {
             HttpResponse.BodyHandlers.ofString());
     assertThat(response.statusCode()).isEqualTo(200);
     assertThat(mapper.readTree(response.body()).get("period").asText()).isEqualTo("2026-02");
+  }
+
+  @Test
+  void replacementOnlyOnce() throws Exception {
+    var student = freshStudent();
+    var original = receipt(student, "200", "CASH");
+    apply(original.id(), "录错");
+    reverse(original.id(), UUID.randomUUID(), "录错");
+    Supplier<Receipt> redo =
+        () ->
+            funds.createReceipt(
+                new CreateReceipt(
+                    UUID.randomUUID(),
+                    SCHOOL,
+                    student,
+                    "100",
+                    "CASH",
+                    "2026-02-10",
+                    null,
+                    null,
+                    null,
+                    null,
+                    null,
+                    original.id()));
+    var next = asActor(OPS, redo);
+    assertThat(
+            count(
+                "select count(*) from funds.receipt where id=? and replaces_receipt_id=?",
+                next.id(),
+                original.id()))
+        .isOne();
+    assertThatThrownBy(() -> asActor(OPS, redo)).hasMessage("INVALID_REPLACEMENT_RECEIPT");
   }
 
   static long count(String text, Object... args) throws Exception {

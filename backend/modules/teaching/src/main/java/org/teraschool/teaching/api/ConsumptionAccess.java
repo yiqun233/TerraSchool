@@ -11,5 +11,9 @@ import java.util.UUID;
 public interface ConsumptionAccess {
   record Consumed(UUID enrollmentId, BigDecimal hours, BigDecimal amount) {}
 
+  Consumed consumed(UUID enrollmentId, UUID curriculumId);
+
   Consumed consumed(UUID enrollmentId);
+
+  boolean transferredSince(UUID enrollmentId, java.time.OffsetDateTime since);
 }

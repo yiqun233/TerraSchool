@@ -9,4 +9,15 @@ public record PromotionApprovalRuleView(
     boolean requireCoupon,
     boolean requireCampaign,
     boolean active,
-    long version) {}
+    long version,
+    UUID pendingChangeId) {
+  public PromotionApprovalRuleView(
+      UUID schoolId,
+      String minDiscountAmount,
+      boolean requireCoupon,
+      boolean requireCampaign,
+      boolean active,
+      long version) {
+    this(schoolId, minDiscountAmount, requireCoupon, requireCampaign, active, version, null);
+  }
+}

@@ -995,13 +995,13 @@ class FinancePeriodTest {
   }
 
   @Test
-  void lockedOriginalReceiptMonthBlocksRefundUntilUnlocked() {
+  void lockedRefundBusinessMonthBlocksUntilUnlocked() {
     var student = freshStudent();
     var enrollment = activeEnrollment(student);
     var receipt = receipt(student, "2026-02-10");
     asActor(OPS, () -> funds.allocate(new AllocateReceipt(receipt.id(), enrollment.id(), "1000")));
-    // 退款记账月取该报名最近一次收款的月份（DEC-036），锁当月不再阻断历史月份退款。
-    var period = "2026-02";
+    // 正常退课按本次业务月，原收款月不变。
+    var period = java.time.YearMonth.now().toString();
     var locked = lock(period);
     assertThat(locked.status()).isEqualTo("LOCKED");
     assertThatThrownBy(

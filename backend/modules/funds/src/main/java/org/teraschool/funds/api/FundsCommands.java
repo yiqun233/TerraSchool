@@ -8,6 +8,8 @@ public interface FundsCommands {
   Receipt voidReceipt(UUID id, FundsVersion command);
 
   /** 现金已付纠错：冲正 + 重录；原收款不变，生成负向流水，锁月时拒绝。 */
+  ReversalApplication reversalApplication(UUID id, ReversalApplication command);
+
   ReceiptReversal reverseReceipt(UUID id, ReverseReceipt command);
 
   Allocation allocate(AllocateReceipt command);
@@ -49,4 +51,10 @@ public interface FundsCommands {
 
   /** 登记银行收款清账；同一收款只能清账一次。 */
   Receipt clearReceipt(UUID id, ClearReceipt command);
+
+  java.util.List<HoursReversal> hoursReversals(UUID id);
+
+  HoursReversal advanceHours(UUID id, UUID original, HoursReversal.ReversalStep step);
+
+  void recordRecovery(UUID refundId, HoursReversal.Recovery recovery);
 }

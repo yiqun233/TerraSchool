@@ -868,17 +868,13 @@ public class EnrollmentService implements EnrollmentQueries, EnrollmentCommands,
           if (!schools.require(schoolId).active()) throw new AccessDeniedException("学校已停用，不能退课时");
           if (!"ACTIVE".equals(row.get("status", String.class)))
             throw new EnrollmentConflict("ENROLLMENT_NOT_ACTIVE");
-          var price = row.get("price", BigDecimal.class);
-          var purchased = row.get("hours", BigDecimal.class);
           var mode = row.get("settlement_mode", Integer.class);
+          var purchased = row.get("hours", BigDecimal.class);
           var cancelled = cancelledHours(id);
-          // 退课时按净应收单价计算：优惠先从报名总价扣除，避免把折扣部分也退给学员。
-          var netPrice = price.subtract(discountAmount(id));
           if (hours.compareTo(purchased.subtract(cancelled)) > 0)
             throw new EnrollmentConflict("HOURS_EXCEED_REMAINING");
-          BigDecimal amount;
-          // 课程维度模式 2/3/5 按课程退；模式 1/4 按报名总额退。
-          if (mode != null && mode != 1 && mode != 4) {
+          var amount = positiveHours(command.amount());
+          if (command.curriculumId() != null) {
             // 模式 2/3/4/5：按课程退，金额取该课程单价；同时累计课程级已退，供模式 4/5 重算单价。
             var curriculumId = command.curriculumId();
             if (curriculumId == null) throw new EnrollmentConflict("CURRICULUM_REQUIRED");
@@ -894,47 +890,28 @@ public class EnrollmentService implements EnrollmentQueries, EnrollmentCommands,
             var lineCancelled = line.get("cancelled_hours", BigDecimal.class);
             if (hours.compareTo(lineHours.subtract(lineCancelled)) > 0)
               throw new EnrollmentConflict("HOURS_EXCEED_COURSE_REMAINING");
-            var lineAmount = line.get("amount", BigDecimal.class);
-            if (mode == 5) {
-              // 模式 5：按"退课后实际费用"的课程单价退。
-              lineAmount = lineAmount.subtract(line.get("cancelled_amount", BigDecimal.class));
-              lineHours = lineHours.subtract(lineCancelled);
-              if (lineHours.signum() <= 0)
-                throw new EnrollmentConflict("HOURS_EXCEED_COURSE_REMAINING");
-            }
-            var unit = lineAmount.divide(lineHours, 6, RoundingMode.HALF_UP);
-            amount = unit.multiply(hours).setScale(2, RoundingMode.HALF_UP);
-            // 自定义退费额优先，课程级累计用最终金额，否则模式 4/5 的净额会算错。
-            amount = customAmount(command, price, id, amount);
             sql.execute(
                 "update enrollment.enrollment_course set cancelled_hours=cancelled_hours+?,"
                     + "cancelled_amount=cancelled_amount+?,version=version+1 where id=?",
                 hours,
                 amount,
                 line.get("id", UUID.class));
-          } else {
-            var fee = netPrice;
-            var feeHours = purchased;
-            if (mode != null && mode == 4) {
-              // 模式 4：按"退课后实际费用"的单价退，先扣掉已退费用与已退课时。
-              fee = fee.subtract(cancelledAmount(id));
-              feeHours = feeHours.subtract(cancelled);
-            }
-            if (feeHours.signum() <= 0) throw new EnrollmentConflict("HOURS_EXCEED_REMAINING");
-            var unit = fee.divide(feeHours, 6, RoundingMode.HALF_UP);
-            amount = unit.multiply(hours).setScale(2, RoundingMode.HALF_UP);
-            amount = customAmount(command, netPrice, id, amount);
           }
           var cancellationId = UUID.randomUUID();
           sql.execute(
-              "insert into enrollment.hours_cancellation(id,tenant_id,enrollment_id,hours,amount,reason)"
-                  + " values (?,?,?,?,?,?)",
+              "insert into enrollment.hours_cancellation(id,tenant_id,enrollment_id,hours,amount,reason,curriculum_id,calculated_amount,approval_id,requested_by,approved_by,exempt) values (?,?,?,?,?,?,?,?,?,?,?,?)",
               cancellationId,
               refund.tenantId(),
               id,
               hours,
               amount,
-              reason);
+              reason,
+              command.curriculumId(),
+              command.calculated(),
+              command.approvalId(),
+              refund.accountId(),
+              command.approvedBy(),
+              command.approvalId() == null);
           sql.execute(
               "insert into enrollment.charge(tenant_id,enrollment_id,kind,amount,reason)"
                   + " values (?,?,'ADJUSTMENT',?,'退课时减项')",
@@ -1078,20 +1055,6 @@ public class EnrollmentService implements EnrollmentQueries, EnrollmentCommands,
           line.curriculumId(),
           new BigDecimal(line.hours()),
           new BigDecimal(line.amount()));
-  }
-
-  /**
-   * 自定义退费额（旧系统的 FeeQuit）：提供时以它为准，但不得超过剩余应收。
-   *
-   * <p>模式 4/5 的"退课后实际费用"正依赖这个金额，因此课程级累计必须用它。
-   */
-  private BigDecimal customAmount(
-      CancelHours command, BigDecimal price, UUID enrollmentId, BigDecimal computed) {
-    if (command.amount() == null || command.amount().isBlank()) return computed;
-    var amount = positiveHours(command.amount());
-    var remaining = price.subtract(cancelledAmount(enrollmentId));
-    if (amount.compareTo(remaining) > 0) throw new EnrollmentConflict("AMOUNT_EXCEED_REMAINING");
-    return amount;
   }
 
   private BigDecimal cancelledAmount(UUID enrollmentId) {
@@ -1275,12 +1238,12 @@ public class EnrollmentService implements EnrollmentQueries, EnrollmentCommands,
     if (id == null || command == null || command.requestId() == null || command.refundId() == null)
       throw new IllegalArgumentException("需要报名、原退费和冲正请求身份");
     var reason = text(command.reason(), 200, "冲正原因");
-    var actor = actors.requireAction("REFUND_APPLY");
+    var actor = actors.requireAction("HOURS_REVERSAL_EXECUTE");
     return tx.execute(
         actor.tenantId(),
         () -> {
           schools.lockTenant(actor.tenantId());
-          var verified = actors.requireActionInTransaction("REFUND_APPLY");
+          var verified = actors.requireActionInTransaction("HOURS_REVERSAL_EXECUTE");
           var enrollment = requireEnrollmentForUpdate(id);
           var schoolId = enrollment.get("school_id", UUID.class);
           if (!verified.schools().contains(schoolId))
@@ -1292,7 +1255,7 @@ public class EnrollmentService implements EnrollmentQueries, EnrollmentCommands,
           periods.requireOpen(schoolId, LocalDate.now());
           var original =
               sql.fetchOne(
-                  "select amount,additional_consume,refunded_at::date as refund_date"
+                  "select amount,additional_consume,(refunded_at at time zone 'Asia/Shanghai')::date as refund_date"
                       + " from enrollment.service_fee_refund"
                       + " where id=? and enrollment_id=?",
                   command.refundId(),
@@ -1330,7 +1293,8 @@ public class EnrollmentService implements EnrollmentQueries, EnrollmentCommands,
                   command.refundId());
           if (alreadyReversed != null)
             throw new EnrollmentConflict("SERVICE_FEE_REFUND_ALREADY_REVERSED");
-          var correction = amount.subtract(additional);
+          // 已发生的额外消费独立保留。
+          var correction = amount;
           sql.execute(
               "insert into enrollment.charge(tenant_id,enrollment_id,kind,amount,reason)"
                   + " values (?,?,'ADJUSTMENT',?,'服务费退费冲正')",
@@ -2012,5 +1976,57 @@ public class EnrollmentService implements EnrollmentQueries, EnrollmentCommands,
       if (cause instanceof SQLException sqlError && "23505".equals(sqlError.getSQLState()))
         return true;
     return false;
+  }
+
+  public void reverseHours(UUID id, UUID original) {
+    var actor = actors.requireActionInTransaction("HOURS_REVERSAL_EXECUTE");
+    var row = requireEnrollmentForUpdate(id);
+    if (!actor.schools().contains(row.get("school_id", UUID.class)))
+      throw new AccessDeniedException("无冲正权限");
+    if (!"ACTIVE".equals(row.get("status"))) throw new EnrollmentConflict("ENROLLMENT_NOT_ACTIVE");
+    var r =
+        sql.fetchOne(
+            "select * from enrollment.hours_cancellation where id=? and enrollment_id=? and reversal_of is null",
+            original,
+            id);
+    if (r == null) throw new EnrollmentConflict("CANCELLATION_NOT_FOUND");
+    var hours = r.get("hours", BigDecimal.class);
+    var amount = r.get("amount", BigDecimal.class);
+    var course = r.get("curriculum_id", UUID.class);
+    if (course != null
+        && sql.execute(
+                "update enrollment.enrollment_course set cancelled_hours=cancelled_hours-?,cancelled_amount=cancelled_amount-?,version=version+1 where enrollment_id=? and curriculum_id=? and cancelled_hours>=? and cancelled_amount>=?",
+                hours,
+                amount,
+                id,
+                course,
+                hours,
+                amount)
+            != 1) throw new EnrollmentConflict("CANCELLATION_CHANGED");
+    if (sql.execute(
+            "insert into enrollment.hours_cancellation(tenant_id,enrollment_id,hours,amount,reason,curriculum_id,requested_by,reversal_of,applied_at) select tenant_id,enrollment_id,-hours,-amount,'退课整笔冲正',curriculum_id,?,id,applied_at from enrollment.hours_cancellation where id=? on conflict do nothing",
+            actor.accountId(),
+            original)
+        != 1) throw new EnrollmentConflict("CANCELLATION_REVERSED");
+    sql.execute(
+        "insert into enrollment.charge(tenant_id,enrollment_id,kind,amount,reason) values (?,?,'ADJUSTMENT',?,'退课整笔冲正')",
+        actor.tenantId(),
+        id,
+        amount);
+  }
+
+  public Discounts discounts(UUID id) {
+    var r =
+        sql.fetchOne(
+            "select coalesce(sum(amount) filter(where action='ENROLLMENT_DISCOUNT'),0) manual,coalesce(sum(amount) filter(where action='PROMOTION'),0) standard,coalesce(sum(amount) filter(where action not in ('PROMOTION','ENROLLMENT_DISCOUNT')),0) special from enrollment.discount where enrollment_id=?",
+            id);
+    return new Discounts(
+        r.get("manual", BigDecimal.class),
+        r.get("standard", BigDecimal.class),
+        r.get("special", BigDecimal.class));
+  }
+
+  public List<UUID> feeItemIds(UUID id) {
+    return feeItems(id).stream().map(r -> r.get("id", UUID.class)).toList();
   }
 }

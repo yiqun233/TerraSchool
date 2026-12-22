@@ -21,7 +21,13 @@ const capabilities = {
   canDecide: true,
   currentAccountId: "user-a",
   schools: [
-    { id: "school-1", name: "测试学校", canManage: true, canDecide: true },
+    {
+      id: "school-1",
+      name: "测试学校",
+      canManage: true,
+      canConfigure: true,
+      canDecide: true,
+    },
   ],
 };
 
@@ -113,7 +119,7 @@ it("调整免批额度时提交版本，冲突提示重新读取", async () => {
       policy={{
         id: "policy-1",
         schoolId: "school-1",
-        action: "CASH_REFUND",
+        action: "REFUND_HOURS",
         freeBelow: "0.00",
         active: true,
         version: 4,
@@ -130,7 +136,7 @@ it("调整免批额度时提交版本，冲突提示重新读取", async () => {
   await waitFor(() => expect(post).toHaveBeenCalledTimes(1));
   expect(post.mock.calls[0][1].body).toMatchObject({
     schoolId: "school-1",
-    action: "CASH_REFUND",
+    action: "REFUND_HOURS",
     freeBelow: "300",
     expectedVersion: 4,
     stages: [{ roleId: "role-1" }],

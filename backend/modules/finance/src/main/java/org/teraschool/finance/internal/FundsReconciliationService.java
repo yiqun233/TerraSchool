@@ -61,7 +61,7 @@ class FundsReconciliationService implements FinancialReportQueries {
                       + "from archive.student s left join funds.account_entry e on e.student_id=s.id "
                       + "where s.school_id=?), allocations as ("
                       + "select coalesce(sum(a.amount),0) as amount from funds.allocation a "
-                      + "join funds.receipt r on r.id=a.receipt_id "
+                      + "join funds.unreversed_receipt r on r.id=a.receipt_id "
                       + "where r.school_id=? and a.status='ACTIVE') "
                       + "select ledger.opening,ledger.receipts,ledger.refunds,ledger.balance,allocations.amount "
                       + "from ledger cross join allocations",
@@ -104,7 +104,7 @@ class FundsReconciliationService implements FinancialReportQueries {
           var amountTypes = actors.requireAmountTypeScopeInTransaction(schoolId, false);
           var query =
               "select occurred_on,method,purpose,status,count(*) as receipt_count,"
-                  + "coalesce(sum(amount),0) as gross_amount from funds.receipt "
+                  + "coalesce(sum(amount),0) as gross_amount from funds.unreversed_receipt "
                   + "where school_id=? and occurred_on between ? and ?"
                   + codedValueFilter("purpose", amountTypes)
                   + " group by occurred_on,method,purpose,status "
@@ -178,16 +178,16 @@ class FundsReconciliationService implements FinancialReportQueries {
               sql.fetchOne(
                   "select"
                       + " (select count(*) from enrollment.enrollment e where e.school_id=? and e.created_at::date=?) as enrollment_count,"
-                      + " (select count(*) from funds.receipt r where r.school_id=? and r.occurred_on=? and r.status='CONFIRMED'"
+                      + " (select count(*) from funds.unreversed_receipt r where r.school_id=? and r.occurred_on=? and r.status='CONFIRMED'"
                       + receiptFilter
                       + ") as confirmed_receipt_count,"
-                      + " (select coalesce(sum(r.amount),0) from funds.receipt r where r.school_id=? and r.occurred_on=? and r.status='CONFIRMED'"
+                      + " (select coalesce(sum(r.amount),0) from funds.unreversed_receipt r where r.school_id=? and r.occurred_on=? and r.status='CONFIRMED'"
                       + receiptFilter
                       + ") as confirmed_receipt_amount,"
-                      + " (select count(*) from funds.receipt r where r.school_id=? and r.occurred_on=? and r.status='VOIDED'"
+                      + " (select count(*) from funds.unreversed_receipt r where r.school_id=? and r.occurred_on=? and r.status='VOIDED'"
                       + receiptFilter
                       + ") as voided_receipt_count,"
-                      + " (select coalesce(sum(r.amount),0) from funds.receipt r where r.school_id=? and r.occurred_on=? and r.status='VOIDED'"
+                      + " (select coalesce(sum(r.amount),0) from funds.unreversed_receipt r where r.school_id=? and r.occurred_on=? and r.status='VOIDED'"
                       + receiptFilter
                       + ") as voided_receipt_amount,"
                       + " (select count(*) from teaching.lesson l join teaching.class c on c.id=l.class_id and c.tenant_id=l.tenant_id where c.school_id=? and l.lesson_date=?) as lesson_count,"
@@ -317,7 +317,7 @@ class FundsReconciliationService implements FinancialReportQueries {
       for (var row :
           sql.fetch(
               "select coalesce(e.campus_id,s.campus_id) as key1,u.name as name1,count(*) as cnt,coalesce(sum(r.amount),0) as total "
-                  + "from funds.receipt r join archive.student s on s.id=r.student_id and s.tenant_id=r.tenant_id "
+                  + "from funds.unreversed_receipt r join archive.student s on s.id=r.student_id and s.tenant_id=r.tenant_id "
                   + "left join enrollment.enrollment e on e.id=coalesce(r.intended_enrollment_id,(select a.enrollment_id from funds.allocation a where a.receipt_id=r.id and a.tenant_id=r.tenant_id and a.status='ACTIVE' limit 1)) "
                   + "left join organization.unit u on u.id=coalesce(e.campus_id,s.campus_id) and u.tenant_id=r.tenant_id "
                   + "where r.school_id=? and r.occurred_on between ? and ? and r.status='CONFIRMED'"
@@ -360,7 +360,7 @@ class FundsReconciliationService implements FinancialReportQueries {
           sql.fetch(
               "select "
                   + receiptKey
-                  + " as key1,count(*) as cnt,coalesce(sum(r.amount),0) as total from funds.receipt r "
+                  + " as key1,count(*) as cnt,coalesce(sum(r.amount),0) as total from funds.unreversed_receipt r "
                   + "where r.school_id=? and r.occurred_on between ? and ? and r.status='CONFIRMED'"
                   + codedValueFilter("r.purpose", amountTypes)
                   + " group by 1 order by 1",

@@ -871,6 +871,9 @@ class PromotionService implements PromotionQueries, PromotionCommands {
     var appliesTo = campaign.get("applies_to", String.class);
     var base = baseAmount(appliesTo, outstanding, serviceFeeRemaining(enrollment, enrollmentId));
     if (base.signum() <= 0) throw new PromotionConflict("PROMOTION_NO_RECEIVABLE");
+    if (sql.fetchOne(
+            "select 1 from enrollment.discount where enrollment_id=? limit 1", enrollmentId)
+        != null) throw new PromotionConflict("DISCOUNT_STACKING_NOT_ALLOWED");
     var kind = campaign.get("kind", String.class);
     var percent = campaign.get("percent_off", BigDecimal.class);
     var amountOff = campaign.get("amount_off", BigDecimal.class);

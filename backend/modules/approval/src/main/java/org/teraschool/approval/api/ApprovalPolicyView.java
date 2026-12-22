@@ -11,7 +11,12 @@ public record ApprovalPolicyView(
     String freeBelow,
     boolean active,
     long version,
-    List<ApprovalPolicyStage> stages) {
+    List<ApprovalPolicyStage> stages,
+    String refundHoursLimit,
+    String refundDailyAmount,
+    String refundDailyHours,
+    UUID pendingChangeId,
+    DiscountTerms discountTerms) {
   public ApprovalPolicyView {
     stages = stages == null ? List.of() : List.copyOf(stages);
   }

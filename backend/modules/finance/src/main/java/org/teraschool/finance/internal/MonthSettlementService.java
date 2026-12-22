@@ -332,7 +332,7 @@ public class MonthSettlementService implements MonthSettlementQueries, MonthSett
             + " join enrollment.enrollment e on e.id=c.enrollment_id where e.school_id=?"
             + " and (c.created_at at time zone 'Asia/Shanghai')::date between ? and ?),"
             + "receipts as (select coalesce(sum(r.amount),0) as amount,count(*) as receipt_count"
-            + " from funds.receipt r where r.school_id=? and r.status='CONFIRMED'"
+            + " from funds.unreversed_receipt r where r.school_id=? and r.status='CONFIRMED'"
             + " and r.occurred_on between ? and ?),"
             + "refunds as (select coalesce(sum(cr.amount),0) as amount,count(*) as refund_count"
             + " from funds.cash_refund cr where cr.school_id=? and cr.status='PAID'"

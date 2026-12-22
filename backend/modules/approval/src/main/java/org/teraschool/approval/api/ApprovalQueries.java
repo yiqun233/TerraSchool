@@ -32,4 +32,6 @@ public interface ApprovalQueries {
 
   /** 审批节点部门范围的候选部门（同校启用中的部门）。 */
   List<ApprovalDepartmentOption> departments(UUID schoolId);
+
+  List<DiscountTerms.DiscountRole> discountRoles(UUID schoolId);
 }

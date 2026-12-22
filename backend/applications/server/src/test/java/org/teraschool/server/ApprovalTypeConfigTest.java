@@ -271,8 +271,9 @@ class ApprovalTypeConfigTest {
     assertThat(otherDepartment.stages().get(3).reason()).contains("部门范围");
 
     var exempt = preview(new BigDecimal("50.00"), null);
-    assertThat(exempt.exempt()).isTrue();
-    assertThat(exempt.stages()).isEmpty();
+    // 预览只有金额，不能证明是普通部分退课且课时、累计都合规。
+    assertThat(exempt.exempt()).isFalse();
+    assertThat(exempt.stages()).hasSize(4);
 
     var generic =
         asActor(

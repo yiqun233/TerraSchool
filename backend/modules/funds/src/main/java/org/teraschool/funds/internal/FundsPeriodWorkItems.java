@@ -32,7 +32,7 @@ class FundsPeriodWorkItems implements PeriodWorkItemsProvider {
     var query =
         "select count(*) from ("
             + " select r.id,r.amount-coalesce(sum(a.amount) filter (where a.status='ACTIVE'),0) remaining"
-            + " from funds.receipt r left join funds.allocation a"
+            + " from funds.unreversed_receipt r left join funds.allocation a"
             + " on a.tenant_id=r.tenant_id and a.receipt_id=r.id"
             + " where r.school_id=? and r.occurred_on>=? and r.occurred_on<?"
             + " and r.status='CONFIRMED'"

@@ -167,6 +167,7 @@ export function PrepaymentCreator({
       amount: number;
       method: string;
       occurredOn: string;
+      replacesReceiptId?: string;
       bankAccountId?: string;
       bankReference?: string;
       valueDate?: string;
@@ -186,6 +187,7 @@ export function PrepaymentCreator({
       amount: String(values.amount),
       method: values.method ?? "CASH",
       occurredOn: values.occurredOn,
+      replacesReceiptId: values.replacesReceiptId?.trim() || undefined,
       purpose: "DEPOSIT",
       ...(values.method === "BANK"
         ? {
@@ -309,6 +311,19 @@ export function PrepaymentCreator({
           <BankReceiptFields bankAccounts={bankAccounts} />
         ) : null}
         <Form.Item
+          label="冲正后重录的原收款编号"
+          name="replacesReceiptId"
+          extra="仅纠错重录时填写，普通收款留空。"
+          rules={[
+            {
+              pattern: /^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/i,
+              message: "请输入完整的原收款编号",
+            },
+          ]}
+        >
+          <Input allowClear maxLength={36} />
+        </Form.Item>
+        <Form.Item
           label="收款日期"
           name="occurredOn"
           rules={[{ required: true, message: "请输入日期" }]}
@@ -379,6 +394,7 @@ export function ReceiptCreator({
       amount: String(values.amount),
       method: values.method ?? "CASH",
       occurredOn: values.occurredOn,
+      replacesReceiptId: values.replacesReceiptId?.trim() || undefined,
       purpose: values.purpose,
       intendedEnrollmentId: enrollmentId,
       ...(values.method === "BANK"
@@ -494,6 +510,19 @@ export function ReceiptCreator({
         {method === "BANK" ? (
           <BankReceiptFields bankAccounts={bankAccounts} disabled={busy} />
         ) : null}
+        <Form.Item
+          label="冲正后重录的原收款编号"
+          name="replacesReceiptId"
+          extra="仅纠错重录时填写，普通收款留空。"
+          rules={[
+            {
+              pattern: /^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/i,
+              message: "请输入完整的原收款编号",
+            },
+          ]}
+        >
+          <Input allowClear maxLength={36} />
+        </Form.Item>
         <Form.Item
           label="收款日期"
           name="occurredOn"

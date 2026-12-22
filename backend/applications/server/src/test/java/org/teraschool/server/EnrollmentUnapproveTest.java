@@ -26,6 +26,9 @@ import tools.jackson.databind.json.JsonMapper;
 /** D11-02 报名反审核：阻塞口径、回退、幂等与权限。 */
 @SpringBootTest(webEnvironment = SpringBootTest.WebEnvironment.RANDOM_PORT)
 class EnrollmentUnapproveTest {
+  @org.springframework.beans.factory.annotation.Autowired
+  org.teraschool.approval.api.ApprovalCommands cashApprovals;
+
   static final UUID TENANT = UUID.randomUUID(),
       SCHOOL = UUID.randomUUID(),
       CURRICULUM = UUID.randomUUID(),
@@ -269,7 +272,8 @@ class EnrollmentUnapproveTest {
   void activeReservationBlocksUntilCashRefundCancelled() throws Exception {
     var student = freshStudent();
     var enrollment = activeEnrollment(student);
-    receipt(student, "1000");
+    var receipt = receipt(student, "1000");
+    asActor(OPS, () -> funds.allocate(new AllocateReceipt(receipt.id(), enrollment.id(), "1000")));
     asActor(
         OPS,
         () ->
@@ -281,11 +285,17 @@ class EnrollmentUnapproveTest {
             OPS,
             () ->
                 funds.prepareCashRefund(
-                    new PrepareCashRefund(UUID.randomUUID(), enrollment.id(), "200.00", null)));
+                    new PrepareCashRefund(
+                        UUID.randomUUID(),
+                        enrollment.id(),
+                        "200.00",
+                        RefundFixture.approved(
+                            cashApprovals, TENANT, SCHOOL, enrollment.id(), "200.00"))));
 
     // 退课时重平衡会留下 ACTIVE 分配；先释放分配，才能单独验证预占这一阻塞项。
     for (var allocation : asActor(OPS, () -> fundsQueries.allocations(enrollment.id())))
-      asActor(OPS, () -> funds.releaseAllocation(allocation.id()));
+      if ("ACTIVE".equals(allocation.status()))
+        asActor(OPS, () -> funds.releaseAllocation(allocation.id()));
 
     assertThatThrownBy(() -> unapprove(enrollment.id(), UUID.randomUUID(), "有预占"))
         .isInstanceOf(EnrollmentConflict.class)

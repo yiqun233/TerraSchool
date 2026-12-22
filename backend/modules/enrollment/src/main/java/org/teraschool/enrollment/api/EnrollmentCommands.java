@@ -31,4 +31,6 @@ public interface EnrollmentCommands {
   EnrollmentView applyDiscount(UUID id, ApplyDiscount command);
 
   EnrollmentView applyReduction(UUID id, ApplyReduction command);
+
+  void reverseHours(UUID enrollmentId, UUID original);
 }

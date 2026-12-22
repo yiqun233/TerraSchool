@@ -25,6 +25,12 @@ import org.teraschool.teaching.api.*;
  */
 @SpringBootTest(webEnvironment = SpringBootTest.WebEnvironment.RANDOM_PORT)
 class RefundPolicyTest {
+  @Autowired org.teraschool.approval.api.ApprovalCommands refundApprovals;
+
+  UUID approvedAction(EnrollmentView enrollment, String amount, String action) {
+    return RefundFixture.approved(refundApprovals, TENANT, SCHOOL, enrollment.id(), amount, action);
+  }
+
   static final UUID TENANT = UUID.randomUUID(),
       SCHOOL = UUID.randomUUID(),
       CURRICULUM = UUID.randomUUID(),
@@ -184,7 +190,16 @@ class RefundPolicyTest {
         () ->
             funds.cancelHoursAndReturnToAccount(
                 enrollment.id(),
-                new CancelHoursAndReturnCommand(UUID.randomUUID(), hours, "部分退课", null)));
+                new CancelHoursAndReturnCommand(
+                    UUID.randomUUID(),
+                    hours,
+                    "部分退课",
+                    switch (hours) {
+                      case "10.00" -> approvedAction(enrollment, "1000", "REFUND_HOURS");
+                      case "6.00" -> approvedAction(enrollment, "480", "REFUND_HOURS");
+                      case "9.00" -> approvedAction(enrollment, "720", "REFUND_HOURS");
+                      default -> null;
+                    })));
   }
 
   RefundResult cancelHours(EnrollmentView enrollment, String hours, String amount) {
@@ -340,7 +355,7 @@ class RefundPolicyTest {
   // ------------------------------------------------ 跨月：锁月拒绝、解锁后回记
 
   @Test
-  void lockedOriginalMonthBlocksRefundUntilUnlocked() throws Exception {
+  void lockedOriginalMonthAllowsCurrentRefund() throws Exception {
     var student = freshStudent();
     var enrollment = activeEnrollment(student);
     var receipt = receipt(student, "1000");
@@ -351,15 +366,9 @@ class RefundPolicyTest {
           TENANT,
           SCHOOL,
           "2026-02");
-      assertThatThrownBy(() -> cancelHours(enrollment, "2.00"))
-          .isInstanceOf(PeriodConflict.class)
-          .hasMessage("PERIOD_LOCKED");
-      // 锁月内不能把退款改记到当前月（2026-12）。
-      assertThat(
-              count(
-                  "select count(*) from enrollment.hours_cancellation where enrollment_id=?",
-                  enrollment.id()))
-          .isZero();
+      var refund = cancelHours(enrollment, "2.00");
+      assertThat(refund.amount()).isEqualTo("200.00");
+      assertThat(refund.netAmount()).isEqualTo("800.00");
     } finally {
       update(
           "delete from finance.period where tenant_id=? and school_id=? and period=?",
@@ -368,14 +377,35 @@ class RefundPolicyTest {
           "2026-02");
     }
 
-    var refund = cancelHours(enrollment, "2.00");
-    assertThat(refund.amount()).isEqualTo("200.00");
-    assertThat(refund.netAmount()).isEqualTo("800.00");
     assertThat(
             count(
                 "select count(*) from enrollment.hours_cancellation where enrollment_id=?",
                 enrollment.id()))
         .isEqualTo(1);
+  }
+
+  @Test
+  void lockedBusinessMonthBlocksCurrentRefund() throws Exception {
+    var student = freshStudent();
+    var enrollment = activeEnrollment(student);
+    allocate(receipt(student, "1000"), enrollment, "1000");
+    var month = java.time.YearMonth.now().toString();
+    try {
+      update(
+          "insert into finance.period(tenant_id,school_id,period,status) values (?,?,?,'LOCKED')",
+          TENANT,
+          SCHOOL,
+          month);
+      assertThatThrownBy(() -> cancelHours(enrollment, "2.00"))
+          .isInstanceOf(PeriodConflict.class)
+          .hasMessage("PERIOD_LOCKED");
+    } finally {
+      update(
+          "delete from finance.period where tenant_id=? and school_id=? and period=?",
+          TENANT,
+          SCHOOL,
+          month);
+    }
   }
 
   // ------------------------------------------------------ 自定义金额不得突破上限
@@ -411,7 +441,11 @@ class RefundPolicyTest {
             () ->
                 funds.refundServiceFee(
                     enrollment.id(),
-                    new RefundServiceFeeCommand(UUID.randomUUID(), "200.00", "服务费部分退", null)));
+                    new RefundServiceFeeCommand(
+                        UUID.randomUUID(),
+                        "200.00",
+                        "服务费部分退",
+                        approvedAction(enrollment, "200", "SERVICE_FEE_REFUND"))));
     assertThat(first.amount()).isEqualTo("200.00");
     assertThat(first.serviceFeeRefunded()).isEqualTo("200.00");
     assertThat(first.netAmount()).isEqualTo("1300.00");

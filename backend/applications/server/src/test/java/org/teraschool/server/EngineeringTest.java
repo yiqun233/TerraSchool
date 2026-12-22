@@ -114,6 +114,9 @@ public class EngineeringTest {
           tenant,
           school,
           action);
+    update(
+        "update approval.policy set refund_hours_limit=999999,refund_daily_amount=99999999,refund_daily_hours=999999 where school_id=? and action='REFUND_HOURS'",
+        school);
   }
 
   public static String principal(UUID account) {

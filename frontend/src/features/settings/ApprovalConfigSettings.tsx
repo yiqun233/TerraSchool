@@ -59,10 +59,12 @@ export function ApprovalConfigSettings({
   const { message } = AntApp.useApp();
   const granted = (action: string) =>
     !!permissions?.grantedActions?.includes(action);
+  const canReview = granted("APPROVAL_CONFIG_REVIEW");
   const canRead =
-    granted("APPROVAL_CONFIG_READ") || granted("APPROVAL_CONFIG_MANAGE");
-  const canManage =
-    granted("APPROVAL_CONFIG_MANAGE") || granted("APPROVAL_MANAGE");
+    canReview ||
+    granted("APPROVAL_CONFIG_READ") ||
+    granted("APPROVAL_CONFIG_MANAGE");
+  const canManage = granted("APPROVAL_CONFIG_MANAGE");
   const canPreview = granted("APPROVAL_CONFIG_PREVIEW");
   const [schoolId, setSchoolId, globalSchool] = useSchoolId();
   const [editing, setEditing] = useState<TypeView>();
@@ -102,6 +104,18 @@ export function ApprovalConfigSettings({
     if (!schoolId && first) setSchoolId(first);
   }, [capabilities.data, schoolId]);
 
+  const revisions = useQuery({
+    queryKey: ["policy-revisions", schoolId],
+    enabled: !!schoolId && (canManage || canReview),
+    queryFn: async ({ signal }) => {
+      const { data, response } = await api.GET(
+        "/api/approval/policy-revisions",
+        { params: { query: { schoolId: schoolId! } }, signal },
+      );
+      if (!response.ok || !data) throw new Error("无法读取复核记录");
+      return data;
+    },
+  });
   const types = useQuery({
     queryKey: ["approval-types", schoolId],
     enabled: !!schoolId,
@@ -375,6 +389,28 @@ export function ApprovalConfigSettings({
         }
       />
 
+      {revisions.error && (
+        <Alert
+          type="error"
+          title={revisions.error.message}
+          action={
+            <Button onClick={() => void revisions.refetch()}>重试</Button>
+          }
+        />
+      )}
+      {schoolId && !!revisions.data?.length && (
+        <PolicyHistory
+          key={schoolId}
+          rows={revisions.data}
+          policies={policies.data ?? []}
+          canManage={canManage}
+          canReview={canReview}
+          reload={() => {
+            void policies.refetch();
+            void revisions.refetch();
+          }}
+        />
+      )}
       {capabilities.error ? (
         <Alert
           type="error"
@@ -747,12 +783,243 @@ export function ApprovalConfigSettings({
           onCancel={() => setPolicyEditing(undefined)}
           onSaved={() => {
             setPolicyEditing(undefined);
-            message.success("审批节点已保存。");
+            message.success("已提交复核，复核通过后生效。");
+            void revisions.refetch();
             void policies.refetch();
             void types.refetch();
           }}
         />
       ) : null}
     </Page>
+  );
+}
+
+type Revision = components["schemas"]["PolicyRevision"];
+function policyDetails(p?: Revision["proposed"]) {
+  if (!p) return "无历史配置";
+  const labels: Record<string, string> = {
+    TOTAL: "累计金额 ≥",
+    HOURS: "累计课时 ≥",
+    RATE: "折后百分比 ≤",
+    DAYS: "天数 ≥",
+    GTE: "金额 ≥",
+    LTE: "金额 ≤",
+    NONE: "无条件",
+  };
+  return (
+    <div style={{ overflowWrap: "anywhere" }}>
+      {p.active ? "启用" : "停用"} · 免批阈值 {p.freeBelow} 元
+      {p.action === "REFUND_HOURS" && (
+        <div>
+          单笔 {p.refundHoursLimit ?? "未设"} 课时，单日{" "}
+          {p.refundDailyAmount ?? "未设"} 元 / {p.refundDailyHours ?? "未设"}{" "}
+          课时
+        </div>
+      )}
+      {p.discountTerms && (
+        <div>
+          优惠控制 ·{" "}
+          {
+            (
+              {
+                ALL: "逐笔",
+                RATE: "岗位折扣",
+                AMOUNT: "累计金额",
+                BOTH: "双控",
+              } as Record<string, string>
+            )[p.discountTerms.mode ?? "ALL"]
+          }{" "}
+          ·{" "}
+          {p.discountTerms.allowAfterPromotion
+            ? "允许活动后手工优惠"
+            : "禁止叠加"}
+          {p.discountTerms.floors?.map((r) => (
+            <div key={r.roleId}>
+              岗位 {r.roleId} · 下限 {r.minimumRate}%
+            </div>
+          ))}
+        </div>
+      )}
+      {p.stages?.map((s, i) => (
+        <div key={i}>
+          {i + 1}. {s.roleId ? "角色" : "账号"} {s.roleId ?? s.accountId} ·{" "}
+          {labels[s.conditionOperator ?? "NONE"]} {s.conditionAmount} ·{" "}
+          {s.departmentIds?.join("、") || "全部部门"}
+        </div>
+      ))}
+    </div>
+  );
+}
+function promotionDetails(rule?: Revision["proposedPromotion"]) {
+  if (!rule) return "尚未配置";
+  return (
+    <div>
+      {rule.active ? "启用" : "停用"} · 满 {rule.minDiscountAmount} 元须审批 ·{" "}
+      {rule.requireCoupon ? "使用券必批" : "券按额度审批"} ·{" "}
+      {rule.requireCampaign ? "使用活动必批" : "活动按额度审批"}
+    </div>
+  );
+}
+function PolicyHistory({
+  rows,
+  policies,
+  canManage,
+  canReview,
+  reload,
+}: {
+  rows: Revision[];
+  policies: PolicyView[];
+  canManage: boolean;
+  canReview: boolean;
+  reload: () => void;
+}) {
+  const { message } = AntApp.useApp();
+  const [selected, setSelected] = useState<Revision>();
+  const [note, setNote] = useState("");
+  const [busy, setBusy] = useState(false);
+  async function submit(row: Revision, approve?: boolean) {
+    setBusy(true);
+    try {
+      const t = await csrf();
+      const headers = { [t.headerName!]: t.token! };
+      const current = policies.find((p) => p.action === row.action);
+      if (approve === undefined && !current && !row.proposedPromotion)
+        throw new Error();
+      const result =
+        approve === undefined && row.proposedPromotion
+          ? await api.POST("/api/approval/promotion-rule", {
+              headers,
+              body: {
+                ...row.proposedPromotion,
+                expectedVersion: Math.max(
+                  ...rows
+                    .filter(
+                      (r) => r.proposedPromotion && r.status === "PUBLISHED",
+                    )
+                    .map((r) => (r.baseVersion ?? 0) + 1),
+                ),
+              },
+            })
+          : approve === undefined
+            ? await api.POST("/api/approval/policies", {
+                headers,
+                body: { ...row.proposed, expectedVersion: current?.version },
+              })
+            : await api.POST("/api/approval/policy-revisions/{id}/review", {
+                headers,
+                params: { path: { id: row.id! } },
+                body: { approve, note },
+              });
+      if (!result.response.ok) throw new Error();
+      message.success(
+        approve === undefined
+          ? "历史版本已重新提交复核"
+          : approve
+            ? "已发布"
+            : "已驳回",
+      );
+      setSelected(undefined);
+      reload();
+    } catch {
+      message.error("操作未完成，请刷新并核对版本、权限和复核人是否独立。");
+      reload();
+    } finally {
+      setBusy(false);
+    }
+  }
+  return (
+    <>
+      <h3>策略复核与版本记录</h3>
+      <Table<Revision>
+        size="small"
+        dataSource={rows}
+        rowKey="id"
+        pagination={{ pageSize: 4 }}
+        columns={[
+          {
+            title: "业务",
+            dataIndex: "action",
+            render: (value: string) =>
+              value === "PROMOTION_RULE" ? "优惠核销规则" : value,
+          },
+          { title: "提交时间", dataIndex: "submittedAt" },
+          {
+            title: "状态",
+            render: (_, r) =>
+              r.status === "PENDING"
+                ? "待复核"
+                : r.status === "PUBLISHED"
+                  ? "已发布"
+                  : "已驳回",
+          },
+          {
+            title: "操作",
+            render: (_, r) => (
+              <Button
+                onClick={() => {
+                  setSelected(r);
+                  setNote("");
+                }}
+              >
+                查看变更
+              </Button>
+            ),
+          },
+        ]}
+      />
+      <Modal
+        title={selected?.action + " · 策略变更"}
+        open={!!selected}
+        onCancel={() => setSelected(undefined)}
+        footer={null}
+      >
+        {selected && (
+          <Space direction="vertical" style={{ width: "100%" }}>
+            提交人 {selected.author}
+            <strong>提交前 · 版本 {selected.baseVersion}</strong>
+            {selected.proposedPromotion
+              ? promotionDetails(selected.previousPromotion)
+              : policyDetails(selected.previous)}
+            <strong>拟发布配置</strong>
+            {selected.proposedPromotion
+              ? promotionDetails(selected.proposedPromotion)
+              : policyDetails(selected.proposed)}
+            {selected.reviewer && (
+              <div>
+                复核人 {selected.reviewer} · {selected.note}
+              </div>
+            )}
+            {canReview && selected.status === "PENDING" && (
+              <>
+                <Input.TextArea
+                  placeholder="复核意见（必填）"
+                  maxLength={200}
+                  value={note}
+                  onChange={(e) => setNote(e.target.value)}
+                />
+                <Space>
+                  {[true, false].map((ok) => (
+                    <Button
+                      key={String(ok)}
+                      type={ok ? "primary" : "default"}
+                      loading={busy}
+                      disabled={!note.trim()}
+                      onClick={() => void submit(selected, ok)}
+                    >
+                      {ok ? "通过并发布" : "驳回"}
+                    </Button>
+                  ))}
+                </Space>
+              </>
+            )}
+            {canManage && selected.status === "PUBLISHED" && (
+              <Button loading={busy} onClick={() => void submit(selected)}>
+                按此版本重新提交复核
+              </Button>
+            )}
+          </Space>
+        )}
+      </Modal>
+    </>
   );
 }

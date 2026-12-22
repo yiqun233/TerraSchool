@@ -19,7 +19,100 @@ public record CreateApprovalRequest(
     UUID promotionId,
     String couponCode,
     UUID trialRequestId,
-    LocalDate requestedFrom) {
+    LocalDate requestedFrom,
+    java.util.List<RefundSource> refundSources,
+    String payee,
+    String requestedHours,
+    UUID refundSubjectId,
+    String additionalConsume) {
+  public CreateApprovalRequest(
+      UUID requestId,
+      UUID enrollmentId,
+      String action,
+      String amount,
+      String reason,
+      LocalDate until,
+      UUID promotionId,
+      String couponCode,
+      UUID trial,
+      LocalDate from,
+      java.util.List<RefundSource> sources,
+      String payee,
+      String hours) {
+    this(
+        requestId,
+        enrollmentId,
+        action,
+        amount,
+        reason,
+        until,
+        promotionId,
+        couponCode,
+        trial,
+        from,
+        sources,
+        payee,
+        hours,
+        null,
+        null);
+  }
+
+  public CreateApprovalRequest(
+      UUID requestId,
+      UUID enrollmentId,
+      String action,
+      String amount,
+      String reason,
+      LocalDate requestedUntil,
+      UUID promotionId,
+      String couponCode,
+      UUID trialRequestId,
+      LocalDate requestedFrom,
+      java.util.List<RefundSource> refundSources,
+      String payee) {
+    this(
+        requestId,
+        enrollmentId,
+        action,
+        amount,
+        reason,
+        requestedUntil,
+        promotionId,
+        couponCode,
+        trialRequestId,
+        requestedFrom,
+        refundSources,
+        payee,
+        null);
+  }
+
+  public record RefundSource(UUID receiptId, String amount) {}
+
+  public CreateApprovalRequest(
+      UUID requestId,
+      UUID enrollmentId,
+      String action,
+      String amount,
+      String reason,
+      LocalDate requestedUntil,
+      UUID promotionId,
+      String couponCode,
+      UUID trialRequestId,
+      LocalDate requestedFrom) {
+    this(
+        requestId,
+        enrollmentId,
+        action,
+        amount,
+        reason,
+        requestedUntil,
+        promotionId,
+        couponCode,
+        trialRequestId,
+        requestedFrom,
+        null,
+        null);
+  }
 
   public CreateApprovalRequest(
       UUID requestId,

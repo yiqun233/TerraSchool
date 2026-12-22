@@ -70,6 +70,20 @@ class FundsHttp {
     return commands.voidReceipt(id, command);
   }
 
+  @PostMapping(
+      value = "/api/funds/receipts/{id}/reversal-application",
+      consumes = "application/json")
+  ReversalApplication applyReversal(
+      @PathVariable UUID id, @RequestBody ReversalApplication command) {
+    if (command == null) throw new IllegalArgumentException("需要冲正申请");
+    return commands.reversalApplication(id, command);
+  }
+
+  @GetMapping("/api/funds/receipts/{id}/reversal-application")
+  ReversalApplication reversalApplication(@PathVariable UUID id) {
+    return commands.reversalApplication(id, null);
+  }
+
   /** 现金已付纠错：冲正原收款并生成负向流水；原收款保持已确认，随后重录。 */
   @PostMapping(value = "/api/funds/receipts/{id}/reverse", consumes = "application/json")
   ReceiptReversal reverseReceipt(@PathVariable UUID id, @RequestBody ReverseReceipt command) {
@@ -171,5 +185,23 @@ class FundsHttp {
   @PostMapping(value = "/api/funds/receipts/{id}/clear", consumes = "application/json")
   Receipt clearReceipt(@PathVariable UUID id, @RequestBody ClearReceipt command) {
     return commands.clearReceipt(id, command);
+  }
+
+  @GetMapping("/api/funds/enrollments/{id}/hours-reversals")
+  List<HoursReversal> hoursReversals(@PathVariable UUID id) {
+    return commands.hoursReversals(id);
+  }
+
+  @PostMapping("/api/funds/enrollments/{id}/hours-reversals/{original}")
+  HoursReversal advanceHours(
+      @PathVariable UUID id,
+      @PathVariable UUID original,
+      @RequestBody HoursReversal.ReversalStep step) {
+    return commands.advanceHours(id, original, step);
+  }
+
+  @PostMapping(value = "/api/funds/refunds/{id}/recovery", consumes = "application/json")
+  void recordRecovery(@PathVariable UUID id, @RequestBody HoursReversal.Recovery recovery) {
+    commands.recordRecovery(id, recovery);
   }
 }

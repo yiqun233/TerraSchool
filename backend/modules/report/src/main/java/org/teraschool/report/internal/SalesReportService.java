@@ -45,7 +45,7 @@ class SalesReportService implements SalesReportQueries {
   private static final String RECEIPT_SQL =
       "with alloc as ("
           + " select r.id, r.amount, r.occurred_on, coalesce(a.enrollment_id, r.intended_enrollment_id) as enrollment_id"
-          + " from funds.receipt r"
+          + " from funds.unreversed_receipt r"
           + " left join lateral (select al.enrollment_id from funds.allocation al"
           + " where al.receipt_id=r.id and al.status='ACTIVE'"
           + " order by al.amount desc, al.enrollment_id limit 1) a on true"

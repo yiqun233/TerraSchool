@@ -29,6 +29,7 @@ class SettlementPreviewTest {
       CHINESE = UUID.randomUUID(),
       MATH = UUID.randomUUID(),
       PRODUCT = UUID.randomUUID(),
+      REVIEWER = UUID.randomUUID(),
       OPS = UUID.randomUUID();
   static final String PASSWORD = UUID.randomUUID().toString();
 
@@ -78,12 +79,31 @@ class SettlementPreviewTest {
         TENANT,
         "settle-ops",
         encoder.encode(PASSWORD));
+    update(
+        "insert into identity.account(id,tenant_id,login,password_hash) values (?,?,?,?)",
+        REVIEWER,
+        TENANT,
+        "preview-review",
+        encoder.encode(PASSWORD));
     for (var action :
         new String[] {
-          "PRODUCT_READ", "PRODUCT_MAINTAIN", "PRICE_PUBLISH", "ENROLLMENT_READ",
-          "ENROLLMENT_MAINTAIN", "ENROLLMENT_APPROVE", "ENROLLMENT_DISCOUNT", "FUNDS_READ",
-          "FUNDS_RECEIPT", "FUNDS_ALLOCATE", "TEACHING_READ", "TEACHING_MAINTAIN",
-          "ATTENDANCE_RECORD", "LESSON_CLOSE", "REFUND_READ", "REFUND_APPLY"
+          "PRODUCT_READ",
+          "PRODUCT_MAINTAIN",
+          "PRICE_PUBLISH",
+          "ENROLLMENT_READ",
+          "ENROLLMENT_MAINTAIN",
+          "ENROLLMENT_APPROVE",
+          "ENROLLMENT_DISCOUNT",
+          "FUNDS_READ",
+          "FUNDS_RECEIPT",
+          "FUNDS_ALLOCATE",
+          "TEACHING_READ",
+          "TEACHING_MAINTAIN",
+          "ATTENDANCE_RECORD",
+          "LESSON_CLOSE",
+          "REFUND_READ",
+          "REFUND_APPLY",
+          "REFUND_OVERRIDE"
         })
       update(
           "insert into identity.account_permission(tenant_id,account_id,school_id,action,effect)"
@@ -171,14 +191,20 @@ class SettlementPreviewTest {
     return approved;
   }
 
-  RefundResult refund(EnrollmentView enrollment, String hours, String amount, UUID curriculumId) {
+  @Autowired org.teraschool.approval.api.ApprovalCommands refundApprovals;
+
+  RefundResult refund(EnrollmentView enrollment, String hours, String amount, UUID curriculumId)
+      throws Exception {
+    var approval =
+        RefundFixture.override(
+            refundApprovals, TENANT, SCHOOL, OPS, enrollment.id(), amount, curriculumId, hours);
     return asActor(
         OPS,
         () ->
             funds.cancelHoursAndReturnToAccount(
                 enrollment.id(),
                 new CancelHoursAndReturnCommand(
-                    UUID.randomUUID(), hours, "退课", null, curriculumId, amount)));
+                    UUID.randomUUID(), hours, "退课", approval, curriculumId, amount)));
   }
 
   /** 多课程包报名：价格版本的课程快照来自商品组合，明细必须与组合完全一致。 */

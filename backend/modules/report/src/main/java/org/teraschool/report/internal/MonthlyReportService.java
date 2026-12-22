@@ -366,7 +366,7 @@ class MonthlyReportService implements MonthlyReportQueries {
             to);
     var receipt =
         sql.fetchOne(
-            "select count(*) as cnt, coalesce(sum(amount),0) as total from funds.receipt r "
+            "select count(*) as cnt, coalesce(sum(amount),0) as total from funds.unreversed_receipt r "
                 + "where r.tenant_id=? and r.school_id=? and r.status='CONFIRMED' and r.occurred_on between ? and ?"
                 + codedValueFilter("r.purpose", scope.amountTypes()),
             binds(tenantId, schoolId, from, to, scope.amountTypes()));

@@ -94,7 +94,8 @@ public class ApprovalService
           "TRIAL_REQUEST");
 
   /** 节点条件运算符：NONE 无条件，GTE 金额不小于，LTE 金额不大于。 */
-  private static final Set<String> CONDITION_OPERATORS = Set.of("NONE", "GTE", "LTE");
+  private static final Set<String> CONDITION_OPERATORS =
+      Set.of("NONE", "GTE", "LTE", "HOURS", "DAYS", "TOTAL", "RATE");
 
   /** 审批类型业务域。 */
   private static final Set<String> TYPE_DOMAINS = Set.of("FINANCE", "SETTLEMENT", "ENROLLMENT");
@@ -169,7 +170,10 @@ public class ApprovalService
   private final BusinessNotificationPublisher notifications;
   private final TrialApprovalLink trialApprovals;
 
+  private final org.springframework.beans.factory.ObjectProvider<RefundLifecycle> refundLifecycle;
+
   public ApprovalService(
+      org.springframework.beans.factory.ObjectProvider<RefundLifecycle> refundLifecycle,
       CurrentActor actors,
       AuthorizationEligibility authorization,
       TenantTransactions tx,
@@ -179,6 +183,7 @@ public class ApprovalService
       EnrollmentAccess enrollments,
       BusinessNotificationPublisher notifications,
       TrialApprovalLink trialApprovals) {
+    this.refundLifecycle = refundLifecycle;
     this.actors = actors;
     this.authorization = authorization;
     this.tx = tx;
@@ -196,6 +201,7 @@ public class ApprovalService
   public ApprovalCapabilities capabilities() {
     var scope = actors.requireResourceScope("APPROVAL");
     var manage = schoolsOf("APPROVAL_MANAGE");
+    var configure = schoolsOf("APPROVAL_CONFIG_MANAGE");
     var decide = schoolsOf("APPROVAL_DECIDE");
     var audit = schoolsOf("APPROVAL_AUDIT");
     if (scope.readableSchoolIds().isEmpty())
@@ -212,7 +218,11 @@ public class ApprovalService
                   .map(
                       key ->
                           new ApprovalCapabilities.ApprovalSchoolOption(
-                              key, names.get(key), manage.contains(key), decide.contains(key)))
+                              key,
+                              names.get(key),
+                              manage.contains(key),
+                              decide.contains(key),
+                              configure.contains(key)))
                   .toList();
           return new ApprovalCapabilities(
               true,
@@ -241,7 +251,7 @@ public class ApprovalService
         tenantId,
         () ->
             sql.fetch(
-                    "select id,school_id,action,free_below,active,version from approval.policy"
+                    "select id,school_id,action,free_below,active,version,refund_hours_limit,refund_daily_amount,refund_daily_hours,discount_terms::text as terms from approval.policy"
                         + " where school_id=? order by action",
                     schoolId)
                 .map(this::policyView));
@@ -309,7 +319,7 @@ public class ApprovalService
           if (!filter.isEmpty()) args.add(status);
           return sql.fetch(
                   "select id,school_id,action,enrollment_id,amount,reason,status,requested_by,"
-                      + "decided_by,decision_note,used_at,version,created_at,requested_until,requested_from,current_stage,stage_count,policy_version,promotion_id,coupon_code,trial_request_id from approval.request"
+                      + "decided_by,decision_note,used_at,version,created_at,requested_until,requested_from,current_stage,stage_count,policy_version,promotion_id,coupon_code,trial_request_id,requested_hours,benefit_snapshot->>'subject' as refund_subject,benefit_snapshot->>'additional' as extra_consume from approval.request"
                       + " where school_id=?"
                       + filter
                       + " order by created_at desc, id limit 200",
@@ -369,12 +379,15 @@ public class ApprovalService
   @Override
   public ApprovalConfigCapabilities configCapabilities() {
     var permissions = actors.permissions();
-    var read = permissions.grantedActions().contains("APPROVAL_CONFIG_READ");
+    var read =
+        permissions.grantedActions().contains("APPROVAL_CONFIG_READ")
+            || permissions.grantedActions().contains("APPROVAL_CONFIG_REVIEW");
     var manage = permissions.grantedActions().contains("APPROVAL_CONFIG_MANAGE");
     var preview = permissions.grantedActions().contains("APPROVAL_CONFIG_PREVIEW");
     if (!read && !manage && !preview)
       return new ApprovalConfigCapabilities(false, false, false, List.of());
-    var readSchools = schoolsOf("APPROVAL_CONFIG_READ");
+    var readSchools = new LinkedHashSet<>(schoolsOf("APPROVAL_CONFIG_READ"));
+    readSchools.addAll(schoolsOf("APPROVAL_CONFIG_REVIEW"));
     var manageSchools = schoolsOf("APPROVAL_CONFIG_MANAGE");
     var previewSchools = schoolsOf("APPROVAL_CONFIG_PREVIEW");
     return tx.execute(
@@ -442,7 +455,16 @@ public class ApprovalService
                         true,
                         "未配置审批策略，按学校通用审批权限审批")));
           var freeBelow = policy.get("free_below", BigDecimal.class);
-          if (amount != null && amount.compareTo(freeBelow) < 0)
+          if (!Set.of(
+                      "ENROLLMENT_DISCOUNT",
+                      "CASH_REFUND",
+                      "REFUND_HOURS",
+                      "SERVICE_FEE_REFUND",
+                      "SERVICE_FEE_REVERSAL")
+                  .contains(action)
+              && amount != null
+              && amount.compareTo(freeBelow) < 0
+              && policyStages(policy.get("id", UUID.class)).stream().noneMatch(this::dynamicStage))
             return new ApprovalPathPreview(
                 schoolId,
                 normalized,
@@ -457,7 +479,7 @@ public class ApprovalService
           var previews = new ArrayList<ApprovalPathPreview.PreviewStage>();
           for (int index = 0; index < stages.size(); index++) {
             var stage = stages.get(index);
-            var match = matchStage(stage, amount, departmentId);
+            var match = matchStage(stage, amount, departmentId, Map.of());
             previews.add(
                 new ApprovalPathPreview.PreviewStage(
                     index + 1,
@@ -553,10 +575,23 @@ public class ApprovalService
   private ApprovalPolicyView upsertPolicyWithTrace(UpsertPolicy command) {
     if (command == null || command.schoolId() == null) throw new IllegalArgumentException("需要学校");
     var action = action(command.action());
+    if ("CASH_REFUND".equals(action) && Boolean.FALSE.equals(command.active()))
+      throw new ApprovalConflict("MANDATORY_APPROVAL");
     var freeBelow = amount(command.freeBelow(), "免批阈值", true);
     if (("ENROLLMENT_DEFER".equals(action) || "ENROLLMENT_SUSPEND".equals(action))
         && freeBelow.signum() != 0) throw new IllegalArgumentException("延期与停课审批不使用金额免批额度");
     validateStageShape(command.stages());
+    if (command.stages() != null)
+      for (var stage : command.stages()) {
+        var op = normalizedOperator(stage.conditionOperator());
+        if (("HOURS".equals(op) && !"REFUND_HOURS".equals(action))
+            || ("DAYS".equals(op)
+                && !Set.of("ENROLLMENT_SUSPEND", "ENROLLMENT_DEFER").contains(action))
+            || ("RATE".equals(op)
+                && (!"ENROLLMENT_DISCOUNT".equals(action)
+                    || new BigDecimal(stage.conditionAmount()).compareTo(BigDecimal.valueOf(100))
+                        > 0))) throw new IllegalArgumentException("条件与审批类型不匹配");
+      }
     var manage = requireConfigManage();
     return tx.execute(
         manage.tenantId(),
@@ -575,50 +610,257 @@ public class ApprovalService
                   command.schoolId(),
                   action);
           var active = command.active() == null || command.active();
-          if (existing == null) {
-            if (command.expectedVersion() != null && command.expectedVersion() != 0)
-              throw new ApprovalConflict("VERSION_CONFLICT");
-            var id = UUID.randomUUID();
-            sql.execute(
-                "insert into approval.policy(id,tenant_id,school_id,action,free_below,active)"
-                    + " values (?,?,?,?,?,?)",
-                id,
-                manage.tenantId(),
-                command.schoolId(),
-                action,
-                freeBelow,
-                active);
-            if (command.stages() != null)
-              replacePolicyStages(manage.tenantId(), id, command.stages());
-            audit(manage, "POLICY_UPDATED", id, command.schoolId(), freeBelow, "create");
-            return policyView(requirePolicy(id));
-          }
-          if (command.expectedVersion() != null
-              && !existing.get("version", Long.class).equals(command.expectedVersion()))
+          long version = existing == null ? 0L : existing.get("version", Long.class);
+          if (command.expectedVersion() != null && command.expectedVersion() != version)
             throw new ApprovalConflict("VERSION_CONFLICT");
-          var updated =
-              sql.execute(
-                  "update approval.policy set free_below=?,active=?,version=version+1,"
-                      + "updated_at=CURRENT_TIMESTAMP where id=? and version=?",
-                  freeBelow,
+          var previous =
+              existing == null ? null : policyView(requirePolicy(existing.get("id", UUID.class)));
+          var proposal =
+              new UpsertPolicy(
+                  command.schoolId(),
+                  action,
+                  money(freeBelow),
                   active,
-                  existing.get("id", UUID.class),
-                  command.expectedVersion() == null
-                      ? existing.get("version", Long.class)
-                      : command.expectedVersion());
-          if (updated != 1) throw new ApprovalConflict("VERSION_CONFLICT");
-          if (command.stages() != null)
-            replacePolicyStages(
-                manage.tenantId(), existing.get("id", UUID.class), command.stages());
-          audit(
-              manage,
-              "POLICY_UPDATED",
-              existing.get("id", UUID.class),
+                  version,
+                  command.stages() == null && previous != null && !previous.stages().isEmpty()
+                      ? previous.stages()
+                      : command.stages(),
+                  command.refundHoursLimit(),
+                  command.refundDailyAmount(),
+                  command.refundDailyHours(),
+                  command.discountTerms() == null && previous != null
+                      ? previous.discountTerms()
+                      : command.discountTerms());
+          validateTerms(proposal);
+          validateLimits(proposal);
+          var revision = UUID.randomUUID();
+          if (sql.execute(
+                  "insert into approval.policy_revision(id,tenant_id,school_id,action,base_version,proposed,previous,author) values (?,?,?,?,?,?::jsonb,?::jsonb,?) on conflict do nothing",
+                  revision,
+                  manage.tenantId(),
+                  command.schoolId(),
+                  action,
+                  version,
+                  JSON.writeValueAsString(proposal),
+                  previous == null ? null : JSON.writeValueAsString(previous),
+                  manage.accountId())
+              != 1) throw new ApprovalConflict("POLICY_REVIEW_PENDING");
+          return new ApprovalPolicyView(
+              previous == null ? null : previous.id(),
               command.schoolId(),
-              freeBelow,
-              "free_below,active");
-          return policyView(requirePolicy(existing.get("id", UUID.class)));
+              action,
+              money(freeBelow),
+              active,
+              version,
+              proposal.stages(),
+              proposal.refundHoursLimit(),
+              proposal.refundDailyAmount(),
+              proposal.refundDailyHours(),
+              revision,
+              proposal.discountTerms());
         });
+  }
+
+  private static final tools.jackson.databind.json.JsonMapper JSON =
+      tools.jackson.databind.json.JsonMapper.builder().build();
+
+  private void validateLimits(UpsertPolicy command) {
+    if (!"REFUND_HOURS".equals(command.action())) return;
+    if (command.refundHoursLimit() == null
+        && command.refundDailyHours() == null
+        && command.refundDailyAmount() == null) return;
+    amount(command.refundHoursLimit(), "单笔课时", false);
+    amount(command.refundDailyAmount(), "当日金额", false);
+    amount(command.refundDailyHours(), "当日课时", false);
+  }
+
+  @Override
+  public List<PolicyRevision> revisions(UUID schoolId) {
+    var actor = actors.permissions();
+    return tx.execute(
+        actor.tenantId(),
+        () -> {
+          boolean allowed = false;
+          for (var code :
+              List.of("APPROVAL_CONFIG_READ", "APPROVAL_CONFIG_MANAGE", "APPROVAL_CONFIG_REVIEW")) {
+            try {
+              if (actors.requireActionInTransaction(code).schools().contains(schoolId))
+                allowed = true;
+            } catch (AccessDeniedException denied) {
+              /* 按学校取并集 */
+            }
+          }
+          if (!allowed) throw new AccessDeniedException("无策略版本查看权限");
+          return sql.fetch(
+                  "select *,proposed::text as proposal,previous::text as before_value from approval.policy_revision where school_id=? order by submitted_at desc,id",
+                  schoolId)
+              .map(
+                  r ->
+                      new PolicyRevision(
+                          r.get("id", UUID.class),
+                          schoolId,
+                          r.get("action", String.class),
+                          r.get("base_version", Long.class),
+                          "PROMOTION_RULE".equals(r.get("action"))
+                              ? null
+                              : JSON.readValue(r.get("proposal", String.class), UpsertPolicy.class),
+                          "PROMOTION_RULE".equals(r.get("action")) || r.get("before_value") == null
+                              ? null
+                              : JSON.readValue(
+                                  r.get("before_value", String.class), ApprovalPolicyView.class),
+                          r.get("author", UUID.class),
+                          r.get("status", String.class),
+                          r.get("reviewer", UUID.class),
+                          r.get("note", String.class),
+                          r.get("submitted_at", String.class),
+                          r.get("reviewed_at", String.class),
+                          "PROMOTION_RULE".equals(r.get("action"))
+                              ? JSON.readValue(
+                                  r.get("proposal", String.class),
+                                  UpsertPromotionApprovalRule.class)
+                              : null,
+                          "PROMOTION_RULE".equals(r.get("action")) && r.get("before_value") != null
+                              ? JSON.readValue(
+                                  r.get("before_value", String.class),
+                                  PromotionApprovalRuleView.class)
+                              : null));
+        });
+  }
+
+  @Override
+  public void reviewPolicy(UUID id, PolicyRevision.Decision decision) {
+    try (var trace = RequestTrace.open(RequestTrace.Source.APPLICATION)) {
+      if (decision == null
+          || decision.approve() == null
+          || text(decision.note(), 200, "复核意见") == null)
+        throw new IllegalArgumentException("需要复核结论和意见");
+      var actor = actors.requireAction("APPROVAL_CONFIG_REVIEW");
+      tx.execute(
+          actor.tenantId(),
+          () -> {
+            schools.lockTenant(actor.tenantId());
+            var manage = actors.requireActionInTransaction("APPROVAL_CONFIG_REVIEW");
+            var row =
+                sql.fetchOne(
+                    "select *,proposed::text as proposal from approval.policy_revision where id=? for update",
+                    id);
+            if (row == null || !manage.schools().contains(row.get("school_id", UUID.class)))
+              throw new AccessDeniedException("无本校复核权限");
+            if (!"PENDING".equals(row.get("status")))
+              throw new ApprovalConflict("VERSION_CONFLICT");
+            if (manage.accountId().equals(row.get("author")))
+              throw new ApprovalConflict("APPROVAL_SELF_DECISION");
+            if (decision.approve()) {
+              if ("PROMOTION_RULE".equals(row.get("action"))) {
+                var rule =
+                    JSON.readValue(
+                        row.get("proposal", String.class), UpsertPromotionApprovalRule.class);
+                if (!rule.schoolId().equals(row.get("school_id"))
+                    || !schools.require(rule.schoolId()).active()
+                    || !authorization.hasActionAtSchool(
+                        row.get("author", UUID.class), "APPROVAL_CONFIG_MANAGE", rule.schoolId()))
+                  throw new AccessDeniedException("学校或提案人权限已失效");
+                var policy =
+                    sql.fetchOne(
+                        "select id from approval.policy where school_id=? and action='PROMOTION_REDEMPTION'",
+                        rule.schoolId());
+                if (policy != null)
+                  for (var stage : policyStages(policy.get("id", UUID.class))) {
+                    if (manage.accountId().equals(stage.accountId())
+                        || (stage.roleId() != null
+                            && hasRoleAtSchool(
+                                manage.accountId(), stage.roleId(), rule.schoolId())))
+                      throw new ApprovalConflict("POLICY_REVIEW_CONFLICT");
+                  }
+                publishPromotion(manage, rule);
+              } else {
+                var command = JSON.readValue(row.get("proposal", String.class), UpsertPolicy.class);
+                if (!schools.require(command.schoolId()).active()
+                    || !authorization.hasActionAtSchool(
+                        row.get("author", UUID.class),
+                        "APPROVAL_CONFIG_MANAGE",
+                        command.schoolId())) throw new AccessDeniedException("学校或提案人权限已失效");
+                if (command.stages() != null) {
+                  validateStageShape(command.stages());
+                  validateStageTargets(actor.tenantId(), command.schoolId(), command.stages());
+                  for (var stage : command.stages())
+                    if (manage.accountId().equals(stage.accountId())
+                        || (stage.roleId() != null
+                            && hasRoleAtSchool(
+                                manage.accountId(), stage.roleId(), command.schoolId())))
+                      throw new ApprovalConflict("POLICY_REVIEW_CONFLICT");
+                }
+                validateTerms(command);
+                if (command.discountTerms() != null
+                    && !discountRolesForUser(
+                            manage.accountId(), command.schoolId(), command.discountTerms())
+                        .isEmpty()) throw new ApprovalConflict("POLICY_REVIEW_CONFLICT");
+                publishPolicy(manage, command);
+              }
+            }
+            sql.execute(
+                "update approval.policy_revision set status=?,reviewer=?,reviewed_at=current_timestamp,note=? where id=?",
+                decision.approve() ? "PUBLISHED" : "REJECTED",
+                manage.accountId(),
+                decision.note(),
+                id);
+            return true;
+          });
+    }
+  }
+
+  private ApprovalPolicyView publishPolicy(Actor manage, UpsertPolicy command) {
+    var action = command.action();
+    var freeBelow = amount(command.freeBelow(), "免批阈值", true);
+    var active = command.active();
+    var existing =
+        sql.fetchOne(
+            "select id,version from approval.policy where school_id=? and action=? for update",
+            command.schoolId(),
+            action);
+    if (existing == null) {
+      if (command.expectedVersion() != null && command.expectedVersion() != 0)
+        throw new ApprovalConflict("VERSION_CONFLICT");
+      var id = UUID.randomUUID();
+      sql.execute(
+          "insert into approval.policy(id,tenant_id,school_id,action,free_below,active)"
+              + " values (?,?,?,?,?,?)",
+          id,
+          manage.tenantId(),
+          command.schoolId(),
+          action,
+          freeBelow,
+          active);
+      if (command.stages() != null) replacePolicyStages(manage.tenantId(), id, command.stages());
+      audit(manage, "POLICY_UPDATED", id, command.schoolId(), freeBelow, "create");
+      saveLimits(id, command);
+      return policyView(requirePolicy(id));
+    }
+    if (command.expectedVersion() != null
+        && !existing.get("version", Long.class).equals(command.expectedVersion()))
+      throw new ApprovalConflict("VERSION_CONFLICT");
+    var updated =
+        sql.execute(
+            "update approval.policy set free_below=?,active=?,version=version+1,"
+                + "updated_at=CURRENT_TIMESTAMP where id=? and version=?",
+            freeBelow,
+            active,
+            existing.get("id", UUID.class),
+            command.expectedVersion() == null
+                ? existing.get("version", Long.class)
+                : command.expectedVersion());
+    if (updated != 1) throw new ApprovalConflict("VERSION_CONFLICT");
+    if (command.stages() != null)
+      replacePolicyStages(manage.tenantId(), existing.get("id", UUID.class), command.stages());
+    audit(
+        manage,
+        "POLICY_UPDATED",
+        existing.get("id", UUID.class),
+        command.schoolId(),
+        freeBelow,
+        "free_below,active");
+    saveLimits(existing.get("id", UUID.class), command);
+    return policyView(requirePolicy(existing.get("id", UUID.class)));
   }
 
   // ---------------------------------------------------------------- 审批单
@@ -659,6 +901,8 @@ public class ApprovalService
                   .contains(action));
     }
     var reason = text(command.reason(), 200, "申请原因");
+    if ("CASH_REFUND".equals(action) && reason == null)
+      throw new IllegalArgumentException("退款必须填写原因和核验依据");
     var requestedUntil = command.requestedUntil();
     var requestedFrom = command.requestedFrom();
     var suspend = "ENROLLMENT_SUSPEND".equals(action);
@@ -685,7 +929,11 @@ public class ApprovalService
       throw new IllegalArgumentException("仅优惠核销审批可以携带活动与券");
     }
     var subject = trial ? trialRequestId : enrollmentId;
-    var fingerprint =
+    var requestedHours =
+        command.requestedHours() == null ? null : amount(command.requestedHours(), "申请课时", false);
+    if (requestedHours != null && !"REFUND_HOURS".equals(action))
+      throw new IllegalArgumentException("仅退课审批填写课时");
+    var baseFingerprint =
         fingerprint(
             action,
             subject.toString(),
@@ -694,7 +942,19 @@ public class ApprovalService
             Objects.toString(requestedUntil, ""),
             Objects.toString(promotionId, ""),
             Objects.toString(couponCode, ""),
-            Objects.toString(requestedFrom, ""));
+            Objects.toString(requestedFrom, "")
+                + (requestedHours == null ? "" : "|hours=" + requestedHours)
+                + (command.refundSubjectId() == null ? "" : "|subject=" + command.refundSubjectId())
+                + (command.additionalConsume() == null
+                    ? ""
+                    : "|additional=" + command.additionalConsume()));
+    var fingerprint =
+        "CASH_REFUND".equals(action)
+            ? fingerprint(
+                baseFingerprint,
+                Objects.toString(command.refundSources(), ""),
+                Objects.toString(command.payee(), ""))
+            : baseFingerprint;
     var permission = requestPermission(action);
     var apply = actors.requireAction(permission);
     return tx.execute(
@@ -756,13 +1016,35 @@ public class ApprovalService
                       trialRequestId,
                       action)
                   : sql.fetchOne(
-                      "select id from approval.request where enrollment_id=? and action=? and status='PENDING'",
+                      "select id from approval.request where enrollment_id=? and action=? and status='PENDING' limit 1",
                       enrollmentId,
                       action);
-          if (pending != null) throw new ApprovalConflict("APPROVAL_ALREADY_PENDING");
+          if (pending != null && !"CASH_REFUND".equals(action))
+            throw new ApprovalConflict("APPROVAL_ALREADY_PENDING");
+          if ("CASH_REFUND".equals(action)
+              && sql.fetchOne(
+                      "select 1 from approval.policy where school_id=? and action=? and active",
+                      schoolId,
+                      action)
+                  == null) throw new ApprovalConflict("APPROVAL_POLICY_NOT_CONFIGURED");
           var id = UUID.randomUUID();
           var departmentId = applicantDepartment(apply.accountId(), schoolId);
-          var workflow = configuredWorkflow(schoolId, action, amount, departmentId);
+          var risk =
+              riskBasis(
+                  action, enrollmentId, amount, requestedHours, requestedFrom, requestedUntil);
+          var workflow = configuredWorkflow(schoolId, action, amount, departmentId, risk);
+          var selected = new java.util.HashSet<UUID>();
+          for (var stage : workflow.stages()) {
+            if (stage.accountId() != null
+                && (!selected.add(stage.accountId())
+                    || stage.accountId().equals(apply.accountId())
+                    || !authorization.hasActionAtSchool(
+                        stage.accountId(), "APPROVAL_DECIDE", schoolId)))
+              throw new ApprovalConflict("APPROVAL_STAGE_NO_APPROVER");
+            if (stage.roleId() != null
+                && !roleHasEligibleApprover(apply.tenantId(), schoolId, stage.roleId()))
+              throw new ApprovalConflict("APPROVAL_STAGE_NO_APPROVER");
+          }
           if (workflow.stages().isEmpty()) throw new ApprovalConflict("APPROVAL_NO_MATCHING_STAGE");
           sql.execute(
               "insert into approval.request(id,tenant_id,school_id,action,enrollment_id,amount,reason,"
@@ -775,7 +1057,7 @@ public class ApprovalService
               action,
               enrollmentId,
               amount,
-              reason,
+              "CASH_REFUND".equals(action) ? refundSummary(command, reason) : reason,
               apply.accountId(),
               requestedUntil,
               workflow.policyId(),
@@ -785,6 +1067,13 @@ public class ApprovalService
               couponCode,
               resolvedTrialRequestId,
               requestedFrom);
+          sql.execute(
+              "update approval.request set risk_basis=?::jsonb,requested_hours=?,benefit_snapshot=?::jsonb where id=?",
+              JSON.writeValueAsString(risk),
+              requestedHours,
+              benefitSnapshot(
+                  action, enrollmentId, command.refundSubjectId(), command.additionalConsume()),
+              id);
           var stages = workflow.stages();
           for (int index = 0; index < stages.size(); index++) {
             var stage = stages.get(index);
@@ -811,6 +1100,8 @@ public class ApprovalService
               command.requestId(),
               fingerprint,
               id);
+          if ("CASH_REFUND".equals(action))
+            refundLifecycle.getObject().reserve(id, command, amount);
           audit(apply, "REQUESTED", id, schoolId, amount, action);
           publishStageNotice(
               apply.tenantId(),
@@ -858,6 +1149,11 @@ public class ApprovalService
             throw new ApprovalConflict("VERSION_CONFLICT");
           if (decide.accountId().equals(row.get("requested_by", UUID.class)))
             throw new ApprovalConflict("APPROVAL_SELF_DECISION");
+          if (sql.fetchOne(
+                  "select 1 from approval.request_stage where request_id=? and decided_by=? and status='APPROVED'",
+                  id,
+                  decide.accountId())
+              != null) throw new AccessDeniedException("同一人不能审批多个层级");
           var stageNumber = row.get("current_stage", Integer.class);
           var stage =
               sql.fetchOne(
@@ -899,6 +1195,12 @@ public class ApprovalService
                   command.expectedVersion());
           if (updated != 1) throw new ApprovalConflict("VERSION_CONFLICT");
           var trialRequestId = row.get("trial_request_id", UUID.class);
+          if ("CASH_REFUND".equals(row.get("action")) && !"PENDING".equals(requestStatus)) {
+            boolean approved = "APPROVED".equals(requestStatus);
+            refundLifecycle.getObject().resolve(id, approved);
+            if (approved)
+              sql.execute("update approval.request set used_at=CURRENT_TIMESTAMP where id=?", id);
+          }
           if (trialRequestId != null && !"PENDING".equals(requestStatus))
             trialApprovals.decided(
                 decide.tenantId(), trialRequestId, id, requestStatus, decide.accountId(), schoolId);
@@ -1012,6 +1314,8 @@ public class ApprovalService
                   actor.accountId(),
                   schoolId,
                   "TRIAL_REQUEST_CANCELED");
+            if ("CASH_REFUND".equals(row.get("action")))
+              refundLifecycle.getObject().resolve(id, false);
             audit(actor, "WITHDRAWN", id, schoolId, row.get("amount", BigDecimal.class), "status");
             notifications.closeTodo(
                 actor.tenantId(),
@@ -1077,6 +1381,8 @@ public class ApprovalService
                   actor.accountId(),
                   schoolId,
                   "TRIAL_REQUEST_EXPIRED");
+            if ("CASH_REFUND".equals(row.get("action")))
+              refundLifecycle.getObject().resolve(id, false);
             audit(actor, "EXPIRED", id, schoolId, row.get("amount", BigDecimal.class), "status");
             notifications.closeTodo(
                 decide.tenantId(),
@@ -1182,28 +1488,80 @@ public class ApprovalService
   @Override
   public void consume(
       String action, UUID schoolId, UUID enrollmentId, BigDecimal amount, UUID approvalId) {
+    consumeChecked(action, schoolId, enrollmentId, amount, approvalId, false);
+  }
+
+  @Override
+  public UUID consumeOverride(
+      UUID schoolId, UUID enrollmentId, BigDecimal amount, UUID approvalId, BigDecimal hours) {
+    verifyHours(approvalId, hours);
+    return consumeChecked("REFUND_HOURS", schoolId, enrollmentId, amount, approvalId, true);
+  }
+
+  private void verifyHours(UUID id, BigDecimal hours) {
+    if (id != null
+        && sql.fetchOne(
+                "select 1 from approval.request where id=? and requested_hours is not null and requested_hours<>?",
+                id,
+                hours)
+            != null) throw new ApprovalConflict("APPROVAL_MISMATCH");
+  }
+
+  private UUID consumeChecked(
+      String action,
+      UUID schoolId,
+      UUID enrollmentId,
+      BigDecimal amount,
+      UUID approvalId,
+      boolean special) {
     if (action == null || schoolId == null || enrollmentId == null || amount == null)
       throw new IllegalArgumentException("审批校验缺少参数");
     var policy =
         sql.fetchOne(
-            "select free_below,active from approval.policy where school_id=? and action=?",
+            "select free_below,active,discount_terms::text as terms from approval.policy where school_id=? and action=?",
             schoolId,
             action);
     // 不将漏配或停用误解释为免审批；显式配置阈值后才允许免批或审批执行。
     if (policy == null || !policy.get("active", Boolean.class))
       throw new ApprovalConflict("APPROVAL_POLICY_NOT_CONFIGURED");
     requireEnabledType(schoolId, action);
-    if (amount.compareTo(policy.get("free_below", BigDecimal.class)) < 0) return;
+    if ("ENROLLMENT_DISCOUNT".equals(action)) {
+      var discounts = enrollments.discounts(enrollmentId);
+      var terms = terms(policy);
+      if (discounts.special().signum() > 0
+          || (discounts.standard().signum() > 0 && (terms == null || !terms.allowAfterPromotion())))
+        throw new ApprovalConflict("DISCOUNT_STACKING_NOT_ALLOWED");
+    }
+    if (!special
+        && !Set.of("CASH_REFUND", "REFUND_HOURS", "SERVICE_FEE_REFUND", "SERVICE_FEE_REVERSAL")
+            .contains(action)
+        && approvalId == null
+        && ("ENROLLMENT_DISCOUNT".equals(action)
+            ? manualExempt(policy, schoolId, enrollmentId, amount)
+            : amount.compareTo(policy.get("free_below", BigDecimal.class)) < 0)
+        && !requiresExtra(schoolId, action, enrollmentId, amount, null)) return null;
     if (approvalId == null) throw new ApprovalConflict("APPROVAL_REQUIRED");
     var row = requireRequestForUpdate(approvalId);
     if (!"APPROVED".equals(row.get("status", String.class)))
       throw new ApprovalConflict("APPROVAL_NOT_APPROVED");
+    var reviewer = row.get("decided_by", UUID.class);
+    if (!schoolId.equals(row.get("school_id", UUID.class))
+        || (special
+            && (reviewer == null
+                || reviewer.equals(row.get("requested_by", UUID.class))
+                || !actors
+                    .requireIdentityInTransaction()
+                    .accountId()
+                    .equals(row.get("requested_by", UUID.class)))))
+      throw new ApprovalConflict("APPROVAL_MISMATCH");
     if (!action.equals(row.get("action", String.class))
         || !enrollmentId.equals(row.get("enrollment_id", UUID.class))
         || row.get("amount", BigDecimal.class).compareTo(amount) != 0)
       throw new ApprovalConflict("APPROVAL_MISMATCH");
     if (row.get("used_at", java.time.OffsetDateTime.class) != null)
       throw new ApprovalConflict("APPROVAL_ALREADY_USED");
+    if ("ENROLLMENT_DISCOUNT".equals(action))
+      verifySnapshot(approvalId, action, enrollmentId, null, null);
     int updated =
         sql.execute(
             "update approval.request set used_at=CURRENT_TIMESTAMP where id=? and used_at is null",
@@ -1217,6 +1575,7 @@ public class ApprovalService
         schoolId,
         row.get("amount", BigDecimal.class),
         action);
+    return reviewer;
   }
 
   @Override
@@ -1601,7 +1960,7 @@ public class ApprovalService
   public PromotionApprovalRuleView upsertPromotionRule(UpsertPromotionApprovalRule command) {
     try (var trace = RequestTrace.open(RequestTrace.Source.APPLICATION)) {
       if (command == null || command.schoolId() == null) throw new IllegalArgumentException("需要学校");
-      var manager = actors.requireAction("APPROVAL_MANAGE");
+      var manager = requireConfigManage();
       var threshold =
           command.minDiscountAmount() == null
               ? null
@@ -1610,7 +1969,7 @@ public class ApprovalService
           manager.tenantId(),
           () -> {
             schools.lockTenant(manager.tenantId());
-            var verified = actors.requireActionInTransaction("APPROVAL_MANAGE");
+            var verified = requireConfigManageInTransaction();
             if (!verified.schools().contains(command.schoolId()))
               throw new AccessDeniedException("无该学校的审批策略维护权限");
             if (!schools.require(command.schoolId()).active())
@@ -1620,73 +1979,97 @@ public class ApprovalService
                     "select id,min_discount_amount,require_coupon,require_campaign,active,version"
                         + " from approval.promotion_rule where school_id=? for update",
                     command.schoolId());
-            UUID id;
-            if (row == null) {
-              if (command.expectedVersion() != null && command.expectedVersion() != 0)
-                throw new ApprovalConflict("VERSION_CONFLICT");
-              id = UUID.randomUUID();
-              sql.execute(
-                  "insert into approval.promotion_rule(id,tenant_id,school_id,min_discount_amount,"
-                      + "require_coupon,require_campaign,active,version) values (?,?,?,?,?,?,?,1)",
-                  id,
-                  manager.tenantId(),
-                  command.schoolId(),
-                  threshold == null ? BigDecimal.ZERO.setScale(2) : threshold,
-                  Boolean.TRUE.equals(command.requireCoupon()),
-                  Boolean.TRUE.equals(command.requireCampaign()),
-                  command.active() == null || command.active());
-              audit(verified, "PROMOTION_RULE_UPDATED", id, command.schoolId(), null, "create");
-            } else {
-              id = row.get("id", UUID.class);
-              var version = row.get("version", Long.class);
-              if (!Objects.equals(command.expectedVersion(), version))
-                throw new ApprovalConflict("VERSION_CONFLICT");
-              var min =
-                  threshold == null ? row.get("min_discount_amount", BigDecimal.class) : threshold;
-              var requireCoupon =
-                  command.requireCoupon() == null
-                      ? row.get("require_coupon", Boolean.class)
-                      : command.requireCoupon();
-              var requireCampaign =
-                  command.requireCampaign() == null
-                      ? row.get("require_campaign", Boolean.class)
-                      : command.requireCampaign();
-              var active =
-                  command.active() == null ? row.get("active", Boolean.class) : command.active();
-              var updated =
-                  sql.execute(
-                      "update approval.promotion_rule set min_discount_amount=?,require_coupon=?,"
-                          + "require_campaign=?,active=?,version=version+1,updated_at=current_timestamp"
-                          + " where id=? and version=?",
-                      min,
-                      requireCoupon,
-                      requireCampaign,
-                      active,
-                      id,
-                      version);
-              if (updated != 1) throw new ApprovalConflict("VERSION_CONFLICT");
-              audit(
-                  verified,
-                  "PROMOTION_RULE_UPDATED",
-                  id,
-                  command.schoolId(),
-                  null,
-                  "min_discount_amount,require_coupon,require_campaign,active");
-            }
-            var saved =
-                sql.fetchOne(
-                    "select min_discount_amount,require_coupon,require_campaign,active,version"
-                        + " from approval.promotion_rule where school_id=?",
-                    command.schoolId());
+            long version = row == null ? 0 : row.get("version", Long.class);
+            if (!Objects.equals(
+                command.expectedVersion() == null ? 0L : command.expectedVersion(), version))
+              throw new ApprovalConflict("VERSION_CONFLICT");
+            var previous =
+                row == null
+                    ? null
+                    : new PromotionApprovalRuleView(
+                        command.schoolId(),
+                        money(row.get("min_discount_amount", BigDecimal.class)),
+                        row.get("require_coupon", Boolean.class),
+                        row.get("require_campaign", Boolean.class),
+                        row.get("active", Boolean.class),
+                        version);
+            var next =
+                new UpsertPromotionApprovalRule(
+                    command.schoolId(),
+                    threshold == null
+                        ? (previous == null ? "0.00" : previous.minDiscountAmount())
+                        : money(threshold),
+                    command.requireCoupon() == null
+                        ? previous != null && previous.requireCoupon()
+                        : command.requireCoupon(),
+                    command.requireCampaign() == null
+                        ? previous != null && previous.requireCampaign()
+                        : command.requireCampaign(),
+                    command.active() == null
+                        ? previous == null || previous.active()
+                        : command.active(),
+                    version);
+            var revision = UUID.randomUUID();
+            if (sql.execute(
+                    "insert into approval.policy_revision(id,tenant_id,school_id,action,base_version,proposed,previous,author) values (?,?,?,'PROMOTION_RULE',?,?::jsonb,?::jsonb,?) on conflict do nothing",
+                    revision,
+                    verified.tenantId(),
+                    command.schoolId(),
+                    version,
+                    JSON.writeValueAsString(next),
+                    previous == null ? null : JSON.writeValueAsString(previous),
+                    verified.accountId())
+                != 1) throw new ApprovalConflict("POLICY_REVIEW_PENDING");
             return new PromotionApprovalRuleView(
                 command.schoolId(),
-                money(saved.get("min_discount_amount", BigDecimal.class)),
-                saved.get("require_coupon", Boolean.class),
-                saved.get("require_campaign", Boolean.class),
-                saved.get("active", Boolean.class),
-                saved.get("version", Long.class));
+                next.minDiscountAmount(),
+                next.requireCoupon(),
+                next.requireCampaign(),
+                next.active(),
+                version,
+                revision);
           });
     }
+  }
+
+  private void publishPromotion(Actor reviewer, UpsertPromotionApprovalRule rule) {
+    var prior =
+        sql.fetchOne(
+            "select id,version from approval.promotion_rule where school_id=? for update",
+            rule.schoolId());
+    var threshold = amount(rule.minDiscountAmount(), "优惠审批阈值", true);
+    UUID id;
+    if (prior == null) {
+      if (rule.expectedVersion() != 0L) throw new ApprovalConflict("VERSION_CONFLICT");
+      id = UUID.randomUUID();
+      sql.execute(
+          "insert into approval.promotion_rule(id,tenant_id,school_id,min_discount_amount,require_coupon,require_campaign,active,version) values (?,?,?,?,?,?,?,1)",
+          id,
+          reviewer.tenantId(),
+          rule.schoolId(),
+          threshold,
+          rule.requireCoupon(),
+          rule.requireCampaign(),
+          rule.active());
+    } else {
+      id = prior.get("id", UUID.class);
+      if (sql.execute(
+              "update approval.promotion_rule set min_discount_amount=?,require_coupon=?,require_campaign=?,active=?,version=version+1,updated_at=current_timestamp where id=? and version=?",
+              threshold,
+              rule.requireCoupon(),
+              rule.requireCampaign(),
+              rule.active(),
+              id,
+              rule.expectedVersion())
+          != 1) throw new ApprovalConflict("VERSION_CONFLICT");
+    }
+    audit(
+        reviewer,
+        "PROMOTION_RULE_UPDATED",
+        id,
+        rule.schoolId(),
+        null,
+        "min_discount_amount,require_coupon,require_campaign,active");
   }
 
   // ---------------------------------------------------------------- 优惠核销审批
@@ -1700,7 +2083,8 @@ public class ApprovalService
             "select min_discount_amount,require_coupon,require_campaign,active"
                 + " from approval.promotion_rule where school_id=?",
             schoolId);
-    if (rule == null || !rule.get("active", Boolean.class)) return false;
+    if (rule == null || !rule.get("active", Boolean.class))
+      throw new ApprovalConflict("APPROVAL_POLICY_NOT_CONFIGURED");
     var threshold = rule.get("min_discount_amount", BigDecimal.class);
     if (discountAmount != null && threshold != null && discountAmount.compareTo(threshold) >= 0)
       return true;
@@ -1778,7 +2162,11 @@ public class ApprovalService
   private record StageMatch(boolean matched, String reason) {}
 
   /** 判断节点条件是否命中：部门范围先判定，再按金额阈值判定。 */
-  private StageMatch matchStage(ApprovalPolicyStage stage, BigDecimal amount, UUID departmentId) {
+  private StageMatch matchStage(
+      ApprovalPolicyStage stage,
+      BigDecimal amount,
+      UUID departmentId,
+      Map<String, BigDecimal> risk) {
     var departments = stage.departmentIds();
     if (!departments.isEmpty()) {
       if (departmentId == null || !departments.contains(departmentId))
@@ -1788,6 +2176,18 @@ public class ApprovalService
     if ("NONE".equals(operator))
       return new StageMatch(true, departments.isEmpty() ? "无条件节点，命中" : "申请人部门在节点部门范围，命中");
     var threshold = new BigDecimal(stage.conditionAmount());
+    if (Set.of("TOTAL", "HOURS", "RATE", "DAYS").contains(operator)) {
+      var actual = risk.get(operator);
+      if (actual == null) {
+        if (risk.isEmpty()) return new StageMatch(true, "预览缺少原单，暂按加审展示");
+        throw new ApprovalConflict("APPROVAL_RISK_BASIS_REQUIRED");
+      }
+      boolean matched =
+          "RATE".equals(operator)
+              ? actual.compareTo(threshold) <= 0
+              : actual.compareTo(threshold) >= 0;
+      return new StageMatch(matched, "业务值 " + actual + (matched ? " 命中" : " 跳过"));
+    }
     if (amount == null) return new StageMatch(false, "该审批无金额，金额条件不命中");
     var comparison = amount.compareTo(threshold);
     if ("GTE".equals(operator))
@@ -1864,6 +2264,8 @@ public class ApprovalService
     var name = typeName(command.name());
     var description = typeDescription(command.description());
     var domain = typeDomain(command.domain());
+    if ("CASH_REFUND".equals(action) && Boolean.FALSE.equals(command.active()))
+      throw new ApprovalConflict("MANDATORY_APPROVAL");
     var active = command.active() == null || command.active();
     var fingerprint =
         fingerprint(
@@ -2289,25 +2691,53 @@ public class ApprovalService
     try {
       return actors.requireAction("APPROVAL_CONFIG_READ");
     } catch (AccessDeniedException denied) {
-      return requireConfigManage();
+      try {
+        return requireConfigManage();
+      } catch (AccessDeniedException noManage) {
+        return actors.requireAction("APPROVAL_CONFIG_REVIEW");
+      }
     }
   }
 
   /** 配置页维护：审批配置维护或既有审批维护二者之一即可。 */
+  private String refundSummary(CreateApprovalRequest command, String reason) {
+    var summary = new StringBuilder("原付款人 ").append(text(command.payee(), 100, "原付款人"));
+    if (command.refundSources() != null)
+      for (var part : command.refundSources()) {
+        if (part == null || part.receiptId() == null) throw new IllegalArgumentException("缺少退款来源");
+        summary
+            .append(" · ")
+            .append(part.receiptId().toString(), 30, 36)
+            .append(" ")
+            .append(part.amount())
+            .append("元");
+      }
+    return text(summary.append(" · ").append(reason).toString(), 200, "退款申请摘要");
+  }
+
   private Actor requireConfigManage() {
-    try {
-      return actors.requireAction("APPROVAL_CONFIG_MANAGE");
-    } catch (AccessDeniedException denied) {
-      return actors.requireAction("APPROVAL_MANAGE");
-    }
+    return actors.requireAction("APPROVAL_CONFIG_MANAGE");
   }
 
   private Actor requireConfigManageInTransaction() {
-    try {
-      return actors.requireActionInTransaction("APPROVAL_CONFIG_MANAGE");
-    } catch (AccessDeniedException denied) {
-      return actors.requireActionInTransaction("APPROVAL_MANAGE");
-    }
+    return actors.requireActionInTransaction("APPROVAL_CONFIG_MANAGE");
+  }
+
+  @Override
+  public void checkPayer(UUID id, UUID school, UUID payer, boolean combined) {
+    if (id == null) throw new ApprovalConflict("APPROVAL_REQUIRED");
+    var row = requireRequestForUpdate(id);
+    if (!school.equals(row.get("school_id"))
+        || !"CASH_REFUND".equals(row.get("action"))
+        || !"APPROVED".equals(row.get("status"))
+        || row.get("decided_by") == null) throw new ApprovalConflict("APPROVAL_NOT_APPROVED");
+    if ((!combined && payer.equals(row.get("requested_by")))
+        || payer.equals(row.get("decided_by"))
+        || sql.fetchOne(
+                "select 1 from approval.request_stage where request_id=? and decided_by=?",
+                id,
+                payer)
+            != null) throw new ApprovalConflict("REFUND_ROLE_CONFLICT");
   }
 
   private void requireReadable(org.teraschool.identity.api.ResourceScope scope, UUID schoolId) {
@@ -2319,7 +2749,7 @@ public class ApprovalService
   private Record requirePolicy(UUID id) {
     var row =
         sql.fetchOne(
-            "select id,school_id,action,free_below,active,version from approval.policy where id=?",
+            "select id,school_id,action,free_below,active,version,refund_hours_limit,refund_daily_amount,refund_daily_hours,discount_terms::text as terms from approval.policy where id=?",
             id);
     if (row == null) throw new AccessDeniedException("审批策略不存在或不可访问");
     return row;
@@ -2329,7 +2759,7 @@ public class ApprovalService
     var row =
         sql.fetchOne(
             "select id,tenant_id,school_id,action,enrollment_id,amount,reason,status,requested_by,"
-                + "decided_by,decision_note,used_at,version,created_at,requested_until,requested_from,current_stage,stage_count,policy_version,promotion_id,coupon_code,trial_request_id from approval.request where id=?",
+                + "decided_by,decision_note,used_at,version,created_at,requested_until,requested_from,current_stage,stage_count,policy_version,promotion_id,coupon_code,trial_request_id,requested_hours,benefit_snapshot->>'subject' as refund_subject,benefit_snapshot->>'additional' as extra_consume from approval.request where id=?",
             id);
     if (row == null) throw new AccessDeniedException("审批单不存在或不可访问");
     return row;
@@ -2339,7 +2769,7 @@ public class ApprovalService
     var row =
         sql.fetchOne(
             "select id,tenant_id,school_id,action,enrollment_id,amount,reason,status,requested_by,"
-                + "decided_by,decision_note,used_at,version,created_at,requested_until,requested_from,current_stage,stage_count,policy_version,promotion_id,coupon_code,trial_request_id from approval.request"
+                + "decided_by,decision_note,used_at,version,created_at,requested_until,requested_from,current_stage,stage_count,policy_version,promotion_id,coupon_code,trial_request_id,requested_hours,benefit_snapshot->>'subject' as refund_subject,benefit_snapshot->>'additional' as extra_consume from approval.request"
                 + " where id=? for update",
             id);
     if (row == null) throw new AccessDeniedException("审批单不存在或不可访问");
@@ -2362,8 +2792,83 @@ public class ApprovalService
                     uuidList(row.get("department_ids", String.class))));
   }
 
+  // 同一报名同类待批和已批申请纳入风险基数，已使用的审批仍保留，避免拆单降级。
+
+  private boolean dynamicStage(ApprovalPolicyStage s) {
+    return Set.of("TOTAL", "HOURS", "RATE", "DAYS")
+        .contains(normalizedOperator(s.conditionOperator()));
+  }
+
+  private boolean requiresExtra(
+      UUID school, String action, UUID enrollment, BigDecimal amount, BigDecimal hours) {
+    var policy =
+        sql.fetchOne(
+            "select id from approval.policy where school_id=? and action=?", school, action);
+    if (policy == null) return false;
+    var extra =
+        policyStages(policy.get("id", UUID.class)).stream().filter(this::dynamicStage).toList();
+    if (extra.isEmpty()) return false;
+    var department = applicantDepartment(actors.requireIdentityInTransaction().accountId(), school);
+    var risk = riskBasis(action, enrollment, amount, hours, null, null);
+    return extra.stream().anyMatch(s -> matchStage(s, amount, department, risk).matched());
+  }
+
+  private Map<String, BigDecimal> riskBasis(
+      String action,
+      UUID enrollmentId,
+      BigDecimal amount,
+      BigDecimal hours,
+      java.time.LocalDate from,
+      java.time.LocalDate until) {
+    var basis = new java.util.HashMap<String, BigDecimal>();
+    if (enrollmentId == null) return basis;
+    var e = enrollments.require(enrollmentId);
+    var totals =
+        sql.fetchOne(
+            "select coalesce(sum(amount),0) total,coalesce(sum(requested_hours),0) qty from approval.request where enrollment_id=? and action=? and status in ('PENDING','APPROVED')",
+            enrollmentId,
+            action);
+    if (amount != null) {
+      var total = amount.add(totals.get("total", BigDecimal.class));
+      if ("ENROLLMENT_DISCOUNT".equals(action) && e.price().signum() > 0) {
+        var discounts = enrollments.discounts(enrollmentId);
+        total = amount.add(discounts.manual());
+        var base = e.price().subtract(discounts.standard());
+        if (base.signum() <= 0) throw new ApprovalConflict("DISCOUNT_EXCEED_RECEIVABLE");
+        basis.put(
+            "RATE",
+            base.subtract(total)
+                .multiply(BigDecimal.valueOf(100))
+                .divide(base, 6, java.math.RoundingMode.DOWN));
+      }
+      if ("REFUND_HOURS".equals(action)) {
+        var prior =
+            e.courses().stream()
+                .map(EnrollmentAccess.CourseRef::cancelledAmount)
+                .reduce(BigDecimal.ZERO, BigDecimal::add);
+        total = total.max(prior.add(amount));
+      }
+      basis.put("TOTAL", total);
+    }
+    if (hours != null)
+      basis.put(
+          "HOURS",
+          hours.add(totals.get("qty", BigDecimal.class)).max(hours.add(e.cancelledHours())));
+    if (until != null) {
+      var start = from == null ? e.validUntil() : from;
+      if (start != null)
+        basis.put(
+            "DAYS", BigDecimal.valueOf(java.time.temporal.ChronoUnit.DAYS.between(start, until)));
+    }
+    return basis;
+  }
+
   private ConfiguredWorkflow configuredWorkflow(
-      UUID schoolId, String action, BigDecimal amount, UUID departmentId) {
+      UUID schoolId,
+      String action,
+      BigDecimal amount,
+      UUID departmentId,
+      Map<String, BigDecimal> risk) {
     var policy =
         sql.fetchOne(
             "select id,version from approval.policy where school_id=? and action=?",
@@ -2374,7 +2879,9 @@ public class ApprovalService
     var stages = policyStages(policy.get("id", UUID.class));
     if (stages.isEmpty()) stages = List.of(new ApprovalPolicyStage(null, null));
     var matched =
-        stages.stream().filter(stage -> matchStage(stage, amount, departmentId).matched()).toList();
+        stages.stream()
+            .filter(stage -> matchStage(stage, amount, departmentId, risk).matched())
+            .toList();
     return new ConfiguredWorkflow(
         policy.get("id", UUID.class), policy.get("version", Long.class), matched);
   }
@@ -2485,6 +2992,62 @@ public class ApprovalService
     }
   }
 
+  private void saveLimits(UUID id, UpsertPolicy command) {
+    if (command.discountTerms() != null)
+      sql.execute(
+          "update approval.policy set discount_terms=?::jsonb where id=?",
+          JSON.writeValueAsString(command.discountTerms()),
+          id);
+    if (!"REFUND_HOURS".equals(command.action())) return;
+    var h = command.refundHoursLimit();
+    var a = command.refundDailyAmount();
+    var d = command.refundDailyHours();
+    if (h == null && a == null && d == null) {
+      sql.execute(
+          "update approval.policy set refund_hours_limit=null,refund_daily_amount=null,refund_daily_hours=null where id=?",
+          id);
+      return;
+    }
+    sql.execute(
+        "update approval.policy set refund_hours_limit=?,refund_daily_amount=?,refund_daily_hours=? where id=?",
+        amount(h, "单笔课时", false),
+        amount(a, "当日金额", false),
+        amount(d, "当日课时", false),
+        id);
+  }
+
+  @Override
+  public UUID consumeHours(
+      UUID school,
+      UUID enrollment,
+      BigDecimal amount,
+      BigDecimal hours,
+      boolean partial,
+      BigDecimal dailyAmount,
+      BigDecimal dailyHours,
+      UUID approval) {
+    if (sql.fetchOne(
+            "select 1 from approval.request where enrollment_id=? and action='REFUND_HOURS' and status='PENDING'",
+            enrollment)
+        != null) throw new ApprovalConflict("APPROVAL_ALREADY_PENDING");
+    if (partial
+        && approval == null
+        && !requiresExtra(school, "REFUND_HOURS", enrollment, amount, hours)
+        && sql.fetchOne(
+                "select 1 from approval.policy where school_id=? and action='REFUND_HOURS' and active and free_below>=? and refund_hours_limit>=? and refund_daily_amount>=? and refund_daily_hours>=?",
+                school,
+                amount,
+                hours,
+                dailyAmount.add(amount),
+                dailyHours.add(hours))
+            != null) {
+      requireEnabledType(school, "REFUND_HOURS");
+      return null;
+    }
+    verifyHours(approval, hours);
+    return consumeChecked("REFUND_HOURS", school, enrollment, amount, approval, false);
+  }
+
   private ApprovalPolicyView policyView(Record row) {
     return new ApprovalPolicyView(
         row.get("id", UUID.class),
@@ -2493,7 +3056,12 @@ public class ApprovalService
         money(row.get("free_below", BigDecimal.class)),
         row.get("active", Boolean.class),
         row.get("version", Long.class),
-        policyStages(row.get("id", UUID.class)));
+        policyStages(row.get("id", UUID.class)),
+        row.get("refund_hours_limit", String.class),
+        row.get("refund_daily_amount", String.class),
+        row.get("refund_daily_hours", String.class),
+        null,
+        terms(row));
   }
 
   private ApprovalRequestView requestView(Record row) {
@@ -2521,7 +3089,10 @@ public class ApprovalService
         row.get("promotion_id", UUID.class),
         row.get("coupon_code", String.class),
         row.get("trial_request_id", UUID.class),
-        row.get("requested_from", LocalDate.class));
+        row.get("requested_from", LocalDate.class),
+        row.get("requested_hours", String.class),
+        row.get("refund_subject", String.class),
+        row.get("extra_consume", String.class));
   }
 
   private void publishStageNotice(
@@ -2711,5 +3282,140 @@ public class ApprovalService
         amount,
         fields,
         RequestTrace.id());
+  }
+
+  public List<DiscountTerms.DiscountRole> discountRoles(UUID schoolId) {
+    var manager = requireConfigManage();
+    return tx.execute(
+        manager.tenantId(),
+        () -> {
+          if (!requireConfigManageInTransaction().schools().contains(schoolId))
+            throw new AccessDeniedException("无策略维护权限");
+          return rolesWithDiscount(schoolId);
+        });
+  }
+
+  private List<DiscountTerms.DiscountRole> rolesWithDiscount(UUID schoolId) {
+    return sql.fetch(
+            "select distinct r.id,r.name from identity.permission_role r join identity.account_role ar on ar.role_id=r.id join identity.role_action g on g.role_id=r.id where ar.school_id=? and r.active and g.action='ENROLLMENT_DISCOUNT' and g.effect='ALLOW' order by r.name,r.id",
+            schoolId)
+        .map(
+            r ->
+                new DiscountTerms.DiscountRole(
+                    r.get("id", UUID.class), r.get("name", String.class)));
+  }
+
+  private DiscountTerms terms(Record row) {
+    var text = row.get("terms", String.class);
+    return text == null ? null : JSON.readValue(text, DiscountTerms.class);
+  }
+
+  private void validateTerms(UpsertPolicy cmd) {
+    var t = cmd.discountTerms();
+    if (t == null) return;
+    if (!"ENROLLMENT_DISCOUNT".equals(cmd.action())
+        || t.mode() == null
+        || !Set.of("ALL", "AMOUNT", "RATE", "BOTH").contains(t.mode()))
+      throw new IllegalArgumentException("手工优惠控制模式无效");
+    boolean rate = Set.of("RATE", "BOTH").contains(t.mode());
+    if (rate == t.floors().isEmpty()) throw new IllegalArgumentException("折扣控制必须配置岗位下限");
+    var available =
+        rolesWithDiscount(cmd.schoolId()).stream().map(DiscountTerms.DiscountRole::id).toList();
+    var seen = new HashSet<UUID>();
+    for (var floor : t.floors()) {
+      if (!available.contains(floor.roleId())
+          || !seen.add(floor.roleId())
+          || amount(floor.minimumRate(), "岗位折扣下限", false).compareTo(BigDecimal.valueOf(100)) > 0)
+        throw new IllegalArgumentException("折扣岗位或下限无效");
+    }
+  }
+
+  private List<BigDecimal> discountRolesForUser(UUID account, UUID school, DiscountTerms t) {
+    var roles =
+        sql.fetch(
+                "select ar.role_id from identity.account_role ar join identity.permission_role r on ar.role_id=r.id join identity.role_action g on g.role_id=r.id where ar.account_id=? and ar.school_id=? and r.active and g.action='ENROLLMENT_DISCOUNT' and g.effect='ALLOW'",
+                account,
+                school)
+            .getValues("role_id", UUID.class);
+    return t.floors().stream()
+        .filter(f -> roles.contains(f.roleId()))
+        .map(f -> new BigDecimal(f.minimumRate()))
+        .toList();
+  }
+
+  private boolean manualExempt(Record policy, UUID school, UUID id, BigDecimal amount) {
+    var t = terms(policy);
+    var mode = t == null ? "AMOUNT" : t.mode();
+    if ("ALL".equals(mode)) return false;
+    var d = enrollments.discounts(id);
+    var total = d.manual().add(amount);
+    if (!"RATE".equals(mode) && total.compareTo(policy.get("free_below", BigDecimal.class)) > 0)
+      return false;
+    if ("AMOUNT".equals(mode)) return true;
+    var floors = discountRolesForUser(actors.requireIdentityInTransaction().accountId(), school, t);
+    var base = enrollments.require(id).price().subtract(d.standard());
+    return !floors.isEmpty()
+        && base.signum() > 0
+        && floors.stream()
+            .allMatch(
+                floor ->
+                    base.subtract(total)
+                            .multiply(BigDecimal.valueOf(100))
+                            .compareTo(base.multiply(floor))
+                        >= 0);
+  }
+
+  private String benefitSnapshot(String action, UUID id, UUID subject, String additional) {
+    if (!Set.of("REFUND_HOURS", "SERVICE_FEE_REFUND", "ENROLLMENT_DISCOUNT").contains(action))
+      return null;
+    var e = enrollments.require(id);
+    var snapshot = new java.util.HashMap<String, Object>();
+    snapshot.put("discount", e.discount());
+    snapshot.put("net", e.netAmount());
+    snapshot.put("hours", e.cancelledHours());
+    snapshot.put("courses", e.courses());
+    if ("SERVICE_FEE_REFUND".equals(action)) {
+      var items = enrollments.feeItemIds(id);
+      if (items.isEmpty()) items = List.of(id);
+      if (subject == null && items.size() == 1) subject = items.getFirst();
+      if (subject == null || !items.contains(subject))
+        throw new ApprovalConflict("SERVICE_FEE_ITEM_REQUIRED");
+      snapshot.put(
+          "additional",
+          additional == null || additional.isBlank()
+              ? BigDecimal.ZERO
+              : amount(additional, "额外消费", true));
+    }
+    if ("REFUND_HOURS".equals(action)) {
+      var courses = e.courses().stream().map(EnrollmentAccess.CourseRef::curriculumId).toList();
+      if (subject == null && courses.size() == 1) subject = courses.getFirst();
+      if ((subject == null && courses.size() > 1)
+          || (subject != null && !courses.isEmpty() && !courses.contains(subject)))
+        throw new ApprovalConflict("APPROVAL_MISMATCH");
+    }
+    snapshot.put("subject", subject);
+    return JSON.writeValueAsString(snapshot);
+  }
+
+  private void verifySnapshot(
+      UUID approval, String action, UUID id, UUID subject, String additional) {
+    var saved =
+        sql.fetchOne(
+            "select benefit_snapshot=?::jsonb matches from approval.request where id=? and action=? and enrollment_id=?",
+            benefitSnapshot(action, id, subject, additional),
+            approval,
+            action,
+            id);
+    if (saved == null || !Boolean.TRUE.equals(saved.get("matches")))
+      throw new ApprovalConflict("APPROVAL_MISMATCH");
+  }
+
+  public void verifyRefundSubject(UUID approval, UUID id, UUID subject, String additional) {
+    if (approval == null) return;
+    var row =
+        sql.fetchOne(
+            "select action from approval.request where id=? and enrollment_id=?", approval, id);
+    if (row == null) throw new ApprovalConflict("APPROVAL_MISMATCH");
+    verifySnapshot(approval, row.get("action", String.class), id, subject, additional);
   }
 }

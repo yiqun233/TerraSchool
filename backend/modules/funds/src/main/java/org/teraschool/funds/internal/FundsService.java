@@ -40,7 +40,8 @@ import org.teraschool.teaching.api.ConsumptionAccess;
  * 汇总得出，不保存可变的“余额字段”，因此不会出现两处余额不一致。所有资金动作都先锁该学员的资金序列， 避免并发分配把同一笔钱分两次。
  */
 @Service
-public class FundsService implements FundsQueries, FundsCommands {
+public class FundsService
+    implements FundsQueries, FundsCommands, org.teraschool.approval.api.RefundLifecycle {
   private static final java.util.regex.Pattern DECIMAL =
       java.util.regex.Pattern.compile("\\d{1,12}(\\.\\d{1,2})?");
   private static final Set<String> METHODS = Set.of("CASH", "BANK", "OTHER");
@@ -678,9 +679,24 @@ public class FundsService implements FundsQueries, FundsCommands {
             parts.add(Objects.toString(bankReference, ""));
             parts.add(valueDate.toString());
           }
+          if (command.replacesReceiptId() != null)
+            parts.add("replacement:" + command.replacesReceiptId());
           var fingerprint = fingerprint(parts.toArray(String[]::new));
           var previous = previousRequest(receipt, command.requestId(), fingerprint);
           if (previous != null) return receiptView(requireReceipt(previous), student.name());
+          if (command.replacesReceiptId() != null) {
+            var original = requireReceiptForUpdate(command.replacesReceiptId());
+            if (!schoolId.equals(original.get("school_id"))
+                || !student.id().equals(original.get("student_id"))
+                || !actors
+                    .requireAmountTypeScopeInTransaction(schoolId, true)
+                    .allows(original.get("purpose", String.class))
+                || reversedAmount(command.replacesReceiptId()).signum() <= 0
+                || sql.fetchOne(
+                        "select 1 from funds.receipt where replaces_receipt_id=?",
+                        command.replacesReceiptId())
+                    != null) throw new FundsConflict("INVALID_REPLACEMENT_RECEIPT");
+          }
           var methodLabel =
               configuredLabel(
                   schoolId, "PAYMENT_METHOD", method, defaultMethodLabel(method), "收款方式");
@@ -693,8 +709,8 @@ public class FundsService implements FundsQueries, FundsCommands {
           sql.execute(
               "insert into funds.receipt(id,tenant_id,school_id,student_id,amount,method,occurred_on,"
                   + "purpose,intended_enrollment_id,method_label_snapshot,purpose_label_snapshot,"
-                  + "bank_account_id,bank_reference,value_date)"
-                  + " values (?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
+                  + "bank_account_id,bank_reference,value_date,replaces_receipt_id)"
+                  + " values (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
               id,
               receipt.tenantId(),
               schoolId,
@@ -708,7 +724,8 @@ public class FundsService implements FundsQueries, FundsCommands {
               purposeLabel,
               bankAccountId,
               bankReference,
-              bankAccountId == null ? null : valueDate);
+              bankAccountId == null ? null : valueDate,
+              command.replacesReceiptId());
           sql.execute(
               "insert into funds.account_entry(tenant_id,student_id,kind,amount,source_id)"
                   + " values (?,?,'RECEIPT',?,?)",
@@ -835,6 +852,9 @@ public class FundsService implements FundsQueries, FundsCommands {
           if (!"CONFIRMED".equals(row.get("status", String.class)))
             throw new FundsConflict("RECEIPT_NOT_CONFIRMED");
           if (reversedAmount(id).signum() > 0) throw new FundsConflict("RECEIPT_ALREADY_REVERSED");
+          if (sql.fetchOne("select 1 from funds.receipt_review where receipt_id=?", id) != null
+              || reversalApplicationRow(id) != null)
+            throw new FundsConflict("RECEIPT_REQUIRES_REVERSAL");
           if (!row.get("version", Long.class).equals(command.expectedVersion()))
             throw new FundsConflict("VERSION_CONFLICT");
           var active = activeAllocatedByReceipt(id);
@@ -885,6 +905,90 @@ public class FundsService implements FundsQueries, FundsCommands {
         });
   }
 
+  private Record reversalApplicationRow(UUID id) {
+    return sql.fetchOne(
+        "select requester,request_id,reason,proof from funds.reversal_application where receipt_id=?",
+        id);
+  }
+
+  @Override
+  public ReversalApplication reversalApplication(UUID id, ReversalApplication command) {
+    try (var trace = RequestTrace.open(RequestTrace.Source.APPLICATION)) {
+      var actor = actors.requireAction("RECEIPT_REVERSE");
+      return tx.execute(
+          actor.tenantId(),
+          () -> {
+            schools.lockTenant(actor.tenantId());
+            var verified = actors.requireActionInTransaction("RECEIPT_REVERSE");
+            var receipt = requireReceiptForUpdate(id);
+            var school = receipt.get("school_id", UUID.class);
+            if (!verified.schools().contains(school)
+                || !actors
+                    .requireAmountTypeScopeInTransaction(school, true)
+                    .allows(receipt.get("purpose", String.class)))
+              throw new AccessDeniedException("无该收款权限");
+            students.require(receipt.get("student_id", UUID.class));
+            if (!schools.require(school).active()) throw new AccessDeniedException("学校已停用");
+            var prior = reversalApplicationRow(id);
+            if (command == null)
+              return prior == null
+                  ? null
+                  : new ReversalApplication(
+                      prior.get("request_id", UUID.class),
+                      prior.get("reason", String.class),
+                      prior.get("proof", String.class));
+            var reason = text(command.reason(), 500, "冲正原因");
+            var proof = text(command.proof(), 200, "凭证编号");
+            if (command.requestId() == null || reason == null || proof == null)
+              throw new IllegalArgumentException("请填写冲正原因及凭证编号");
+            if (prior != null) {
+              if (!verified.accountId().equals(prior.get("requester", UUID.class))
+                  || !command.requestId().equals(prior.get("request_id", UUID.class))
+                  || !reason.equals(prior.get("reason"))
+                  || !proof.equals(prior.get("proof")))
+                throw new FundsConflict("REVERSAL_ALREADY_REQUESTED");
+              return command;
+            }
+            if (!"CASH".equals(receipt.get("method"))) throw new FundsConflict("RECEIPT_NOT_CASH");
+            if (!"CONFIRMED".equals(receipt.get("status")))
+              throw new FundsConflict("RECEIPT_NOT_CONFIRMED");
+            if (reversedAmount(id).signum() > 0)
+              throw new FundsConflict("RECEIPT_ALREADY_REVERSED");
+            requireClearReversal(id);
+            if (sql.execute(
+                    "insert into funds.reversal_application(tenant_id,receipt_id,request_id,requester,reason,proof) values (?,?,?,?,?,?) on conflict do nothing",
+                    actor.tenantId(),
+                    id,
+                    command.requestId(),
+                    actor.accountId(),
+                    reason,
+                    proof)
+                != 1) throw new FundsConflict("IDEMPOTENCY_MISMATCH");
+            return new ReversalApplication(command.requestId(), reason, proof);
+          });
+    }
+  }
+
+  private void requireClearReversal(UUID id) {
+    if (activeAllocatedByReceipt(id).signum() > 0)
+      throw new FundsConflict("RECEIPT_HAS_ALLOCATIONS");
+    if (refundsUsingReceipt(id).signum() > 0) throw new FundsConflict("RECEIPT_HAS_REFUNDS");
+    for (var entry :
+        sql.fetch(
+            "select enrollment_id from funds.allocation where receipt_id=? union select intended_enrollment_id from funds.receipt where id=? and intended_enrollment_id is not null",
+            id,
+            id)) {
+      var enrollment = entry.get(0, UUID.class);
+      if (enrollment == null) throw new FundsConflict("REFUND_SOURCE_UNCLEAR");
+      var used = consumption.consumed(enrollment);
+      if (used.hours().signum() != 0
+          || used.amount().signum() != 0
+          || refundedAmount(enrollment).signum() != 0
+          || enrollments.require(enrollment).serviceFeeRefunded().signum() > 0)
+        throw new FundsConflict("REVERSAL_MANUAL_REVIEW");
+    }
+  }
+
   @Override
   public ReceiptReversal reverseReceipt(UUID id, ReverseReceipt command) {
     try (var trace = RequestTrace.open(RequestTrace.Source.APPLICATION)) {
@@ -926,12 +1030,19 @@ public class FundsService implements FundsQueries, FundsCommands {
           if (!"CONFIRMED".equals(row.get("status", String.class)))
             throw new FundsConflict("RECEIPT_NOT_CONFIRMED");
           if (reversedAmount(id).signum() > 0) throw new FundsConflict("RECEIPT_ALREADY_REVERSED");
-          if (activeAllocatedByReceipt(id).signum() > 0)
-            throw new FundsConflict("RECEIPT_HAS_ALLOCATIONS");
-          if (refundsUsingReceipt(id).signum() > 0) throw new FundsConflict("RECEIPT_HAS_REFUNDS");
+          requireClearReversal(id);
           var occurredOn = row.get("occurred_on", LocalDate.class);
           periods.requireOpen(schoolId, occurredOn);
           lockStudent(student.id());
+          var application = reversalApplicationRow(id);
+          if (application == null || !reason.equals(application.get("reason")))
+            throw new FundsConflict("REVERSAL_APPLICATION_REQUIRED");
+          if (application.get("requester").equals(verified.accountId()))
+            throw new FundsConflict("REVERSAL_SELF_APPROVAL");
+          if (!actors
+              .requireActionInTransaction("RECEIPT_REVERSAL_APPROVE")
+              .schools()
+              .contains(schoolId)) throw new AccessDeniedException("需要财务主管冲正审批权限");
           var amount = row.get("amount", BigDecimal.class);
           var reversalId = UUID.randomUUID();
           sql.execute(
@@ -1112,7 +1223,7 @@ public class FundsService implements FundsQueries, FundsCommands {
               actors.requireAmountTypeScopeInTransaction(enrollment.schoolId(), false);
           var query =
               "select f.id,f.enrollment_id,f.student_id,f.amount,f.status,f.reference,f.prepared_at,"
-                  + "f.paid_at,f.version,f.source_receipt_id from funds.cash_refund f "
+                  + "f.paid_at,f.version,f.source_receipt_id,f.approval_id,f.phase,f.payee,f.channel from funds.cash_refund f "
                   + "left join funds.receipt r on r.id=f.source_receipt_id "
                   + "where f.enrollment_id=?"
                   + codedValueFilterAllowingMissing("r.purpose", amountTypes)
@@ -1191,10 +1302,11 @@ public class FundsService implements FundsQueries, FundsCommands {
           // 模式 0（自动）必须先由进班确定班型并解析成 1/2，否则退费口径不明。
           if (mode == 0) throw new FundsConflict("SETTLEMENT_MODE_UNRESOLVED");
           if (mode < 1 || mode > 5) throw new FundsConflict("SETTLEMENT_MODE_UNSUPPORTED");
-          // 课程维度模式 2/3/5 必须指定课程；模式 1/4 按报名总额退。
-          if (mode != 1 && mode != 4 && command.curriculumId() == null)
+          var courseId = command.curriculumId();
+          if (courseId == null && (enrollment.courses().size() > 1 || (mode != 1 && mode != 4)))
             throw new FundsConflict("CURRICULUM_REQUIRED");
-          periods.requireOpen(schoolId, originalReceiptDate(enrollmentId));
+          if (courseId == null && enrollment.courses().size() == 1)
+            courseId = enrollment.courses().get(0).curriculumId();
           lockStudent(enrollment.studentId());
           var fingerprint =
               fingerprint(
@@ -1207,26 +1319,85 @@ public class FundsService implements FundsQueries, FundsCommands {
                   String.valueOf(command.approvalId()));
           var previous = previousRequest(refund, command.requestId(), fingerprint, "REFUND");
           if (previous != null) return refundResult(enrollmentId);
+          periods.requireOpen(schoolId, businessDate());
           var consumed = consumption.consumed(enrollmentId).hours();
           var refundable =
               enrollment.hours().subtract(consumed).subtract(enrollment.cancelledHours());
           if (hours.compareTo(refundable) > 0) throw new FundsConflict("HOURS_EXCEED_REFUNDABLE");
-          // 审批闸门：按策略要求校验并消耗审批单；金额由服务端计算，不接受调用方自报。
-          var refundAmount =
-              requestedAmount == null
-                  ? cancellationAmount(enrollment, hours, command.curriculumId())
-                  : requestedAmount;
+          var calculated = cancellationAmount(enrollment, hours, courseId, requestedAmount);
+          var refundAmount = requestedAmount == null ? calculated : requestedAmount;
           // 累计上限按「应收 − 优惠 − 已消费 − 已退」：单次单价正确也不能突破整体净应收。
           if (refundAmount.compareTo(refundableMoney(enrollment)) > 0)
             throw new FundsConflict("HOURS_EXCEED_REFUNDABLE");
-          approvals.consume(
-              "REFUND_HOURS", schoolId, enrollmentId, refundAmount, command.approvalId());
+          UUID reviewer = null;
+          if (refundAmount.compareTo(calculated) != 0) {
+            if (reason == null || reason.isBlank())
+              throw new IllegalArgumentException("特殊退费必须填写原因");
+            if (!actors.requireActionInTransaction("REFUND_OVERRIDE").schools().contains(schoolId))
+              throw new AccessDeniedException("无特殊退费权限");
+            reviewer =
+                approvals.consumeOverride(
+                    schoolId, enrollmentId, refundAmount, command.approvalId(), hours);
+          } else {
+            var daily =
+                sql.fetchOne(
+                    "select coalesce(sum(amount),0) total,coalesce(sum(hours),0) qty from enrollment.hours_cancellation where enrollment_id=? and exempt and (applied_at at time zone 'Asia/Shanghai')::date=?",
+                    enrollmentId,
+                    businessDate());
+            var discounts = enrollments.discounts(enrollmentId);
+            boolean partial =
+                hours.compareTo(refundable) < 0
+                    && discounts.special().signum() == 0
+                    && discounts.standard().signum() == 0
+                    && discountOf(enrollment).compareTo(discounts.manual()) == 0
+                    && enrollment.courses().stream()
+                        .noneMatch(c -> c.amount().signum() == 0 && c.hours().signum() > 0);
+            if (enrollment.courses().size() > 1) {
+              for (var course : enrollment.courses())
+                if (course.curriculumId().equals(courseId))
+                  partial =
+                      partial
+                          && hours.compareTo(
+                                  course
+                                      .hours()
+                                      .subtract(course.cancelledHours())
+                                      .subtract(
+                                          consumption.consumed(enrollmentId, courseId).hours()))
+                              < 0;
+            }
+            reviewer =
+                approvals.consumeHours(
+                    schoolId,
+                    enrollmentId,
+                    refundAmount,
+                    hours,
+                    partial,
+                    daily.get("total", BigDecimal.class),
+                    daily.get("qty", BigDecimal.class),
+                    command.approvalId());
+          }
+          approvals.verifyRefundSubject(command.approvalId(), enrollmentId, courseId, null);
           var cancellation =
               enrollmentCommands.cancelHours(
                   enrollmentId,
                   new CancelHours(
-                      command.hours(), reason, command.curriculumId(), command.amount()));
-          rebalance(
+                      command.hours(),
+                      reason,
+                      courseId,
+                      refundAmount.toPlainString(),
+                      calculated,
+                      reviewer == null ? null : command.approvalId(),
+                      reviewer));
+          recordReturn(
+              refund,
+              enrollment,
+              cancellation.id(),
+              hours,
+              new BigDecimal(cancellation.amount()),
+              new BigDecimal(cancellation.netAmount()),
+              "HOURS");
+          releaseExcess(
+              cancellation.id(),
               refund,
               enrollmentId,
               schoolId,
@@ -1242,6 +1413,107 @@ public class FundsService implements FundsQueries, FundsCommands {
               "");
           return refundResult(enrollmentId);
         });
+  }
+
+  private void recordReturn(
+      Actor actor,
+      EnrollmentAccess.EnrollmentRef enrollment,
+      UUID original,
+      BigDecimal hours,
+      BigDecimal amount,
+      BigDecimal netAfter,
+      String kind) {
+    var enrollmentId = enrollment.id();
+    var schoolId = enrollment.schoolId();
+    var usage = consumption.consumed(enrollmentId);
+
+    sql.execute(
+        "insert into funds.hours_return(tenant_id,id,enrollment_id,student_id,school_id,operator_id,hours,amount,net,consumed,consumed_amount,released,business_date,kind) values (?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
+        actor.tenantId(),
+        original,
+        enrollmentId,
+        enrollment.studentId(),
+        schoolId,
+        actor.accountId(),
+        hours,
+        amount,
+        netAfter,
+        usage.hours(),
+        usage.amount(),
+        activeAllocatedByEnrollment(enrollmentId)
+            .subtract(netAfter.max(BigDecimal.ZERO))
+            .max(BigDecimal.ZERO),
+        businessDate(),
+        kind);
+  }
+
+  private LocalDate businessDate() {
+    return sql.fetchOne("select (current_timestamp at time zone 'Asia/Shanghai')::date as today")
+        .get("today", LocalDate.class);
+  }
+
+  // 退费只从原分配释放差额，保留未收欠款，不使用其他收款补足。
+  private void releaseExcess(
+      UUID original,
+      Actor actor,
+      UUID enrollmentId,
+      UUID schoolId,
+      UUID studentId,
+      BigDecimal target) {
+    var excess = activeAllocatedByEnrollment(enrollmentId).subtract(target.max(BigDecimal.ZERO));
+    if (excess.signum() <= 0) return;
+    var rows =
+        sql.fetch(
+            "select a.id,a.amount,a.receipt_id from funds.allocation a join funds.receipt r on r.id=a.receipt_id where a.enrollment_id=? and a.status='ACTIVE' and r.school_id=? and r.student_id=? order by r.occurred_on desc,a.id for update of a",
+            enrollmentId,
+            schoolId,
+            studentId);
+    for (var row : rows) {
+      var amount = row.get("amount", BigDecimal.class);
+      var release = amount.min(excess);
+      if (original != null)
+        sql.execute(
+            "insert into funds.hours_source(tenant_id,cancellation_id,allocation_id,amount) values (?,?,?,?)",
+            actor.tenantId(),
+            original,
+            row.get("id", UUID.class),
+            release);
+      sql.execute(
+          "update funds.allocation set status='RELEASED',released_at=CURRENT_TIMESTAMP"
+              + " where id=? and status='ACTIVE'",
+          row.get("id", UUID.class));
+      sql.execute(
+          "insert into funds.account_entry(tenant_id,student_id,kind,amount,source_id)"
+              + " values (?,?,'RELEASE',?,?)",
+          actor.tenantId(),
+          studentId,
+          amount,
+          row.get("id", UUID.class));
+      audit(actor, "ALLOCATION_RELEASED", enrollmentId, schoolId, release, "refund");
+      var take = amount.subtract(release);
+      if (take.signum() > 0) {
+        var allocationId = UUID.randomUUID();
+        sql.execute(
+            "insert into funds.allocation(id,tenant_id,receipt_id,enrollment_id,amount)"
+                + " values (?,?,?,?,?)",
+            allocationId,
+            actor.tenantId(),
+            row.get("receipt_id", UUID.class),
+            enrollmentId,
+            take);
+        sql.execute(
+            "insert into funds.account_entry(tenant_id,student_id,kind,amount,source_id)"
+                + " values (?,?,'ALLOCATION',?,?)",
+            actor.tenantId(),
+            studentId,
+            take.negate(),
+            allocationId);
+        audit(actor, "ALLOCATION_CREATED", allocationId, schoolId, take, "refund");
+      }
+      excess = excess.subtract(release);
+      if (excess.signum() == 0) return;
+    }
+    throw new FundsConflict("REFUND_SOURCE_UNCLEAR");
   }
 
   /**
@@ -1342,7 +1614,6 @@ public class FundsService implements FundsQueries, FundsCommands {
             throw new AccessDeniedException("学校已停用，不能退服务费");
           if (!"ACTIVE".equals(enrollment.status()))
             throw new FundsConflict("ENROLLMENT_NOT_ACTIVE");
-          periods.requireOpen(enrollment.schoolId(), originalReceiptDate(enrollmentId));
           lockStudent(enrollment.studentId());
           var digest =
               fingerprint(
@@ -1358,12 +1629,9 @@ public class FundsService implements FundsQueries, FundsCommands {
               previousRequest(verified, command.requestId(), digest, "SERVICE_FEE_REFUND");
           if (previous != null)
             return serviceFeeRefundResult(enrollmentId, command.requestId(), amount);
-          approvals.consume(
-              "SERVICE_FEE_REFUND",
-              enrollment.schoolId(),
-              enrollmentId,
-              amount,
-              command.approvalId());
+          periods.requireOpen(enrollment.schoolId(), businessDate());
+          approvals.verifyRefundSubject(
+              command.approvalId(), enrollmentId, command.itemId(), command.additionalConsume());
           enrollmentCommands.cancelServiceFee(
               enrollmentId,
               new CancelServiceFee(
@@ -1372,7 +1640,22 @@ public class FundsService implements FundsQueries, FundsCommands {
                   reason,
                   command.requestId(),
                   command.itemId()));
-          rebalance(
+          approvals.consume(
+              "SERVICE_FEE_REFUND",
+              enrollment.schoolId(),
+              enrollmentId,
+              amount,
+              command.approvalId());
+          recordReturn(
+              verified,
+              enrollment,
+              command.requestId(),
+              BigDecimal.ZERO,
+              amount,
+              enrollments.require(enrollmentId).netAmount(),
+              "SERVICE");
+          releaseExcess(
+              command.requestId(),
               verified,
               enrollmentId,
               enrollment.schoolId(),
@@ -1394,80 +1677,8 @@ public class FundsService implements FundsQueries, FundsCommands {
   @Override
   public ServiceFeeRefundResult reverseServiceFeeRefund(
       UUID enrollmentId, ReverseServiceFeeRefundCommand command) {
-    try (var trace = RequestTrace.open(RequestTrace.Source.APPLICATION)) {
-      if (enrollmentId == null
-          || command == null
-          || command.requestId() == null
-          || command.refundId() == null) throw new IllegalArgumentException("需要报名、原退费和冲正请求身份");
-      var reason = text(command.reason(), 200, "冲正原因");
-      var actor = actors.requireAction("REFUND_APPLY");
-      return tx.execute(
-          actor.tenantId(),
-          () -> {
-            schools.lockTenant(actor.tenantId());
-            var verified = actors.requireActionInTransaction("REFUND_APPLY");
-            var enrollment = enrollments.require(enrollmentId);
-            if (!verified.schools().contains(enrollment.schoolId()))
-              throw new AccessDeniedException("无该学校的服务费退费冲正权限");
-            if (!schools.require(enrollment.schoolId()).active())
-              throw new AccessDeniedException("学校已停用，不能冲正服务费退费");
-            periods.requireOpen(enrollment.schoolId(), originalReceiptDate(enrollmentId));
-            lockStudent(enrollment.studentId());
-            var digest =
-                fingerprint(
-                    "SERVICE_FEE_REVERSAL",
-                    enrollmentId.toString(),
-                    command.refundId().toString(),
-                    String.valueOf(reason),
-                    String.valueOf(command.approvalId()));
-            var previous =
-                previousRequest(verified, command.requestId(), digest, "SERVICE_FEE_REVERSAL");
-            if (previous != null) {
-              var repeated =
-                  enrollmentCommands.reverseServiceFeeRefund(
-                      enrollmentId,
-                      new ReverseServiceFeeRefund(command.requestId(), command.refundId(), reason));
-              return serviceFeeRefundResult(
-                  enrollmentId, command.refundId(), new BigDecimal(repeated.amount()));
-            }
-            var reversed =
-                enrollmentCommands.reverseServiceFeeRefund(
-                    enrollmentId,
-                    new ReverseServiceFeeRefund(command.requestId(), command.refundId(), reason));
-            var correction =
-                new BigDecimal(reversed.amount())
-                    .subtract(new BigDecimal(reversed.additionalConsume()));
-            if (correction.signum() > 0) {
-              if (availableBalance(enrollment.studentId()).compareTo(correction) < 0)
-                throw new FundsConflict("INSUFFICIENT_AVAILABLE_BALANCE_FOR_REVERSAL");
-            }
-            var approvalAmount = correction.abs();
-            if (approvalAmount.signum() == 0) approvalAmount = new BigDecimal(reversed.amount());
-            approvals.consume(
-                "SERVICE_FEE_REVERSAL",
-                enrollment.schoolId(),
-                enrollmentId,
-                approvalAmount,
-                command.approvalId());
-            rebalance(
-                verified,
-                enrollmentId,
-                enrollment.schoolId(),
-                enrollment.studentId(),
-                new BigDecimal(reversed.netAmount()));
-            rememberRequest(
-                verified, command.requestId(), "SERVICE_FEE_REVERSAL", enrollmentId, digest);
-            audit(
-                verified,
-                "REFUND_REBALANCED",
-                enrollmentId,
-                enrollment.schoolId(),
-                correction,
-                "service_fee_refund_reversal");
-            return serviceFeeRefundResult(
-                enrollmentId, command.refundId(), new BigDecimal(reversed.amount()));
-          });
-    }
+    // 旧接口不得绕过原单核实、审批及执行分岗。
+    throw new FundsConflict("USE_STAGED_SERVICE_REVERSAL");
   }
 
   private ServiceFeeRefundResult serviceFeeRefundResult(
@@ -1491,63 +1702,156 @@ public class FundsService implements FundsQueries, FundsCommands {
     }
   }
 
+  // 兼容旧入口，只能读取已审批且已冻结的单据，绝不另建冻结。
   private CashRefundView prepareWithTrace(PrepareCashRefund command) {
     if (command == null || command.requestId() == null || command.enrollmentId() == null)
       throw new IllegalArgumentException("需要请求身份和报名");
-    var amount = moneyAmount(command.amount(), "退款金额");
-    var pay = actors.requireAction("REFUND_PAY");
+    var actor = actors.requireAction("REFUND_PAY");
     return tx.execute(
-        pay.tenantId(),
+        actor.tenantId(),
         () -> {
-          schools.lockTenant(pay.tenantId());
-          var verified = actors.requireActionInTransaction("REFUND_PAY");
+          schools.lockTenant(actor.tenantId());
           var enrollment = enrollments.require(command.enrollmentId());
-          var schoolId = enrollment.schoolId();
-          if (!verified.schools().contains(schoolId))
-            throw new AccessDeniedException("无该学校的现金退款权限");
-          if (!schools.require(schoolId).active()) throw new AccessDeniedException("学校已停用，不能准备退款");
-          lockStudent(enrollment.studentId());
-          var fingerprint =
-              command.sourceReceiptId() == null
-                  ? fingerprint(
-                      "CASH_REFUND", command.enrollmentId().toString(), amount.toPlainString())
-                  : fingerprint(
-                      "CASH_REFUND",
-                      command.enrollmentId().toString(),
-                      amount.toPlainString(),
-                      command.sourceReceiptId().toString());
-          var previous = previousRequest(pay, command.requestId(), fingerprint, "CASH_REFUND");
-          if (previous != null) return cashRefundView(requireCashRefund(previous));
-          var available = availableBalance(enrollment.studentId());
-          if (amount.compareTo(available) > 0) throw new FundsConflict("INSUFFICIENT_AVAILABLE");
-          var source = refundSource(enrollment, command.sourceReceiptId(), amount);
-          approvals.consume(
-              "CASH_REFUND", schoolId, command.enrollmentId(), amount, command.approvalId());
-          var id = UUID.randomUUID();
-          var reservationId = UUID.randomUUID();
-          sql.execute(
-              "insert into funds.reservation(id,tenant_id,student_id,amount,refund_id)"
-                  + " values (?,?,?,?,?)",
-              reservationId,
-              pay.tenantId(),
-              enrollment.studentId(),
-              amount,
-              id);
-          sql.execute(
-              "insert into funds.cash_refund(id,tenant_id,school_id,student_id,enrollment_id,"
-                  + "reservation_id,amount,source_receipt_id) values (?,?,?,?,?,?,?,?)",
-              id,
-              pay.tenantId(),
-              schoolId,
-              enrollment.studentId(),
-              command.enrollmentId(),
-              reservationId,
-              amount,
-              source);
-          rememberRequest(pay, command.requestId(), "CASH_REFUND", id, fingerprint);
-          audit(pay, "RESERVATION_CREATED", id, schoolId, amount, "");
-          return cashRefundView(requireCashRefund(id));
+          if (!actors
+              .requireActionInTransaction("REFUND_PAY")
+              .schools()
+              .contains(enrollment.schoolId())) throw new AccessDeniedException("无退款权限");
+          if (command.approvalId() == null)
+            throw new org.teraschool.approval.api.ApprovalConflict("APPROVAL_REQUIRED");
+          var rows =
+              sql.fetch(
+                  "select id from funds.cash_refund where approval_id=? and enrollment_id=? and amount=? and (?::uuid is null or source_receipt_id=?) and phase='READY' and status='PREPARED'",
+                  command.approvalId(),
+                  command.enrollmentId(),
+                  moneyAmount(command.amount(), "金额"),
+                  command.sourceReceiptId(),
+                  command.sourceReceiptId());
+          if (rows.size() != 1) throw new FundsConflict("REFUND_APPROVAL_MISMATCH");
+          return cashRefundView(requireCashRefund(rows.getFirst().get(0, UUID.class)));
         });
+  }
+
+  @Override
+  public void reserve(
+      UUID approvalId,
+      org.teraschool.approval.api.CreateApprovalRequest command,
+      BigDecimal amount) {
+    var actor = actors.requireActionInTransaction("REFUND_APPLY");
+    var e = enrollments.require(command.enrollmentId());
+    if (!actor.schools().contains(e.schoolId())) throw new AccessDeniedException("无退款申请权限");
+    lockStudent(e.studentId());
+    if (amount == null
+        || amount.signum() <= 0
+        || amount.compareTo(availableBalance(e.studentId())) > 0)
+      throw new FundsConflict("INSUFFICIENT_AVAILABLE");
+    var payee = text(command.payee(), 100, "原收款人");
+    if (payee == null) throw new IllegalArgumentException("需要核实原付款人");
+    var sources = command.refundSources();
+    if (sources == null || sources.isEmpty()) {
+      var candidates =
+          sql.fetch(
+              "select r.id from funds.unreversed_receipt r where r.school_id=? and r.student_id=? and r.status='CONFIRMED' and r.purpose<>'DEPOSIT' and (r.intended_enrollment_id=? or exists(select 1 from funds.allocation a where a.receipt_id=r.id and a.enrollment_id=?))",
+              e.schoolId(),
+              e.studentId(),
+              e.id(),
+              e.id());
+      if (candidates.size() != 1) throw new FundsConflict("REFUND_SOURCE_REQUIRED");
+      sources =
+          List.of(
+              new org.teraschool.approval.api.CreateApprovalRequest.RefundSource(
+                  candidates.getFirst().get(0, UUID.class), amount.toPlainString()));
+    }
+    var total = BigDecimal.ZERO;
+    var seen = new HashSet<UUID>();
+    for (var part : sources) {
+      if (part == null || part.receiptId() == null || !seen.add(part.receiptId()))
+        throw new FundsConflict("REFUND_SOURCE_REQUIRED");
+      var value = moneyAmount(part.amount(), "来源金额");
+      var source = refundSource(e, part.receiptId(), value);
+      var receipt = requireReceiptForUpdate(source);
+      if ("DEPOSIT".equals(receipt.get("purpose"))
+          || (!e.id().equals(receipt.get("intended_enrollment_id"))
+              && sql.fetchOne(
+                      "select 1 from funds.allocation where receipt_id=? and enrollment_id=? limit 1",
+                      source,
+                      e.id())
+                  == null)) throw new FundsConflict("REFUND_SOURCE_UNCLEAR");
+      var id = UUID.randomUUID();
+      var reservation = UUID.randomUUID();
+      sql.execute(
+          "insert into funds.reservation(id,tenant_id,student_id,amount,refund_id) values (?,?,?,?,?)",
+          reservation,
+          actor.tenantId(),
+          e.studentId(),
+          value,
+          id);
+      sql.execute(
+          "insert into funds.cash_refund(id,tenant_id,school_id,student_id,enrollment_id,reservation_id,amount,source_receipt_id,approval_id,applicant,payee,channel,phase) values (?,?,?,?,?,?,?,?,?,?,?,?,'PENDING')",
+          id,
+          actor.tenantId(),
+          e.schoolId(),
+          e.studentId(),
+          e.id(),
+          reservation,
+          value,
+          source,
+          approvalId,
+          actor.accountId(),
+          payee,
+          receipt.get("method", String.class));
+      audit(actor, "RESERVATION_CREATED", id, e.schoolId(), value, "approval");
+      total = total.add(value);
+    }
+    if (total.compareTo(amount) != 0) throw new FundsConflict("REFUND_SOURCE_TOTAL_MISMATCH");
+  }
+
+  @Override
+  public void resolve(UUID approvalId, boolean approved) {
+    var actor = actors.requireIdentityInTransaction();
+    var rows =
+        sql.fetch(
+            "select id,student_id,school_id,reservation_id,amount from funds.cash_refund where approval_id=? and phase='PENDING' and status='PREPARED' for update",
+            approvalId);
+    if (rows.isEmpty() && approved) throw new FundsConflict("REFUND_SOURCE_UNCLEAR");
+    for (var row : rows) {
+      var id = row.get("id", UUID.class);
+      lockStudent(row.get("student_id", UUID.class));
+      if (approved)
+        sql.execute("update funds.cash_refund set phase='READY',version=version+1 where id=?", id);
+      else {
+        sql.execute(
+            "update funds.cash_refund set status='CANCELLED',version=version+1 where id=?", id);
+        settleHold(row, "RELEASED");
+        audit(
+            actor,
+            "RESERVATION_RELEASED",
+            id,
+            row.get("school_id", UUID.class),
+            row.get("amount", BigDecimal.class),
+            "approval");
+      }
+    }
+  }
+
+  private void settleHold(Record row, String status) {
+    if (sql.execute(
+            "update funds.reservation set status=? where id=? and refund_id=? and amount=? and status='ACTIVE'",
+            status,
+            row.get("reservation_id", UUID.class),
+            row.get("id", UUID.class),
+            row.get("amount", BigDecimal.class))
+        != 1) throw new FundsConflict("RESERVATION_NOT_ACTIVE");
+  }
+
+  private void checkPayer(Record row, Actor actor, UUID school) {
+    boolean combined = false;
+    try {
+      combined =
+          actors.requireActionInTransaction("REFUND_COMBINED_PAY").schools().contains(school);
+    } catch (AccessDeniedException denied) {
+      /* 默认三人分岗 */
+    }
+    approvals.checkPayer(row.get("approval_id", UUID.class), school, actor.accountId(), combined);
   }
 
   @Override
@@ -1579,8 +1883,34 @@ public class FundsService implements FundsQueries, FundsCommands {
           if (!row.get("version", Long.class).equals(command.expectedVersion()))
             throw new FundsConflict("VERSION_CONFLICT");
           var amount = row.get("amount", BigDecimal.class);
+          checkPayer(row, verified, schoolId);
+          var result = command.result() == null ? "PAID" : command.result();
+          var unknown = "UNKNOWN".equals(row.get("phase"));
+          if (unknown) {
+            if (!Set.of("VERIFIED_PAID", "VERIFIED_UNPAID").contains(result))
+              throw new FundsConflict("REFUND_RESULT_UNKNOWN");
+            if (!actors.requireActionInTransaction("REFUND_RECONCILE").schools().contains(schoolId))
+              throw new AccessDeniedException("需要退款对账权限");
+          } else if (!Set.of("READY", "FAILED").contains(row.get("phase"))
+              || !Set.of("PAID", "FAILED", "UNKNOWN").contains(result))
+            throw new FundsConflict("REFUND_RESULT_INVALID");
+          sql.execute(
+              "insert into funds.refund_result_event(tenant_id,refund_id,actor_id,result,evidence) values (?,?,?,?,?)",
+              pay.tenantId(),
+              id,
+              pay.accountId(),
+              result,
+              reference);
+          if (!result.equals("PAID") && !result.equals("VERIFIED_PAID")) {
+            sql.execute(
+                "update funds.cash_refund set phase=?,reference=?,version=version+1 where id=?",
+                result.equals("UNKNOWN") ? "UNKNOWN" : "FAILED",
+                reference,
+                id);
+            return cashRefundView(requireCashRefund(id));
+          }
           var studentId = row.get("student_id", UUID.class);
-          periods.requireOpen(schoolId, receiptDate(row.get("source_receipt_id", UUID.class)));
+          periods.requireOpen(schoolId, businessDate());
           lockStudent(studentId);
           int updated =
               sql.execute(
@@ -1591,9 +1921,7 @@ public class FundsService implements FundsQueries, FundsCommands {
                   id,
                   command.expectedVersion());
           if (updated != 1) throw new FundsConflict("VERSION_CONFLICT");
-          sql.execute(
-              "update funds.reservation set status='SETTLED' where id=? and status='ACTIVE'",
-              row.get("reservation_id", UUID.class));
+          settleHold(row, "SETTLED");
           sql.execute(
               "insert into funds.account_entry(tenant_id,student_id,kind,amount,source_id)"
                   + " values (?,?,'CASH_REFUND',?,?)",
@@ -1631,6 +1959,9 @@ public class FundsService implements FundsQueries, FundsCommands {
             throw new FundsConflict("CASH_REFUND_NOT_PREPARED");
           if (!row.get("version", Long.class).equals(command.expectedVersion()))
             throw new FundsConflict("VERSION_CONFLICT");
+          if (!Set.of("READY", "FAILED").contains(row.get("phase")))
+            throw new FundsConflict("REFUND_CANCEL_BLOCKED");
+          checkPayer(row, verified, schoolId);
           int updated =
               sql.execute(
                   "update funds.cash_refund set status='CANCELLED',version=version+1"
@@ -1638,9 +1969,7 @@ public class FundsService implements FundsQueries, FundsCommands {
                   id,
                   command.expectedVersion());
           if (updated != 1) throw new FundsConflict("VERSION_CONFLICT");
-          sql.execute(
-              "update funds.reservation set status='RELEASED' where id=? and status='ACTIVE'",
-              row.get("reservation_id", UUID.class));
+          settleHold(row, "RELEASED");
           audit(
               pay,
               "RESERVATION_RELEASED",
@@ -1679,7 +2008,7 @@ public class FundsService implements FundsQueries, FundsCommands {
     var row =
         sql.fetchOne(
             "select id,enrollment_id,student_id,school_id,reservation_id,amount,status,reference,"
-                + "prepared_at,paid_at,version,source_receipt_id from funds.cash_refund where id=?",
+                + "prepared_at,paid_at,version,source_receipt_id,approval_id,phase,payee,channel from funds.cash_refund where id=?",
             id);
     if (row == null) throw new AccessDeniedException("退款单不存在或不可访问");
     return row;
@@ -1689,7 +2018,7 @@ public class FundsService implements FundsQueries, FundsCommands {
     var row =
         sql.fetchOne(
             "select id,enrollment_id,student_id,school_id,reservation_id,amount,status,reference,"
-                + "prepared_at,paid_at,version,source_receipt_id from funds.cash_refund where id=? for update",
+                + "prepared_at,paid_at,version,source_receipt_id,approval_id,phase,payee,channel from funds.cash_refund where id=? for update",
             id);
     if (row == null) throw new AccessDeniedException("退款单不存在或不可访问");
     return row;
@@ -1701,55 +2030,86 @@ public class FundsService implements FundsQueries, FundsCommands {
         row.get("enrollment_id", UUID.class),
         row.get("student_id", UUID.class),
         money(row.get("amount", BigDecimal.class)),
-        row.get("status", String.class),
+        "PREPARED".equals(row.get("status")) && !"READY".equals(row.get("phase"))
+            ? row.get("phase", String.class)
+            : row.get("status", String.class),
         row.get("reference", String.class),
         instant(row.get("prepared_at", java.time.OffsetDateTime.class)),
         instant(row.get("paid_at", java.time.OffsetDateTime.class)),
         row.get("version", Long.class),
-        row.get("source_receipt_id", UUID.class));
+        row.get("source_receipt_id", UUID.class),
+        row.get("approval_id", UUID.class),
+        row.get("payee", String.class),
+        row.get("channel", String.class),
+        "PAID".equals(row.get("status"))
+            ? sql.fetchOne(
+                    "select (select receipt_id from funds.payment_recovery where refund_id=?) recovered",
+                    row.get("id", UUID.class))
+                .get("recovered", UUID.class)
+            : null);
   }
 
   private String instant(java.time.OffsetDateTime value) {
     return value == null ? null : value.toInstant().toString();
   }
 
-  /**
-   * 本次退课时的费用减项。
-   *
-   * <p>模式 1 用报名总单价；模式 2/3 按指定课程的单价（该课程费用 ÷ 该课程课时）。审批闸门与退课时记录使用同一金额。
-   */
+  // 退课按原成交价分摊，消课仍按结算模式。累计折扣取整后作差，尾分只分配一次。
   private BigDecimal cancellationAmount(
-      org.teraschool.enrollment.api.EnrollmentAccess.EnrollmentRef enrollment,
-      BigDecimal hours,
-      UUID curriculumId) {
-    var mode = enrollment.settlementMode();
-    if (mode == 1 || mode == 4) {
-      // 退课时按净应收单价计算：优惠先从报名总价扣除，避免把折扣部分也退给学员。
-      var fee = enrollment.price().subtract(discountOf(enrollment));
-      var feeHours = enrollment.hours();
-      if (mode == 4) {
-        // 模式 4：按"退课后实际费用"的单价退，先扣掉已退费用与已退课时。
-        fee = fee.subtract(refundedAmount(enrollment.id()));
-        feeHours = feeHours.subtract(enrollment.cancelledHours());
+      EnrollmentAccess.EnrollmentRef e, BigDecimal hours, UUID courseId, BigDecimal requested) {
+    var total = consumption.consumed(e.id());
+    var purchased = e.hours();
+    var available = purchased.subtract(total.hours()).subtract(e.cancelledHours());
+    var net = e.price().subtract(discountOf(e));
+    var balance = refundableMoney(e);
+    if (courseId != null) {
+      var selected =
+          e.courses().stream()
+              .filter(c -> courseId.equals(c.curriculumId()))
+              .findFirst()
+              .orElseThrow(() -> new FundsConflict("CURRICULUM_NOT_IN_ENROLLMENT"));
+      if (e.courses().size() > 1) {
+        var gross =
+            e.courses().stream()
+                .map(EnrollmentAccess.CourseRef::amount)
+                .reduce(BigDecimal.ZERO, BigDecimal::add);
+        if (gross.signum() <= 0 || gross.compareTo(e.price()) != 0)
+          throw new FundsConflict("REFUND_SOURCE_UNCLEAR");
+        var prefix = BigDecimal.ZERO;
+        var allocatedDiscount = BigDecimal.ZERO;
+        var unknownHours = total.hours();
+        var unknownAmount = total.amount();
+        var unknownCancelled = e.cancelledHours();
+        for (var course : e.courses()) {
+          prefix = prefix.add(course.amount());
+          var discount = discountOf(e).multiply(prefix).divide(gross, 2, RoundingMode.HALF_UP);
+          var used = consumption.consumed(e.id(), course.curriculumId());
+          unknownHours = unknownHours.subtract(used.hours());
+          unknownAmount = unknownAmount.subtract(used.amount());
+          unknownCancelled = unknownCancelled.subtract(course.cancelledHours());
+          if (course == selected) {
+            purchased = course.hours();
+            available = purchased.subtract(course.cancelledHours()).subtract(used.hours());
+            net = course.amount().subtract(discount.subtract(allocatedDiscount));
+            balance = net.subtract(used.amount()).subtract(course.cancelledAmount());
+          }
+          allocatedDiscount = discount;
+        }
+        if (unknownHours.signum() != 0
+            || unknownAmount.signum() != 0
+            || unknownCancelled.signum() != 0) throw new FundsConflict("REFUND_SOURCE_UNCLEAR");
       }
-      if (feeHours.signum() <= 0) throw new FundsConflict("HOURS_EXCEED_REFUNDABLE");
-      var unit = fee.divide(feeHours, 6, RoundingMode.HALF_UP);
-      return unit.multiply(hours).setScale(2, RoundingMode.HALF_UP);
     }
-    var line =
-        enrollment.courses().stream()
-            .filter(course -> course.curriculumId().equals(curriculumId))
-            .findFirst()
-            .orElseThrow(() -> new FundsConflict("CURRICULUM_NOT_IN_ENROLLMENT"));
-    var fee = line.amount();
-    var feeHours = line.hours();
-    if (mode == 5) {
-      fee = fee.subtract(line.cancelledAmount());
-      feeHours = feeHours.subtract(line.cancelledHours());
-    }
-    if (feeHours.signum() <= 0) throw new FundsConflict("HOURS_EXCEED_REFUNDABLE");
-    var unit = fee.divide(feeHours, 6, RoundingMode.HALF_UP);
-    return unit.multiply(hours).setScale(2, RoundingMode.HALF_UP);
+    if (hours.compareTo(available) > 0 || purchased.signum() <= 0)
+      throw new FundsConflict("HOURS_EXCEED_REFUNDABLE");
+    var calculated =
+        hours.compareTo(available) == 0
+            ? balance
+            : net.multiply(hours).divide(purchased, 2, RoundingMode.HALF_UP);
+    if (calculated.signum() <= 0
+        || calculated.compareTo(balance) > 0
+        || (requested != null && requested.compareTo(balance) > 0))
+      throw new FundsConflict("HOURS_EXCEED_REFUNDABLE");
+    return calculated;
   }
 
   private BigDecimal discountOf(EnrollmentAccess.EnrollmentRef enrollment) {
@@ -1769,11 +2129,7 @@ public class FundsService implements FundsQueries, FundsCommands {
     return net.subtract(consumed).subtract(refundedAmount(enrollment.id()));
   }
 
-  /**
-   * 退款与冲正回记的月份：取该报名最近一次收款月份。
-   *
-   * <p>宁可拒绝在已锁月份记账，也不把跨月退费挪到发现当月（DEC-036）。
-   */
+  /** 历史项目冲销才回查原收款月。 */
   private LocalDate originalReceiptDate(UUID enrollmentId) {
     var value =
         sql.fetchOne(
@@ -1792,14 +2148,6 @@ public class FundsService implements FundsQueries, FundsCommands {
                 + " where intended_enrollment_id=? and status='CONFIRMED'",
             enrollmentId)
         .get("occurred_on", LocalDate.class);
-  }
-
-  private LocalDate receiptDate(UUID receiptId) {
-    if (receiptId == null) return LocalDate.now();
-    var row = sql.fetchOne("select occurred_on from funds.receipt where id=?", receiptId);
-    return row == null || row.get("occurred_on", LocalDate.class) == null
-        ? LocalDate.now()
-        : row.get("occurred_on", LocalDate.class);
   }
 
   private BigDecimal refundedAmount(UUID enrollmentId) {
@@ -2054,20 +2402,8 @@ public class FundsService implements FundsQueries, FundsCommands {
 
   private UUID refundSource(
       EnrollmentAccess.EnrollmentRef enrollment, UUID source, BigDecimal amount) {
-    var issued =
-        sql.fetch(
-                "select r.id from funds.receipt r join funds.formal_document d"
-                    + " on d.tenant_id=r.tenant_id and d.receipt_id=r.id where r.school_id=?"
-                    + " and r.student_id=? and r.status='CONFIRMED' and (r.intended_enrollment_id=? or exists"
-                    + " (select 1 from funds.allocation a where a.receipt_id=r.id and a.enrollment_id=?))",
-                enrollment.schoolId(),
-                enrollment.studentId(),
-                enrollment.id(),
-                enrollment.id())
-            .getValues("id", UUID.class);
-    if (source == null && issued.size() > 1) throw new FundsConflict("REFUND_SOURCE_REQUIRED");
-    var chosen = source != null ? source : (issued.isEmpty() ? null : issued.getFirst());
-    if (chosen == null) return null; // 存量收款未开正式凭证时保留原退款入口。
+    if (source == null) throw new FundsConflict("REFUND_SOURCE_REQUIRED");
+    var chosen = source;
     var receipt = requireReceiptForUpdate(chosen);
     if (!enrollment.schoolId().equals(receipt.get("school_id", UUID.class))
         || !enrollment.studentId().equals(receipt.get("student_id", UUID.class)))
@@ -2397,5 +2733,297 @@ public class FundsService implements FundsQueries, FundsCommands {
   private void audit(
       ResourceScope scope, String action, UUID resource, UUID school, String fields) {
     audit(scope.reader(), action, resource, school, null, fields);
+  }
+
+  private List<HoursReversal> returnsFor(UUID id) {
+    return sql.fetch(
+            "select h.*,coalesce(c.attempt,0)+1 round_no,c.outcome,c.reason,coalesce((select max(stage) from funds.hours_step where cancellation_id=h.id and attempt=coalesce(c.attempt,0)+1),0) stage,(select note from funds.hours_step where cancellation_id=h.id and attempt=coalesce(c.attempt,0)+1 and stage=1) proof from funds.hours_return h left join lateral (select attempt,outcome,reason from funds.correction_closed where cancellation_id=h.id order by attempt desc limit 1)c on true where h.enrollment_id=? order by h.created_at desc",
+            id)
+        .map(
+            r ->
+                new HoursReversal(
+                    r.get("id", UUID.class),
+                    r.get("business_date", LocalDate.class).toString(),
+                    hours(r.get("hours", BigDecimal.class)),
+                    money(r.get("amount", BigDecimal.class)),
+                    money(r.get("released", BigDecimal.class)),
+                    r.get("stage", Integer.class),
+                    r.get("proof", String.class),
+                    r.get("kind", String.class),
+                    r.get("round_no", Integer.class),
+                    r.get("outcome", String.class),
+                    r.get("reason", String.class)));
+  }
+
+  public List<HoursReversal> hoursReversals(UUID id) {
+    var scope = actors.requireResourceScope("FUNDS");
+    return tx.execute(
+        scope.tenantId(),
+        () -> {
+          if (!actors
+              .requireResourceScopeInTransaction("FUNDS")
+              .readableSchoolIds()
+              .contains(enrollments.require(id).schoolId()))
+            throw new AccessDeniedException("无资金查看权限");
+          return returnsFor(id);
+        });
+  }
+
+  public HoursReversal advanceHours(UUID id, UUID original, HoursReversal.ReversalStep step) {
+    try (var trace = RequestTrace.open(RequestTrace.Source.APPLICATION)) {
+      return advanceWithTrace(id, original, step);
+    }
+  }
+
+  private HoursReversal advanceWithTrace(UUID id, UUID original, HoursReversal.ReversalStep step) {
+    if (step == null || step.action() == null) throw new IllegalArgumentException("请选择操作");
+    var note = text(step.note(), 200, "冲正依据");
+    if (note == null || note.isBlank()) throw new IllegalArgumentException("请填写冲正依据");
+    int stage = List.of("SUBMIT", "VERIFY", "APPROVE", "EXECUTE").indexOf(step.action()) + 1;
+    boolean close = Set.of("WITHDRAW", "REJECT_VERIFY", "REJECT_APPROVE").contains(step.action());
+    if (close)
+      stage =
+          switch (step.action()) {
+            case "WITHDRAW" -> 1;
+            case "REJECT_VERIFY" -> 2;
+            default -> 3;
+          };
+    final int nextStage = stage;
+    var actor =
+        switch (stage) {
+          case 1 -> actors.requireAction("REFUND_APPLY");
+          case 2 -> actors.requireAction("HOURS_REVERSAL_VERIFY");
+          case 3 -> actors.requireAction("HOURS_REVERSAL_APPROVE");
+          case 4 -> actors.requireAction("HOURS_REVERSAL_EXECUTE");
+          default -> throw new IllegalArgumentException("冲正步骤无效");
+        };
+    return tx.execute(
+        actor.tenantId(),
+        () -> {
+          schools.lockTenant(actor.tenantId());
+          var verified =
+              actors.requireActionInTransaction(
+                  List.of(
+                          "REFUND_APPLY",
+                          "HOURS_REVERSAL_VERIFY",
+                          "HOURS_REVERSAL_APPROVE",
+                          "HOURS_REVERSAL_EXECUTE")
+                      .get(nextStage - 1));
+          var e = enrollments.require(id);
+          var school = e.schoolId();
+          if (!verified.schools().contains(school) || !schools.require(school).active())
+            throw new AccessDeniedException("无该校冲正权限");
+          lockStudent(e.studentId());
+          var h =
+              sql.fetchOne(
+                  "select * from funds.hours_return where id=? and enrollment_id=? and student_id=? and school_id=?",
+                  original,
+                  id,
+                  e.studentId(),
+                  school);
+          if (h == null) throw new FundsConflict("REFUND_SOURCE_UNCLEAR");
+          var round =
+              sql.fetchOne(
+                      "select coalesce(max(attempt),0)+1 n from funds.correction_closed where cancellation_id=?",
+                      original)
+                  .get("n", Integer.class);
+          if (!round.equals(step.attempt() == null ? 1 : step.attempt()))
+            throw new FundsConflict("REVERSAL_STAGE_CHANGED");
+          var history =
+              sql.fetch(
+                  "select actor_id from funds.hours_step where cancellation_id=? and attempt=? order by stage",
+                  original,
+                  round);
+          boolean withdraw = "WITHDRAW".equals(step.action());
+          if (withdraw) {
+            if (history.isEmpty()
+                || history.size() >= 3
+                || !history.getFirst().get("actor_id").equals(actor.accountId()))
+              throw new FundsConflict("REVERSAL_WITHDRAW_BLOCKED");
+          } else {
+            if (history.size() != nextStage - 1) throw new FundsConflict("REVERSAL_STAGE_CHANGED");
+            if (history.getValues("actor_id", UUID.class).contains(actor.accountId())
+                || (nextStage > 1 && actor.accountId().equals(h.get("operator_id"))))
+              throw new FundsConflict("REVERSAL_INDEPENDENCE_REQUIRED");
+          }
+          if (close) {
+            sql.execute(
+                "insert into funds.correction_closed(tenant_id,cancellation_id,attempt,outcome,actor_id,reason) values (?,?,?,?,?,?)",
+                actor.tenantId(),
+                original,
+                round,
+                withdraw ? "WITHDRAW" : "REJECT",
+                actor.accountId(),
+                note);
+            return returnsFor(id).stream()
+                .filter(r -> original.equals(r.id()))
+                .findFirst()
+                .orElseThrow();
+          }
+          var date = h.get("business_date", LocalDate.class);
+          periods.requireOpen(school, date);
+          periods.requireOpen(school, businessDate());
+          var since = h.get("created_at", java.time.OffsetDateTime.class);
+          var used = consumption.consumed(id);
+          if (!"ACTIVE".equals(e.status())
+              || e.netAmount().compareTo(h.get("net", BigDecimal.class)) != 0
+              || used.hours().compareTo(h.get("consumed", BigDecimal.class)) != 0
+              || used.amount().compareTo(h.get("consumed_amount", BigDecimal.class)) != 0
+              || consumption.transferredSince(id, since)
+              || sql.fetchOne(
+                      "select 1 from funds.allocation where enrollment_id=? and (created_at>?::timestamptz or released_at>?::timestamptz) limit 1",
+                      id,
+                      since,
+                      since)
+                  != null) throw new FundsConflict("REVERSAL_DEPENDENCIES_CHANGED");
+          if (sql.fetchOne(
+                  "select 1 from funds.cash_refund where enrollment_id=? and (status='PREPARED' or (status='PAID' and paid_at>=?::timestamptz and not exists(select 1 from funds.payment_recovery pr where pr.refund_id=cash_refund.id))) limit 1",
+                  id,
+                  since)
+              != null) throw new FundsConflict("REVERSAL_PAYMENT_BLOCKED");
+          var released = h.get("released", BigDecimal.class);
+          if (availableBalance(e.studentId()).compareTo(released) < 0)
+            throw new FundsConflict("REFUND_SOURCE_INSUFFICIENT");
+          var total = BigDecimal.ZERO;
+          for (var source :
+              sql.fetch(
+                  "select a.receipt_id,sum(s.amount) amount from funds.hours_source s join funds.allocation a on a.id=s.allocation_id where s.cancellation_id=? and a.enrollment_id=? and a.status='RELEASED' group by a.receipt_id",
+                  original,
+                  id)) {
+            var value = source.get("amount", BigDecimal.class);
+            var receipt = source.get("receipt_id", UUID.class);
+            var remaining = value;
+            for (var recovered :
+                sql.fetch(
+                    "select p.receipt_id,f.amount from funds.payment_recovery p join funds.cash_refund f on f.id=p.refund_id where f.enrollment_id=? and f.source_receipt_id=? and f.paid_at>=?::timestamptz and f.status='PAID' order by f.id",
+                    id,
+                    receipt,
+                    since)) {
+              var returned = recovered.get("amount", BigDecimal.class);
+              if (returned.compareTo(remaining) > 0)
+                throw new FundsConflict("REVERSAL_PAYMENT_BLOCKED");
+              remaining = remaining.subtract(returned);
+              restoreAllocation(
+                  actor, e, recovered.get("receipt_id", UUID.class), returned, nextStage == 4);
+            }
+            if (sql.fetchOne(
+                    "select 1 from funds.allocation where receipt_id=? and (created_at>?::timestamptz or released_at>?::timestamptz) limit 1",
+                    receipt,
+                    since,
+                    since)
+                != null) throw new FundsConflict("REVERSAL_DEPENDENCIES_CHANGED");
+            total = total.add(value);
+            if (remaining.signum() > 0)
+              restoreAllocation(actor, e, receipt, remaining, nextStage == 4);
+          }
+          if (total.compareTo(released) != 0) throw new FundsConflict("REFUND_SOURCE_UNCLEAR");
+          if (nextStage == 4) {
+            if ("SERVICE".equals(h.get("kind")))
+              enrollmentCommands.reverseServiceFeeRefund(
+                  id,
+                  new ReverseServiceFeeRefund(
+                      UUID.randomUUID(), original, historyNote(original, round)));
+            else enrollmentCommands.reverseHours(id, original);
+            if (enrollments
+                    .require(id)
+                    .netAmount()
+                    .compareTo(e.netAmount().add(h.get("amount", BigDecimal.class)))
+                != 0) throw new FundsConflict("REVERSAL_NET_MISMATCH");
+          }
+          sql.execute(
+              "insert into funds.hours_step(tenant_id,cancellation_id,stage,actor_id,note,attempt) values (?,?,?,?,?,?)",
+              actor.tenantId(),
+              original,
+              nextStage,
+              actor.accountId(),
+              note,
+              round);
+          return returnsFor(id).stream()
+              .filter(r -> original.equals(r.id()))
+              .findFirst()
+              .orElseThrow();
+        });
+  }
+
+  private String historyNote(UUID original, int round) {
+    return sql.fetchOne(
+            "select note from funds.hours_step where cancellation_id=? and attempt=? and stage=1",
+            original,
+            round)
+        .get("note", String.class);
+  }
+
+  private void restoreAllocation(
+      Actor actor,
+      EnrollmentAccess.EnrollmentRef e,
+      UUID receipt,
+      BigDecimal value,
+      boolean execute) {
+    refundSource(e, receipt, value);
+    if (reversalApplicationRow(receipt) != null)
+      throw new FundsConflict("REVERSAL_DEPENDENCIES_CHANGED");
+    if (!execute) return;
+    var allocation = UUID.randomUUID();
+    sql.execute(
+        "insert into funds.allocation(id,tenant_id,receipt_id,enrollment_id,amount) values (?,?,?,?,?)",
+        allocation,
+        actor.tenantId(),
+        receipt,
+        e.id(),
+        value);
+    sql.execute(
+        "insert into funds.account_entry(tenant_id,student_id,kind,amount,source_id) values (?,?,'ALLOCATION',?,?)",
+        actor.tenantId(),
+        e.studentId(),
+        value.negate(),
+        allocation);
+    audit(actor, "ALLOCATION_CREATED", allocation, e.schoolId(), value, "refund correction");
+  }
+
+  public void recordRecovery(UUID refundId, HoursReversal.Recovery recovery) {
+    if (recovery == null || recovery.receiptId() == null)
+      throw new IllegalArgumentException("需提供实际追回收款单");
+    var proof = requiredText(recovery.proof(), 200, "追回凭证");
+    var actor = actors.requireAction("REFUND_RECONCILE");
+    tx.execute(
+        actor.tenantId(),
+        () -> {
+          schools.lockTenant(actor.tenantId());
+          var verified = actors.requireActionInTransaction("REFUND_RECONCILE");
+          var payment =
+              sql.fetchOne(
+                  "select * from funds.cash_refund where id=? and status='PAID' and source_receipt_id is not null for update",
+                  refundId);
+          if (payment == null || !verified.schools().contains(payment.get("school_id", UUID.class)))
+            throw new AccessDeniedException("无此笔已付退款核实权限");
+          var e = enrollments.require(payment.get("enrollment_id", UUID.class));
+          if (!e.schoolId().equals(payment.get("school_id"))
+              || !e.studentId().equals(payment.get("student_id"))
+              || !schools.require(e.schoolId()).active())
+            throw new FundsConflict("REFUND_SOURCE_UNCLEAR");
+          lockStudent(e.studentId());
+          var receipt = recovery.receiptId();
+          if (actor.accountId().equals(payment.get("paid_by")))
+            throw new FundsConflict("REFUND_ROLE_CONFLICT");
+          var matched =
+              sql.fetchOne(
+                  "select r.occurred_on from funds.receipt r join funds.cash_refund f on f.id=? where r.id=? and r.student_id=f.student_id and r.school_id=f.school_id and r.id<>f.source_receipt_id and r.amount=f.amount and r.status='CONFIRMED' and r.purpose<>'DEPOSIT' and (r.intended_enrollment_id is null or r.intended_enrollment_id=f.enrollment_id) and r.created_at>=f.paid_at and r.occurred_on between (f.paid_at at time zone 'Asia/Shanghai')::date and ? and not exists(select 1 from funds.allocation where receipt_id=r.id)",
+                  refundId,
+                  receipt,
+                  businessDate());
+          if (matched == null || reversalApplicationRow(receipt) != null)
+            throw new FundsConflict("RECOVERY_RECEIPT_MISMATCH");
+          periods.requireOpen(e.schoolId(), matched.get("occurred_on", LocalDate.class));
+          refundSource(e, receipt, payment.get("amount", BigDecimal.class));
+          if (sql.execute(
+                  "insert into funds.payment_recovery(tenant_id,refund_id,receipt_id,reviewer,proof) values (?,?,?,?,?) on conflict do nothing",
+                  actor.tenantId(),
+                  refundId,
+                  receipt,
+                  actor.accountId(),
+                  proof)
+              != 1) throw new FundsConflict("RECOVERY_ALREADY_RECORDED");
+          return true;
+        });
   }
 }

@@ -128,8 +128,13 @@ class ApprovalWorkbenchTest {
         }) grant(APPLICANT, action);
     for (var action : new String[] {"APPROVAL_READ", "APPROVAL_DECIDE"}) grant(APPROVER, action);
     for (var action :
-        new String[] {"APPROVAL_READ", "APPROVAL_MANAGE", "APPROVAL_AUDIT", "PROMOTION_READ"})
-      grant(MANAGER, action);
+        new String[] {
+          "APPROVAL_READ",
+          "APPROVAL_MANAGE",
+          "APPROVAL_CONFIG_MANAGE",
+          "APPROVAL_AUDIT",
+          "PROMOTION_READ"
+        }) grant(MANAGER, action);
     for (var action : new String[] {"APPROVAL_READ", "APPROVAL_AUDIT"}) grant(AUDITOR, action);
   }
 
@@ -415,6 +420,18 @@ class ApprovalWorkbenchTest {
   void auditQueriesExportsAndPermissionBoundary() throws Exception {
     policy("CASH_REFUND", "0");
     var enrollment = paidEnrollment(freshStudent());
+    grant(ADMIN, "REFUND_APPLY");
+    update(
+        "insert into approval.policy(tenant_id,school_id,action,active,free_below,refund_hours_limit,refund_daily_amount,refund_daily_hours) values (?,?,'REFUND_HOURS',true,1000,5,1000,5) on conflict(tenant_id,school_id,action) do update set active=true,free_below=1000,refund_hours_limit=5,refund_daily_amount=1000,refund_daily_hours=5",
+        TENANT,
+        SCHOOL);
+    asActor(
+        ADMIN,
+        () ->
+            funds.cancelHoursAndReturnToAccount(
+                enrollment.id(),
+                new org.teraschool.funds.api.CancelHoursAndReturnCommand(
+                    UUID.randomUUID(), "3", "退课", null)));
     var request = request(enrollment, "CASH_REFUND", "300.00", null, null);
     approve(request);
 
@@ -466,6 +483,10 @@ class ApprovalWorkbenchTest {
                         false,
                         true,
                         before.version() == 0 ? null : before.version())));
+    assertThat(saved.pendingChangeId()).isNotNull();
+    assertThat(asActor(MANAGER, () -> workbenchQueries.promotionRule(SCHOOL))).isEqualTo(before);
+    reviewRule(saved);
+    saved = asActor(MANAGER, () -> workbenchQueries.promotionRule(SCHOOL));
     assertThat(saved.minDiscountAmount()).isEqualTo("50.00");
     assertThat(saved.requireCoupon()).isTrue();
     assertThat(saved.requireCampaign()).isFalse();
@@ -597,10 +618,7 @@ class ApprovalWorkbenchTest {
             + " (select id from approval.policy where school_id=? and action=?)",
         SCHOOL,
         action);
-    asActor(
-        MANAGER,
-        () ->
-            approvalCommands.upsertPolicy(new UpsertPolicy(SCHOOL, action, freeBelow, true, null)));
+    asActor(MANAGER, () -> publish(new UpsertPolicy(SCHOOL, action, freeBelow, true, null)));
   }
 
   private ApprovalRequestView request(
@@ -621,7 +639,11 @@ class ApprovalWorkbenchTest {
                     "测试申请",
                     null,
                     promotionId,
-                    couponCode)));
+                    couponCode,
+                    null,
+                    null,
+                    null,
+                    "CASH_REFUND".equals(action) ? "家长" : null)));
   }
 
   private ApprovalRequestView approve(ApprovalRequestView request) {
@@ -635,17 +657,30 @@ class ApprovalWorkbenchTest {
   private void configureRule(
       String minDiscountAmount, boolean requireCoupon, boolean requireCampaign, boolean active) {
     var current = asActor(MANAGER, () -> workbenchQueries.promotionRule(SCHOOL));
-    asActor(
-        MANAGER,
-        () ->
-            workbenchCommands.upsertPromotionRule(
-                new UpsertPromotionApprovalRule(
-                    SCHOOL,
-                    minDiscountAmount,
-                    requireCoupon,
-                    requireCampaign,
-                    active,
-                    current.version() == 0 ? null : current.version())));
+    var submitted =
+        asActor(
+            MANAGER,
+            () ->
+                workbenchCommands.upsertPromotionRule(
+                    new UpsertPromotionApprovalRule(
+                        SCHOOL,
+                        minDiscountAmount,
+                        requireCoupon,
+                        requireCampaign,
+                        active,
+                        current.version() == 0 ? null : current.version())));
+    reviewRule(submitted);
+  }
+
+  private void reviewRule(PromotionApprovalRuleView proposal) {
+    var reviewer = RefundFixture.user(TENANT, SCHOOL, "APPROVAL_CONFIG_REVIEW");
+    RefundFixture.as(
+        reviewer,
+        () -> {
+          approvalCommands.reviewPolicy(
+              proposal.pendingChangeId(), new PolicyRevision.Decision(true, "复核活动核销规则"));
+          return true;
+        });
   }
 
   private PromotionQueries.PromotionView activePromotion(
@@ -752,5 +787,22 @@ class ApprovalWorkbenchTest {
             HttpResponse.BodyHandlers.ofString());
     assertThat(response.statusCode()).isEqualTo(204);
     return client;
+  }
+
+  private org.teraschool.approval.api.ApprovalPolicyView publish(UpsertPolicy cmd) {
+    var draft = approvalCommands.upsertPolicy(cmd);
+    var reviewer = RefundFixture.user(TENANT, SCHOOL, "APPROVAL_CONFIG_REVIEW");
+    RefundFixture.as(
+        reviewer,
+        () -> {
+          approvalCommands.reviewPolicy(
+              draft.pendingChangeId(),
+              new org.teraschool.approval.api.PolicyRevision.Decision(true, "复核通过"));
+          return true;
+        });
+    return approvalQueries.policies(SCHOOL).stream()
+        .filter(x -> cmd.action().equals(x.action()))
+        .findFirst()
+        .orElseThrow();
   }
 }

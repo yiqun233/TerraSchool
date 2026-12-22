@@ -18,7 +18,7 @@ class PaymentEvidence implements EnrollmentPaymentEvidence {
   public BigDecimal allocated(UUID enrollmentId) {
     return sql.fetchOne(
             "select coalesce(sum(a.amount),0) from funds.allocation a"
-                + " join funds.receipt r on r.tenant_id=a.tenant_id and r.id=a.receipt_id"
+                + " join funds.unreversed_receipt r on r.tenant_id=a.tenant_id and r.id=a.receipt_id"
                 + " where a.enrollment_id=? and a.status='ACTIVE' and r.status='CONFIRMED'",
             enrollmentId)
         .get(0, BigDecimal.class);
@@ -38,7 +38,7 @@ class PaymentEvidence implements EnrollmentPaymentEvidence {
                 + " - coalesce((select sum(f.amount) from funds.cash_refund f"
                 + " where f.tenant_id=r.tenant_id and f.source_receipt_id=r.id"
                 + " and f.status in ('PREPARED','PAID')),0))) as available"
-                + " from funds.receipt r where r.intended_enrollment_id=? and r.purpose='DEPOSIT'"
+                + " from funds.unreversed_receipt r where r.intended_enrollment_id=? and r.purpose='DEPOSIT'"
                 + " and r.status='CONFIRMED' group by r.student_id) d",
             enrollmentId)
         .get(0, BigDecimal.class);

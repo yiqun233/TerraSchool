@@ -37,6 +37,10 @@ it("退服务费时提交原项目、金额和请求标识", async () => {
   expect(await screen.findByText("材料费 · 可退 30.00 元")).toBeTruthy();
   await user.type(screen.getByLabelText("退费金额（元）"), "20.00");
   await user.click(screen.getByRole("button", { name: "确认退费" }));
+  expect(await screen.findByText("项目退费须逐笔审批")).toBeTruthy();
+  expect(post).not.toHaveBeenCalled();
+  await user.type(screen.getByLabelText("已批准的审批单编号"), "a1");
+  await user.click(screen.getByRole("button", { name: "确认退费" }));
   await waitFor(() => expect(saved).toHaveBeenCalledOnce());
   expect(post).toHaveBeenCalledWith(
     "/api/funds/enrollments/{id}/refund-service-fee",

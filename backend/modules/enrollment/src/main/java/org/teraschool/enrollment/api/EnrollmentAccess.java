@@ -58,4 +58,10 @@ public interface EnrollmentAccess {
    * <p>解析只发生一次：首个金额事实（进班/消费/退费）确定班型后写入，之后消费与退费共用同一口径。
    */
   void resolveSettlementMode(UUID enrollmentId, int resolvedMode);
+
+  record Discounts(BigDecimal manual, BigDecimal standard, BigDecimal special) {}
+
+  Discounts discounts(UUID id);
+
+  List<UUID> feeItemIds(UUID id);
 }

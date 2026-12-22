@@ -852,7 +852,19 @@ class SettlementModePricingTest {
                 funds.cancelHoursAndReturnToAccount(
                     enrollment.id(),
                     new CancelHoursAndReturnCommand(
-                        UUID.randomUUID(), "1.00", "退语文", null, CHINESE)));
+                        UUID.randomUUID(),
+                        "1.00",
+                        "退语文",
+                        RefundFixture.approved(
+                            approvalCommands,
+                            TENANT,
+                            SCHOOL,
+                            enrollment.id(),
+                            "200",
+                            "REFUND_HOURS",
+                            CHINESE,
+                            null),
+                        CHINESE)));
     assertThat(refunded.amount()).isEqualTo("200.00");
     assertThat(refunded.netAmount()).isEqualTo("1800.00");
   }

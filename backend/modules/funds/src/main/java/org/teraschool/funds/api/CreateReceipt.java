@@ -19,7 +19,35 @@ public record CreateReceipt(
     UUID intendedEnrollmentId,
     UUID bankAccountId,
     String bankReference,
-    String valueDate) {
+    String valueDate,
+    UUID replacesReceiptId) {
+  public CreateReceipt(
+      UUID requestId,
+      UUID schoolId,
+      UUID studentId,
+      String amount,
+      String method,
+      String occurredOn,
+      String purpose,
+      UUID intendedEnrollmentId,
+      UUID bankAccountId,
+      String bankReference,
+      String valueDate) {
+    this(
+        requestId,
+        schoolId,
+        studentId,
+        amount,
+        method,
+        occurredOn,
+        purpose,
+        intendedEnrollmentId,
+        bankAccountId,
+        bankReference,
+        valueDate,
+        null);
+  }
+
   public CreateReceipt(
       UUID requestId,
       UUID schoolId,

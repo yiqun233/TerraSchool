@@ -88,6 +88,10 @@ class PromotionTest {
           school);
     EngineeringTest.seedExplicitApprovalPolicy(TENANT, SCHOOL);
     update(
+        "insert into approval.promotion_rule(tenant_id,school_id,min_discount_amount) values (?,?,99999999)",
+        TENANT,
+        SCHOOL);
+    update(
         "insert into product.curriculum(id,tenant_id,school_id,name) values (?,?,?,'优惠课程')",
         CURRICULUM,
         TENANT,
@@ -534,26 +538,50 @@ class PromotionTest {
                         UUID.randomUUID(), campaign.id(), null, "活动优先", null)));
     assertThat(afterPromotion.netAmount()).isEqualTo("1500.00");
 
-    var manual =
-        asActor(
-            ADMIN,
-            () ->
-                enrollments.applyDiscount(
-                    enrollment.id(),
-                    new ApplyDiscount(
-                        UUID.randomUUID(), "1500.00", "人工减免", afterPromotion.version(), null)));
-    assertThat(manual.netAmount()).isEqualTo("0.00");
     assertThatThrownBy(
             () ->
                 asActor(
                     ADMIN,
                     () ->
                         enrollments.applyDiscount(
-                            enrollment.id(), new ApplyDiscount(UUID.randomUUID(), "0.01", "超出应收"))))
-        .isInstanceOfSatisfying(
-            EnrollmentConflict.class,
-            error -> assertThat(error.code()).isEqualTo("DISCOUNT_EXCEED_RECEIVABLE"));
+                            enrollment.id(),
+                            new ApplyDiscount(
+                                UUID.randomUUID(),
+                                "1.00",
+                                "未授权叠加",
+                                afterPromotion.version(),
+                                null))))
+        .hasMessage("DISCOUNT_STACKING_NOT_ALLOWED");
+    update(
+        "update approval.policy set discount_terms='{\"mode\":\"AMOUNT\",\"allowAfterPromotion\":true,\"floors\":[]}'::jsonb where school_id=? and action='ENROLLMENT_DISCOUNT'",
+        SCHOOL);
+    try {
+      var manual =
+          asActor(
+              ADMIN,
+              () ->
+                  enrollments.applyDiscount(
+                      enrollment.id(),
+                      new ApplyDiscount(
+                          UUID.randomUUID(), "1500.00", "人工减免", afterPromotion.version(), null)));
+      assertThat(manual.netAmount()).isEqualTo("0.00");
+      assertThatThrownBy(
+              () ->
+                  asActor(
+                      ADMIN,
+                      () ->
+                          enrollments.applyDiscount(
+                              enrollment.id(),
+                              new ApplyDiscount(UUID.randomUUID(), "0.01", "超出应收"))))
+          .isInstanceOfSatisfying(
+              EnrollmentConflict.class,
+              error -> assertThat(error.code()).isEqualTo("DISCOUNT_EXCEED_RECEIVABLE"));
 
+    } finally {
+      update(
+          "update approval.policy set discount_terms=null where school_id=? and action='ENROLLMENT_DISCOUNT'",
+          SCHOOL);
+    }
     var extra = activePromotion("再叠加活动", "PERCENTAGE", "10", null, "ALL", "0", 10);
     assertThatThrownBy(
             () ->

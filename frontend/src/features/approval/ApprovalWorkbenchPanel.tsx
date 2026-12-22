@@ -851,14 +851,20 @@ function PromotionApprovalRuleCard({
             : (detail?.message ?? "保存优惠审批规则失败。"),
         );
       }
-      const saved = (await response.json()) as PromotionRule;
-      setVersion(saved.version);
-      setMinDiscountAmount(saved.minDiscountAmount ?? "0.00");
+      if (!rule.data) throw new Error("请刷新核对当前规则");
+      setVersion(rule.data.version);
+      setMinDiscountAmount(rule.data.minDiscountAmount ?? "0.00");
+      setRequireCoupon(!!rule.data.requireCoupon);
+      setRequireCampaign(!!rule.data.requireCampaign);
+      setActive(!!rule.data.active);
+      await client.invalidateQueries({
+        queryKey: ["policy-revisions", schoolId],
+      });
       await client.invalidateQueries({
         queryKey: ["approval-promotion-rule", schoolId],
       });
       onNotice(
-        "优惠审批规则已保存：优惠额达到阈值或命中指定条件时，须审批通过后才能核销。",
+        "优惠核销规则已提交。请由独立复核人在「审批类型与节点」审核，发布前仍执行原规则。",
       );
     } catch (failure) {
       setError(
@@ -925,7 +931,7 @@ function PromotionApprovalRuleCard({
           </Space>
           <Space>
             <Button type="primary" loading={busy} onClick={() => void save()}>
-              保存规则
+              提交复核
             </Button>
             <Typography.Text type="secondary">
               当前版本 {version}

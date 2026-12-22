@@ -279,7 +279,7 @@ export function ApprovalInbox({
     <Page>
       <PageHeader
         title="审批"
-        description="减免、延期、退课与现金退款按学校策略审批。金额低于免批额度时无需审批；策略变更保留版本与操作记录。"
+        description="对外退款从报名收款页申请，提交即冻结。对外退款及项目退费逐笔审批，普通部分退课按学校金额与课时双重限额执行。"
         actions={
           <>
             <Button type="primary" onClick={() => setRequesting(true)}>
@@ -308,7 +308,7 @@ export function ApprovalInbox({
           />
         )}
         <Typography.Text type="secondary">
-          金额低于免批额度时无需审批
+          强制审批事项不适用免批额度
         </Typography.Text>
       </Toolbar>
       {error ? <Alert title={error} type="error" showIcon /> : null}
@@ -325,7 +325,7 @@ export function ApprovalInbox({
                   title="审批策略"
                   size="small"
                   extra={
-                    school?.canManage ? (
+                    school?.canConfigure ? (
                       <Space>
                         {!(policies.data ?? []).some(
                           (policy) => policy.action === "ENROLLMENT_DISCOUNT",
@@ -399,11 +399,17 @@ export function ApprovalInbox({
                         title: "免批额度（元）",
                         dataIndex: "freeBelow",
                         render: (value: string, policy: ApprovalPolicyView) =>
-                          policy.action === "ENROLLMENT_DEFER"
-                            ? "不适用"
-                            : policy.action === "PROMOTION_REDEMPTION"
-                              ? "不适用（见优惠审批规则）"
-                              : value,
+                          [
+                            "SERVICE_FEE_REFUND",
+                            "SERVICE_FEE_REVERSAL",
+                            "CASH_REFUND",
+                          ].includes(policy.action ?? "")
+                            ? "逐笔审批"
+                            : policy.action === "ENROLLMENT_DEFER"
+                              ? "不适用"
+                              : policy.action === "PROMOTION_REDEMPTION"
+                                ? "不适用（见优惠审批规则）"
+                                : value,
                       },
                       {
                         title: "状态",
@@ -427,7 +433,7 @@ export function ApprovalInbox({
                         title: "操作",
                         key: "actions",
                         render: (_: unknown, policy: ApprovalPolicyView) =>
-                          school?.canManage ? (
+                          school?.canConfigure ? (
                             <Button
                               size="small"
                               onClick={() => setEditing(policy)}
@@ -491,7 +497,36 @@ export function ApprovalInbox({
                         dataIndex: "requestedUntil",
                         render: (value: string | null) => value ?? "—",
                       },
-                      { title: "原因", dataIndex: "reason" },
+                      {
+                        title: "原因与核实依据",
+                        dataIndex: "reason",
+                        render: (
+                          reason: string,
+                          request: ApprovalRequestView,
+                        ) => (
+                          <div
+                            style={{ overflowWrap: "anywhere", maxWidth: 280 }}
+                          >
+                            {reason}
+                            {request.requestedHours && (
+                              <div>申请课时 {request.requestedHours}</div>
+                            )}
+                            {request.refundSubjectId && (
+                              <div>
+                                {request.action === "REFUND_HOURS"
+                                  ? "课程"
+                                  : "收费项目"}{" "}
+                                {request.refundSubjectId}
+                              </div>
+                            )}
+                            {Number(request.additionalConsume) > 0 && (
+                              <div>
+                                附带实际消费 {request.additionalConsume} 元
+                              </div>
+                            )}
+                          </div>
+                        ),
+                      },
                       {
                         title: "状态",
                         dataIndex: "status",
@@ -619,7 +654,7 @@ export function ApprovalInbox({
             children: school ? (
               <ApprovalWorkbenchPanel
                 school={{ id: school.id!, name: school.name! }}
-                canManage={!!school.canManage}
+                canManage={!!school.canConfigure}
                 canDecide={!!school.canDecide}
                 canAudit={!!capabilities.data?.canAudit}
                 onUnauthorized={onUnauthorized}
@@ -708,6 +743,37 @@ function RequestEditor({
   const [requestId, setRequestId] = useState(() => newRequestId());
   const [form] = Form.useForm();
 
+  const subjectEnrollment = Form.useWatch("enrollmentId", form);
+  const subjectAction = Form.useWatch("action", form);
+  const subjects = useQuery({
+    queryKey: ["approval-subjects", subjectEnrollment, subjectAction],
+    enabled:
+      /^[a-f0-9-]{36}$/i.test(subjectEnrollment ?? "") &&
+      ["REFUND_HOURS", "SERVICE_FEE_REFUND"].includes(subjectAction),
+    queryFn: async ({ signal }) => {
+      const params = { path: { id: subjectEnrollment } };
+      if (subjectAction === "SERVICE_FEE_REFUND") {
+        const { data, response } = await api.GET(
+          "/api/enrollment/enrollments/{id}/service-fee-items",
+          { params, signal },
+        );
+        if (!response.ok || !data) throw new Error("无法读取收费项目");
+        return data.map((r) => ({
+          label: r.name + " · 可退 " + r.refundable + " 元",
+          value: r.id,
+        }));
+      }
+      const { data, response } = await api.GET(
+        "/api/enrollment/enrollments/{id}",
+        { params, signal },
+      );
+      if (!response.ok || !data) throw new Error("无法读取原课程");
+      return (data.courses ?? []).map((r) => ({
+        label: r.curriculumName,
+        value: r.curriculumId,
+      }));
+    },
+  });
   async function save() {
     let values;
     try {
@@ -726,6 +792,20 @@ function RequestEditor({
           enrollmentId: values.enrollmentId,
           amount: String(values.amount),
           reason: values.reason,
+          refundSubjectId: ["REFUND_HOURS", "SERVICE_FEE_REFUND"].includes(
+            values.action,
+          )
+            ? values.refundSubjectId
+            : undefined,
+          additionalConsume:
+            values.action === "SERVICE_FEE_REFUND" &&
+            values.additionalConsume != null
+              ? String(values.additionalConsume)
+              : undefined,
+          requestedHours:
+            values.action === "REFUND_HOURS" && values.requestedHours != null
+              ? String(values.requestedHours)
+              : undefined,
           requestedUntil:
             values.action === "ENROLLMENT_DEFER"
               ? values.requestedUntil
@@ -766,15 +846,12 @@ function RequestEditor({
                 label: ACTION_LABEL.ENROLLMENT_DISCOUNT,
               },
               { value: "REFUND_HOURS", label: ACTION_LABEL.REFUND_HOURS },
-              { value: "CASH_REFUND", label: ACTION_LABEL.CASH_REFUND },
+
               {
                 value: "SERVICE_FEE_REFUND",
                 label: ACTION_LABEL.SERVICE_FEE_REFUND,
               },
-              {
-                value: "SERVICE_FEE_REVERSAL",
-                label: ACTION_LABEL.SERVICE_FEE_REVERSAL,
-              },
+
               {
                 value: "ENROLLMENT_TRANSFER",
                 label: ACTION_LABEL.ENROLLMENT_TRANSFER,
@@ -805,6 +882,39 @@ function RequestEditor({
         >
           <Input />
         </Form.Item>
+        {["REFUND_HOURS", "SERVICE_FEE_REFUND"].includes(subjectAction) && (
+          <>
+            {subjects.error && (
+              <Alert type="error" title={subjects.error.message} />
+            )}
+            {(subjects.data?.length ?? 0) > 0 && (
+              <Form.Item
+                key={subjectEnrollment + subjectAction}
+                name="refundSubjectId"
+                preserve={false}
+                label={
+                  subjectAction === "REFUND_HOURS" ? "原课程" : "原收费项目"
+                }
+                rules={[{ required: subjects.data!.length > 1 }]}
+              >
+                <Select
+                  options={subjects.data}
+                  placeholder="单项默认关联，多项请选择"
+                  allowClear
+                />
+              </Form.Item>
+            )}
+            {subjectAction === "SERVICE_FEE_REFUND" && (
+              <Form.Item
+                name="additionalConsume"
+                preserve={false}
+                label="附带实际消费（元）"
+              >
+                <InputNumber min={0} precision={2} />
+              </Form.Item>
+            )}
+          </>
+        )}
         <Form.Item
           label="申请金额（元；延期填 0）"
           name="amount"
@@ -831,7 +941,15 @@ function RequestEditor({
           }
         >
           {({ getFieldValue }) =>
-            getFieldValue("action") === "ENROLLMENT_DEFER" ? (
+            getFieldValue("action") === "REFUND_HOURS" ? (
+              <Form.Item
+                label="申请退课课时"
+                name="requestedHours"
+                rules={[{ required: true }]}
+              >
+                <InputNumber min={0.01} precision={2} />
+              </Form.Item>
+            ) : getFieldValue("action") === "ENROLLMENT_DEFER" ? (
               <Form.Item
                 label="申请延期至"
                 name="requestedUntil"
@@ -878,6 +996,19 @@ export function PolicyEditor({
   const [error, setError] = useState("");
   const [search, setSearch] = useState("");
   const [form] = Form.useForm();
+  const discountMode = Form.useWatch("discountMode", form);
+  const discountRoles = useQuery({
+    queryKey: ["discount-roles", schoolId],
+    enabled: policy.action === "ENROLLMENT_DISCOUNT",
+    queryFn: async ({ signal }) => {
+      const { data, response } = await api.GET("/api/approval/discount-roles", {
+        params: { query: { schoolId } },
+        signal,
+      });
+      if (!response.ok || !data) throw new Error("无法读取优惠岗位");
+      return data;
+    },
+  });
   const departments = useQuery({
     queryKey: ["approval-departments", schoolId],
     queryFn: async ({ signal }) => {
@@ -926,6 +1057,33 @@ export function PolicyEditor({
           schoolId,
           action: policy.action,
           freeBelow: String(values.freeBelow),
+          discountTerms:
+            policy.action === "ENROLLMENT_DISCOUNT"
+              ? {
+                  mode: values.discountMode,
+                  allowAfterPromotion: !!values.allowAfterPromotion,
+                  floors: ["RATE", "BOTH"].includes(values.discountMode)
+                    ? (values.floors ?? []).map(
+                        (f: { roleId: string; minimumRate: number }) => ({
+                          roleId: f.roleId,
+                          minimumRate: String(f.minimumRate),
+                        }),
+                      )
+                    : [],
+                }
+              : undefined,
+          ...(policy.action === "REFUND_HOURS"
+            ? Object.fromEntries(
+                [
+                  "refundHoursLimit",
+                  "refundDailyAmount",
+                  "refundDailyHours",
+                ].map((k) => [
+                  k,
+                  values[k] == null ? undefined : String(values[k]),
+                ]),
+              )
+            : {}),
           active: values.active,
           expectedVersion: policy.version,
           stages: values.stages.map(
@@ -983,6 +1141,14 @@ export function PolicyEditor({
         layout="vertical"
         initialValues={{
           freeBelow: Number(policy.freeBelow),
+          discountMode:
+            policy.discountTerms?.mode ??
+            (Number(policy.freeBelow) > 0 ? "AMOUNT" : "ALL"),
+          allowAfterPromotion: policy.discountTerms?.allowAfterPromotion,
+          floors: policy.discountTerms?.floors ?? [],
+          refundHoursLimit: policy.refundHoursLimit,
+          refundDailyAmount: policy.refundDailyAmount,
+          refundDailyHours: policy.refundDailyHours,
           active: policy.active ?? true,
           stages: policy.stages?.length
             ? policy.stages.map((stage) => ({
@@ -1022,18 +1188,121 @@ export function PolicyEditor({
             style={{ width: "100%" }}
             disabled={busy}
             readOnly={
+              [
+                "CASH_REFUND",
+                "SERVICE_FEE_REFUND",
+                "SERVICE_FEE_REVERSAL",
+              ].includes(policy.action ?? "") ||
               policy.action === "ENROLLMENT_DEFER" ||
               policy.action === "PROMOTION_REDEMPTION"
             }
           />
         </Form.Item>
         <Typography.Text type="secondary">
-          {policy.action === "ENROLLMENT_DEFER"
-            ? "延期不按金额免批，执行时始终要求匹配且未消耗的已批准申请。"
-            : policy.action === "PROMOTION_REDEMPTION"
-              ? "优惠核销按“优惠审批规则”的金额阈值与指定类型决定是否审批，本页只配置审批节点与审批人。"
-              : "金额低于该额度免审批；填 0 表示所有金额都要审批。"}
+          {[
+            "CASH_REFUND",
+            "SERVICE_FEE_REFUND",
+            "SERVICE_FEE_REVERSAL",
+          ].includes(policy.action ?? "")
+            ? "逐笔审批，不适用免批额度。"
+            : policy.action === "REFUND_HOURS"
+              ? "仅普通部分退课可免批。以下三项须同时配置，任一额度越界即需审批，全部留空则逐笔审批。"
+              : policy.action === "ENROLLMENT_DEFER"
+                ? "延期不按金额免批，执行时始终要求匹配且未消耗的已批准申请。"
+                : policy.action === "PROMOTION_REDEMPTION"
+                  ? "优惠核销按“优惠审批规则”的金额阈值与指定类型决定是否审批，本页只配置审批节点与审批人。"
+                  : policy.action === "ENROLLMENT_DISCOUNT"
+                    ? "累计手工优惠不超过额度且成交比例不低于岗位下限时满足双控，未配置岗位须审批。"
+                    : "金额低于该额度免审批；填 0 表示所有金额都要审批。"}
         </Typography.Text>
+        {policy.action === "ENROLLMENT_DISCOUNT" && (
+          <>
+            <Form.Item name="discountMode" label="手工优惠控制">
+              <Select
+                options={[
+                  { value: "ALL", label: "逐笔审批" },
+                  { value: "AMOUNT", label: "仅累计金额" },
+                  { value: "RATE", label: "仅岗位折扣" },
+                  { value: "BOTH", label: "累计金额与岗位折扣双控" },
+                ]}
+              />
+            </Form.Item>
+            <Form.Item
+              name="allowAfterPromotion"
+              valuePropName="checked"
+              label="允许在标准活动优惠后追加手工优惠"
+            >
+              <Switch />
+            </Form.Item>
+            {["RATE", "BOTH"].includes(discountMode) && (
+              <>
+                {discountRoles.error && (
+                  <Alert type="error" title={discountRoles.error.message} />
+                )}
+                <Form.List
+                  name="floors"
+                  rules={[
+                    {
+                      validator: async (_, v) => {
+                        if (!v?.length) throw new Error("请配置岗位折扣下限");
+                      },
+                    },
+                  ]}
+                >
+                  {(fields, { add, remove }, { errors }) => (
+                    <>
+                      {fields.map((f) => (
+                        <Space key={f.key} align="start">
+                          <Form.Item
+                            name={[f.name, "roleId"]}
+                            rules={[{ required: true }]}
+                          >
+                            <Select
+                              style={{ width: 190 }}
+                              placeholder="优惠岗位"
+                              options={discountRoles.data?.map((r) => ({
+                                label: r.name,
+                                value: r.id,
+                              }))}
+                            />
+                          </Form.Item>
+                          <Form.Item
+                            name={[f.name, "minimumRate"]}
+                            rules={[{ required: true }]}
+                          >
+                            <InputNumber
+                              min={0.01}
+                              max={100}
+                              precision={2}
+                              placeholder="折扣下限"
+                              suffix="%"
+                            />
+                          </Form.Item>
+                          <Button onClick={() => remove(f.name)}>移除</Button>
+                        </Space>
+                      ))}
+                      <Form.ErrorList errors={errors} />
+                      <Button onClick={() => add()}>添加岗位下限</Button>
+                    </>
+                  )}
+                </Form.List>
+              </>
+            )}
+          </>
+        )}
+        {policy.action === "REFUND_HOURS" && (
+          <>
+            <Form.Item name="refundHoursLimit" label="单笔课时上限">
+              <InputNumber min={0.01} precision={2} />
+            </Form.Item>
+            <Form.Item name="refundDailyAmount" label="同一报名当日金额上限">
+              <InputNumber min={0.01} precision={2} />
+            </Form.Item>
+            <Form.Item name="refundDailyHours" label="同一报名当日课时上限">
+              <InputNumber min={0.01} precision={2} />
+            </Form.Item>
+          </>
+        )}
         <Form.Item label="策略状态" name="active" valuePropName="checked">
           <Switch
             disabled={busy}
@@ -1175,6 +1444,19 @@ export function PolicyEditor({
                           { value: "NONE", label: "无条件（总是）" },
                           { value: "GTE", label: "金额 ≥ 阈值" },
                           { value: "LTE", label: "金额 ≤ 阈值" },
+                          { value: "TOTAL", label: "累计金额 ≥ 阈值" },
+                          ...(policy.action === "REFUND_HOURS"
+                            ? [{ value: "HOURS", label: "累计退课课时 ≥ 阈值" }]
+                            : []),
+                          ...([
+                            "ENROLLMENT_DEFER",
+                            "ENROLLMENT_SUSPEND",
+                          ].includes(policy.action ?? "")
+                            ? [{ value: "DAYS", label: "申请天数 ≥ 阈值" }]
+                            : []),
+                          ...(policy.action === "ENROLLMENT_DISCOUNT"
+                            ? [{ value: "RATE", label: "折后比例（%）≤ 阈值" }]
+                            : []),
                         ]}
                         onChange={() =>
                           form.setFieldValue(
@@ -1258,7 +1540,7 @@ export function PolicyEditor({
           loading={busy}
           disabled={busy || approvers.isPending || approvers.isError}
         >
-          保存
+          保存并提交复核
         </Button>
       </Form>
     </Modal>

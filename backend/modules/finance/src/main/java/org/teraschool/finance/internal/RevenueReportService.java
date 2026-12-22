@@ -43,7 +43,7 @@ class RevenueReportService implements RevenueReportQueries {
           + "select a.id as allocation_id, a.enrollment_id, a.amount, r.id as receipt_id, r.occurred_on, "
           + "e.price, e.service_fee, e.student_id, e.school_id "
           + "from funds.allocation a "
-          + "join funds.receipt r on r.id=a.receipt_id "
+          + "join funds.unreversed_receipt r on r.id=a.receipt_id "
           + "join enrollment.enrollment e on e.id=a.enrollment_id "
           + "where r.school_id=? and r.status='CONFIRMED' and a.status='ACTIVE' "
           + "and r.occurred_on between ? and ?"

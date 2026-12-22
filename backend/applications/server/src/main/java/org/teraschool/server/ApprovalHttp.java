@@ -197,6 +197,16 @@ class ApprovalHttp {
     return workbenchCommands.upsertPromotionRule(command);
   }
 
+  @GetMapping("/api/approval/policy-revisions")
+  List<PolicyRevision> revisions(@RequestParam UUID schoolId) {
+    return commands.revisions(schoolId);
+  }
+
+  @PostMapping(value = "/api/approval/policy-revisions/{id}/review", consumes = "application/json")
+  void reviewPolicy(@PathVariable UUID id, @RequestBody PolicyRevision.Decision decision) {
+    commands.reviewPolicy(id, decision);
+  }
+
   /** 维护某学校某动作的审批策略；金额低于 freeBelow 免审批。 */
   @PostMapping(value = "/api/approval/policies", consumes = "application/json")
   ApprovalPolicyView upsertPolicy(@RequestBody UpsertPolicy command) {
@@ -258,5 +268,10 @@ class ApprovalHttp {
     } catch (NumberFormatException error) {
       throw new IllegalArgumentException(label + "格式无效");
     }
+  }
+
+  @GetMapping("/api/approval/discount-roles")
+  List<DiscountTerms.DiscountRole> discountRoles(@RequestParam UUID schoolId) {
+    return queries.discountRoles(schoolId);
   }
 }

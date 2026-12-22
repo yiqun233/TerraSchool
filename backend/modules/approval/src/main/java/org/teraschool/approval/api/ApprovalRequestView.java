@@ -25,4 +25,7 @@ public record ApprovalRequestView(
     java.util.UUID promotionId,
     String couponCode,
     UUID trialRequestId,
-    LocalDate requestedFrom) {}
+    LocalDate requestedFrom,
+    String requestedHours,
+    String refundSubjectId,
+    String additionalConsume) {}
