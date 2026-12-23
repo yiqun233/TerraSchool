@@ -65,6 +65,7 @@ interface MonthSettlementPreview {
   chargeCount: number;
   enrollmentCount: number;
   receiptCount: number;
+  pendingReceiptCount?: number;
   refundCount: number;
   consumptionCount: number;
   settlement: MonthSettlementView | null;
@@ -90,6 +91,8 @@ function problemMessage(
     return "当前账号没有该操作权限，请核对学校范围与动作授权。";
   if (status === 404) return "该月结单不存在，可能已被其他账号处理，请刷新。";
   if (status === 409) {
+    if (code === "SETTLEMENT_RECEIPT_REVIEW_REQUIRED")
+      return "当月仍有未独立审核的收款，请完成缴费审核再刷新确认。";
     if (code === "PERIOD_LOCKED")
       return "该月份已锁月，不能重开月结；如需更正请先由财务解锁该月。";
     if (code === "VERSION_CONFLICT")
@@ -320,7 +323,17 @@ export function MonthSettlementPage({
   const data = preview.isSuccess && validPeriod ? preview.data : undefined;
   const settlement = data?.settlement ?? null;
   const schoolName = schools.find((s) => s.id === current)?.name;
-  const target = decision === "snapshot" ? data : decision;
+  const target =
+    decision === "snapshot" ||
+    (decision &&
+      data?.period === decision.period &&
+      data.settlement?.id === decision.id)
+      ? data
+      : undefined;
+  const blocked =
+    preview.isFetching ||
+    !target ||
+    (decision === "snapshot" ? !!settlement : !!target.pendingReceiptCount);
   const historyRows = history.isSuccess ? (history.data ?? []) : [];
   const historyColumns: TableColumnsType<MonthSettlementView> = [
     { title: "期间", dataIndex: "period", width: 96 },
@@ -389,6 +402,7 @@ export function MonthSettlementPage({
               onClick={(e) => {
                 e.stopPropagation();
                 setMessage(undefined);
+                setPeriod(row.period);
                 setDecision(row);
               }}
             >
@@ -446,7 +460,12 @@ export function MonthSettlementPage({
             {canMaintain && settlement?.status === "DRAFT" ? (
               <Button
                 type="primary"
-                disabled={busy}
+                disabled={
+                  busy ||
+                  preview.isFetching ||
+                  !data ||
+                  !!data.pendingReceiptCount
+                }
                 onClick={() => {
                   setMessage(undefined);
                   setDecision(settlement);
@@ -510,6 +529,17 @@ export function MonthSettlementPage({
           <Tag>本月尚未固化</Tag>
         ) : null}
       </Toolbar>
+      {!!data?.pendingReceiptCount && (
+        <Alert
+          type="warning"
+          showIcon
+          title={
+            "当月有 " +
+            data.pendingReceiptCount +
+            " 笔收款尚未完成独立审核，请先在缴费审核中核对。"
+          }
+        />
+      )}
       {preview.error ? (
         <Alert
           type="error"
@@ -650,14 +680,11 @@ export function MonthSettlementPage({
         cancelText="取消"
         confirmLoading={busy}
         okButtonProps={{
-          disabled:
-            !target ||
-            busy ||
-            (decision === "snapshot" && (preview.isFetching || !!settlement)),
+          disabled: busy || blocked,
         }}
         onCancel={() => setDecision(undefined)}
         onOk={async () => {
-          if (!decision || !target || busy) return;
+          if (!decision || blocked || busy) return;
           const ok = await (decision === "snapshot"
             ? solidly()
             : confirm(decision));
@@ -665,7 +692,7 @@ export function MonthSettlementPage({
         }}
       >
         <p>
-          {schoolName} · {target?.period}
+          {schoolName} · {target?.period ?? period}
         </p>
         <p>
           应收 ¥{financeAmount(target?.receivable)}，实收 ¥
@@ -679,9 +706,13 @@ export function MonthSettlementPage({
           title={
             decision === "snapshot"
               ? "将按当前期间生成草稿快照，核对后仍需确认月结。"
-              : "确认后快照金额和课时只读。重开需要单独授权，已锁月期间不能重开。"
+              : "确认时按最新业务数据重新核算，确认后快照金额和课时只读。重开需要单独授权，已锁月期间不能重开。"
           }
         />
+        {decision !== "snapshot" && !!target?.pendingReceiptCount && (
+          <Alert type="error" title="请先完成该月的缴费审核。" />
+        )}
+        {preview.error && <Alert type="error" title={preview.error.message} />}
         {message && <Alert type="info" title={message} />}
       </Modal>
       <Modal

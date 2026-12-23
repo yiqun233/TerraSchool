@@ -6,6 +6,8 @@ import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
 import java.security.NoSuchAlgorithmException;
 import java.time.LocalDate;
+import java.time.OffsetDateTime;
+import java.time.YearMonth;
 import java.time.format.DateTimeParseException;
 import java.util.ArrayList;
 import java.util.List;
@@ -24,6 +26,7 @@ import org.teraschool.funds.api.ReceiptReviewCommands;
 import org.teraschool.funds.api.ReceiptReviewDetail;
 import org.teraschool.funds.api.ReceiptReviewQueries;
 import org.teraschool.funds.api.ReceiptReviewSummary;
+import org.teraschool.funds.api.WithdrawReceiptReview;
 import org.teraschool.identity.api.CurrentActor;
 import org.teraschool.organization.api.SchoolAccess;
 import org.teraschool.platform.api.CsvExport;
@@ -78,7 +81,7 @@ public class ReceiptReviewService implements ReceiptReviewQueries, ReceiptReview
                   "select r.occurred_on as day, r.method, r.school_id, u.name as school_name,"
                       + " e.campus_id, c.name as campus_name, count(*) as receipt_count,"
                       + " sum(r.amount) as amount"
-                      + " from funds.receipt r"
+                      + " from funds.unreversed_receipt r"
                       + " join organization.unit u on u.tenant_id=r.tenant_id and u.id=r.school_id"
                       + " left join enrollment.enrollment e on e.tenant_id=r.tenant_id and e.id ="
                       + "   coalesce(r.intended_enrollment_id, (select a.enrollment_id"
@@ -129,7 +132,7 @@ public class ReceiptReviewService implements ReceiptReviewQueries, ReceiptReview
                   detailSql() + where + " order by r.occurred_on, r.id limit 5001",
                   params.toArray());
           CsvExport.requireComplete(rows.size());
-          return rows.map(ReceiptReviewService::detailView);
+          return rows.map(row -> detailView(row, actor.accountId()));
         });
   }
 
@@ -261,7 +264,7 @@ public class ReceiptReviewService implements ReceiptReviewQueries, ReceiptReview
                   command.requestId(),
                   fp,
                   "RECEIPT_REVIEW_BATCH");
-          if (previous != null) return replay(scope.tenantId(), ids);
+          if (previous != null) return replay(scope.tenantId(), ids, verified.schools());
           var reviewed = new ArrayList<UUID>();
           var already = new ArrayList<UUID>();
           for (var id : ids) {
@@ -276,13 +279,7 @@ public class ReceiptReviewService implements ReceiptReviewQueries, ReceiptReview
               throw new FundsConflict("RECEIPT_NOT_CONFIRMED");
             var schoolId = receipt.get("school_id", UUID.class);
             requireSchool(verified.schools(), schoolId);
-            var inserted =
-                sql.execute(
-                    "insert into funds.receipt_review(receipt_id,tenant_id,reviewed_by)"
-                        + " values(?,?,?) on conflict (receipt_id) do nothing",
-                    id,
-                    scope.tenantId(),
-                    actor.accountId());
+            var inserted = review(sql, id, scope.tenantId(), schoolId, verified.accountId());
             if (inserted == 1) {
               reviewed.add(id);
               audit(
@@ -292,7 +289,7 @@ public class ReceiptReviewService implements ReceiptReviewQueries, ReceiptReview
                   id,
                   schoolId,
                   receipt.get("amount", BigDecimal.class),
-                  "reviewed_on=" + LocalDate.now());
+                  "reviewed_on=" + LocalDate.now(java.time.ZoneId.of("Asia/Shanghai")));
             } else {
               already.add(id);
             }
@@ -337,12 +334,16 @@ public class ReceiptReviewService implements ReceiptReviewQueries, ReceiptReview
                   command.requestId(),
                   fp,
                   "RECEIPT_REVIEW_DATE");
-          if (previous != null) return detailOf(scope.tenantId(), command.receiptId());
+          if (previous != null) {
+            var detail = detailOf(scope.tenantId(), command.receiptId());
+            requireSchool(verified.schools(), detail.schoolId());
+            return detail;
+          }
           var row =
               sql.fetchOne(
                   "select rr.reviewed_on, r.school_id, r.amount from funds.receipt_review rr"
                       + " join funds.receipt r on r.tenant_id=rr.tenant_id and r.id=rr.receipt_id"
-                      + " where rr.tenant_id=? and rr.receipt_id=? for update of rr",
+                      + " where rr.withdrawn_at is null and rr.tenant_id=? and rr.receipt_id=? for update of rr",
                   scope.tenantId(),
                   command.receiptId());
           if (row == null) throw new FundsConflict("RECEIPT_NOT_REVIEWED");
@@ -373,13 +374,105 @@ public class ReceiptReviewService implements ReceiptReviewQueries, ReceiptReview
         });
   }
 
-  private ReceiptReviewBatchResult replay(UUID tenant, List<UUID> ids) {
+  static int review(DSLContext sql, UUID id, UUID tenant, UUID school, UUID actor) {
+    var row =
+        sql.fetchOne(
+            "select r.id,o.operator_id from funds.unreversed_receipt r left join funds.receipt_operator o on o.tenant_id=r.tenant_id and o.school_id=r.school_id and o.receipt_id=r.id where r.tenant_id=? and r.school_id=? and r.id=? and r.status='CONFIRMED'",
+            tenant,
+            school,
+            id);
+    if (row == null) throw new FundsConflict("RECEIPT_NOT_CONFIRMED");
+    var operator = row.get("operator_id", UUID.class);
+    if (operator == null) throw new FundsConflict("RECEIPT_OPERATOR_UNKNOWN");
+    if (actor.equals(operator)) throw new FundsConflict("RECEIPT_SELF_REVIEW");
+    return sql.execute(
+        "insert into funds.receipt_review(receipt_id,tenant_id,reviewed_by) values(?,?,?) on conflict(receipt_id) do update set reviewed_by=excluded.reviewed_by,reviewed_at=excluded.reviewed_at,reviewed_on=excluded.reviewed_on,withdrawn_at=null where funds.receipt_review.tenant_id=excluded.tenant_id and funds.receipt_review.withdrawn_at is not null",
+        id,
+        tenant,
+        actor);
+  }
+
+  @Override
+  public ReceiptReviewDetail withdraw(WithdrawReceiptReview command) {
+    if (command == null || command.requestId() == null || command.receiptId() == null)
+      throw new IllegalArgumentException("需要请求身份与收款");
+    var reason = requiredText(command.reason(), 250, "反审核原因");
+    var expected = requiredText(command.reviewedAt(), 80, "原审核时间");
+    var id = command.receiptId();
+    var fp = fingerprint("REVIEW_WITHDRAW", id.toString(), expected, reason);
+    var actor = actors.requireAction("RECEIPT_REVIEW_WITHDRAW");
+    var tenant = actor.tenantId();
+    try (var trace = RequestTrace.open(RequestTrace.Source.APPLICATION)) {
+      return tx.execute(
+          tenant,
+          () -> {
+            schools.lockTenant(tenant);
+            var verified = actors.requireActionInTransaction("RECEIPT_REVIEW_WITHDRAW");
+            var row =
+                sql.fetchOne(
+                    "select r.school_id,r.occurred_on,r.amount,rr.reviewed_by,rr.reviewed_at,rr.reviewed_on,rr.withdrawn_at from funds.unreversed_receipt r join funds.receipt_review rr on rr.receipt_id=r.id and rr.tenant_id=r.tenant_id where r.id=? and r.tenant_id=? and r.status='CONFIRMED' for update of rr",
+                    id,
+                    tenant);
+            if (row == null) throw new FundsConflict("RECEIPT_NOT_REVIEWED");
+            var school = row.get("school_id", UUID.class);
+            requireSchool(verified.schools(), school);
+            if (previousRequest(
+                    tenant, actor.accountId(), command.requestId(), fp, "REVIEW_WITHDRAW")
+                != null) return detailOf(tenant, id);
+            if (!actor.accountId().equals(row.get("reviewed_by", UUID.class)))
+              throw new FundsConflict("RECEIPT_REVIEW_OWNER_ONLY");
+            var at = row.get("reviewed_at", OffsetDateTime.class);
+            if (row.get("withdrawn_at") != null || !at.toInstant().toString().equals(expected))
+              throw new FundsConflict("RECEIPT_REVIEW_CHANGED");
+            var zone = java.time.ZoneId.of("Asia/Shanghai");
+            var month = YearMonth.now(zone);
+            var date = row.get("reviewed_on", LocalDate.class);
+            if (!month.equals(YearMonth.from(date))
+                || !month.equals(YearMonth.from(at.atZoneSameInstant(zone))))
+              throw new FundsConflict("RECEIPT_REVIEW_CROSS_MONTH");
+            for (var period :
+                List.of(month, YearMonth.from(row.get("occurred_on", LocalDate.class)))) {
+              if (sql.fetchOne(
+                      "select 1 from finance.period where school_id=? and period=? and status='LOCKED' union all select 1 from finance.month_settlement where school_id=? and period=? and status='CONFIRMED' limit 1",
+                      school,
+                      period.toString(),
+                      school,
+                      period.toString())
+                  != null) throw new FundsConflict("RECEIPT_REVIEW_CLOSED");
+            }
+            sql.execute(
+                "update funds.receipt_review set withdrawn_at=clock_timestamp() where tenant_id=? and receipt_id=?",
+                tenant,
+                id);
+            rememberRequest(
+                tenant, actor.accountId(), command.requestId(), "REVIEW_WITHDRAW", id, fp);
+            audit(
+                tenant,
+                actor.accountId(),
+                "RECEIPT_REVIEW_WITHDRAWN",
+                id,
+                school,
+                row.get("amount", BigDecimal.class),
+                "reviewed_at=" + at + ";reviewed_on=" + date + ";reason=" + reason);
+            return detailOf(tenant, id);
+          });
+    }
+  }
+
+  private ReceiptReviewBatchResult replay(UUID tenant, List<UUID> ids, Set<UUID> schools) {
     var reviewed = new ArrayList<UUID>();
     var already = new ArrayList<UUID>();
     for (var id : ids) {
+      var receipt =
+          sql.fetchOne(
+              "select school_id from funds.receipt where tenant_id=? and id=?", tenant, id);
+      if (receipt == null) throw new FundsConflict("RECEIPT_NOT_FOUND");
+      requireSchool(schools, receipt.get("school_id", UUID.class));
       var row =
           sql.fetchOne(
-              "select 1 from funds.receipt_review where tenant_id=? and receipt_id=?", tenant, id);
+              "select 1 from funds.receipt_review where withdrawn_at is null and tenant_id=? and receipt_id=?",
+              tenant,
+              id);
       if (row == null) already.add(id);
       else reviewed.add(id);
     }
@@ -389,7 +482,7 @@ public class ReceiptReviewService implements ReceiptReviewQueries, ReceiptReview
   private ReceiptReviewDetail detailOf(UUID tenant, UUID receiptId) {
     var row = sql.fetchOne(detailSql() + " where r.tenant_id=? and r.id=?", tenant, receiptId);
     if (row == null) throw new FundsConflict("RECEIPT_NOT_FOUND");
-    return detailView(row);
+    return detailView(row, actors.requireIdentityInTransaction().accountId());
   }
 
   private static String detailSql() {
@@ -397,8 +490,8 @@ public class ReceiptReviewService implements ReceiptReviewQueries, ReceiptReview
         + " r.school_id, u.name as school_name, e.campus_id, c.name as campus_name,"
         + " r.amount, r.method, r.occurred_on, r.status,"
         + " (rr.receipt_id is not null) as reviewed, rr.reviewed_on, rr.reviewed_at,"
-        + " a.login as reviewed_by"
-        + " from funds.receipt r"
+        + " a.login as reviewed_by,rr.reviewed_by as reviewer_id,o.operator_id"
+        + " from funds.unreversed_receipt r"
         + " join organization.unit u on u.tenant_id=r.tenant_id and u.id=r.school_id"
         + " join archive.student s on s.tenant_id=r.tenant_id and s.id=r.student_id"
         + " left join enrollment.enrollment e on e.tenant_id=r.tenant_id and e.id ="
@@ -406,13 +499,14 @@ public class ReceiptReviewService implements ReceiptReviewQueries, ReceiptReview
         + "     from funds.allocation a where a.tenant_id=r.tenant_id"
         + "       and a.receipt_id=r.id and a.status='ACTIVE' order by a.id limit 1))"
         + " left join organization.unit c on c.tenant_id=e.tenant_id and c.id=e.campus_id"
-        + " left join funds.receipt_review rr on rr.tenant_id=r.tenant_id and rr.receipt_id=r.id"
+        + " left join funds.receipt_operator o on o.tenant_id=r.tenant_id and o.school_id=r.school_id and o.receipt_id=r.id"
+        + " left join funds.receipt_review rr on rr.tenant_id=r.tenant_id and rr.receipt_id=r.id and rr.withdrawn_at is null"
         + " left join identity.account a on a.tenant_id=rr.tenant_id and a.id=rr.reviewed_by";
   }
 
-  private static ReceiptReviewDetail detailView(Record row) {
+  private static ReceiptReviewDetail detailView(Record row, UUID account) {
     var reviewedOn = row.get("reviewed_on", LocalDate.class);
-    var reviewedAt = row.get("reviewed_at");
+    var reviewedAt = row.get("reviewed_at", OffsetDateTime.class);
     return new ReceiptReviewDetail(
         row.get("id", UUID.class),
         row.get("student_no", String.class),
@@ -430,7 +524,10 @@ public class ReceiptReviewService implements ReceiptReviewQueries, ReceiptReview
         Boolean.TRUE.equals(row.get("reviewed", Boolean.class)),
         reviewedOn == null ? null : reviewedOn.toString(),
         row.get("reviewed_by", String.class),
-        reviewedAt == null ? null : reviewedAt.toString());
+        reviewedAt == null ? null : reviewedAt.toInstant().toString(),
+        account.equals(row.get("reviewer_id", UUID.class)),
+        account.equals(row.get("operator_id", UUID.class)),
+        row.get("operator_id") == null);
   }
 
   private static Set<UUID> readableSchools(UUID schoolId, Set<UUID> schools) {

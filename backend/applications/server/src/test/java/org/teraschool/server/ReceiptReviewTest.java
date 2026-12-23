@@ -54,6 +54,7 @@ class ReceiptReviewTest {
   @LocalServerPort int port;
   @Autowired ReceiptReviewQueries queries;
   @Autowired ReceiptReviewCommands commands;
+  @Autowired FormalReceipts formal;
 
   @DynamicPropertySource
   static void config(DynamicPropertyRegistry r) {
@@ -125,6 +126,12 @@ class ReceiptReviewTest {
           row[4],
           row[5],
           "CASH".equals(row[4]) ? "现金" : "银行转账");
+    update(
+        "insert into audit.funds_event(tenant_id,school_id,resource_id,actor_id,action,trace_id) select tenant_id,school_id,id,case when id=? then ?::uuid else ?::uuid end,'RECEIPT_CONFIRMED',uuidv7() from funds.receipt where tenant_id=?",
+        RECEIPT_B,
+        CORRECTOR,
+        VIEWER,
+        TENANT);
     var encoder = PasswordEncoderFactories.createDelegatingPasswordEncoder();
     for (var entry :
         Map.of(
@@ -257,6 +264,19 @@ class ReceiptReviewTest {
   @Test
   @Order(3)
   void batchReviewConfirmsAndIsIdempotent() throws Exception {
+    assertThatThrownBy(() -> asActor(CORRECTOR, () -> formal.review(RECEIPT_B)))
+        .hasMessage("RECEIPT_SELF_REVIEW");
+    assertThatThrownBy(
+            () ->
+                asActor(
+                    CORRECTOR,
+                    () ->
+                        commands.confirmBatch(
+                            new ConfirmReceiptReviews(
+                                UUID.randomUUID(), List.of(RECEIPT_A, RECEIPT_B)))))
+        .hasMessage("RECEIPT_SELF_REVIEW");
+    assertThat(scalar("select count(*) from funds.receipt_review where tenant_id=?", TENANT))
+        .isZero();
     var result =
         asActor(
             REVIEWER,
@@ -384,6 +404,55 @@ class ReceiptReviewTest {
                     () -> queries.exportCsv(SCHOOL, DAY_1.toString(), DAY_2.toString(), "ALL")))
         .isInstanceOf(IllegalArgumentException.class)
         .hasMessageContaining("导出模式须为 SUMMARY 或 DETAIL");
+  }
+
+  @Test
+  @Order(7)
+  void withdrawNeedsIndependentPermissionSameMonthOwnerAndCurrentRevision() throws Exception {
+    var reviewed =
+        asActor(REVIEWER, () -> queries.details(SCHOOL, DAY_2.toString(), DAY_2.toString()))
+            .getFirst();
+    var cmd =
+        new WithdrawReceiptReview(UUID.randomUUID(), RECEIPT_C, reviewed.reviewedAt(), "复核依据需补正");
+    assertThatThrownBy(() -> asActor(REVIEWER, () -> commands.withdraw(cmd)))
+        .isInstanceOf(org.springframework.security.access.AccessDeniedException.class);
+    for (var account : List.of(REVIEWER, CORRECTOR))
+      update(
+          "insert into identity.account_permission(tenant_id,account_id,school_id,action,effect) values (?,?,?,'RECEIPT_REVIEW_WITHDRAW','ALLOW')",
+          TENANT,
+          account,
+          SCHOOL);
+    assertThatThrownBy(() -> asActor(CORRECTOR, () -> commands.withdraw(cmd)))
+        .hasMessage("RECEIPT_REVIEW_OWNER_ONLY");
+    update(
+        "update funds.receipt_review set reviewed_on=reviewed_on-40 where receipt_id=?", RECEIPT_C);
+    assertThatThrownBy(() -> asActor(REVIEWER, () -> commands.withdraw(cmd)))
+        .hasMessage("RECEIPT_REVIEW_CROSS_MONTH");
+    update(
+        "update funds.receipt_review set reviewed_on=(reviewed_at at time zone 'Asia/Shanghai')::date where receipt_id=?",
+        RECEIPT_C);
+    assertThat(asActor(REVIEWER, () -> commands.withdraw(cmd)).reviewed()).isFalse();
+    assertThat(asActor(REVIEWER, () -> commands.withdraw(cmd)).reviewed()).isFalse();
+    assertThat(
+            scalar(
+                "select count(*) from audit.funds_event where resource_id=? and action='RECEIPT_REVIEW_WITHDRAWN'",
+                RECEIPT_C))
+        .isOne();
+    asActor(
+        REVIEWER,
+        () ->
+            commands.confirmBatch(
+                new ConfirmReceiptReviews(UUID.randomUUID(), List.of(RECEIPT_C))));
+    assertThatThrownBy(
+            () ->
+                asActor(
+                    REVIEWER,
+                    () ->
+                        commands.withdraw(
+                            new WithdrawReceiptReview(
+                                UUID.randomUUID(), RECEIPT_C, cmd.reviewedAt(), cmd.reason()))))
+        .hasMessage("RECEIPT_REVIEW_CHANGED");
+    assertThat(asActor(REVIEWER, () -> commands.withdraw(cmd)).reviewed()).isTrue();
   }
 
   @Test

@@ -24,6 +24,7 @@ public record MonthSettlementPreview(
     long chargeCount,
     long enrollmentCount,
     long receiptCount,
+    long pendingReceiptCount,
     long refundCount,
     long consumptionCount,
     MonthSettlementView settlement) {}

@@ -852,7 +852,10 @@ public class FundsService
           if (!"CONFIRMED".equals(row.get("status", String.class)))
             throw new FundsConflict("RECEIPT_NOT_CONFIRMED");
           if (reversedAmount(id).signum() > 0) throw new FundsConflict("RECEIPT_ALREADY_REVERSED");
-          if (sql.fetchOne("select 1 from funds.receipt_review where receipt_id=?", id) != null
+          if (sql.fetchOne(
+                      "select 1 from funds.receipt_review where withdrawn_at is null and receipt_id=?",
+                      id)
+                  != null
               || reversalApplicationRow(id) != null)
             throw new FundsConflict("RECEIPT_REQUIRES_REVERSAL");
           if (!row.get("version", Long.class).equals(command.expectedVersion()))

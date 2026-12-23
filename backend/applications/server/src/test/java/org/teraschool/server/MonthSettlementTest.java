@@ -70,6 +70,8 @@ class MonthSettlementTest {
   @Autowired MonthSettlementCommands settlementCommands;
   @Autowired MonthSettlementQueries settlementQueries;
   @Autowired PeriodCommands periodCommands;
+  @Autowired org.teraschool.funds.api.ReceiptReviewCommands receiptCommands;
+  @Autowired org.teraschool.funds.api.ReceiptReviewQueries receiptQueries;
 
   @DynamicPropertySource
   static void config(DynamicPropertyRegistry registry) {
@@ -124,6 +126,7 @@ class MonthSettlementTest {
         "FINANCE_SETTLEMENT_MAINTAIN",
         "EXPENSE_READ",
         "EXPENSE_MAINTAIN");
+    grant(FINANCE, SCHOOL, "FUNDS_READ", "RECEIPT_REVIEW", "RECEIPT_REVIEW_WITHDRAW");
     grant(VIEWER, SCHOOL, "FINANCE_SETTLEMENT_READ");
     grant(
         ADMIN,
@@ -182,6 +185,7 @@ class MonthSettlementTest {
     assertThat(preview.chargeCount()).isEqualTo(2);
     assertThat(preview.enrollmentCount()).isEqualTo(1);
     assertThat(preview.receiptCount()).isEqualTo(1);
+    assertThat(preview.pendingReceiptCount()).isEqualTo(1);
     assertThat(preview.refundCount()).isEqualTo(1);
     assertThat(preview.consumptionCount()).isEqualTo(1);
     assertThat(preview.settlement()).isNull();
@@ -263,6 +267,25 @@ class MonthSettlementTest {
         .hasMessage("VERSION_CONFLICT");
 
     var confirmRequest = UUID.randomUUID();
+    assertThatThrownBy(
+            () ->
+                asActor(
+                    ADMIN,
+                    () ->
+                        settlementCommands.confirm(
+                            draft.id(),
+                            new ConfirmMonthSettlement(confirmRequest, draft.version()))))
+        .hasMessage("SETTLEMENT_RECEIPT_REVIEW_REQUIRED");
+    assertThat(asActor(ADMIN, () -> settlementQueries.list(SCHOOL, PERIOD)).getFirst().version())
+        .isEqualTo(draft.version());
+    EngineeringTest.update(
+        "insert into audit.funds_event(tenant_id,actor_id,action,resource_id,school_id,trace_id) select tenant_id,?,'RECEIPT_CONFIRMED',id,school_id,uuidv7() from funds.receipt where school_id=? and amount in (600,300) and status='CONFIRMED'",
+        ADMIN,
+        SCHOOL);
+    EngineeringTest.update(
+        "insert into funds.receipt_review(tenant_id,receipt_id,reviewed_by) select tenant_id,id,? from funds.receipt where school_id=? and amount in (600,300) and status='CONFIRMED'",
+        FINANCE,
+        SCHOOL);
     var confirmed =
         asActor(
             ADMIN,
@@ -567,6 +590,86 @@ class MonthSettlementTest {
     assertThat(schemas.has("ExpenseView")).isTrue();
     assertThat(schemas.has("ExpenseSummary")).isTrue();
     assertThat(schemas.has("ExpenseReport")).isTrue();
+  }
+
+  @Test
+  @Order(20)
+  void previewThenNewReceiptAndConcurrentWithdrawalCannotLeaveConfirmedMonthPending()
+      throws Exception {
+    var period = "2026-07";
+    var draft =
+        asActor(
+            ADMIN,
+            () ->
+                settlementCommands.create(
+                    new CreateMonthSettlement(UUID.randomUUID(), SCHOOL, period)));
+    receipt(STUDENT_A, SCHOOL, "42.00", "2026-07-12", "CONFIRMED");
+    var cmd = new ConfirmMonthSettlement(UUID.randomUUID(), draft.version());
+    assertThatThrownBy(() -> asActor(ADMIN, () -> settlementCommands.confirm(draft.id(), cmd)))
+        .hasMessage("SETTLEMENT_RECEIPT_REVIEW_REQUIRED");
+    EngineeringTest.update(
+        "insert into audit.funds_event(tenant_id,actor_id,action,resource_id,school_id,trace_id) select tenant_id,?,'RECEIPT_CONFIRMED',id,school_id,uuidv7() from funds.receipt where school_id=? and amount=42",
+        ADMIN,
+        SCHOOL);
+    var id =
+        asActor(FINANCE, () -> receiptQueries.details(SCHOOL, "2026-07-12", "2026-07-12"))
+            .getFirst()
+            .receiptId();
+    asActor(
+        FINANCE,
+        () ->
+            receiptCommands.confirmBatch(
+                new org.teraschool.funds.api.ConfirmReceiptReviews(
+                    UUID.randomUUID(), List.of(id))));
+    var at =
+        asActor(FINANCE, () -> receiptQueries.details(SCHOOL, "2026-07-12", "2026-07-12"))
+            .getFirst()
+            .reviewedAt();
+    var withdraw =
+        new org.teraschool.funds.api.WithdrawReceiptReview(UUID.randomUUID(), id, at, "凭证待复核");
+    var barrier = new java.util.concurrent.CyclicBarrier(2);
+    try (var pool = java.util.concurrent.Executors.newFixedThreadPool(2)) {
+      var closing =
+          pool.submit(
+              () -> {
+                barrier.await(10, java.util.concurrent.TimeUnit.SECONDS);
+                try {
+                  asActor(ADMIN, () -> settlementCommands.confirm(draft.id(), cmd));
+                  return "closed";
+                } catch (PeriodConflict ex) {
+                  return ex.getMessage();
+                }
+              });
+      var undo =
+          pool.submit(
+              () -> {
+                barrier.await(10, java.util.concurrent.TimeUnit.SECONDS);
+                try {
+                  asActor(FINANCE, () -> receiptCommands.withdraw(withdraw));
+                  return "withdrawn";
+                } catch (org.teraschool.funds.api.FundsConflict ex) {
+                  return ex.getMessage();
+                }
+              });
+      var closed = closing.get(30, java.util.concurrent.TimeUnit.SECONDS);
+      var undone = undo.get(30, java.util.concurrent.TimeUnit.SECONDS);
+      if ("closed".equals(closed)) assertThat(undone).isEqualTo("RECEIPT_REVIEW_CLOSED");
+      else {
+        assertThat(closed).isEqualTo("SETTLEMENT_RECEIPT_REVIEW_REQUIRED");
+        assertThat(undone).isEqualTo("withdrawn");
+        asActor(
+            FINANCE,
+            () ->
+                receiptCommands.confirmBatch(
+                    new org.teraschool.funds.api.ConfirmReceiptReviews(
+                        UUID.randomUUID(), List.of(id))));
+        asActor(ADMIN, () -> settlementCommands.confirm(draft.id(), cmd));
+      }
+    }
+    var result = asActor(ADMIN, () -> settlementQueries.preview(SCHOOL, period));
+    assertThat(result.pendingReceiptCount()).isZero();
+    assertThat(result.settlement().collected()).isEqualTo("42.00");
+    assertThat(result.settlement().status()).isEqualTo("CONFIRMED");
   }
 
   private static final JsonMapper mapper = JsonMapper.builder().build();

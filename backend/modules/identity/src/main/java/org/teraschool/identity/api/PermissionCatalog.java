@@ -838,6 +838,14 @@ public final class PermissionCatalog {
               Scope.SCHOOL,
               Risk.SENSITIVE),
           new Action(
+              "RECEIPT_REVIEW_WITHDRAW",
+              "资金",
+              "缴费反审核",
+              "仅原审核人可在同月撤回本人审核，保留原因及历史",
+              List.of("报名与收款"),
+              Scope.SCHOOL,
+              Risk.SENSITIVE),
+          new Action(
               "RECEIPT_REVIEW_DATE_CORRECT",
               "资金",
               "审核日期更正",
@@ -1564,6 +1572,7 @@ public final class PermissionCatalog {
           "CUSTOMER_TRANSFER_APPLY",
           "CUSTOMER_SHARE_APPLY",
           "CUSTOMER_IMPORT",
+          "RECEIPT_REVIEW_WITHDRAW",
           "RECEIPT_REVIEW_DATE_CORRECT",
           "TEACHING_SWAP_OVERCAPACITY",
           "HOMEWORK_SUBMIT");

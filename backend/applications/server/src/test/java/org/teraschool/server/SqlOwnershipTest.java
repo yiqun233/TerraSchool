@@ -239,6 +239,8 @@ class SqlOwnershipTest {
           Map.entry(
               "finance/MonthSettlementService.java",
               Set.of(
+                  "funds.receipt_review",
+                  "funds.receipt_operator",
                   // 月结快照按自然月归集应收、实收、退费与课时三项
                   "enrollment.charge",
                   "enrollment.enrollment",
@@ -293,6 +295,8 @@ class SqlOwnershipTest {
           Map.entry(
               "funds/ReceiptReviewService.java",
               Set.of(
+                  "finance.period",
+                  "finance.month_settlement",
                   "archive.student",
                   "enrollment.enrollment",
                   "identity.account",
@@ -671,6 +675,8 @@ class SqlOwnershipTest {
           Map.entry(
               "finance",
               Set.of(
+                  "funds.receipt_review",
+                  "funds.receipt_operator",
                   "archive.student",
                   "audit.funds_event",
                   // 月结应收按报名费用流水归集（含服务费与调整）
@@ -696,6 +702,8 @@ class SqlOwnershipTest {
           Map.entry(
               "funds",
               Set.of(
+                  "finance.period",
+                  "finance.month_settlement",
                   "archive.student",
                   "enrollment.enrollment",
                   "enrollment.hours_cancellation",

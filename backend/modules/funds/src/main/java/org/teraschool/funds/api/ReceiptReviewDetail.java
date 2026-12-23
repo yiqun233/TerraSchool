@@ -20,4 +20,7 @@ public record ReceiptReviewDetail(
     boolean reviewed,
     String reviewedOn,
     String reviewedBy,
-    String reviewedAt) {}
+    String reviewedAt,
+    boolean ownReview,
+    boolean selfCollected,
+    boolean operatorMissing) {}

@@ -48,6 +48,11 @@ class ReceiptReviewHttp {
     return commands.confirmBatch(command);
   }
 
+  @PostMapping(value = "/api/funds/receipt-reviews/withdraw", consumes = "application/json")
+  ReceiptReviewDetail withdraw(@RequestBody WithdrawReceiptReview command) {
+    return commands.withdraw(command);
+  }
+
   /** 审核日期更正需要独立敏感权限，前后值、操作人与原因写审计。 */
   @PostMapping(value = "/api/funds/receipts/{id}/review-date", consumes = "application/json")
   ReceiptReviewDetail correctReviewDate(

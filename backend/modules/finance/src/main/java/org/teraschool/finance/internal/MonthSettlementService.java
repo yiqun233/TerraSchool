@@ -136,11 +136,21 @@ public class MonthSettlementService implements MonthSettlementQueries, MonthSett
                 metrics.chargeCount(),
                 metrics.enrollmentCount(),
                 metrics.receiptCount(),
+                pendingReceipts(schoolId, month),
                 metrics.refundCount(),
                 metrics.consumptionCount(),
                 existing == null ? null : view(existing));
           });
     }
+  }
+
+  private long pendingReceipts(UUID schoolId, java.time.YearMonth month) {
+    return sql.fetchOne(
+            "select count(*) from funds.unreversed_receipt r left join funds.receipt_review v on v.tenant_id=r.tenant_id and v.receipt_id=r.id and v.withdrawn_at is null left join funds.receipt_operator o on o.tenant_id=r.tenant_id and o.school_id=r.school_id and o.receipt_id=r.id where r.school_id=? and r.status='CONFIRMED' and r.occurred_on between ? and ? and (v.receipt_id is null or o.operator_id is null or o.operator_id=v.reviewed_by)",
+            schoolId,
+            month.atDay(1),
+            month.atEndOfMonth())
+        .get(0, Long.class);
   }
 
   // ---------------------------------------------------------------- 命令
@@ -243,10 +253,22 @@ public class MonthSettlementService implements MonthSettlementQueries, MonthSett
               return view(row);
             version(row, command.expectedVersion());
             if ("CONFIRMED".equals(row.get("status", String.class))) return view(row);
+            var month = month(row.get("period", String.class));
+            if (pendingReceipts(schoolId, month) > 0)
+              throw new PeriodConflict("SETTLEMENT_RECEIPT_REVIEW_REQUIRED");
+            var current = metrics(schoolId, month);
             sql.execute(
-                "update finance.month_settlement set status='CONFIRMED',confirmed_by=?,"
+                "update finance.month_settlement set snapshot=?::jsonb,receivable=?,collected=?,refunded=?,balance=?,lessons_purchased=?,lessons_consumed=?,lessons_remaining=?,status='CONFIRMED',confirmed_by=?,"
                     + "confirmed_at=current_timestamp,updated_at=current_timestamp,version=version+1"
                     + " where id=? and status='DRAFT'",
+                snapshot(month, current),
+                current.receivable(),
+                current.collected(),
+                current.refunded(),
+                current.balance(),
+                current.purchased(),
+                current.consumed(),
+                current.remaining(),
                 actor.accountId(),
                 id);
             var updated = lockSettlement(id);

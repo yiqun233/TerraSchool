@@ -23,6 +23,7 @@ vi.mock("../../app/session", () => ({
       grantedActions: [
         "FINANCE_SETTLEMENT_MAINTAIN",
         "FINANCE_SETTLEMENT_REOPEN",
+        "RECEIPT_REVIEW_WITHDRAW",
       ],
     },
   }),
@@ -119,4 +120,80 @@ it("月结请求网络中断后保留确认窗口，原样重试复用同一个�
   const id = post.mock.calls[0][1].body.requestId;
   expect(id).toBeTruthy();
   expect(post.mock.calls[1][1].body.requestId).toBe(id);
+});
+
+it("缴费反审核只显示在本人审核行，提交原审核时间和原因", async () => {
+  get.mockImplementation(async (path: string, { params }) => ({
+    response: { ok: true, status: 200 },
+    data: path.endsWith("capabilities")
+      ? { schools }
+      : params.query.mode === "DETAIL"
+        ? [
+            {
+              receiptId: "mine",
+              studentName: "自审限制",
+              status: "CONFIRMED",
+              selfCollected: true,
+            },
+            {
+              receiptId: "other",
+              studentName: "他人",
+              status: "CONFIRMED",
+              reviewed: true,
+              ownReview: false,
+            },
+            {
+              receiptId: "approved",
+              studentName: "已核",
+              status: "CONFIRMED",
+              reviewed: true,
+              ownReview: true,
+              reviewedAt: "2026-10-02T02:00:00Z",
+              amount: "80.00",
+            },
+          ]
+        : [],
+  }));
+  post.mockResolvedValueOnce({
+    response: { ok: false, status: 409 },
+    error: { code: "RECEIPT_REVIEW_CLOSED" },
+  });
+  mount(<ReceiptReviewWorkspace onUnauthorized={vi.fn()} />);
+  fireEvent.click(await screen.findByText("明细"));
+  await screen.findByText("本人经办，待他人审核");
+  fireEvent.click(screen.getByText(/选择待审核/));
+  expect(screen.getByText(/批量审核（0）/)).toBeTruthy();
+  fireEvent.click(screen.getByText("反审核"));
+  const dialog = await screen.findByRole("dialog");
+  fireEvent.change(within(dialog).getByLabelText("反审核原因"), {
+    target: { value: "凭证待核" },
+  });
+  fireEvent.click(within(dialog).getByText("确认反审核"));
+  await within(dialog).findByText(/收款期或审核期已锁月/);
+  expect(post.mock.calls[0][1].body).toMatchObject({
+    receiptId: "approved",
+    reviewedAt: "2026-10-02T02:00:00Z",
+    reason: "凭证待核",
+  });
+});
+it("月结预览突出待审笔数，阻止确认", async () => {
+  get.mockImplementation(async (path: string, { params }) => ({
+    response: { ok: true, status: 200 },
+    data: path.endsWith("capabilities")
+      ? { schools }
+      : path.endsWith("/preview")
+        ? {
+            period: params.query.period,
+            schoolId: "a",
+            pendingReceiptCount: 2,
+            settlement: { id: "m", status: "DRAFT", version: 1 },
+          }
+        : [],
+  }));
+  mount(<MonthSettlementPage onUnauthorized={vi.fn()} />);
+  await screen.findByText(/2 笔收款尚未完成独立审核/);
+  expect(
+    (screen.getByRole("button", { name: "确认月结" }) as HTMLButtonElement)
+      .disabled,
+  ).toBe(true);
 });

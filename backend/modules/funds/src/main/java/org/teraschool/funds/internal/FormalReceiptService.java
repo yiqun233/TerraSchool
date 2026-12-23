@@ -273,12 +273,8 @@ class FormalReceiptService implements FormalReceipts {
           requireAmountType(id, false, school, REVIEW, true);
           if (!"CONFIRMED".equals(row.get("status", String.class)))
             throw new FundsConflict("RECEIPT_NOT_CONFIRMED");
-          if (sql.execute(
-                  "insert into funds.receipt_review(receipt_id,tenant_id,reviewed_by)"
-                      + " values (?,?,?) on conflict (receipt_id) do nothing",
-                  id,
-                  verified.tenantId(),
-                  verified.accountId())
+          if (ReceiptReviewService.review(
+                  sql, id, verified.tenantId(), school, verified.accountId())
               == 1) audit(verified, school, id, "RECEIPT_REVIEWED", "");
           return view(row, false);
         });
@@ -396,7 +392,10 @@ class FormalReceiptService implements FormalReceipts {
     var ready = (refund ? "PAID" : "CONFIRMED").equals(status);
     var reviewed =
         !refund
-            && sql.fetchOne("select 1 from funds.receipt_review where receipt_id=?", id) != null;
+            && sql.fetchOne(
+                    "select 1 from funds.receipt_review where withdrawn_at is null and receipt_id=?",
+                    id)
+                != null;
     var required = !refund && admission.receiptNeedsReview(school);
     var refunded =
         refund

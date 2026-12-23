@@ -48,9 +48,17 @@ type ReceiptReviewBatchResult =
   components["schemas"]["ReceiptReviewBatchResult"];
 
 const PROBLEMS: Record<string, string> = {
+  RECEIPT_SELF_REVIEW:
+    "本批含本人经办的收款，未审核任何一笔。请交其他审核人办理。",
+  RECEIPT_OPERATOR_UNKNOWN: "无法唯一确定原收款经办人，请先核对入账审计。",
+  RECEIPT_REVIEW_OWNER_ONLY: "仅原审核人可以撤回审核。",
+  RECEIPT_REVIEW_CHANGED: "审核状态已变化，请刷新明细。",
+  RECEIPT_REVIEW_CROSS_MONTH:
+    "审核日期或实际审核时间已跨月，请交财务专项处理。",
+  RECEIPT_REVIEW_CLOSED: "收款期或审核期已锁月或正式月结，不能直接反审核。",
   RECEIPT_NOT_FOUND: "收款不存在或不在当前学校范围。",
   RECEIPT_NOT_CONFIRMED: "只有已确认的收款可以审核。",
-  RECEIPT_NOT_REVIEWED: "该收款尚未审核，不能更正审核日期。",
+  RECEIPT_NOT_REVIEWED: "未找到可操作的审核记录，请刷新核对。",
   IDEMPOTENCY_MISMATCH: "同一请求身份对应的内容不一致，请刷新后重试。",
 };
 
@@ -76,8 +84,12 @@ function today() {
   );
 }
 
-async function problemText(response: Response, fallback: string) {
-  const problem = (await response.json().catch(() => null)) as {
+async function problemText(
+  response: Response,
+  fallback: string,
+  error?: unknown,
+) {
+  const problem = (error ?? (await response.json().catch(() => null))) as {
     code?: string;
     detail?: string;
   } | null;
@@ -106,6 +118,10 @@ export function ReceiptReviewWorkspace({
   const batch = useFinanceRequest();
   const [busy, setBusy] = useState(false);
 
+  const [withdrawing, setWithdrawing] = useState(false);
+  const canWithdraw = !!permissions?.grantedActions?.includes(
+    "RECEIPT_REVIEW_WITHDRAW",
+  );
   const canCorrect = !!permissions?.grantedActions?.includes(
     "RECEIPT_REVIEW_DATE_CORRECT",
   );
@@ -167,7 +183,13 @@ export function ReceiptReviewWorkspace({
   const [checking, setChecking] = useState(false);
   const selectable = new Set(
     (details ?? [])
-      .filter((row) => row.status === "CONFIRMED" && !row.reviewed)
+      .filter(
+        (row) =>
+          row.status === "CONFIRMED" &&
+          !row.reviewed &&
+          !row.selfCollected &&
+          !row.operatorMissing,
+      )
       .map((row) => row.receiptId),
   );
   const canSubmit =
@@ -196,7 +218,9 @@ export function ReceiptReviewWorkspace({
         },
       });
       if (!result.response.ok) {
-        setError(await problemText(result.response, "批量审核失败"));
+        setError(
+          await problemText(result.response, "批量审核失败", result.error),
+        );
         return;
       }
       const data = result.data as ReceiptReviewBatchResult | undefined;
@@ -210,6 +234,7 @@ export function ReceiptReviewWorkspace({
       batch.complete();
       resetSelection();
       void client.invalidateQueries({ queryKey: ["receipt-reviews"] });
+      void client.invalidateQueries({ queryKey: ["month-settlement-preview"] });
     } catch {
       setError("审核结果未确认，请关闭弹窗并刷新列表核对后再试。");
     } finally {
@@ -384,7 +409,7 @@ export function ReceiptReviewWorkspace({
               selectedRowKeys: selected,
               onChange: (keys) => setSelected(keys as string[]),
               getCheckboxProps: (row) => ({
-                disabled: !!row.reviewed || row.status !== "CONFIRMED",
+                disabled: !selectable.has(row.receiptId!),
               }),
             }}
             footer={() => (
@@ -405,9 +430,7 @@ export function ReceiptReviewWorkspace({
                   onClick={() =>
                     setSelected(
                       (details ?? [])
-                        .filter(
-                          (row) => !row.reviewed && row.status === "CONFIRMED",
-                        )
+                        .filter((row) => selectable.has(row.receiptId!))
                         .map((row) => row.receiptId!)
                         .slice(0, 200),
                     )
@@ -416,7 +439,7 @@ export function ReceiptReviewWorkspace({
                   选择待审核（最多 200 笔）
                 </Button>
                 <Typography.Text type="secondary">
-                  可跨页选择。单次最多 200 笔，已审核的收款不可重复选择。
+                  单次最多 200 笔。本人经办、经办人不明或已审核的收款不可选择。
                 </Typography.Text>
               </Space>
             )}
@@ -464,6 +487,10 @@ export function ReceiptReviewWorkspace({
                 render: (reviewed: boolean, row) =>
                   reviewed ? (
                     <Tag color="green">已审核</Tag>
+                  ) : row.operatorMissing ? (
+                    <Tag color="orange">待核经办人</Tag>
+                  ) : row.selfCollected ? (
+                    <Tag>本人经办，待他人审核</Tag>
                   ) : row.status === "CONFIRMED" ? (
                     <Tag>待审核</Tag>
                   ) : (
@@ -484,10 +511,31 @@ export function ReceiptReviewWorkspace({
                 title: "操作",
                 key: "actions",
                 render: (_, row) =>
-                  row.reviewed && canCorrect ? (
-                    <Button size="small" onClick={() => setCorrecting(row)}>
-                      更正审核日期
-                    </Button>
+                  row.reviewed ? (
+                    <Space>
+                      {canCorrect && (
+                        <Button
+                          size="small"
+                          onClick={() => {
+                            setWithdrawing(false);
+                            setCorrecting(row);
+                          }}
+                        >
+                          更正审核日期
+                        </Button>
+                      )}
+                      {canWithdraw && row.ownReview && (
+                        <Button
+                          size="small"
+                          onClick={() => {
+                            setWithdrawing(true);
+                            setCorrecting(row);
+                          }}
+                        >
+                          反审核
+                        </Button>
+                      )}
+                    </Space>
                   ) : null,
               },
             ]}
@@ -525,23 +573,29 @@ export function ReceiptReviewWorkspace({
         {error && <Alert type="error" title={error} />}
       </Modal>
       {correcting ? (
-        <CorrectDateDialog
+        <ReviewChangeDialog
           row={correcting}
+          withdrawing={withdrawing}
           onClose={() => setCorrecting(null)}
           onSaved={() => {
             setCorrecting(null);
             void client.invalidateQueries({ queryKey: ["receipt-reviews"] });
+            void client.invalidateQueries({
+              queryKey: ["month-settlement-preview"],
+            });
           }}
         />
       ) : null}
     </Page>
   );
 }
-function CorrectDateDialog({
+function ReviewChangeDialog({
+  withdrawing,
   row,
   onClose,
   onSaved,
 }: {
+  withdrawing: boolean;
   row: ReceiptReviewDetail;
   onClose: () => void;
   onSaved: () => void;
@@ -556,17 +610,37 @@ function CorrectDateDialog({
     setSaving(true);
     try {
       const token = await csrf();
-      const result = await api.POST("/api/funds/receipts/{id}/review-date", {
-        params: { path: { id: row.receiptId! } },
-        headers: { [token.headerName ?? "X-CSRF-TOKEN"]: token.token ?? "" },
-        body: {
-          requestId,
-          reviewedOn: values.reviewedOn,
-          reason: values.reason,
-        },
-      });
+      const result = withdrawing
+        ? await api.POST("/api/funds/receipt-reviews/withdraw", {
+            headers: {
+              [token.headerName ?? "X-CSRF-TOKEN"]: token.token ?? "",
+            },
+            body: {
+              requestId,
+              receiptId: row.receiptId!,
+              reviewedAt: row.reviewedAt!,
+              reason: values.reason,
+            },
+          })
+        : await api.POST("/api/funds/receipts/{id}/review-date", {
+            params: { path: { id: row.receiptId! } },
+            headers: {
+              [token.headerName ?? "X-CSRF-TOKEN"]: token.token ?? "",
+            },
+            body: {
+              requestId,
+              reviewedOn: values.reviewedOn,
+              reason: values.reason,
+            },
+          });
       if (!result.response.ok) {
-        setError(await problemText(result.response, "更正审核日期失败"));
+        setError(
+          await problemText(
+            result.response,
+            withdrawing ? "反审核失败" : "更正审核日期失败",
+            result.error,
+          ),
+        );
         return;
       }
       onSaved();
@@ -580,7 +654,10 @@ function CorrectDateDialog({
   return (
     <Modal
       open
-      title={"更正审核日期 · " + (row.studentName ?? "")}
+      title={
+        (withdrawing ? "缴费反审核 · " : "更正审核日期 · ") +
+        (row.studentName ?? "")
+      }
       onCancel={onClose}
       onOk={() => form.submit()}
       keyboard={!saving}
@@ -588,7 +665,7 @@ function CorrectDateDialog({
       mask={{ closable: !saving }}
       cancelButtonProps={{ disabled: saving }}
       confirmLoading={saving}
-      okText="确认更正"
+      okText={withdrawing ? "确认反审核" : "确认更正"}
       cancelText="取消"
     >
       <Form
@@ -600,22 +677,41 @@ function CorrectDateDialog({
         <Form.Item label="当前审核日期">
           <Typography.Text>{row.reviewedOn ?? "—"}</Typography.Text>
         </Form.Item>
-        <Form.Item
-          name="reviewedOn"
-          label="更正后的审核日期"
-          rules={[{ required: true, message: "请选择审核日期" }]}
-        >
-          <Input type="date" />
-        </Form.Item>
+        {withdrawing ? (
+          <Alert
+            type="warning"
+            title={
+              "撤回 " +
+              row.amount +
+              " 元收款的审核，恢复待审核。资金和课时不变，重新审核前不能正式月结。"
+            }
+          />
+        ) : (
+          <Form.Item
+            name="reviewedOn"
+            label="更正后的审核日期"
+            rules={[{ required: true, message: "请选择审核日期" }]}
+          >
+            <Input type="date" />
+          </Form.Item>
+        )}
         <Form.Item
           name="reason"
-          label="更正原因"
-          rules={[{ required: true, message: "更正审核日期必须填写原因" }]}
+          label={withdrawing ? "反审核原因" : "更正原因"}
+          rules={[
+            { required: true, whitespace: true, message: "请填写操作原因" },
+          ]}
         >
-          <Input.TextArea rows={3} maxLength={500} showCount />
+          <Input.TextArea
+            rows={3}
+            maxLength={withdrawing ? 250 : 300}
+            showCount
+          />
         </Form.Item>
         <Typography.Text type="secondary">
-          审计会记录更正前后的日期、操作人与原因；该操作需要独立的敏感权限。
+          {withdrawing
+            ? "仅限本人当月审核的记录。已锁月、已月结或已冲正时不能撤回。"
+            : "审计会记录更正前后的日期、操作人与原因。"}
         </Typography.Text>
         {error ? (
           <Alert
