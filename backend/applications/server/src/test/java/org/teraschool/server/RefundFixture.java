@@ -87,12 +87,31 @@ final class RefundFixture {
                         null,
                         subject,
                         extra)));
-    return as(
+    var result =
+        as(
             user(tenant, school, "APPROVAL_DECIDE"),
             () ->
                 commands.decide(
-                    request.id(), new DecideApproval(request.version(), "APPROVED", "核验")))
-        .id();
+                    request.id(), new DecideApproval(request.version(), "APPROVED", "核验")));
+    if ("PENDING".equals(result.status()) && "SERVICE_FEE_REFUND".equals(action)) {
+      var finance = user(tenant, school, "APPROVAL_DECIDE");
+      try {
+        EngineeringTest.update(
+            "insert into identity.account_permission(tenant_id,account_id,school_id,action,effect) values (?,?,?,'SERVICE_FEE_REVIEW','ALLOW')",
+            tenant,
+            finance,
+            school);
+      } catch (Exception ex) {
+        throw new IllegalStateException(ex);
+      }
+      return as(
+              finance,
+              () ->
+                  commands.decide(
+                      result.id(), new DecideApproval(result.version(), "APPROVED", "财务复核")))
+          .id();
+    }
+    return result.id();
   }
 
   static UUID override(

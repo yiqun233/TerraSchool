@@ -80,7 +80,12 @@ export function ServiceFeeRefundDialog({
         layout="vertical"
         disabled={busy}
         onFinish={submit}
-        initialValues={{ itemId: items.length === 1 ? items[0].id : undefined }}
+        initialValues={{
+          itemId:
+            items.length === 1 && items[0].refundPolicy !== "EXTERNAL"
+              ? items[0].id
+              : undefined,
+        }}
       >
         <Form.Item
           name="itemId"
@@ -91,7 +96,9 @@ export function ServiceFeeRefundDialog({
             options={items.map((item) => ({
               value: item.id,
               label: `${item.name} · 可退 ${item.refundable} 元`,
-              disabled: Number(item.refundable) <= 0,
+              disabled:
+                item.refundPolicy === "EXTERNAL" ||
+                Number(item.refundable) <= 0,
             }))}
           />
         </Form.Item>

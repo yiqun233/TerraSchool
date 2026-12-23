@@ -27,7 +27,10 @@ public interface PromotionQueries {
       long redeemedCouponCount,
       String status,
       int version,
-      String createdAt) {}
+      String createdAt,
+      UUID predecessor,
+      Integer issueLimit,
+      boolean reviewed) {}
 
   record PromotionPage(List<PromotionView> items) {
     public PromotionPage {

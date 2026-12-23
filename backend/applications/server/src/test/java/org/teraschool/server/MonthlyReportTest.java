@@ -394,6 +394,37 @@ class MonthlyReportTest {
   }
 
   @Test
+  @Order(99)
+  void historicalCorrectionRestatesOriginalMonthButRefundFollowsPayment() throws Exception {
+    insertReceipt(STUDENT_A, ENROLLMENT_A, "360.00", LocalDate.of(2026, 8, 20), "CONFIRMED");
+    assertThat(metric(monthly(OPS, "2026-08"), "ENROLLMENT", "receiptAmount").value())
+        .isEqualTo("360.00");
+    insertRefund(
+        "40.00",
+        "PAID",
+        OffsetDateTime.parse("2026-08-31T16:00:00Z"),
+        OffsetDateTime.parse("2026-08-31T15:59:00Z"),
+        ENROLLMENT_A);
+    update(
+        "insert into funds.receipt_reversal(id,tenant_id,school_id,student_id,receipt_id,amount,reason,period,reversed_by,reversed_at) select ?,tenant_id,school_id,student_id,id,amount,'历史错收','2026-08',?,? from funds.receipt where tenant_id=? and school_id=? and student_id=? and occurred_on=? and amount=360",
+        UUID.randomUUID(),
+        OPS,
+        at(2026, 9, 3, 9, 0),
+        TENANT,
+        SCHOOL,
+        STUDENT_A,
+        LocalDate.of(2026, 8, 20));
+    insertReceipt(STUDENT_A, ENROLLMENT_A, "300.00", LocalDate.of(2026, 8, 20), "CONFIRMED");
+    var august = monthly(OPS, "2026-08");
+    var september = monthly(OPS, "2026-09");
+    assertThat(metric(august, "ENROLLMENT", "receiptAmount").value()).isEqualTo("300.00");
+    assertThat(metric(august, "REFUND", "refundAmount").value()).isEqualTo("0.00");
+    assertThat(metric(september, "ENROLLMENT", "receiptAmount").value()).isEqualTo("0.00");
+    assertThat(metric(september, "ENROLLMENT", "receiptAmount").previous()).isEqualTo("300.00");
+    assertThat(metric(september, "REFUND", "refundAmount").value()).isEqualTo("40.00");
+  }
+
+  @Test
   @Order(1)
   void liveReportBreaksDownSixBlocksWithMonthOnMonth() {
     var report = monthly(OPS, PERIOD);

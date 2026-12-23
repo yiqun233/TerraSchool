@@ -203,12 +203,14 @@ async function getJson<T>(
 export function ApprovalWorkbenchPanel({
   school,
   canManage,
+  canReassign = false,
   canDecide,
   canAudit,
   onUnauthorized,
 }: {
   school: { id: string; name: string };
   canManage: boolean;
+  canReassign?: boolean;
   canDecide: boolean;
   canAudit: boolean;
   onUnauthorized: () => void;
@@ -224,6 +226,17 @@ export function ApprovalWorkbenchPanel({
   const [selected, setSelected] = useState<string>();
   const [notice, setNotice] = useState("");
 
+  const coverage = useQuery({
+    queryKey: ["approval-coverage", school.id],
+    enabled: canReassign,
+    refetchInterval: 60000,
+    queryFn: ({ signal }) =>
+      getJson<string[]>(
+        `/api/approval/coverage-warnings${qs({ schoolId: school.id })}`,
+        signal,
+        onUnauthorized,
+      ),
+  });
   const unread = useQuery({
     queryKey: ["approval-unread", school.id],
     enabled: canDecide,
@@ -384,6 +397,23 @@ export function ApprovalWorkbenchPanel({
 
   return (
     <Space direction="vertical" size="middle" style={{ width: "100%" }}>
+      {canReassign && coverage.error && (
+        <Alert type="error" title="未能核查审批人员，请刷新后重试" />
+      )}
+      {canReassign && !!coverage.data?.length && (
+        <Alert
+          type="warning"
+          showIcon
+          title="审批流程缺少有效办理人"
+          description={
+            <ul>
+              {coverage.data.map((item) => (
+                <li key={item}>{item}</li>
+              ))}
+            </ul>
+          }
+        />
+      )}
       {notice ? (
         <Alert
           type="success"

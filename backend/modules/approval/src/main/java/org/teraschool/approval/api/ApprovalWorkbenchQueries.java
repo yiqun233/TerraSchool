@@ -6,6 +6,8 @@ import java.util.UUID;
 public interface ApprovalWorkbenchQueries {
   ApprovalWorkbenchPage workbench(ApprovalWorkbenchFilter filter);
 
+  java.util.List<String> coverageWarnings(UUID schoolId);
+
   ApprovalTimeline timeline(UUID requestId);
 
   ApprovalUnread unread();

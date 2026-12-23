@@ -11,7 +11,12 @@ import java.util.UUID;
  */
 public interface PromotionApproval {
   /** 本次核销是否需要审批。 */
-  boolean required(UUID schoolId, UUID promotionId, String couponCode, BigDecimal discountAmount);
+  boolean required(
+      UUID schoolId,
+      UUID enrollmentId,
+      UUID promotionId,
+      String couponCode,
+      BigDecimal discountAmount);
 
   /** 核销前校验并消耗审批单：必须是 PROMOTION_REDEMPTION 类型、已通过、且与报名/学校/金额/活动/券一致。 驳回或未审批通过的单据不会消耗，券保持未核销。 */
   void consume(

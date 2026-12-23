@@ -655,6 +655,7 @@ export function ApprovalInbox({
               <ApprovalWorkbenchPanel
                 school={{ id: school.id!, name: school.name! }}
                 canManage={!!school.canConfigure}
+                canReassign={!!school.canManage}
                 canDecide={!!school.canDecide}
                 canAudit={!!capabilities.data?.canAudit}
                 onUnauthorized={onUnauthorized}
@@ -759,7 +760,21 @@ function RequestEditor({
         );
         if (!response.ok || !data) throw new Error("无法读取收费项目");
         return data.map((r) => ({
-          label: r.name + " · 可退 " + r.refundable + " 元",
+          label:
+            r.name +
+            " · 可退 " +
+            r.refundable +
+            " 元 · " +
+            ((
+              {
+                GOODS: "实物退回验收",
+                THIRD_PARTY: "第三方按追回额",
+                NON_REFUNDABLE: "不可退例外",
+                EXTERNAL: "原业务办理",
+                STANDARD: "服务项目",
+              } as Record<string, string>
+            )[r.refundPolicy ?? ""] ?? "历史项目"),
+          disabled: r.refundPolicy === "EXTERNAL",
           value: r.id,
         }));
       }
@@ -784,36 +799,63 @@ function RequestEditor({
     setBusy(true);
     try {
       const token = await csrf();
-      const { response } = await api.POST("/api/approval/requests", {
-        headers: { [token.headerName!]: token.token! },
-        body: {
-          requestId,
-          action: values.action,
-          enrollmentId: values.enrollmentId,
-          amount: String(values.amount),
-          reason: values.reason,
-          refundSubjectId: ["REFUND_HOURS", "SERVICE_FEE_REFUND"].includes(
-            values.action,
-          )
-            ? values.refundSubjectId
-            : undefined,
-          additionalConsume:
-            values.action === "SERVICE_FEE_REFUND" &&
-            values.additionalConsume != null
-              ? String(values.additionalConsume)
+      const { response, error: failure } = await api.POST(
+        "/api/approval/requests",
+        {
+          headers: { [token.headerName!]: token.token! },
+          body: {
+            requestId,
+            action: values.action,
+            enrollmentId: values.enrollmentId,
+            amount: String(values.amount),
+            reason: values.reason,
+            refundSubjectId: ["REFUND_HOURS", "SERVICE_FEE_REFUND"].includes(
+              values.action,
+            )
+              ? values.refundSubjectId
               : undefined,
-          requestedHours:
-            values.action === "REFUND_HOURS" && values.requestedHours != null
-              ? String(values.requestedHours)
-              : undefined,
-          requestedUntil:
-            values.action === "ENROLLMENT_DEFER"
-              ? values.requestedUntil
-              : undefined,
+            feeEvidence:
+              values.action === "SERVICE_FEE_REFUND" &&
+              (values.feeProof || values.recoverable != null)
+                ? {
+                    reference: values.feeProof,
+                    recoverable:
+                      values.recoverable != null
+                        ? String(values.recoverable)
+                        : undefined,
+                  }
+                : undefined,
+            additionalConsume:
+              values.action === "SERVICE_FEE_REFUND" &&
+              values.additionalConsume != null
+                ? String(values.additionalConsume)
+                : undefined,
+            requestedHours:
+              values.action === "REFUND_HOURS" && values.requestedHours != null
+                ? String(values.requestedHours)
+                : undefined,
+            requestedUntil:
+              values.action === "ENROLLMENT_DEFER"
+                ? values.requestedUntil
+                : undefined,
+          },
         },
-      });
+      );
       if (response.status === 409) {
-        onError("审批申请已变化或重复提交，请刷新列表后核对原申请。");
+        const code = (failure as { code?: string } | undefined)?.code ?? "";
+        const hints: Record<string, string> = {
+          APPROVAL_BELOW_CONTROL_FLOOR:
+            "匹配的审批层级低于上级要求，请联系流程管理员调整。",
+          APPROVAL_STAGE_NO_APPROVER:
+            "未找到可独立办理的审批人，请联系本校流程管理员。",
+          SERVICE_FEE_RECOVERY_LIMIT:
+            "本次与已退金额之和超出可追回金额，或可追回金额高于原项目金额。",
+          SERVICE_FEE_ORIGINAL_BUSINESS_REQUIRED: "该项目须回原业务办理。",
+          PROMOTION_REVIEW_REQUIRED: "优惠活动未复核或当前版本已失效。",
+        };
+        onError(
+          hints[code] ?? "审批申请已变化或重复提交，请刷新列表后核对原申请。",
+        );
         return;
       } else if (!response.ok) {
         onError("申请失败，请核对业务权限、报名和审批策略。");
@@ -905,13 +947,30 @@ function RequestEditor({
               </Form.Item>
             )}
             {subjectAction === "SERVICE_FEE_REFUND" && (
-              <Form.Item
-                name="additionalConsume"
-                preserve={false}
-                label="附带实际消费（元）"
-              >
-                <InputNumber min={0} precision={2} />
-              </Form.Item>
+              <>
+                <Form.Item
+                  name="feeProof"
+                  preserve={false}
+                  label="退回验收、第三方追回或例外凭证编号"
+                  extra="实物须先验收。第三方收费和不可退项目例外须附凭据。"
+                >
+                  <Input maxLength={60} />
+                </Form.Item>
+                <Form.Item
+                  name="recoverable"
+                  preserve={false}
+                  label="第三方累计可追回金额（元）"
+                >
+                  <InputNumber min={0.01} precision={2} />
+                </Form.Item>
+                <Form.Item
+                  name="additionalConsume"
+                  preserve={false}
+                  label="附带实际消费（元）"
+                >
+                  <InputNumber min={0} precision={2} />
+                </Form.Item>
+              </>
             )}
           </>
         )}

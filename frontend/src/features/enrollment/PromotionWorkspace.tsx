@@ -107,6 +107,11 @@ export function PromotionWorkspace({
   const columns = [
     { title: "活动", dataIndex: "name" },
     {
+      title: "复核",
+      render: (_: unknown, r: PromotionView) =>
+        r.reviewed ? "已复核" : "待复核",
+    },
+    {
       title: "优惠规则",
       key: "rule",
       render: (_: unknown, row: PromotionView) => ruleText(row),
@@ -293,6 +298,8 @@ export function PromotionWorkspace({
       {editTarget ? (
         <PromotionForm
           promotion={editTarget}
+          candidates={list.data ?? []}
+          canReview={!!grantedActions?.includes("APPROVAL_CONFIG_REVIEW")}
           onClose={() => setEditTarget(null)}
           onSaved={(promotion) => {
             setEditTarget(null);
@@ -502,6 +509,8 @@ function CouponPanel({
 
 /** 新建与编辑共用一套表单：编辑额外提交状态与打开时的版本号。 */
 function PromotionForm({
+  canReview = false,
+  candidates = [],
   schoolId,
   promotion,
   onClose,
@@ -510,6 +519,8 @@ function PromotionForm({
 }: {
   schoolId?: string;
   promotion?: PromotionView;
+  canReview?: boolean;
+  candidates?: PromotionView[];
   onClose: () => void;
   onSaved: (promotion: PromotionView) => void;
   onUnauthorized: () => void;
@@ -532,6 +543,12 @@ function PromotionForm({
   const [validTo, setValidTo] = useState(promotion?.validTo ?? "");
   const [totalLimit, setTotalLimit] = useState<number | null>(
     promotion?.totalLimit ?? 100,
+  );
+  const [predecessor, setPredecessor] = useState<string | undefined>(
+    promotion?.predecessor,
+  );
+  const [issueLimit, setIssueLimit] = useState<number | null>(
+    promotion?.issueLimit ?? null,
   );
   const [status, setStatus] = useState(promotion?.status ?? "DRAFT");
   const [busy, setBusy] = useState(false);
@@ -590,6 +607,12 @@ function PromotionForm({
             body: {
               requestId,
               ...rule,
+              predecessor,
+              issueLimit:
+                issueLimit ??
+                (predecessor !== promotion.predecessor
+                  ? totalLimit
+                  : undefined),
               status,
               expectedVersion: promotion.version ?? 0,
             },
@@ -600,7 +623,11 @@ function PromotionForm({
           return;
         }
         if (!response.ok || !data) {
-          setError(saveFailure(response.status));
+          setError(
+            response.status === 409
+              ? "请先保存草稿，再由另一名有复核权限的人员启用。请核对版本、前置活动、未核销券和发券上限。"
+              : saveFailure(response.status),
+          );
           return;
         }
         onSaved(data);
@@ -751,6 +778,44 @@ function PromotionForm({
               onChange={(value) => setTotalLimit(value)}
             />
           </div>
+          {editing && (
+            <>
+              <div>
+                <Typography.Text type="secondary">
+                  允许接续的已审活动
+                </Typography.Text>
+                <Select
+                  aria-label="允许接续的已审活动"
+                  style={{ width: 220, display: "block" }}
+                  allowClear
+                  placeholder="默认不可叠加"
+                  value={predecessor}
+                  onChange={setPredecessor}
+                  options={candidates
+                    .filter(
+                      (p) =>
+                        p.id !== promotion?.id &&
+                        p.status === "ACTIVE" &&
+                        p.reviewed &&
+                        !p.predecessor,
+                    )
+                    .map((p) => ({ value: p.id, label: p.name }))}
+                />
+              </div>
+              <div>
+                <Typography.Text type="secondary">累计发券上限</Typography.Text>
+                <InputNumber
+                  aria-label="累计发券上限"
+                  min={0}
+                  max={totalLimit ?? 100000}
+                  precision={0}
+                  value={issueLimit}
+                  placeholder="同总量"
+                  onChange={setIssueLimit}
+                />
+              </div>
+            </>
+          )}
           {editing ? (
             <div>
               <Typography.Text type="secondary">状态</Typography.Text>
@@ -760,7 +825,11 @@ function PromotionForm({
                 value={status}
                 options={[
                   { value: "DRAFT", label: "草稿" },
-                  { value: "ACTIVE", label: "启用" },
+                  {
+                    value: "ACTIVE",
+                    label: "复核并启用",
+                    disabled: !canReview,
+                  },
                   { value: "DISABLED", label: "停用" },
                 ]}
                 onChange={setStatus}
@@ -791,7 +860,8 @@ function PromotionForm({
           </div>
         </Space>
         <Typography.Text type="secondary">
-          新建活动保存为草稿；启用后才能在报名上核销。优惠总额不得超过应收，超出时接口拒绝并给出错误码。
+          新建或修改请先保存草稿，再由另一名有配置复核权限的人员核对并启用。发券上限默认同活动总量，填
+          0 禁发。只允许先用指定前置活动再用本活动或其券。
         </Typography.Text>
       </Space>
     </Modal>

@@ -16,6 +16,41 @@ WITH scope AS (
   FROM funds.cash_refund f
   LEFT JOIN funds.reservation r ON r.tenant_id=f.tenant_id AND r.id=f.reservation_id
   UNION ALL
+  -- 同一付款可能同时命中多类异常。差异金额不可跨行合计。
+  SELECT f.tenant_id,f.school_id,f.id,f.amount,'MISSING_PAYMENT_SOURCE'
+    FROM funds.cash_refund f
+    LEFT JOIN funds.receipt r ON r.tenant_id=f.tenant_id AND r.id=f.source_receipt_id
+    WHERE f.status IN ('PAID','PREPARED')
+      AND (r.id IS NULL OR r.student_id<>f.student_id OR r.school_id<>f.school_id
+           OR r.status<>'CONFIRMED' OR r.purpose='DEPOSIT' OR f.amount>r.amount)
+  UNION ALL
+  SELECT f.tenant_id,f.school_id,f.id,f.amount,'CHECK_EXECUTION_EVIDENCE'
+    FROM funds.cash_refund f
+    WHERE f.status='PAID' AND (f.paid_at IS NULL OR f.paid_by IS NULL
+      OR nullif(trim(f.reference),'') IS NULL OR NOT EXISTS (
+        SELECT 1 FROM funds.refund_result_event e
+          WHERE e.tenant_id=f.tenant_id AND e.refund_id=f.id AND e.result IN ('PAID','VERIFIED_PAID')))
+  UNION ALL
+  SELECT f.tenant_id,f.school_id,f.id,
+         abs((CASE WHEN f.status='PAID' THEN f.amount ELSE 0 END)+coalesce(sum(e.amount),0)),
+         'CHECK_REFUND_LEDGER'
+    FROM funds.cash_refund f
+    LEFT JOIN funds.account_entry e ON e.tenant_id=f.tenant_id AND e.source_id=f.id AND e.kind='CASH_REFUND'
+    GROUP BY f.tenant_id,f.school_id,f.id,f.status,f.amount
+    HAVING (f.status='PAID' AND (count(e.id)<>1 OR sum(e.amount)<>-f.amount
+           OR bool_or(e.student_id<>f.student_id)))
+       OR (f.status<>'PAID' AND count(e.id)>0)
+  UNION ALL
+  SELECT f.tenant_id,f.school_id,f.id,f.amount,'CHECK_PAYMENT_PERIOD'
+    FROM funds.cash_refund f JOIN funds.account_entry e
+      ON e.tenant_id=f.tenant_id AND e.source_id=f.id AND e.kind='CASH_REFUND'
+    WHERE f.status='PAID' AND date_trunc('month',e.created_at AT TIME ZONE 'Asia/Shanghai')
+       <>date_trunc('month',f.paid_at AT TIME ZONE 'Asia/Shanghai')
+  UNION ALL
+  SELECT x.tenant_id,x.school_id,x.receipt_id,x.amount,'CHECK_REVERSAL_PERIOD'
+    FROM funds.receipt_reversal x JOIN funds.receipt r ON r.tenant_id=x.tenant_id AND r.id=x.receipt_id
+    WHERE x.period<>to_char(r.occurred_on,'YYYY-MM')
+  UNION ALL
   -- 仅统计有关联的追回单。普通已付退款不能被误判为应追回。
   SELECT f.tenant_id,f.school_id,f.id,abs(f.amount-sum(r.amount)),
          CASE WHEN bool_or(r.status<>'CONFIRMED' OR r.student_id<>f.student_id OR r.school_id<>f.school_id)

@@ -56,7 +56,7 @@ class PromotionService implements PromotionQueries, PromotionCommands {
       "select campaign.id,campaign.school_id,campaign.name,campaign.kind,campaign.percent_off,"
           + "campaign.amount_off,campaign.applies_to,campaign.min_receivable,campaign.valid_from,"
           + "campaign.valid_to,campaign.total_limit,campaign.used_count,campaign.status,"
-          + "campaign.version,campaign.created_at,"
+          + "campaign.version,campaign.created_at,campaign.predecessor,campaign.issue_limit,campaign.reviewed_by,"
           + "(select count(*) from enrollment.promotion_coupon coupon"
           + " where coupon.campaign_id=campaign.id) as coupon_count,"
           + "(select count(*) from enrollment.promotion_coupon coupon"
@@ -409,7 +409,9 @@ class PromotionService implements PromotionQueries, PromotionCommands {
               Objects.toString(command.validFrom(), ""),
               Objects.toString(command.validTo(), ""),
               Objects.toString(command.totalLimit(), ""),
-              Objects.toString(status, ""));
+              Objects.toString(status, ""),
+              Objects.toString(command.predecessor(), ""),
+              Objects.toString(command.issueLimit(), ""));
       return tx.execute(
           tenantId,
           () -> {
@@ -461,7 +463,7 @@ class PromotionService implements PromotionQueries, PromotionCommands {
                     ? row.get("valid_to", LocalDate.class)
                     : command.validTo();
             if (newTo.isBefore(newFrom)) throw new IllegalArgumentException("活动结束日期不能早于开始日期");
-            var newLimit =
+            Integer newLimit =
                 command.totalLimit() == null
                     ? row.get("total_limit", Integer.class)
                     : command.totalLimit();
@@ -469,13 +471,68 @@ class PromotionService implements PromotionQueries, PromotionCommands {
               throw new PromotionConflict("PROMOTION_LIMIT_BELOW_USED");
             var newStatus = status == null ? row.get("status", String.class) : status;
             var newName = name == null ? row.get("name", String.class) : name;
+            var activating = "ACTIVE".equals(newStatus);
+            var limit =
+                command.issueLimit() == null
+                    ? row.get("issue_limit", Integer.class)
+                    : command.issueLimit();
+            var priorId =
+                command.issueLimit() == null && command.predecessor() == null
+                    ? row.get("predecessor", UUID.class)
+                    : command.predecessor();
+            if (limit != null && (limit < 0 || limit > newLimit))
+              throw new PromotionConflict("PROMOTION_ISSUE_LIMIT");
+            Integer priorVersion = row.get("predecessor_version", Integer.class);
+            if (priorId == null) priorVersion = null;
+            if (priorId != null && !"DISABLED".equals(newStatus)) {
+              var prev = requireCampaign(priorId, true);
+              if (priorId.equals(id)
+                  || !schoolId.equals(prev.get("school_id"))
+                  || !"ACTIVE".equals(prev.get("status"))
+                  || prev.get("reviewed_by") == null
+                  || prev.get("predecessor") != null)
+                throw new PromotionConflict("DISCOUNT_STACKING_NOT_ALLOWED");
+              priorVersion = prev.get("version", Integer.class);
+            }
+            var changed =
+                !newName.equals(row.get("name"))
+                    || !newKind.equals(currentKind)
+                    || !sameMoney(newAmount, row.get("amount_off", BigDecimal.class))
+                    || !sameMoney(newPercent, row.get("percent_off", BigDecimal.class))
+                    || !newAppliesTo.equals(row.get("applies_to"))
+                    || !sameMoney(newMinReceivable, row.get("min_receivable", BigDecimal.class))
+                    || !newFrom.equals(row.get("valid_from", LocalDate.class))
+                    || !newTo.equals(row.get("valid_to", LocalDate.class))
+                    || !newLimit.equals(row.get("total_limit"))
+                    || !Objects.equals(priorId, row.get("predecessor"))
+                    || !Objects.equals(priorVersion, row.get("predecessor_version"))
+                    || !Objects.equals(limit, row.get("issue_limit"));
+            if (changed && status == null) {
+              activating = false;
+              newStatus = "DRAFT";
+            }
+            if (activating) {
+              if (changed || command.expectedVersion() == null)
+                throw new PromotionConflict("PROMOTION_SAVE_DRAFT_FIRST");
+              if (accountId.equals(row.get("created_by")) || accountId.equals(row.get("edited_by")))
+                throw new PromotionConflict("PROMOTION_SELF_REVIEW");
+              if (!actors
+                  .requireActionInTransaction("APPROVAL_CONFIG_REVIEW")
+                  .schools()
+                  .contains(schoolId)) throw new AccessDeniedException("需要本校配置复核权限");
+            }
+            if (changed
+                && sql.fetchOne(
+                        "select 1 from enrollment.promotion_coupon where campaign_id=? and status='ISSUED' limit 1",
+                        id)
+                    != null) throw new PromotionConflict("PROMOTION_OUTSTANDING_COUPONS");
             if (!newName.equals(row.get("name", String.class)))
               requireUniqueName(tenantId, schoolId, newName, id);
             try {
               if (sql.execute(
                       "update enrollment.promotion_campaign set name=?,kind=?,percent_off=?,"
                           + "amount_off=?,applies_to=?,min_receivable=?,valid_from=?,valid_to=?,"
-                          + "total_limit=?,status=?,updated_at=CURRENT_TIMESTAMP,version=version+1"
+                          + "total_limit=?,status=?,edited_by=?,reviewed_by=?,predecessor=?,predecessor_version=?,issue_limit=?,updated_at=CURRENT_TIMESTAMP,version=version+1"
                           + " where id=?",
                       newName,
                       newKind,
@@ -487,12 +544,21 @@ class PromotionService implements PromotionQueries, PromotionCommands {
                       newTo,
                       newLimit,
                       newStatus,
+                      activating ? row.get("edited_by") : accountId,
+                      activating ? accountId : null,
+                      priorId,
+                      priorVersion,
+                      limit,
                       id)
                   != 1) throw new PromotionConflict("PROMOTION_NOT_FOUND");
             } catch (RuntimeException conflict) {
               if (uniqueViolation(conflict)) throw new PromotionConflict("PROMOTION_NAME_CONFLICT");
               throw conflict;
             }
+            if (activating)
+              sql.execute(
+                  "insert into enrollment.promotion_review(tenant_id,campaign_id,version,reviewer,terms) select tenant_id,id,version,reviewed_by,to_jsonb(c) from enrollment.promotion_campaign c where id=?",
+                  id);
             remember(verified, command.requestId(), "UPDATE", id, digest);
             audit(
                 tenantId,
@@ -567,6 +633,16 @@ class PromotionService implements PromotionQueries, PromotionCommands {
               throw new AccessDeniedException("学校已停用，不能生成优惠券");
             var customerId = command.customerId();
             if (customerId != null) requireCustomer(tenantId, schoolId, customerId);
+            if (!"ACTIVE".equals(campaign.get("status")) || campaign.get("reviewed_by") == null)
+              throw new PromotionConflict("PROMOTION_REVIEW_REQUIRED");
+            var cap = campaign.get("issue_limit", Integer.class);
+            if (cap == null) cap = campaign.get("total_limit", Integer.class);
+            if (sql.fetchOne(
+                            "select count(*) from enrollment.promotion_coupon where campaign_id=?",
+                            promotionId)
+                        .get(0, Long.class)
+                    + quantity
+                > cap) throw new PromotionConflict("PROMOTION_ISSUE_LIMIT");
             var codes = new ArrayList<String>(quantity);
             for (int index = 0; index < quantity; index++) {
               var code = newCode();
@@ -657,7 +733,9 @@ class PromotionService implements PromotionQueries, PromotionCommands {
             if (cancelledHours(enrollmentId).signum() > 0)
               throw new PromotionConflict("DISCOUNT_AFTER_REFUND");
             var plan = plan(tenantId, enrollmentId, enrollment, command.promotionId(), code, true);
-            if (approvals.required(schoolId, plan.campaignId(), code, plan.amount())) {
+            var needsApproval =
+                approvals.required(schoolId, enrollmentId, plan.campaignId(), code, plan.amount());
+            if (needsApproval) {
               if (command.approvalId() == null)
                 throw new PromotionConflict("PROMOTION_APPROVAL_REQUIRED");
               approvals.consume(
@@ -723,7 +801,7 @@ class PromotionService implements PromotionQueries, PromotionCommands {
             sql.execute(
                 "insert into enrollment.promotion_redemption(id,tenant_id,campaign_id,coupon_id,"
                     + "enrollment_id,discount_id,base_amount,discount_amount,rule_snapshot,reason,"
-                    + "request_id,created_by) values (?,?,?,?,?,?,?,?,?,?,?,?)",
+                    + "request_id,created_by,campaign_version,authorization_id) values (?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
                 redemptionId,
                 tenantId,
                 plan.campaignId(),
@@ -735,7 +813,9 @@ class PromotionService implements PromotionQueries, PromotionCommands {
                 snapshot,
                 reason,
                 command.requestId(),
-                accountId);
+                accountId,
+                requireCampaign(plan.campaignId(), false).get("version"),
+                needsApproval ? command.approvalId() : null);
             remember(verified, command.requestId(), "REDEEM", redemptionId, digest);
             audit(
                 tenantId,
@@ -802,7 +882,7 @@ class PromotionService implements PromotionQueries, PromotionCommands {
               money(plan.amount()),
               money(plan.newNetAmount()),
               plan.snapshot(),
-              approvals.required(schoolId, plan.campaignId(), code, plan.amount()),
+              approvals.required(schoolId, enrollmentId, plan.campaignId(), code, plan.amount()),
               approvals.approvedApprovalId(
                   schoolId, enrollmentId, plan.amount(), plan.campaignId(), code));
         });
@@ -871,9 +951,25 @@ class PromotionService implements PromotionQueries, PromotionCommands {
     var appliesTo = campaign.get("applies_to", String.class);
     var base = baseAmount(appliesTo, outstanding, serviceFeeRemaining(enrollment, enrollmentId));
     if (base.signum() <= 0) throw new PromotionConflict("PROMOTION_NO_RECEIVABLE");
-    if (sql.fetchOne(
-            "select 1 from enrollment.discount where enrollment_id=? limit 1", enrollmentId)
-        != null) throw new PromotionConflict("DISCOUNT_STACKING_NOT_ALLOWED");
+    if (campaign.get("reviewed_by") == null)
+      throw new PromotionConflict("PROMOTION_REVIEW_REQUIRED");
+    var used =
+        sql.fetch(
+            "select r.campaign_id,r.campaign_version,r.coupon_id from enrollment.discount d left join enrollment.promotion_redemption r on r.discount_id=d.id where d.enrollment_id=?",
+            enrollmentId);
+    if (!used.isEmpty()) {
+      var first = used.getFirst();
+      if (used.size() != 1
+          || first.get("coupon_id") != null
+          || campaign.get("predecessor") == null
+          || !campaign.get("predecessor").equals(first.get("campaign_id"))
+          || !Objects.equals(campaign.get("predecessor_version"), first.get("campaign_version")))
+        throw new PromotionConflict("DISCOUNT_STACKING_NOT_ALLOWED");
+      var previous = requireCampaign(campaign.get("predecessor", UUID.class), lock);
+      if (!"ACTIVE".equals(previous.get("status"))
+          || !previous.get("version").equals(first.get("campaign_version")))
+        throw new PromotionConflict("DISCOUNT_STACKING_NOT_ALLOWED");
+    }
     var kind = campaign.get("kind", String.class);
     var percent = campaign.get("percent_off", BigDecimal.class);
     var amountOff = campaign.get("amount_off", BigDecimal.class);
@@ -928,7 +1024,7 @@ class PromotionService implements PromotionQueries, PromotionCommands {
     var row =
         sql.fetchOne(
             "select id,school_id,name,kind,percent_off,amount_off,applies_to,min_receivable,"
-                + "valid_from,valid_to,total_limit,used_count,status,version"
+                + "valid_from,valid_to,total_limit,used_count,status,version,created_by,edited_by,reviewed_by,predecessor,predecessor_version,issue_limit"
                 + " from enrollment.promotion_campaign where id=?"
                 + (lock ? " for update" : ""),
             id);
@@ -958,7 +1054,10 @@ class PromotionService implements PromotionQueries, PromotionCommands {
             : row.get("redeemed_coupon_count", Long.class),
         row.get("status", String.class),
         row.get("version", Integer.class),
-        instant(row.get("created_at", OffsetDateTime.class)));
+        instant(row.get("created_at", OffsetDateTime.class)),
+        row.get("predecessor", UUID.class),
+        row.get("issue_limit", Integer.class),
+        row.get("reviewed_by") != null);
   }
 
   private CouponView couponView(Record row) {
@@ -984,11 +1083,15 @@ class PromotionService implements PromotionQueries, PromotionCommands {
     return sql.fetchOne(SELECT + " where campaign.id=?", id);
   }
 
+  private static boolean sameMoney(BigDecimal a, BigDecimal b) {
+    return a == null ? b == null : b != null && a.compareTo(b) == 0;
+  }
+
   private Record requireCampaignForUpdate(UUID id) {
     var row =
         sql.fetchOne(
             "select id,school_id,name,kind,percent_off,amount_off,applies_to,min_receivable,"
-                + "valid_from,valid_to,total_limit,used_count,status,version"
+                + "valid_from,valid_to,total_limit,used_count,status,version,created_by,edited_by,reviewed_by,predecessor,predecessor_version,issue_limit"
                 + " from enrollment.promotion_campaign where id=? for update",
             id);
     if (row == null) throw new PromotionConflict("PROMOTION_NOT_FOUND");

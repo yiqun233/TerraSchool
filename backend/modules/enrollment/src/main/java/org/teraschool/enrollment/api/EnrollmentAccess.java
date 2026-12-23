@@ -64,4 +64,19 @@ public interface EnrollmentAccess {
   Discounts discounts(UUID id);
 
   List<UUID> feeItemIds(UUID id);
+
+  record FeePolicy(
+      UUID version,
+      String policy,
+      BigDecimal amount,
+      BigDecimal refunded,
+      BigDecimal consumed,
+      boolean fulfilled,
+      BigDecimal reduced) {}
+
+  FeePolicy feePolicy(UUID enrollment, UUID item);
+
+  UUID couponCampaign(UUID school, String code);
+
+  Integer promotionVersion(UUID school, UUID promotion);
 }

@@ -1085,6 +1085,23 @@ export function PriceDrafter({
                   >
                     <Input maxLength={16} disabled={busy} />
                   </Form.Item>
+                  <Form.Item
+                    name={[name, "refundPolicy"]}
+                    label="退费政策"
+                    initialValue="STANDARD"
+                  >
+                    <Select
+                      style={{ width: 170 }}
+                      disabled={busy}
+                      options={[
+                        { value: "STANDARD", label: "服务项目" },
+                        { value: "GOODS", label: "实物须退回验收" },
+                        { value: "THIRD_PARTY", label: "第三方按追回额" },
+                        { value: "NON_REFUNDABLE", label: "不可退，例外特批" },
+                        { value: "EXTERNAL", label: "原业务办理" },
+                      ]}
+                    />
+                  </Form.Item>
                   <Button disabled={busy} onClick={() => remove(name)}>
                     删除
                   </Button>

@@ -126,6 +126,8 @@ class ApprovalWorkbenchTest {
           "PROMOTION_MAINTAIN",
           "APPROVAL_READ"
         }) grant(APPLICANT, action);
+    grant(APPROVER, "PROMOTION_MAINTAIN");
+    grant(APPROVER, "APPROVAL_CONFIG_REVIEW");
     for (var action : new String[] {"APPROVAL_READ", "APPROVAL_DECIDE"}) grant(APPROVER, action);
     for (var action :
         new String[] {
@@ -136,6 +138,41 @@ class ApprovalWorkbenchTest {
           "PROMOTION_READ"
         }) grant(MANAGER, action);
     for (var action : new String[] {"APPROVAL_READ", "APPROVAL_AUDIT"}) grant(AUDITOR, action);
+  }
+
+  @Test
+  void tenantFloorAndMissingApproverWarningsAreSchoolScoped() throws Exception {
+    policy("REFUND_HOURS", "0");
+    var enrollment = paidEnrollment(freshStudent());
+    var floor = UUID.randomUUID();
+    update(
+        "insert into approval.control_floor(id,tenant_id,action,required_from,min_stages,basis,author,reviewer) values (?,?,'REFUND_HOURS',200,2,'集团要求',?,?)",
+        floor,
+        TENANT,
+        MANAGER,
+        APPROVER);
+    try {
+      assertThatThrownBy(() -> request(enrollment, "REFUND_HOURS", "200", null, null))
+          .hasMessage("APPROVAL_BELOW_CONTROL_FLOOR");
+      var pending = request(enrollment, "REFUND_HOURS", "199", null, null);
+      update(
+          "update approval.request_stage set target_account_id=? where request_id=? and stage_number=1",
+          APPLICANT,
+          pending.id());
+      assertThat(asActor(MANAGER, () -> workbenchQueries.coverageWarnings(SCHOOL)))
+          .anyMatch(x -> x.contains(pending.id().toString()));
+      assertThatThrownBy(() -> asActor(APPLICANT, () -> workbenchQueries.coverageWarnings(SCHOOL)))
+          .isInstanceOf(org.springframework.security.access.AccessDeniedException.class);
+      update(
+          "update approval.request_stage set target_account_id=? where request_id=? and stage_number=1",
+          APPROVER,
+          pending.id());
+      assertThat(asActor(MANAGER, () -> workbenchQueries.coverageWarnings(SCHOOL)))
+          .noneMatch(x -> x.contains(pending.id().toString()));
+      approve(pending);
+    } finally {
+      update("delete from approval.control_floor where id=?", floor);
+    }
   }
 
   @Test
@@ -709,7 +746,7 @@ class ApprovalWorkbenchTest {
                         TODAY.plusDays(30),
                         totalLimit)));
     return asActor(
-        ADMIN,
+        APPROVER,
         () ->
             promotions.update(
                 created.id(),

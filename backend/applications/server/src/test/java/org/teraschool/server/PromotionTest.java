@@ -44,6 +44,7 @@ import org.teraschool.enrollment.api.PromotionQueries;
  */
 @SpringBootTest(webEnvironment = SpringBootTest.WebEnvironment.RANDOM_PORT)
 class PromotionTest {
+  static UUID reviewer;
   static final UUID TENANT = UUID.randomUUID(),
       SCHOOL = UUID.randomUUID(),
       OTHER_SCHOOL = UUID.randomUUID(),
@@ -151,6 +152,9 @@ class PromotionTest {
           "ENROLLMENT_APPROVE",
           "ENROLLMENT_DISCOUNT"
         }) grant(ADMIN, SCHOOL, action);
+    reviewer = RefundFixture.user(TENANT, SCHOOL, "APPROVAL_CONFIG_REVIEW");
+    grant(reviewer, SCHOOL, "PROMOTION_MAINTAIN");
+    grant(reviewer, SCHOOL, "PROMOTION_READ");
     grant(READER, SCHOOL, "PROMOTION_READ");
     grant(READER, SCHOOL, "ENROLLMENT_READ");
     grant(OUTSIDER, OTHER_SCHOOL, "PROMOTION_READ");
@@ -294,7 +298,7 @@ class PromotionTest {
     var notStartedOriginalId = notStarted.id();
     notStarted =
         asActor(
-            ADMIN,
+            reviewer,
             () ->
                 promotions.update(
                     notStartedOriginalId, statusCommand("ACTIVE", notStartedVersion)));
@@ -331,7 +335,8 @@ class PromotionTest {
                         TODAY.minusDays(1),
                         10)));
     var expiredId = expired.id();
-    asActor(ADMIN, () -> promotions.update(expiredId, statusCommand("ACTIVE", expired.version())));
+    asActor(
+        reviewer, () -> promotions.update(expiredId, statusCommand("ACTIVE", expired.version())));
     var issued =
         asActor(
             ADMIN,
@@ -498,6 +503,89 @@ class PromotionTest {
   }
 
   @Test
+  void reviewedPairAndCouponBudgetAreVersionBound() throws Exception {
+    var a = activePromotion("组合主活动", "FIXED", null, "100", "ALL", "0", 50);
+    var b = activePromotion("组合次活动", "FIXED", null, "50", "ALL", "0", 50);
+    var e = approvedEnrollment(PRICE);
+    asActor(
+        ADMIN,
+        () ->
+            promotions.redeem(
+                e.id(),
+                new PromotionCommands.ApplyPromotion(
+                    UUID.randomUUID(), a.id(), null, "主活动", null)));
+    assertThatThrownBy(
+            () ->
+                asActor(
+                    ADMIN,
+                    () ->
+                        promotions.redeem(
+                            e.id(),
+                            new PromotionCommands.ApplyPromotion(
+                                UUID.randomUUID(), b.id(), null, "未审组合", null))))
+        .hasMessage("DISCOUNT_STACKING_NOT_ALLOWED");
+    var draft =
+        asActor(
+            ADMIN,
+            () ->
+                promotions.update(
+                    b.id(),
+                    new PromotionCommands.PromotionUpdate(
+                        UUID.randomUUID(),
+                        null,
+                        null,
+                        null,
+                        null,
+                        null,
+                        null,
+                        null,
+                        null,
+                        null,
+                        "DRAFT",
+                        b.version(),
+                        a.id(),
+                        1)));
+    assertThatThrownBy(
+            () ->
+                asActor(
+                    ADMIN,
+                    () -> promotions.update(b.id(), statusCommand("ACTIVE", draft.version()))))
+        .hasMessage("PROMOTION_SELF_REVIEW");
+    assertThatThrownBy(
+            () ->
+                asActor(
+                    ADMIN,
+                    () ->
+                        promotions.issueCoupons(
+                            b.id(), new PromotionCommands.CouponIssue(UUID.randomUUID(), 1, null))))
+        .hasMessage("PROMOTION_REVIEW_REQUIRED");
+    var approved =
+        asActor(
+            reviewer, () -> promotions.update(b.id(), statusCommand("ACTIVE", draft.version())));
+    assertThat(approved.reviewed()).isTrue();
+    assertThatThrownBy(
+            () ->
+                asActor(
+                    ADMIN,
+                    () ->
+                        promotions.issueCoupons(
+                            b.id(), new PromotionCommands.CouponIssue(UUID.randomUUID(), 2, null))))
+        .hasMessage("PROMOTION_ISSUE_LIMIT");
+    asActor(
+        ADMIN,
+        () ->
+            promotions.redeem(
+                e.id(),
+                new PromotionCommands.ApplyPromotion(
+                    UUID.randomUUID(), b.id(), null, "已审组合", null)));
+    assertThat(
+            count(
+                "select count(*) from enrollment.promotion_redemption where enrollment_id=? and campaign_version is not null",
+                e.id()))
+        .isEqualTo(2);
+  }
+
+  @Test
   void secondRedemptionOnSameEnrollmentAndCampaignConflicts() throws Exception {
     var enrollment = approvedEnrollment(PRICE);
     var campaign = activePromotion("唯一活动", "FIXED", null, "100", "ALL", "0", 10);
@@ -654,7 +742,8 @@ class PromotionTest {
             error -> assertThat(error.code()).isEqualTo("IDEMPOTENCY_MISMATCH"));
 
     var campaignId = created.id();
-    asActor(ADMIN, () -> promotions.update(campaignId, statusCommand("ACTIVE", created.version())));
+    asActor(
+        reviewer, () -> promotions.update(campaignId, statusCommand("ACTIVE", created.version())));
     var enrollment = approvedEnrollment(PRICE);
     var redeemRequest = UUID.randomUUID();
     var redeem =
@@ -973,6 +1062,13 @@ class PromotionTest {
         .isEqualTo(200);
     var issue =
         MAPPER.writeValueAsString(Map.of("requestId", UUID.randomUUID().toString(), "quantity", 2));
+    assertThat(
+            post(admin, "/api/enrollment/promotions/" + createdId + "/coupons", issue).statusCode())
+        .isEqualTo(409);
+    var version = MAPPER.readTree(created.body()).get("version").asInt();
+    asActor(
+        reviewer,
+        () -> promotions.update(UUID.fromString(createdId), statusCommand("ACTIVE", version)));
     var issued = post(admin, "/api/enrollment/promotions/" + createdId + "/coupons", issue);
     assertThat(issued.statusCode()).isEqualTo(201);
     var code = MAPPER.readTree(issued.body()).get("codes").get(0).asText();
@@ -1029,7 +1125,8 @@ class PromotionTest {
                         TODAY.plusDays(30),
                         totalLimit)));
     return asActor(
-        ADMIN, () -> promotions.update(created.id(), statusCommand("ACTIVE", created.version())));
+        reviewer,
+        () -> promotions.update(created.id(), statusCommand("ACTIVE", created.version())));
   }
 
   private static PromotionCommands.PromotionUpdate statusCommand(String status, int version) {

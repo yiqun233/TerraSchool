@@ -33,7 +33,39 @@ public interface PromotionCommands {
       LocalDate validTo,
       Integer totalLimit,
       String status,
-      Integer expectedVersion) {}
+      Integer expectedVersion,
+      UUID predecessor,
+      Integer issueLimit) {
+    public PromotionUpdate(
+        UUID requestId,
+        String name,
+        String kind,
+        String percentOff,
+        String amountOff,
+        String appliesTo,
+        String minReceivable,
+        LocalDate validFrom,
+        LocalDate validTo,
+        Integer totalLimit,
+        String status,
+        Integer expectedVersion) {
+      this(
+          requestId,
+          name,
+          kind,
+          percentOff,
+          amountOff,
+          appliesTo,
+          minReceivable,
+          validFrom,
+          validTo,
+          totalLimit,
+          status,
+          expectedVersion,
+          null,
+          null);
+    }
+  }
 
   /** 批量生成券：1–500 张，可整批指定客户。 */
   record CouponIssue(UUID requestId, Integer quantity, UUID customerId) {}

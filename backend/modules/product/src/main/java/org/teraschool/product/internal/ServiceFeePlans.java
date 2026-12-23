@@ -37,7 +37,10 @@ final class ServiceFeePlans {
         throw new IllegalArgumentException("服务费项目金额须为最多两位小数");
       var amount = new BigDecimal(fee.amount()).setScale(2, RoundingMode.UNNECESSARY);
       if (amount.signum() <= 0) throw new IllegalArgumentException("服务费项目金额须大于零");
-      normalized.add(new PriceServiceFee(name, amount.toPlainString()));
+      var policy = fee.refundPolicy() == null ? "STANDARD" : fee.refundPolicy();
+      if (!java.util.Set.of("STANDARD", "GOODS", "THIRD_PARTY", "NON_REFUNDABLE", "EXTERNAL")
+          .contains(policy)) throw new IllegalArgumentException("无效服务费退费政策");
+      normalized.add(new PriceServiceFee(name, amount.toPlainString(), policy));
       sum = sum.add(amount);
     }
     if (sum.compareTo(total) != 0) throw new IllegalArgumentException("项目金额合计须等于服务费总额");

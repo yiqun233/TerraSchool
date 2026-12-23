@@ -543,6 +543,41 @@ class SettlementModeActualCostTest {
     var items = asActor(OPS, () -> enrollmentQueries.serviceFeeItems(enrollment.id()));
     var material =
         items.stream().filter(item -> item.name().equals("材料")).findFirst().orElseThrow();
+    assertThat(material.policyVersion()).isEqualTo(price.id());
+    assertThat(material.refundPolicy()).isEqualTo("STANDARD");
+    update(
+        "update enrollment.service_fee_item set refund_policy='THIRD_PARTY' where id=?",
+        material.id());
+    assertThatThrownBy(
+            () ->
+                RefundFixture.approved(
+                    refundApprovals,
+                    TENANT,
+                    SCHOOL,
+                    enrollment.id(),
+                    "10",
+                    "SERVICE_FEE_REFUND",
+                    material.id(),
+                    "0"))
+        .hasMessageContaining("凭据");
+    update(
+        "update enrollment.service_fee_item set refund_policy='EXTERNAL' where id=?",
+        material.id());
+    assertThatThrownBy(
+            () ->
+                RefundFixture.approved(
+                    refundApprovals,
+                    TENANT,
+                    SCHOOL,
+                    enrollment.id(),
+                    "10",
+                    "SERVICE_FEE_REFUND",
+                    material.id(),
+                    "0"))
+        .hasMessage("SERVICE_FEE_ORIGINAL_BUSINESS_REQUIRED");
+    update(
+        "update enrollment.service_fee_item set refund_policy='STANDARD' where id=?",
+        material.id());
     var assessment =
         items.stream().filter(item -> item.name().equals("测评")).findFirst().orElseThrow();
     assertThatThrownBy(

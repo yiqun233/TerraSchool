@@ -123,6 +123,11 @@ class ApprovalHttp {
   }
 
   /** 待我审批且未读的数量，用于导航角标。 */
+  @GetMapping("/api/approval/coverage-warnings")
+  List<String> coverageWarnings(@RequestParam UUID schoolId) {
+    return workbenchQueries.coverageWarnings(schoolId);
+  }
+
   @GetMapping("/api/approval/unread")
   ApprovalUnread unread() {
     return workbenchQueries.unread();

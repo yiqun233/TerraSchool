@@ -529,7 +529,9 @@ public class EnrollmentService implements EnrollmentQueries, EnrollmentCommands,
           insertCourses(scope.tenantId(), id, schoolId, snapshot, lines);
           if (snapshot.serviceFeeItems().isEmpty()) {
             var total = new BigDecimal(snapshot.serviceFee());
-            if (total.signum() > 0) insertServiceFeeItem(scope.tenantId(), id, id, "服务费", total);
+            if (total.signum() > 0)
+              insertServiceFeeItem(
+                  scope.tenantId(), id, id, "服务费", total, snapshot.priceVersionId(), "STANDARD");
           } else {
             for (var fee : snapshot.serviceFeeItems())
               insertServiceFeeItem(
@@ -537,7 +539,9 @@ public class EnrollmentService implements EnrollmentQueries, EnrollmentCommands,
                   id,
                   UUID.randomUUID(),
                   fee.name(),
-                  new BigDecimal(fee.amount()));
+                  new BigDecimal(fee.amount()),
+                  snapshot.priceVersionId(),
+                  fee.refundPolicy() == null ? "STANDARD" : fee.refundPolicy());
           }
           rememberRequest(scope, command.requestId(), id, fingerprint);
           audit(scope, "ENROLLMENT_CREATED", id, schoolId, "");
@@ -1140,7 +1144,7 @@ public class EnrollmentService implements EnrollmentQueries, EnrollmentCommands,
           if (items.isEmpty()) {
             if (command.itemId() != null && !id.equals(command.itemId()))
               throw new EnrollmentConflict("SERVICE_FEE_ITEM_NOT_FOUND");
-            insertServiceFeeItem(actor.tenantId(), id, id, "原报名服务费", serviceFee);
+            insertServiceFeeItem(actor.tenantId(), id, id, "原报名服务费", serviceFee, null, "LEGACY");
             items = feeItems(id);
           }
           if (command.itemId() == null && items.size() != 1)
@@ -1362,7 +1366,7 @@ public class EnrollmentService implements EnrollmentQueries, EnrollmentCommands,
     // 已消费包含两种口径：退费时随单登记的额外消费，以及独立审核通过的服务费消费。
     return new ArrayList<>(
         sql.fetch(
-            "select i.id,i.name,i.amount,coalesce(r.refunded,0) as refunded,"
+            "select i.id,i.name,i.amount,i.refund_policy,i.policy_version,coalesce(r.refunded,0) as refunded,"
                 + " coalesce(c.consumed,0) as consumed_amount,"
                 + " (coalesce(r.has_additional,false) or coalesce(c.has_consumed,false)) as consumed"
                 + " from enrollment.service_fee_item i"
@@ -1399,7 +1403,12 @@ public class EnrollmentService implements EnrollmentQueries, EnrollmentCommands,
             .min(available)
             .max(BigDecimal.ZERO);
     return new ServiceFeeItemView(
-        row.get("id", UUID.class), row.get("name", String.class), money(amount), money(refundable));
+        row.get("id", UUID.class),
+        row.get("name", String.class),
+        money(amount),
+        money(refundable),
+        row.get("refund_policy", String.class),
+        row.get("policy_version", UUID.class));
   }
 
   private BigDecimal serviceFeeReduced(UUID id) {
@@ -1410,14 +1419,22 @@ public class EnrollmentService implements EnrollmentQueries, EnrollmentCommands,
   }
 
   private void insertServiceFeeItem(
-      UUID tenant, UUID enrollment, UUID id, String name, BigDecimal amount) {
+      UUID tenant,
+      UUID enrollment,
+      UUID id,
+      String name,
+      BigDecimal amount,
+      UUID policyVersion,
+      String policy) {
     sql.execute(
-        "insert into enrollment.service_fee_item(tenant_id,enrollment_id,id,name,amount) values (?,?,?,?,?)",
+        "insert into enrollment.service_fee_item(tenant_id,enrollment_id,id,name,amount,policy_version,refund_policy) values (?,?,?,?,?,?,?)",
         tenant,
         enrollment,
         id,
         name,
-        amount);
+        amount,
+        policyVersion,
+        policy);
   }
 
   private BigDecimal nonnegativeMoney(String value, String label) {
@@ -2026,6 +2043,41 @@ public class EnrollmentService implements EnrollmentQueries, EnrollmentCommands,
         r.get("special", BigDecimal.class));
   }
 
+  public UUID couponCampaign(UUID school, String code) {
+    var r =
+        sql.fetchOne(
+            "select campaign_id from enrollment.promotion_coupon where school_id=? and code=? and status='ISSUED'",
+            school,
+            code);
+    return r == null ? null : r.get(0, UUID.class);
+  }
+
+  @Override
+  public Integer promotionVersion(UUID school, UUID promotion) {
+    var r =
+        sql.fetchOne(
+            "select version from enrollment.promotion_campaign where school_id=? and id=? and status='ACTIVE' and reviewed_by is not null",
+            school,
+            promotion);
+    return r == null ? null : r.get(0, Integer.class);
+  }
+
+  @Override
+  public FeePolicy feePolicy(UUID enrollment, UUID item) {
+    for (var r : feeItems(enrollment))
+      if (item.equals(r.get("id")))
+        return new FeePolicy(
+            r.get("policy_version", UUID.class),
+            r.get("refund_policy", String.class),
+            r.get("amount", BigDecimal.class),
+            r.get("refunded", BigDecimal.class),
+            r.get("consumed_amount", BigDecimal.class),
+            r.get("consumed", Boolean.class),
+            serviceFeeReduced(enrollment));
+    return null;
+  }
+
+  @Override
   public List<UUID> feeItemIds(UUID id) {
     return feeItems(id).stream().map(r -> r.get("id", UUID.class)).toList();
   }
