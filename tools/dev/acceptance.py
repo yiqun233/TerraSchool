@@ -116,6 +116,10 @@ def templates():
     if len(result) != 10 or any(not a for _, a in result.values()):
         raise ValueError('请核对当前版本岗位模板')
     result['PRINCIPAL'] = ('校长', 'ORGANIZATION_READ REPORT_READ FINANCE_REPORT_READ APPROVAL_READ APPROVAL_DECIDE TEAM_SUMMARY_READ STUDENT_READ TEACHING_READ ENROLLMENT_READ'.split())
+    # 仅验收库总部使用，避免把专项资金权限带入产品默认岗位。
+    reads = 'ORGANIZATION_READ STUDENT_READ ENROLLMENT_READ FUNDS_READ REFUND_READ'.split()
+    result['REFUND_EXECUTOR'] = ('退款执行员', reads + ['REFUND_EXECUTE'])
+    result['REFUND_CHECKER'] = ('退款核实员', reads + ['REFUND_PAY', 'REFUND_RECONCILE', 'REFUND_CANCEL'])
     return result
 
 

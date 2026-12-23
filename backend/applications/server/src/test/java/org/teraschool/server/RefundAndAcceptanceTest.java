@@ -781,10 +781,16 @@ class RefundAndAcceptanceTest {
     assertThatThrownBy(
             () -> asActor(applicant, () -> cashApprovals.request(change.apply("123456"))))
         .isInstanceOf(IllegalArgumentException.class);
+    var first = RefundFixture.user(TENANT, SCHOOL, "APPROVAL_DECIDE");
+    var second = RefundFixture.user(TENANT, SCHOOL, "APPROVAL_DECIDE");
+    EngineeringTest.update(
+        "insert into identity.account_permission(tenant_id,account_id,school_id,action,effect) values (?,?,?,'REFUND_RECONCILE','ALLOW')",
+        TENANT,
+        second,
+        SCHOOL);
     var request = asActor(applicant, () -> cashApprovals.request(change.apply("1234")));
     assertThatThrownBy(() -> asActor(applicant, () -> cashApprovals.request(change.apply("4567"))))
         .hasMessage("REFUND_DESTINATION_PENDING");
-    var first = RefundFixture.user(TENANT, SCHOOL, "APPROVAL_DECIDE");
     var pending =
         asActor(
             first,
@@ -792,7 +798,10 @@ class RefundAndAcceptanceTest {
                 cashApprovals.decide(
                     request.id(), new DecideApproval(request.version(), "APPROVED", "已核实")));
     assertThat(pending.status()).isEqualTo("PENDING");
-    var second = RefundFixture.user(TENANT, SCHOOL, "APPROVAL_DECIDE");
+    EngineeringTest.update(
+        "delete from identity.account_permission where account_id=? and school_id=? and action='REFUND_RECONCILE'",
+        second,
+        SCHOOL);
     var decision = new DecideApproval(pending.version(), "APPROVED", "特批");
     assertThatThrownBy(() -> asActor(second, () -> cashApprovals.decide(request.id(), decision)))
         .isInstanceOf(org.springframework.security.access.AccessDeniedException.class);

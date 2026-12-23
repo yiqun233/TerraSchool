@@ -154,6 +154,9 @@ class ApprovalWorkbenchTest {
     try {
       assertThatThrownBy(() -> request(enrollment, "REFUND_HOURS", "200", null, null))
           .hasMessage("APPROVAL_BELOW_CONTROL_FLOOR");
+      update("update approval.control_floor set school_id=? where id=?", SCHOOL, floor);
+      assertThatThrownBy(() -> request(enrollment, "REFUND_HOURS", "200", null, null))
+          .hasMessage("APPROVAL_BELOW_CONTROL_FLOOR");
       var pending = request(enrollment, "REFUND_HOURS", "199", null, null);
       update(
           "update approval.request_stage set target_account_id=? where request_id=? and stage_number=1",
@@ -169,6 +172,17 @@ class ApprovalWorkbenchTest {
           pending.id());
       assertThat(asActor(MANAGER, () -> workbenchQueries.coverageWarnings(SCHOOL)))
           .noneMatch(x -> x.contains(pending.id().toString()));
+      update("update approval.request set stage_count=2 where id=?", pending.id());
+      update(
+          "insert into approval.request_stage(tenant_id,request_id,stage_number,target_account_id) values (?,?,2,?)",
+          TENANT,
+          pending.id(),
+          APPROVER);
+      assertThat(asActor(MANAGER, () -> workbenchQueries.coverageWarnings(SCHOOL)))
+          .anyMatch(x -> x.contains(pending.id().toString()) && x.contains("第 2 级"));
+      update(
+          "delete from approval.request_stage where request_id=? and stage_number=2", pending.id());
+      update("update approval.request set stage_count=1 where id=?", pending.id());
       approve(pending);
     } finally {
       update("delete from approval.control_floor where id=?", floor);

@@ -66,6 +66,20 @@ final class RefundFixture {
       String action,
       UUID subject,
       String extra) {
+    var approver = user(tenant, school, "APPROVAL_DECIDE");
+    var finance =
+        "SERVICE_FEE_REFUND".equals(action) ? user(tenant, school, "APPROVAL_DECIDE") : null;
+    if (finance != null) {
+      try {
+        EngineeringTest.update(
+            "insert into identity.account_permission(tenant_id,account_id,school_id,action,effect) values (?,?,?,'SERVICE_FEE_REVIEW','ALLOW')",
+            tenant,
+            finance,
+            school);
+      } catch (Exception ex) {
+        throw new IllegalStateException(ex);
+      }
+    }
     var request =
         as(
             user(tenant, school, "REFUND_APPLY"),
@@ -89,21 +103,11 @@ final class RefundFixture {
                         extra)));
     var result =
         as(
-            user(tenant, school, "APPROVAL_DECIDE"),
+            approver,
             () ->
                 commands.decide(
                     request.id(), new DecideApproval(request.version(), "APPROVED", "核验")));
     if ("PENDING".equals(result.status()) && "SERVICE_FEE_REFUND".equals(action)) {
-      var finance = user(tenant, school, "APPROVAL_DECIDE");
-      try {
-        EngineeringTest.update(
-            "insert into identity.account_permission(tenant_id,account_id,school_id,action,effect) values (?,?,?,'SERVICE_FEE_REVIEW','ALLOW')",
-            tenant,
-            finance,
-            school);
-      } catch (Exception ex) {
-        throw new IllegalStateException(ex);
-      }
       return as(
               finance,
               () ->

@@ -1128,6 +1128,9 @@ public class ApprovalService
                     : amount(stage.conditionAmount(), "节点金额阈值", false),
                 uuidArrayText(stage.departmentIds()));
           }
+          if ((stages.size() > 1 || stages.get(0).roleId() != null)
+              && uncoveredStage(id, schoolId, approvers(apply.tenantId(), schoolId)) > 0)
+            throw new ApprovalConflict("APPROVAL_STAGE_NO_APPROVER");
           sql.execute(
               "insert into approval.request_command(tenant_id,actor_id,request_id,fingerprint,approval_id)"
                   + " values (?,?,?,?,?)",
@@ -1763,70 +1766,101 @@ public class ApprovalService
           if (!actors.requireActionInTransaction("APPROVAL_MANAGE").schools().contains(schoolId))
             throw new AccessDeniedException("无此学校审批管理权");
           var warnings = new LinkedHashSet<String>();
-          var candidates =
-              sql
-                  .fetch(
-                      "select id from identity.account where tenant_id=? and active",
-                      manager.tenantId())
-                  .getValues("id", UUID.class)
-                  .stream()
-                  .filter(id -> authorization.hasActionAtSchool(id, "APPROVAL_DECIDE", schoolId))
-                  .toList();
+          var candidates = approvers(manager.tenantId(), schoolId);
           for (var stage :
               sql.fetch(
                   "select p.action,s.stage_number,s.target_account_id,s.target_role_id from approval.policy p join approval.policy_stage s on s.policy_id=p.id where p.active and p.school_id=? order by p.action,s.stage_number",
                   schoolId)) {
-            if (!hasCandidate(stage, candidates, schoolId, Set.of(), null))
+            if (eligible(stage, candidates, schoolId, Set.of(), null).isEmpty())
               warnings.add(
                   actionLabel(stage.get("action", String.class))
                       + " · 配置第 "
                       + stage.get("stage_number")
                       + " 级缺有效审批人");
           }
-          for (var stage :
+          for (var request :
               sql.fetch(
-                  "select r.id,r.action,r.requested_by,r.current_stage,r.stage_count,r.fee_exception,r.destination_review,s.target_account_id,s.target_role_id from approval.request r join approval.request_stage s on s.request_id=r.id and s.stage_number=r.current_stage where r.status='PENDING' and r.school_id=? order by r.created_at,r.id",
+                  "select id,action from approval.request where status='PENDING' and school_id=? order by created_at,id",
                   schoolId)) {
-            var excluded = new java.util.HashSet<UUID>();
-            excluded.add(stage.get("requested_by", UUID.class));
-            excluded.addAll(
-                sql.fetch(
-                        "select decided_by from approval.request_stage where request_id=? and status='APPROVED'",
-                        stage.get("id"))
-                    .getValues("decided_by", UUID.class));
-            var last = stage.get("current_stage").equals(stage.get("stage_count"));
-            String extra =
-                !last
-                    ? null
-                    : Boolean.TRUE.equals(stage.get("fee_exception"))
-                        ? "SERVICE_FEE_REVIEW"
-                        : Boolean.TRUE.equals(stage.get("destination_review"))
-                            ? "REFUND_RECONCILE"
-                            : null;
-            if (!hasCandidate(stage, candidates, schoolId, excluded, extra))
+            var id = request.get("id", UUID.class);
+            int missing = uncoveredStage(id, schoolId, candidates);
+            if (missing > 0)
               warnings.add(
-                  actionLabel(stage.get("action", String.class))
+                  actionLabel(request.get("action", String.class))
                       + " · "
-                      + stage.get("id")
+                      + id
                       + " 第 "
-                      + stage.get("current_stage")
+                      + missing
                       + " 级缺独立审批人，请核对任职、权限并改派");
           }
           return List.copyOf(warnings);
         });
   }
 
-  private boolean hasCandidate(
+  private List<UUID> approvers(UUID tenant, UUID schoolId) {
+    return sql
+        .fetch("select id from identity.account where tenant_id=? and active", tenant)
+        .getValues("id", UUID.class)
+        .stream()
+        .filter(id -> authorization.hasActionAtSchool(id, "APPROVAL_DECIDE", schoolId))
+        .toList();
+  }
+
+  // 同一人不能签两级。允许前面较宽的节点让出后续节点唯一可用的人选。
+  private static boolean allocate(
+      int index, List<List<UUID>> options, java.util.Map<UUID, Integer> owners, Set<UUID> visited) {
+    for (var id : options.get(index)) {
+      if (!visited.add(id)) continue;
+      var other = owners.get(id);
+      if (other == null || allocate(other, options, owners, visited)) {
+        owners.put(id, index);
+        return true;
+      }
+    }
+    return false;
+  }
+
+  private int uncoveredStage(UUID request, UUID school, List<UUID> candidates) {
+    var excluded =
+        new java.util.HashSet<>(
+            sql.fetch(
+                    "select decided_by from approval.request_stage where request_id=? and status='APPROVED'",
+                    request)
+                .getValues("decided_by", UUID.class));
+    var options = new ArrayList<List<UUID>>();
+    var owners = new java.util.HashMap<UUID, Integer>();
+    for (var stage :
+        sql.fetch(
+            "select s.stage_number,s.target_account_id,s.target_role_id,r.stage_count,r.fee_exception,r.destination_review,r.requested_by from approval.request r join approval.request_stage s on s.request_id=r.id where r.id=? and s.stage_number>=r.current_stage order by s.stage_number",
+            request)) {
+      var number = stage.get("stage_number", Integer.class);
+      String extra =
+          !number.equals(stage.get("stage_count"))
+              ? null
+              : Boolean.TRUE.equals(stage.get("fee_exception"))
+                  ? "SERVICE_FEE_REVIEW"
+                  : Boolean.TRUE.equals(stage.get("destination_review"))
+                      ? "REFUND_RECONCILE"
+                      : null;
+      excluded.add(stage.get("requested_by", UUID.class));
+      options.add(eligible(stage, candidates, school, excluded, extra));
+      if (!allocate(options.size() - 1, options, owners, new java.util.HashSet<>())) return number;
+    }
+    return 0;
+  }
+
+  private List<UUID> eligible(
       Record stage, List<UUID> candidates, UUID school, Set<UUID> excluded, String extra) {
     var target = stage.get("target_account_id", UUID.class);
     var role = stage.get("target_role_id", UUID.class);
     return candidates.stream()
-        .anyMatch(
+        .filter(
             id ->
                 !excluded.contains(id)
                     && (target == null || id.equals(target))
                     && (role == null || hasRoleAtSchool(id, role, school))
-                    && (extra == null || authorization.hasActionAtSchool(id, extra, school)));
+                    && (extra == null || authorization.hasActionAtSchool(id, extra, school)))
+        .toList();
   }
 
   @Override

@@ -285,7 +285,6 @@ it("退款按原收款提交审批，定金不能选作来源", async () => {
       ]}
       onCancel={vi.fn()}
       onDone={done}
-      onError={vi.fn()}
     />,
   );
   await user.type(screen.getByLabelText("已核实的原付款人或单位"), "家长");
@@ -297,6 +296,20 @@ it("退款按原收款提交审批，定金不能选作来源", async () => {
     await screen.findByText("2026-02-10 CASH 可退 30 元 · 123456"),
   );
   await user.type(screen.getByLabelText("本来源金额"), "20");
+  for (const [code, message] of [
+    ["APPROVAL_BELOW_CONTROL_FLOOR", /审批层级低于上级要求/],
+    ["APPROVAL_STAGE_NO_APPROVER", /缺少可独立办理的审批人/],
+  ] as const) {
+    post.mockResolvedValueOnce({
+      response: { ok: false, status: 409 },
+      error: { code },
+    });
+    await user.click(screen.getByRole("button", { name: "提交审批并冻结" }));
+    expect(
+      (await screen.findByText(message)).closest('[role="dialog"]'),
+    ).not.toBeNull();
+    expect(done).not.toHaveBeenCalled();
+  }
   await user.click(screen.getByRole("button", { name: "提交审批并冻结" }));
   await waitFor(() => expect(done).toHaveBeenCalledOnce());
   expect(post.mock.calls[0][0]).toBe("/api/approval/requests");
@@ -516,7 +529,6 @@ it("变更去向附带授权和银行尾号", async () => {
       ]}
       onCancel={vi.fn()}
       onDone={done}
-      onError={vi.fn()}
     />,
   );
   await user.click(screen.getByText("申请变更收款人或渠道"));

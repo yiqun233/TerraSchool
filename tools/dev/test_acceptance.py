@@ -14,10 +14,19 @@ class AcceptanceTests(unittest.TestCase):
         self.assertEqual(set(roles), {'START_ORG_ADMIN', 'START_FRONT_DESK', 'START_FINANCE',
                                     'START_MARKETING', 'START_CONSULTANT', 'START_CONSULTANT_LEAD',
                                     'START_LEARNING_ADVISOR', 'START_ACADEMIC', 'START_TEACHER',
-                                    'START_HR', 'PRINCIPAL'})
+                                    'START_HR', 'PRINCIPAL', 'REFUND_EXECUTOR', 'REFUND_CHECKER'})
         self.assertIn('TEACHING_SELF_READ', roles['START_TEACHER'][1])
         self.assertNotIn('TEACHING_READ', roles['START_TEACHER'][1])
         self.assertIn('RECEIPT_REVIEW', roles['START_FINANCE'][1])
+
+    def test_refund_duties_are_separate(self):
+        roles = qa.templates()
+        for code, expected in [('REFUND_EXECUTOR', {'REFUND_EXECUTE'}),
+                               ('REFUND_CHECKER', {'REFUND_PAY', 'REFUND_RECONCILE', 'REFUND_CANCEL'})]:
+            actions = set(roles[code][1])
+            self.assertEqual({a for a in actions if a.startswith('REFUND_') and a != 'REFUND_READ'}, expected)
+            self.assertNotIn('APPROVAL_DECIDE', actions)
+            self.assertIn('FUNDS_READ', actions)
 
     def test_unowned_container_is_rejected(self):
         info = [{'Id': 'abc', 'Config': {'Labels': {'teraschool.acceptance': 'foreign'}}}]

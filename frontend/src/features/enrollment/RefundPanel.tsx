@@ -617,7 +617,6 @@ export function RefundPanel({
             if (canReadFunds) void refunds.refetch();
             onChanged();
           }}
-          onError={setError}
         />
       ) : null}
       {documentId ? (
@@ -868,7 +867,6 @@ export function PrepareRefundModal({
   receipts = [],
   onCancel,
   onDone,
-  onError,
 }: {
   enrollmentId: string;
   schoolId?: string;
@@ -876,8 +874,8 @@ export function PrepareRefundModal({
   receipts?: components["schemas"]["Receipt"][];
   onCancel: () => void;
   onDone: () => void;
-  onError: (message: string) => void;
 }) {
+  const [error, onError] = useState("");
   const [busy, setBusy] = useState(false);
   const request = useRef<{ key: string; id: string } | null>(null);
   const [form] = Form.useForm();
@@ -890,6 +888,7 @@ export function PrepareRefundModal({
     } catch {
       return;
     }
+    onError("");
     setBusy(true);
     try {
       const token = await csrf();
@@ -926,11 +925,15 @@ export function PrepareRefundModal({
       if (!response.ok) {
         const code = (error as { code?: string } | undefined)?.code;
         onError(
-          response.status === 403
-            ? "无本校退款申请权限。"
-            : code === "REFUND_SOURCE_TOTAL_MISMATCH"
-              ? "来源合计必须与申请金额一致。"
-              : "退款申请未成功，请核对原单、可退余额和审批配置。",
+          code === "APPROVAL_BELOW_CONTROL_FLOOR"
+            ? "审批层级低于上级要求，请联系本校流程管理员调整审批节点。"
+            : code === "APPROVAL_STAGE_NO_APPROVER"
+              ? "缺少可独立办理的审批人，请联系本校流程管理员核对各级人选。"
+              : response.status === 403
+                ? "无本校退款申请权限。"
+                : code === "REFUND_SOURCE_TOTAL_MISMATCH"
+                  ? "来源合计必须与申请金额一致。"
+                  : "退款申请未成功，请核对原单、可退余额和审批配置。",
         );
         return;
       }
@@ -1091,6 +1094,7 @@ export function PrepareRefundModal({
             </>
           )}
         </Form.List>
+        {error && <Alert role="alert" title={error} type="error" showIcon />}
         <Button type="primary" loading={busy} onClick={() => void save()}>
           提交审批并冻结
         </Button>
