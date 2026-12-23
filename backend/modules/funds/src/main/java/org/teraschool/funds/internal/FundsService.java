@@ -1878,12 +1878,18 @@ public class FundsService
       throw new IllegalArgumentException("需要退款单和版本");
     var reference = text(command.reference(), 100, "支付凭据");
     if (reference == null) throw new IllegalArgumentException("需要实际支付凭据");
-    var pay = actors.requireAction("REFUND_PAY");
+    var result = command.result() == null ? "PAID" : command.result();
+    var executing = "EXECUTE".equals(result);
+    var pay =
+        executing ? actors.requireAction("REFUND_EXECUTE") : actors.requireAction("REFUND_PAY");
     return tx.execute(
         pay.tenantId(),
         () -> {
           schools.lockTenant(pay.tenantId());
-          var verified = actors.requireActionInTransaction("REFUND_PAY");
+          var verified =
+              executing
+                  ? actors.requireActionInTransaction("REFUND_EXECUTE")
+                  : actors.requireActionInTransaction("REFUND_PAY");
           var row = requireCashRefundForUpdate(id);
           var schoolId = row.get("school_id", UUID.class);
           if (!verified.schools().contains(schoolId))
@@ -1896,16 +1902,37 @@ public class FundsService
             throw new FundsConflict("VERSION_CONFLICT");
           var amount = row.get("amount", BigDecimal.class);
           checkPayer(row, verified, schoolId);
-          var result = command.result() == null ? "PAID" : command.result();
-          var unknown = "UNKNOWN".equals(row.get("phase"));
-          if (unknown) {
-            if (!Set.of("VERIFIED_PAID", "VERIFIED_UNPAID").contains(result))
-              throw new FundsConflict("REFUND_RESULT_UNKNOWN");
-            if (!actors.requireActionInTransaction("REFUND_RECONCILE").schools().contains(schoolId))
-              throw new AccessDeniedException("需要退款对账权限");
-          } else if (!Set.of("READY", "FAILED").contains(row.get("phase"))
-              || !Set.of("PAID", "FAILED", "UNKNOWN").contains(result))
-            throw new FundsConflict("REFUND_RESULT_INVALID");
+          var phase = row.get("phase", String.class);
+          var executor = row.get("executor_id", UUID.class);
+          if (executing) {
+            if (!Set.of("READY", "FAILED").contains(phase))
+              throw new FundsConflict(
+                  "UNKNOWN".equals(phase) ? "REFUND_RESULT_UNKNOWN" : "REFUND_RESULT_INVALID");
+            periods.requireOpen(schoolId, businessDate());
+          } else {
+            if ("UNKNOWN".equals(phase)) {
+              if (!Set.of("VERIFIED_PAID", "VERIFIED_UNPAID").contains(result))
+                throw new FundsConflict("REFUND_RESULT_UNKNOWN");
+              if (!actors
+                  .requireActionInTransaction("REFUND_RECONCILE")
+                  .schools()
+                  .contains(schoolId)) throw new AccessDeniedException("需要退款对账权限");
+              // 旧待对账单只能从原事件追溯经办人，不能以当前核实人代填。
+              if (executor == null) {
+                var event =
+                    sql.fetchOne(
+                        "select actor_id from funds.refund_result_event where refund_id=? and result='UNKNOWN' order by created_at desc,id desc limit 1",
+                        id);
+                if (event != null) executor = event.get(0, UUID.class);
+              }
+            } else if (!"EXECUTING".equals(phase)
+                || !Set.of("PAID", "FAILED", "UNKNOWN").contains(result))
+              throw new FundsConflict("REFUND_RESULT_INVALID");
+            if (executor == null) throw new FundsConflict("REFUND_SOURCE_UNCLEAR");
+            if (verified.accountId().equals(executor)
+                && (!executor.equals(row.get("applicant")) || "UNKNOWN".equals(phase)))
+              throw new FundsConflict("REFUND_ROLE_CONFLICT");
+          }
           sql.execute(
               "insert into funds.refund_result_event(tenant_id,refund_id,actor_id,result,evidence) values (?,?,?,?,?)",
               pay.tenantId(),
@@ -1913,6 +1940,14 @@ public class FundsService
               pay.accountId(),
               result,
               reference);
+          if (executing) {
+            sql.execute(
+                "update funds.cash_refund set phase='EXECUTING',executor_id=?,reference=?,version=version+1 where id=?",
+                verified.accountId(),
+                reference,
+                id);
+            return cashRefundView(requireCashRefund(id));
+          }
           if (!result.equals("PAID") && !result.equals("VERIFIED_PAID")) {
             sql.execute(
                 "update funds.cash_refund set phase=?,reference=?,version=version+1 where id=?",
@@ -1929,7 +1964,7 @@ public class FundsService
                   "update funds.cash_refund set status='PAID',reference=?,paid_at=CURRENT_TIMESTAMP,"
                       + "paid_by=?,version=version+1 where id=? and version=? and status='PREPARED'",
                   reference,
-                  pay.accountId(),
+                  executor,
                   id,
                   command.expectedVersion());
           if (updated != 1) throw new FundsConflict("VERSION_CONFLICT");
@@ -1956,12 +1991,12 @@ public class FundsService
   private CashRefundView cancelRefundWithTrace(UUID id, FundsVersion command) {
     if (id == null || command == null || command.expectedVersion() == null)
       throw new IllegalArgumentException("需要退款单和版本");
-    var pay = actors.requireAction("REFUND_PAY");
+    var pay = actors.requireAction("REFUND_CANCEL");
     return tx.execute(
         pay.tenantId(),
         () -> {
           schools.lockTenant(pay.tenantId());
-          var verified = actors.requireActionInTransaction("REFUND_PAY");
+          var verified = actors.requireActionInTransaction("REFUND_CANCEL");
           var row = requireCashRefundForUpdate(id);
           var schoolId = row.get("school_id", UUID.class);
           if (!verified.schools().contains(schoolId))
@@ -2030,7 +2065,7 @@ public class FundsService
     var row =
         sql.fetchOne(
             "select id,enrollment_id,student_id,school_id,reservation_id,amount,status,reference,"
-                + "prepared_at,paid_at,version,source_receipt_id,approval_id,phase,payee,channel,original_payer,bank_tail from funds.cash_refund where id=? for update",
+                + "prepared_at,paid_at,version,source_receipt_id,approval_id,phase,payee,channel,original_payer,bank_tail,executor_id,applicant from funds.cash_refund where id=? for update",
             id);
     if (row == null) throw new AccessDeniedException("退款单不存在或不可访问");
     return row;
@@ -3043,8 +3078,12 @@ public class FundsService
             throw new FundsConflict("REFUND_SOURCE_UNCLEAR");
           lockStudent(e.studentId());
           var receipt = recovery.receiptId();
-          if (actor.accountId().equals(payment.get("paid_by")))
-            throw new FundsConflict("REFUND_ROLE_CONFLICT");
+          if (actor.accountId().equals(payment.get("paid_by"))
+              || sql.fetchOne(
+                      "select 1 from funds.refund_result_event where refund_id=? and actor_id=? and result in ('PAID','VERIFIED_PAID') limit 1",
+                      refundId,
+                      actor.accountId())
+                  != null) throw new FundsConflict("REFUND_ROLE_CONFLICT");
           var matched =
               sql.fetchOne(
                   "select r.amount,r.occurred_on from funds.receipt r join funds.cash_refund f on f.id=? where r.id=? and r.student_id=f.student_id and r.school_id=f.school_id and r.id<>f.source_receipt_id and r.amount>0 and r.status='CONFIRMED' and r.purpose<>'DEPOSIT' and (r.intended_enrollment_id is null or r.intended_enrollment_id=f.enrollment_id) and r.created_at>=f.paid_at and r.occurred_on between (f.paid_at at time zone 'Asia/Shanghai')::date and ? and not exists(select 1 from funds.allocation where receipt_id=r.id)",

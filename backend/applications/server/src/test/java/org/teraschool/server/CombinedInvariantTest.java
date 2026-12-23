@@ -67,6 +67,8 @@ class CombinedInvariantTest {
           "REFUND_READ",
           "REFUND_APPLY",
           "REFUND_PAY",
+          "REFUND_CANCEL",
+          "REFUND_EXECUTE",
           "PERIOD_READ",
           "PERIOD_LOCK",
           "MIGRATION_MANAGE");
@@ -130,6 +132,10 @@ class CombinedInvariantTest {
   }
 
   Fixture fixture(UUID existingTenant) throws Exception {
+    return fixture(existingTenant, true);
+  }
+
+  Fixture fixture(UUID existingTenant, boolean execute) throws Exception {
     UUID tenant = existingTenant == null ? UUID.randomUUID() : existingTenant,
         school = UUID.randomUUID(),
         root = UUID.randomUUID(),
@@ -234,7 +240,21 @@ class CombinedInvariantTest {
                       "200",
                       RefundFixture.approved(
                           cashApprovals, tenant, school, enrollment.id(), "200")));
-          return new Fixture(tenant, school, root, operator, student, enrollment, confirmed, cash);
+          return new Fixture(
+              tenant,
+              school,
+              root,
+              operator,
+              student,
+              enrollment,
+              confirmed,
+              execute
+                  ? RefundFixture.as(
+                      RefundFixture.user(tenant, school, "REFUND_EXECUTE"),
+                      () ->
+                          funds.confirmCashRefundPaid(
+                              cash.id(), new ConfirmCashRefund(cash.version(), "付款任务", "EXECUTE")))
+                  : cash);
         });
   }
 
@@ -744,28 +764,41 @@ class CombinedInvariantTest {
   @ParameterizedTest
   @ValueSource(booleans = {true, false})
   void payingAndCancellingOneRefundCannotBothCommit(boolean payFirst) throws Exception {
-    var f = fixture();
-    Supplier<?> pay = () -> write(f, Write.PAY, UUID.randomUUID());
+    var f = fixture(null, false);
+    Supplier<?> pay =
+        () ->
+            funds.confirmCashRefundPaid(
+                f.cash.id(), new ConfirmCashRefund(f.cash.version(), "付款任务", "EXECUTE"));
     Supplier<?> cancel =
         () -> funds.cancelCashRefund(f.cash.id(), new FundsVersion(f.cash.version()));
     var result = ordered(f, payFirst ? pay : cancel, payFirst ? cancel : pay, false);
     assertThat(result.failure)
         .isInstanceOf(FundsConflict.class)
-        .hasMessage("CASH_REFUND_NOT_PREPARED");
+        .hasMessage(payFirst ? "VERSION_CONFLICT" : "CASH_REFUND_NOT_PREPARED");
     as(
         f.root,
         () -> {
           var balance = fundsQueries.balance(f.student);
-          assertThat(balance.total()).isEqualTo(payFirst ? "0.00" : "200.00");
-          assertThat(balance.reserved()).isEqualTo("0.00");
+          assertThat(balance.total()).isEqualTo("200.00");
+          assertThat(balance.reserved()).isEqualTo(payFirst ? "200.00" : "0.00");
           assertThat(fundsQueries.cashRefunds(f.enrollment.id()))
               .singleElement()
               .extracting(CashRefundView::status)
-              .isEqualTo(payFirst ? "PAID" : "CANCELLED");
+              .isEqualTo(payFirst ? "EXECUTING" : "CANCELLED");
           return null;
         });
-    assertThat(count(f, "funds.account_entry", " and kind='CASH_REFUND'"))
+    assertThat(count(f, "funds.account_entry", " and kind='CASH_REFUND'")).isZero();
+    assertThat(count(f, "funds.refund_result_event", " and result='EXECUTE'"))
         .isEqualTo(payFirst ? 1 : 0);
+    if (payFirst) {
+      var current = as(f.root, () -> fundsQueries.cashRefunds(f.enrollment.id())).getFirst();
+      RefundFixture.as(
+          RefundFixture.user(f.tenant, f.school, "REFUND_PAY"),
+          () ->
+              funds.confirmCashRefundPaid(
+                  current.id(), new ConfirmCashRefund(current.version(), "独立确认")));
+      assertThat(count(f, "funds.account_entry", " and kind='CASH_REFUND'")).isEqualTo(1);
+    }
   }
 
   @Test

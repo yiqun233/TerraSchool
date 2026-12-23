@@ -112,6 +112,7 @@ class EnrollmentUnapproveTest {
           "LESSON_CLOSE",
           "REFUND_READ",
           "REFUND_APPLY",
+          "REFUND_CANCEL",
           "REFUND_PAY"
         })
       update(

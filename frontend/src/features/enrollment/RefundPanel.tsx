@@ -30,6 +30,7 @@ type StudentBalance = components["schemas"]["StudentBalance"];
 const STATUS_LABEL: Record<string, string> = {
   PENDING: "待审批 · 已冻结",
   FAILED: "支付失败 · 已冻结",
+  EXECUTING: "已登记执行 · 待确认",
   UNKNOWN: "待对账 · 已冻结",
   LEGACY: "旧单待财务核查",
   PREPARED: "待支付",
@@ -82,6 +83,8 @@ export function RefundPanel({
   reversalAllowed,
   canReconcileRefund = false,
   canPayRefund = true,
+  canExecuteRefund = false,
+  canCancelRefund = false,
   canReconcile = true,
   canMaintainGoods = false,
   canRefundGoods = false,
@@ -105,6 +108,8 @@ export function RefundPanel({
   reversalAllowed?: (code: string) => boolean;
   canReconcileRefund?: boolean;
   canPayRefund?: boolean;
+  canExecuteRefund?: boolean;
+  canCancelRefund?: boolean;
   canReconcile?: boolean;
   canMaintainGoods?: boolean;
   canRefundGoods?: boolean;
@@ -438,23 +443,30 @@ export function RefundPanel({
                         <Button size="small" onClick={() => setPaying(refund)}>
                           核实结果
                         </Button>
-                      ) : (refund.status === "PREPARED" ||
-                          refund.status === "FAILED") &&
-                        canPayRefund ? (
+                      ) : refund.status === "EXECUTING" && canPayRefund ? (
+                        <Button size="small" onClick={() => setPaying(refund)}>
+                          登记支付结果
+                        </Button>
+                      ) : refund.status === "PREPARED" ||
+                        refund.status === "FAILED" ? (
                         <>
-                          <Button
-                            size="small"
-                            onClick={() => setPaying(refund)}
-                          >
-                            登记支付结果
-                          </Button>
-                          <Button
-                            size="small"
-                            danger
-                            onClick={() => void cancelRefund(refund)}
-                          >
-                            确认未付并取消
-                          </Button>
+                          {canExecuteRefund && (
+                            <Button
+                              size="small"
+                              onClick={() => setPaying(refund)}
+                            >
+                              登记付款执行
+                            </Button>
+                          )}
+                          {canCancelRefund && (
+                            <Button
+                              size="small"
+                              danger
+                              onClick={() => void cancelRefund(refund)}
+                            >
+                              确认未付并取消
+                            </Button>
+                          )}
                         </>
                       ) : refund.status === "PAID" && refund.id ? (
                         <>
@@ -1100,7 +1112,7 @@ export function ConfirmPaidModal({
 }) {
   const [busy, setBusy] = useState(false);
   const [form] = Form.useForm();
-
+  const executing = refund.status === "PREPARED" || refund.status === "FAILED";
   async function save() {
     let values;
     try {
@@ -1119,7 +1131,11 @@ export function ConfirmPaidModal({
           body: {
             expectedVersion: refund.version,
             reference: values.reference,
-            result: values.result === "PAID" ? undefined : values.result,
+            result: executing
+              ? "EXECUTE"
+              : values.result === "PAID"
+                ? undefined
+                : values.result,
           },
         },
       );
@@ -1127,7 +1143,7 @@ export function ConfirmPaidModal({
         const code = (error as { code?: string } | undefined)?.code;
         onError(
           code === "REFUND_ROLE_CONFLICT"
-            ? "本单申请人或审批人不能办理付款，请更换经办人。"
+            ? "本单岗位冲突，请更换独立经办人或确认人。"
             : code === "PERIOD_LOCKED"
               ? "付款所属月份已锁定。"
               : "状态已变化，请刷新核对，切勿重复付款。",
@@ -1148,7 +1164,7 @@ export function ConfirmPaidModal({
 
   return (
     <Modal
-      title={`登记退款结果 ${refund.amount} 元`}
+      title={`${executing ? "登记付款执行" : "登记退款结果"} ${refund.amount} 元`}
       open
       onCancel={onCancel}
       mask={{ closable: false }}
@@ -1159,8 +1175,12 @@ export function ConfirmPaidModal({
       <Alert
         type="warning"
         showIcon
-        title="按真实支付结果登记"
-        description="只有支付成功才扣减账户。支付失败或结果不明继续冻结，结果不明时禁止重付。"
+        title={executing ? "核对后先登记，再办理付款" : "按真实支付结果登记"}
+        description={
+          executing
+            ? "登记不会发起转账或扣账。成功后保持冻结，禁止取消或再次执行，请由有确认权限的人员核对结果。"
+            : "只有支付成功才扣减账户。支付失败或结果不明继续冻结，结果不明时禁止重付。"
+        }
       />
       <Form form={form} layout="vertical" style={{ marginTop: 12 }}>
         <Typography.Paragraph>
@@ -1169,29 +1189,34 @@ export function ConfirmPaidModal({
           {refund.originalPayer &&
             " · 特批变更，原付款人 " + refund.originalPayer}
         </Typography.Paragraph>
+        {!executing && refund.reference && (
+          <p>上一笔登记凭据 · {refund.reference}</p>
+        )}
+        {!executing && (
+          <Form.Item
+            label="核实结果"
+            name="result"
+            rules={[{ required: true }]}
+            initialValue={refund.status === "UNKNOWN" ? undefined : "PAID"}
+          >
+            <Select
+              options={
+                refund.status === "UNKNOWN"
+                  ? [
+                      { value: "VERIFIED_PAID", label: "对账已支付" },
+                      { value: "VERIFIED_UNPAID", label: "对账确认未付" },
+                    ]
+                  : [
+                      { value: "PAID", label: "已实际支付" },
+                      { value: "FAILED", label: "支付失败，保留冻结" },
+                      { value: "UNKNOWN", label: "结果不明，冻结待查" },
+                    ]
+              }
+            />
+          </Form.Item>
+        )}
         <Form.Item
-          label="核实结果"
-          name="result"
-          rules={[{ required: true }]}
-          initialValue={refund.status === "UNKNOWN" ? undefined : "PAID"}
-        >
-          <Select
-            options={
-              refund.status === "UNKNOWN"
-                ? [
-                    { value: "VERIFIED_PAID", label: "对账已支付" },
-                    { value: "VERIFIED_UNPAID", label: "对账确认未付" },
-                  ]
-                : [
-                    { value: "PAID", label: "已实际支付" },
-                    { value: "FAILED", label: "支付失败，保留冻结" },
-                    { value: "UNKNOWN", label: "结果不明，冻结待查" },
-                  ]
-            }
-          />
-        </Form.Item>
-        <Form.Item
-          label="支付凭据"
+          label={executing ? "执行单号" : "支付凭据"}
           name="reference"
           rules={[
             { required: true, whitespace: true, message: "请填写凭据号" },
@@ -1205,7 +1230,7 @@ export function ConfirmPaidModal({
           loading={busy}
           disabled={busy}
         >
-          保存支付结果
+          {executing ? "确认登记执行" : "保存支付结果"}
         </Button>
       </Form>
     </Modal>

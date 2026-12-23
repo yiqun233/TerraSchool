@@ -1161,6 +1161,8 @@ export function EnrollmentDetail({
               canApplyRefund={allowed("REFUND_APPLY")}
               reversalAllowed={allowed}
               canPayRefund={allowed("REFUND_PAY")}
+              canExecuteRefund={allowed("REFUND_EXECUTE")}
+              canCancelRefund={allowed("REFUND_CANCEL")}
               canReconcileRefund={allowed("REFUND_RECONCILE")}
               enrollmentId={id}
               studentId={studentId!}

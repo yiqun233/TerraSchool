@@ -115,6 +115,8 @@ class RefundAndAcceptanceTest {
           "REFUND_READ",
           "REFUND_APPLY",
           "REFUND_RECONCILE",
+          "REFUND_EXECUTE",
+          "REFUND_CANCEL",
           "REFUND_PAY"
         })
       update(
@@ -248,11 +250,65 @@ class RefundAndAcceptanceTest {
   }
 
   CashRefundView pay(CashRefundView refund, String reference) {
+    var executing =
+        "PREPARED".equals(refund.status())
+            ? executePayment(refund, RefundFixture.user(TENANT, SCHOOL, "REFUND_EXECUTE"))
+            : refund;
     return asActor(
         OPS,
         () ->
             funds.confirmCashRefundPaid(
-                refund.id(), new ConfirmCashRefund(refund.version(), reference)));
+                executing.id(), new ConfirmCashRefund(executing.version(), reference)));
+  }
+
+  CashRefundView executePayment(CashRefundView refund, UUID actor) {
+    return asActor(
+        actor,
+        () ->
+            funds.confirmCashRefundPaid(
+                refund.id(), new ConfirmCashRefund(refund.version(), "付款任务1", "EXECUTE")));
+  }
+
+  @Test
+  void executorCannotConfirmEvenWithBothActions() {
+    var student = freshStudent();
+    var e = activeEnrollment(student);
+    var r = receipt(student, "1000");
+    asActor(OPS, () -> funds.allocate(new AllocateReceipt(r.id(), e.id(), "1000")));
+    cancelHours(e, "2", OPS);
+    var task = prepare(e, "200");
+    var executing = executePayment(task, OPS);
+    assertThatThrownBy(() -> pay(executing, "本人确认")).hasMessage("REFUND_ROLE_CONFLICT");
+    assertThatThrownBy(() -> executePayment(task, OPS)).hasMessage("VERSION_CONFLICT");
+    var confirmer = RefundFixture.user(TENANT, SCHOOL, "REFUND_PAY");
+    assertThatThrownBy(
+            () ->
+                asActor(
+                    confirmer,
+                    () ->
+                        funds.cancelCashRefund(
+                            executing.id(), new FundsVersion(executing.version()))))
+        .isInstanceOf(org.springframework.security.access.AccessDeniedException.class);
+    assertThatThrownBy(() -> executePayment(executing, confirmer))
+        .isInstanceOf(org.springframework.security.access.AccessDeniedException.class);
+    var failed =
+        asActor(
+            confirmer,
+            () ->
+                funds.confirmCashRefundPaid(
+                    task.id(), new ConfirmCashRefund(executing.version(), "被拒", "FAILED")));
+    assertThat(failed.status()).isEqualTo("FAILED");
+    assertThat(asActor(OPS, () -> fundsQueries.balance(student)).reserved()).isEqualTo("200.00");
+    var retry = executePayment(failed, OPS);
+    assertThat(
+            asActor(
+                    confirmer,
+                    () ->
+                        funds.confirmCashRefundPaid(
+                            task.id(), new ConfirmCashRefund(retry.version(), "支付成功")))
+                .status())
+        .isEqualTo("PAID");
+    assertThat(asActor(OPS, () -> fundsQueries.balance(student)).total()).isEqualTo("0.00");
   }
 
   @Test
@@ -537,7 +593,19 @@ class RefundAndAcceptanceTest {
     var prepared = post(client, "/api/funds/refunds", prepareBody, token);
     assertThat(prepared.statusCode()).isEqualTo(201);
     var refundId = json.readTree(prepared.body()).get("id").asText();
-    var confirmBody = "{\"expectedVersion\":1,\"reference\":\"CASH-2026-0002\"}";
+    var oldBody =
+        json.writeValueAsString(
+            new ConfirmCashRefund(json.readTree(prepared.body()).get("version").asLong(), "旧入口"));
+    assertThat(
+            post(client, "/api/funds/refunds/" + refundId + "/confirm", oldBody, token)
+                .statusCode())
+        .isEqualTo(409);
+    var execution =
+        executePayment(
+            json.readValue(prepared.body(), CashRefundView.class),
+            RefundFixture.user(TENANT, SCHOOL, "REFUND_EXECUTE"));
+    var confirmBody =
+        json.writeValueAsString(new ConfirmCashRefund(execution.version(), "CASH-2026-0002"));
     var paid = post(client, "/api/funds/refunds/" + refundId + "/confirm", confirmBody, token);
     assertThat(paid.statusCode()).isEqualTo(200);
     assertThat(json.readTree(paid.body()).get("status").asText()).isEqualTo("PAID");
@@ -580,12 +648,32 @@ class RefundAndAcceptanceTest {
     asActor(OPS, () -> funds.allocate(new AllocateReceipt(receipt.id(), enrollment.id(), "1000")));
     cancelHours(enrollment, "2", OPS);
     var prepared = prepare(enrollment, "200");
+    assertThatThrownBy(
+            () ->
+                asActor(
+                    OPS,
+                    () ->
+                        funds.confirmCashRefundPaid(
+                            prepared.id(), new ConfirmCashRefund(prepared.version(), "绕过执行"))))
+        .hasMessage("REFUND_RESULT_INVALID");
+    var executing = executePayment(prepared, RefundFixture.user(TENANT, SCHOOL, "REFUND_EXECUTE"));
+    assertThat(executing.status()).isEqualTo("EXECUTING");
+    assertThatThrownBy(() -> executePayment(executing, OPS)).hasMessage("REFUND_RESULT_INVALID");
+    assertThatThrownBy(
+            () ->
+                asActor(
+                    OPS,
+                    () ->
+                        funds.cancelCashRefund(
+                            executing.id(), new FundsVersion(executing.version()))))
+        .hasMessage("REFUND_CANCEL_BLOCKED");
     var unknown =
         asActor(
             OPS,
             () ->
                 funds.confirmCashRefundPaid(
-                    prepared.id(), new ConfirmCashRefund(prepared.version(), "回单待确认", "UNKNOWN")));
+                    executing.id(),
+                    new ConfirmCashRefund(executing.version(), "回单待确认", "UNKNOWN")));
     assertThat(unknown.status()).isEqualTo("UNKNOWN");
     assertThatThrownBy(() -> pay(unknown, "重复")).hasMessage("REFUND_RESULT_UNKNOWN");
     assertThatThrownBy(
@@ -758,7 +846,7 @@ class RefundAndAcceptanceTest {
             cashApprovals.decide(
                 apply.id(), new DecideApproval(apply.version(), "APPROVED", "核准")));
     var refund = asActor(OPS, () -> fundsQueries.cashRefunds(enrollment.id())).getFirst();
-    assertThatThrownBy(() -> pay(refund, "自付")).hasMessage("REFUND_ROLE_CONFLICT");
+    assertThatThrownBy(() -> executePayment(refund, OPS)).hasMessage("REFUND_ROLE_CONFLICT");
     assertThatThrownBy(
             () ->
                 asActor(
@@ -773,7 +861,7 @@ class RefundAndAcceptanceTest {
         OPS,
         SCHOOL);
     try {
-      assertThat(pay(refund, "兼岗凭据").status()).isEqualTo("PAID");
+      assertThat(pay(executePayment(refund, OPS), "兼岗凭据").status()).isEqualTo("PAID");
     } finally {
       update(
           "delete from identity.account_permission where account_id=? and action='REFUND_COMBINED_PAY'",

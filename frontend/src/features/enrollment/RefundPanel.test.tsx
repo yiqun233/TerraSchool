@@ -118,6 +118,30 @@ it("退课时提交本次课时与请求身份", async () => {
   expect(done).toHaveBeenCalled();
 });
 
+it("执行登记不提供直接确认成功或失败的选项", async () => {
+  vi.clearAllMocks();
+  csrf.mockResolvedValue({ headerName: "csrf", token: "token" });
+  post.mockResolvedValue({ response: { ok: true, status: 200 } });
+  const user = userEvent.setup({ pointerEventsCheck: 0 });
+  const done = vi.fn();
+  renderWithClient(
+    <ConfirmPaidModal
+      refund={{ id: "refund", status: "PREPARED", version: 2, amount: "100" }}
+      onCancel={vi.fn()}
+      onDone={done}
+      onError={vi.fn()}
+    />,
+  );
+  expect(screen.queryByText("核实结果")).toBeNull();
+  await user.type(screen.getByLabelText("执行单号"), "EX01");
+  await user.click(screen.getByRole("button", { name: "确认登记执行" }));
+  await waitFor(() => expect(done).toHaveBeenCalledOnce());
+  expect(post.mock.calls[0][1].body).toEqual({
+    expectedVersion: 2,
+    reference: "EX01",
+    result: "EXECUTE",
+  });
+});
 it("确认已付必须填写凭据并携带版本", async () => {
   vi.clearAllMocks();
   const done = vi.fn();
@@ -127,7 +151,7 @@ it("确认已付必须填写凭据并携带版本", async () => {
     enrollmentId: "enrollment-1",
     studentId: "student-1",
     amount: "200.00",
-    status: "PREPARED",
+    status: "EXECUTING",
     version: 3,
   };
   renderWithClient(
