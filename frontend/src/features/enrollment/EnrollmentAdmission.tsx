@@ -884,6 +884,7 @@ function ContractPrintForm({
         <Form.Item
           name="purpose"
           label="打印用途"
+          extra="补打须填写具体原因，多份打印需另行授权。"
           rules={[{ required: true, message: "请填写打印用途" }]}
         >
           <Input

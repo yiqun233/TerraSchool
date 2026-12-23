@@ -214,6 +214,7 @@ public class AccountLifecycleService {
               target.accountId(),
               target.expectedVersion())
           != 1) throw new AuthorizationConflict("ACCOUNT_VERSION_CONFLICT");
+      if (!active) revokeSupport(target.accountId());
       after.add(load(target.accountId(), actor));
     }
     if (!authorization.hasFullAdministrator())
@@ -223,6 +224,16 @@ public class AccountLifecycleService {
         audit(actor, "ACCOUNT_STATUS", before.get(index), after.get(index));
     }
     return new AccountStatusBatchResult(after);
+  }
+
+  private void revokeSupport(UUID accountId) {
+    if (sql.execute(
+            "delete from identity.account_permission where account_id=? and expires_at is not null",
+            accountId)
+        > 0)
+      sql.execute(
+          "update identity.account set authorization_version=authorization_version+1 where id=?",
+          accountId);
   }
 
   public AccountView renameLogin(UUID id, RenameAccountLogin input) {
@@ -311,6 +322,7 @@ public class AccountLifecycleService {
               before.login());
           if (!authorization.hasFullAdministrator())
             throw new AuthorizationConflict("LAST_AUTHORIZATION_ADMINISTRATOR");
+          revokeSupport(id);
           var after = load(id, actor);
           auditRevoked(actor, before, after, reason);
           return after;

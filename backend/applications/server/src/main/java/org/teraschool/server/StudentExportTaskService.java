@@ -452,6 +452,11 @@ class StudentExportTaskService {
           var dataScope = actors.requireResourceScopeInTransaction(resource(type));
           requireSchool(dataScope, (UUID) row.get("school_id"));
           authorize(type, (UUID) row.get("school_id"), true);
+          if (!actors
+              .requireActionInTransaction("EXPORT_DOWNLOAD")
+              .schools()
+              .contains((UUID) row.get("school_id")))
+            throw new AccessDeniedException("无该学校导出文件下载权限");
           var rawFields = row.get("exposed_fields");
           var exposed =
               rawFields == null || ((String) rawFields).isBlank()

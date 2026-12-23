@@ -1037,6 +1037,10 @@ class RoleTemplateManagementTest {
   @Test
   void lastAdministratorRoleCannotBeDisabledEmptiedOrDenied() throws Exception {
     var role = create("ADMIN_ROLE", allow("AUTHORIZATION_MANAGE"));
+    UUID reviewer = f.user(f.tenant);
+    f.grant(reviewer, "AUTHORIZATION_MANAGE", f.a, "ALLOW");
+    f.grant(reviewer, "AUTHORIZATION_MANAGE", f.b, "ALLOW");
+    f.as(reviewer);
     accounts.replace(
         f.root,
         new Replacement(
@@ -1045,6 +1049,8 @@ class RoleTemplateManagementTest {
             List.of(
                 new Assignment(role.id(), f.a, role.version()),
                 new Assignment(role.id(), f.b, role.version()))));
+    update("delete from identity.account_permission where account_id=?", reviewer);
+    f.as(f.root);
     var before = roles.getRole(role.id());
     for (var change :
         List.of(
@@ -1066,9 +1072,16 @@ class RoleTemplateManagementTest {
     UUID backup = f.user(f.tenant);
     f.grant(backup, "AUTHORIZATION_MANAGE", f.a, "ALLOW");
     f.grant(backup, "AUTHORIZATION_MANAGE", f.b, "ALLOW");
+    assertThatThrownBy(
+            () ->
+                changeRole(
+                    role.id(), new RoleChange(before.version(), "管理员", false, before.actions())))
+        .isInstanceOf(org.springframework.security.access.AccessDeniedException.class);
+    f.as(backup);
     var disabled =
         changeRole(role.id(), new RoleChange(before.version(), "管理员", false, before.actions()));
     assertThat(disabled.active()).isFalse();
+    f.as(f.root);
     assertThat(actors.permissions().manageableSchoolIds()).isEmpty();
     f.as(backup);
     assertThat(accounts.get(f.root).version()).isEqualTo(2);

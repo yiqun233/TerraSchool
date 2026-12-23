@@ -941,7 +941,7 @@ class CustomerService implements CustomerQueries, CustomerCommands, CustomerDupl
     if (scope.tenantAdmin()) return;
     query.append(" and (");
     query.append(
-        "exists(select 1 from identity.account_permission direct_rule where direct_rule.tenant_id=? "
+        "exists(select 1 from identity.active_account_permission direct_rule where direct_rule.tenant_id=? "
             + "and direct_rule.account_id=? and direct_rule.school_id=");
     query
         .append(customerAlias)
@@ -993,7 +993,7 @@ class CustomerService implements CustomerQueries, CustomerCommands, CustomerDupl
     if (scope.tenantAdmin()) return true;
     if (sql.fetchExists(
         sql.selectOne()
-            .from("identity.account_permission")
+            .from("identity.active_account_permission")
             .where(
                 "tenant_id=? and account_id=? and school_id=? and action=? and effect='ALLOW'",
                 scope.tenantId(),
@@ -1041,7 +1041,7 @@ class CustomerService implements CustomerQueries, CustomerCommands, CustomerDupl
           if (verified.tenantAdmin()
               || sql.fetchExists(
                   sql.selectOne()
-                      .from("identity.account_permission")
+                      .from("identity.active_account_permission")
                       .where(
                           "tenant_id=? and account_id=? and school_id=? and action='CUSTOMER_READ' and effect='ALLOW'",
                           verified.tenantId(),
@@ -1094,7 +1094,7 @@ class CustomerService implements CustomerQueries, CustomerCommands, CustomerDupl
                   sourceCategoryId,
                   scope.accountId()));
     String directScope =
-        "(customer.owner_id=? and exists(select 1 from identity.account_permission direct_rule "
+        "(customer.owner_id=? and exists(select 1 from identity.active_account_permission direct_rule "
             + "where direct_rule.tenant_id=? and direct_rule.account_id=? "
             + "and direct_rule.school_id=customer.school_id "
             + "and direct_rule.action='CUSTOMER_MAINTAIN' and direct_rule.effect='ALLOW'))";
@@ -1139,7 +1139,8 @@ class CustomerService implements CustomerQueries, CustomerCommands, CustomerDupl
       query
           .append("(")
           .append(customerAlias)
-          .append(".owner_id=? and exists(select 1 from identity.account_permission direct_rule")
+          .append(
+              ".owner_id=? and exists(select 1 from identity.active_account_permission direct_rule")
           .append(" where direct_rule.tenant_id=? and direct_rule.account_id=?")
           .append(" and direct_rule.school_id=")
           .append(customerAlias)
@@ -2769,18 +2770,14 @@ class CustomerService implements CustomerQueries, CustomerCommands, CustomerDupl
     String action = maintenance ? "CUSTOMER_MAINTAIN" : "CUSTOMER_READ";
     if (Objects.equals(ownerId, accountId)
         && (sql.fetchExists(
-                sql.selectOne()
-                    .from("identity.account")
-                    .where("tenant_id=? and id=? and tenant_admin", tenantId, accountId))
-            || sql.fetchExists(
-                sql.selectOne()
-                    .from("identity.account_permission")
-                    .where(
-                        "tenant_id=? and account_id=? and school_id=? and action=? and effect='ALLOW'",
-                        tenantId,
-                        accountId,
-                        schoolId,
-                        action)))) return true;
+            sql.selectOne()
+                .from("identity.active_account_permission")
+                .where(
+                    "tenant_id=? and account_id=? and school_id=? and action=? and effect='ALLOW'",
+                    tenantId,
+                    accountId,
+                    schoolId,
+                    action)))) return true;
     String rolePredicate = customerRoleDataScopePredicate("target_customer", maintenance);
     var result =
         sql.fetchOne(
@@ -2815,7 +2812,7 @@ class CustomerService implements CustomerQueries, CustomerCommands, CustomerDupl
     if (scope.tenantAdmin()
         || sql.fetchExists(
             sql.selectOne()
-                .from("identity.account_permission")
+                .from("identity.active_account_permission")
                 .where(
                     "tenant_id=? and account_id=? and school_id=? and action=? and effect='ALLOW'",
                     scope.tenantId(),

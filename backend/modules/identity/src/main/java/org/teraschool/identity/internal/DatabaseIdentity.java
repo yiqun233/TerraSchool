@@ -282,9 +282,8 @@ public class DatabaseIdentity implements UserDetailsService, CurrentActor {
             value.tenantAdmin(),
             value.tenantSchoolIds());
     if (!grant.schools().contains(schoolId)) throw new AccessDeniedException("无该学校的教学项目范围权限");
-    if (value.tenantAdmin()) return EntityIdScope.all();
     if (sql.fetchOne(
-            "select 1 from identity.account_permission where tenant_id=? and account_id=? "
+            "select 1 from identity.active_account_permission where tenant_id=? and account_id=? "
                 + "and action=? and effect='ALLOW' and (school_id is null or school_id=?) limit 1",
             value.tenant(),
             value.account(),
@@ -361,11 +360,10 @@ public class DatabaseIdentity implements UserDetailsService, CurrentActor {
             value.tenantAdmin(),
             value.tenantSchoolIds());
     if (!grant.schools().contains(schoolId)) throw new AccessDeniedException("无该学校的渠道范围权限");
-    if (value.tenantAdmin()) return EntityIdScope.all();
 
     // 直接授权仍保持原学校级语义；实体细分通过角色显式配置。
     if (sql.fetchOne(
-            "select 1 from identity.account_permission where tenant_id=? and account_id=? "
+            "select 1 from identity.active_account_permission where tenant_id=? and account_id=? "
                 + "and action=? and effect='ALLOW' and (school_id is null or school_id=?) limit 1",
             value.tenant(),
             value.account(),
@@ -451,11 +449,10 @@ public class DatabaseIdentity implements UserDetailsService, CurrentActor {
             value.tenantAdmin(),
             value.tenantSchoolIds());
     if (!grant.schools().contains(schoolId)) throw new AccessDeniedException("无该学校的收款范围权限");
-    if (value.tenantAdmin()) return CodedValueScope.all();
 
     // 账号直接授权没有金额类型配置，保留其原有的学校级访问口径。
     if (sql.fetchOne(
-            "select 1 from identity.account_permission where tenant_id=? and account_id=? "
+            "select 1 from identity.active_account_permission where tenant_id=? and account_id=? "
                 + "and action=? and effect='ALLOW' and (school_id is null or school_id=?) limit 1",
             value.tenant(),
             value.account(),

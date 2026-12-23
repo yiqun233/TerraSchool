@@ -1,5 +1,5 @@
 import { it, expect, vi, beforeEach } from "vitest";
-import { render, screen, waitFor } from "@testing-library/react";
+import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { AuthorizationForm } from "./AuthorizationManager";
 import type { components } from "../../shared/generated/api";
@@ -206,4 +206,20 @@ it("角色选项刷新后保留草稿版本并由预览拒绝陈旧角色", asyn
     (screen.getByRole("button", { name: "保存整套授权" }) as HTMLButtonElement)
       .disabled,
   ).toBe(true);
+});
+
+it("把支援截止时间按本地时区转换并连同授权原因提交预览", async () => {
+  const user = userEvent.setup();
+  post.mockResolvedValueOnce(successfulPreview());
+  editor();
+  fireEvent.change(screen.getByLabelText("支援截止"), {
+    target: { value: "2031-08-07T18:05:00" },
+  });
+  await user.type(screen.getByLabelText("授权原因"), "校区代班");
+  await user.click(screen.getByRole("button", { name: "预览保存后权限" }));
+  await waitFor(() => expect(post).toHaveBeenCalledTimes(1));
+  expect(post.mock.calls[0][1].body.rules[0]).toMatchObject({
+    expiresAt: new Date("2031-08-07T18:05:00").toISOString(),
+    reason: "校区代班",
+  });
 });

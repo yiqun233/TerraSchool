@@ -56,7 +56,7 @@ public class AccountAuthorizations implements AuthorizationEligibility {
                     row.get("action", String.class),
                     row.get("school_id", UUID.class),
                     row.get("effect", String.class)));
-    if (tenantAdmin) {
+    if (tenantAdmin && PermissionRules.tenantAdminActions().contains(action)) {
       return sql.fetchOne(
               "select 1 from organization.unit where tenant_id=? and id=? and kind='SCHOOL' "
                   + "and deleted_at is null",
@@ -307,14 +307,16 @@ public class AccountAuthorizations implements AuthorizationEligibility {
     if (row == null) throw new AccessDeniedException("账号不可管理");
     var rules =
         sql.fetch(
-                "select action,school_id,effect from identity.account_permission where account_id=? order by action,school_id nulls first,effect",
+                "select action,school_id,effect,expires_at,grant_reason from identity.account_permission where account_id=? order by action,school_id nulls first,effect",
                 id)
             .map(
                 r ->
                     new Rule(
                         r.get("action", String.class),
                         r.get("school_id", UUID.class),
-                        r.get("effect", String.class)));
+                        r.get("effect", String.class),
+                        r.get("expires_at", java.time.OffsetDateTime.class),
+                        r.get("grant_reason", String.class)));
     var assignments =
         sql.fetch(
                 "select m.role_id,m.school_id,r.version from identity.account_role m join identity.permission_role r on r.id=m.role_id and r.tenant_id=m.tenant_id where m.account_id=? order by m.role_id,m.school_id",
@@ -424,7 +426,22 @@ public class AccountAuthorizations implements AuthorizationEligibility {
           || m.schoolId() == null
           || m.expectedRoleVersion() == null
           || m.expectedRoleVersion() < 0) throw new IllegalArgumentException("角色必须指定学校及模板版本");
-    if (new HashSet<>(input.rules()).size() != input.rules().size()
+    for (var r : input.rules()) {
+      if (r.reason() != null && r.reason().length() > 200)
+        throw new IllegalArgumentException("授权原因不能超过200字");
+      if (r.expiresAt() != null
+          && (!"ALLOW".equals(r.effect())
+              || r.schoolId() == null
+              || r.reason() == null
+              || r.reason().isBlank()
+              || PermissionRules.tenantAdminActions().contains(r.action())))
+        throw new IllegalArgumentException("临时支援仅限学校业务允许规则，须填写原因");
+    }
+    if (input.rules().stream()
+                .map(r -> new Rule(r.action(), r.schoolId(), r.effect()))
+                .distinct()
+                .count()
+            != input.rules().size()
         || input.assignments().stream()
                 .map(m -> Map.entry(m.roleId(), m.schoolId()))
                 .distinct()
@@ -438,6 +455,17 @@ public class AccountAuthorizations implements AuthorizationEligibility {
     validate(input);
     if (before.version() != input.expectedVersion())
       throw new AuthorizationConflict("AUTHORIZATION_VERSION_CONFLICT");
+    // 防止老客户端在全量保存时把临时增权静默变为永久授权。
+    for (var old : before.rules())
+      if (old.expiresAt() != null
+          && input.rules().stream()
+              .anyMatch(
+                  r ->
+                      r.action().equals(old.action())
+                          && Objects.equals(old.schoolId(), r.schoolId())
+                          && "ALLOW".equals(r.effect())
+                          && r.expiresAt() == null))
+        throw new IllegalArgumentException("请先撤销临时支援，再单独办理长期授权");
     for (var rule : input.rules())
       if (rule.schoolId() != null && !actor.manageableSchoolIds().contains(rule.schoolId()))
         throw new AccessDeniedException("规则超出委派范围");
@@ -504,7 +532,9 @@ public class AccountAuthorizations implements AuthorizationEligibility {
           var effectiveRules = new ArrayList<PermissionRules.Entry>();
           var sourceSchools = new LinkedHashSet<UUID>();
           var groupedSources = new LinkedHashMap<SourceKey, Set<UUID>>();
+          var now = java.time.OffsetDateTime.now();
           for (var rule : input.rules()) {
+            if (rule.expiresAt() != null && !rule.expiresAt().isAfter(now)) continue;
             effectiveRules.add(
                 new PermissionRules.Entry(rule.action(), rule.schoolId(), rule.effect()));
             if (rule.schoolId() != null) sourceSchools.add(rule.schoolId());
@@ -619,7 +649,8 @@ public class AccountAuthorizations implements AuthorizationEligibility {
                     action.description(),
                     action.scope(),
                     granted,
-                    effective.tenantAdmin(),
+                    effective.tenantAdmin()
+                        && PermissionRules.tenantAdminActions().contains(action.code()),
                     action.scope() == PermissionCatalog.Scope.TENANT
                         ? granted
                         : grant != null && grant.functionalOnly(),
@@ -667,6 +698,15 @@ public class AccountAuthorizations implements AuthorizationEligibility {
           var before = load(id);
           boundary(actor, before);
           validateReplacement(actor, before, input);
+          // 自身可以撤销直接增权，但移除拒绝、改角色都可能扩大实际范围。
+          if (actor.accountId().equals(id)
+              && (input.rules().stream()
+                      .anyMatch(r -> "ALLOW".equals(r.effect()) && !before.rules().contains(r))
+                  || before.rules().stream()
+                      .anyMatch(r -> "DENY".equals(r.effect()) && !input.rules().contains(r))
+                  || !new HashSet<>(before.assignments())
+                      .equals(new HashSet<>(input.assignments()))))
+            throw new AccessDeniedException("请由其他授权管理员复核并办理本人增权");
           var roleIds =
               input.assignments().stream()
                   .map(Assignment::roleId)
@@ -676,9 +716,16 @@ public class AccountAuthorizations implements AuthorizationEligibility {
           // 每条集合最多200；批量写入同一事务，不让多个请求形成意外并集。
           var ruleInsert =
               sql.batch(
-                  "insert into identity.account_permission(tenant_id,account_id,action,school_id,effect) values (?,?,?,?,?)");
+                  "insert into identity.account_permission(tenant_id,account_id,action,school_id,effect,expires_at,grant_reason) values (?,?,?,?,?,cast(? as timestamptz),?)");
           for (var r : input.rules())
-            ruleInsert.bind(actor.tenantId(), id, r.action(), r.schoolId(), r.effect());
+            ruleInsert.bind(
+                actor.tenantId(),
+                id,
+                r.action(),
+                r.schoolId(),
+                r.effect(),
+                r.expiresAt(),
+                r.reason());
           if (!input.rules().isEmpty()) ruleInsert.execute();
           var assignmentInsert =
               sql.batch(
@@ -768,6 +815,7 @@ public class AccountAuthorizations implements AuthorizationEligibility {
                       input.expectedRoleVersion())
                   != 1) throw new AuthorizationConflict("ROLE_VERSION_CONFLICT");
 
+          boolean changesSelf = false;
           var changes = new ArrayList<RoleAssignmentChange>();
           var changed = 0;
           for (var target : impact.targets()) {
@@ -777,6 +825,7 @@ public class AccountAuthorizations implements AuthorizationEligibility {
                       target.accountId(), target.login(), false, target.authorizationVersion()));
               continue;
             }
+            if (actor.accountId().equals(target.accountId())) changesSelf = true;
             var before = load(target.accountId());
             if (before.version() != target.authorizationVersion())
               throw new AuthorizationConflict("ROLE_ASSIGNMENT_IMPACT_CHANGED");
@@ -821,6 +870,7 @@ public class AccountAuthorizations implements AuthorizationEligibility {
           if (changed > 0) {
             if (!hasFullAdministrator())
               throw new AuthorizationConflict("LAST_AUTHORIZATION_ADMINISTRATOR");
+            if (changesSelf) throw new AccessDeniedException("不可批量修改本人角色");
           }
           var result =
               new RoleAssignmentBatchResult(

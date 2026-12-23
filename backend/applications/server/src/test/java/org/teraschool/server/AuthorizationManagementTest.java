@@ -208,11 +208,44 @@ class AuthorizationManagementTest {
   }
 
   @Test
+  void supportExpiresInSameSessionAndKeepsAuditRule() throws Exception {
+    as(root);
+    var until = java.time.OffsetDateTime.now().plusHours(1);
+    assertThatThrownBy(
+            () ->
+                service.replace(target, set(0, new Rule("STUDENT_READ", a, "ALLOW", until, null))))
+        .isInstanceOf(IllegalArgumentException.class);
+    service.replace(target, set(0, new Rule("STUDENT_READ", a, "ALLOW", until, "代班")));
+    assertThatThrownBy(() -> service.replace(target, set(1, allow("STUDENT_READ", a))))
+        .isInstanceOf(IllegalArgumentException.class);
+    as(target);
+    assertThat(actors.requireAction("STUDENT_READ").schools()).containsExactly(a);
+    update(
+        "update identity.account_permission set expires_at=now()-interval '1 second' where account_id=?",
+        target);
+    assertThatThrownBy(() -> actors.requireAction("STUDENT_READ"))
+        .isInstanceOf(AccessDeniedException.class);
+    as(root);
+    assertThat(service.get(target).rules()).extracting(Rule::reason).containsExactly("代班");
+    assertThat(service.get(target).effective().grantedActions()).doesNotContain("STUDENT_READ");
+  }
+
+  @Test
   void tenantAdminCoversAllSchoolsWithoutExplicitRules() throws Exception {
     // 租户管理员不需要逐学校规则：学校范围由标记动态给出（含以后新建的学校）。
     var fresh = user(tenant);
     update("update identity.account set tenant_admin=true where id=?", fresh);
     as(fresh);
+    assertThatThrownBy(() -> actors.requireAction("FUNDS_READ"))
+        .isInstanceOf(AccessDeniedException.class);
+    assertThatThrownBy(() -> actors.requireResourceScope("STUDENT"))
+        .isInstanceOf(AccessDeniedException.class);
+    grant(fresh, "FUNDS_READ", a, "ALLOW");
+    assertThat(actors.requireAction("FUNDS_READ").schools()).containsExactly(a);
+    assertThatThrownBy(() -> service.replace(fresh, set(0, allow("STUDENT_READ", a))))
+        .isInstanceOf(AccessDeniedException.class);
+    assertThat(service.get(fresh).effective().grantedActions())
+        .doesNotContain("STUDENT_READ", "RECEIPTS_EXPORT", "CUSTOMER_READ");
     assertThat(service.schools("")).extracting(Option::id).containsExactlyInAnyOrder(a, b);
     assertThat(service.accounts(""))
         .extracting(Option::id)

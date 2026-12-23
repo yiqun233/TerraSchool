@@ -278,7 +278,8 @@ class ReportTest {
         TENANT,
         REFUND,
         at(DAY_1, 10, 0));
-    for (var action : List.of("REPORT_READ", "REPORT_EXPORT", "REPORT_TEMPLATE_MAINTAIN"))
+    for (var action :
+        List.of("REPORT_READ", "REPORT_EXPORT", "EXPORT_DOWNLOAD", "REPORT_TEMPLATE_MAINTAIN"))
       update(
           "insert into identity.account_permission(tenant_id,account_id,school_id,action,effect)"
               + " values (?,?,?,?,'ALLOW')",

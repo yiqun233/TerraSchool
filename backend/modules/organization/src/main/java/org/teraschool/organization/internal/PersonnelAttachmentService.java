@@ -272,6 +272,11 @@ class PersonnelAttachmentService {
         () -> {
           var current = actors.requireResourceInTransaction("PERSONNEL", false);
           UUID school = school(employee, current, false);
+          if (!actors
+              .requireActionInTransaction("PERSONNEL_ATTACHMENT_DOWNLOAD")
+              .schools()
+              .contains(school))
+            throw new org.springframework.security.access.AccessDeniedException("无该学校人事附件下载权限");
           var row =
               privateSql()
                   .fetchOne(

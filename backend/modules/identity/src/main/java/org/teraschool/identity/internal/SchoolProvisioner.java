@@ -67,20 +67,16 @@ public class SchoolProvisioner implements SchoolProvisioning {
             return result;
           }
           var before = authorization.load(actor.accountId());
-          // 按新学校铺开机构管理员动作：只授“能看组织”会让建校人一登录就撞 403，
-          // 学员、报名、教务、财务全部不可用。集合见 PermissionCatalog.SCHOOL_PROVISION_ACTIONS。
-          //
-          // 但委派管理员不能借建校升权：不是租户管理员时只铺“他本来就有”的动作，
-          // 避免顺手拿到自己没有的退款付款、锁月解锁等敏感动作。
           var own = before.effective();
-          // 租户管理员的动作与学校范围由 PermissionRules 动态全量计算（含以后新建的学校），
-          // 这里仍写一份显式规则便于审计查看，但不构成他的权限边界。
+          // 建校不能把管理身份转化为业务授权。
           var provisioned =
-              own.tenantAdmin()
-                  ? PermissionCatalog.SCHOOL_PROVISION_ACTIONS
-                  : PermissionCatalog.SCHOOL_PROVISION_ACTIONS.stream()
-                      .filter(code -> own.grantedActions().contains(code))
-                      .toList();
+              PermissionCatalog.SCHOOL_PROVISION_ACTIONS.stream()
+                  .filter(
+                      code ->
+                          own.tenantAdmin()
+                              ? PermissionRules.tenantAdminActions().contains(code)
+                              : own.grantedActions().contains(code))
+                  .toList();
           for (String action : provisioned) {
             sql.execute(
                 "insert into identity.account_permission(tenant_id,account_id,action,school_id,effect) values (?,?,?,?,'ALLOW') on conflict do nothing",

@@ -212,8 +212,7 @@ class WorkbenchService {
     var permissions = actors.permissions();
     // 工作台本身不是独立资源：只要报名、教务、资金、招生任一动作覆盖该学校即可进入；
     // readableSchoolIds 只来自 ORGANIZATION_READ，用它当门槛会把只授业务动作的岗位挡在外面。
-    if (!permissions.tenantAdmin() && !workbenchSchoolIds().contains(schoolId))
-      throw new AccessDeniedException("无该学校的工作台读取权限");
+    if (!workbenchSchoolIds().contains(schoolId)) throw new AccessDeniedException("无该学校的工作台读取权限");
     var today = LocalDate.now(BUSINESS_ZONE);
     // 首页模块显隐由管理员设置决定（角色级覆盖优先）：隐藏的模块保留分区但标记不可见。
     var options =
@@ -225,7 +224,11 @@ class WorkbenchService {
     sections.add(applyModule(options, pendingCollection(schoolId)));
     sections.add(applyModule(options, pendingAssignment(schoolId)));
     sections.add(applyModule(options, pendingFollowUp(schoolId, today)));
-    var granted = permissions.grantedActions();
+    var granted =
+        actors.actionGrants().stream()
+            .filter(g -> g.schoolIds().contains(schoolId))
+            .map(org.teraschool.identity.api.ActionGrant::action)
+            .collect(java.util.stream.Collectors.toSet());
     var batches = new ArrayList<BatchEntry>();
     batches.add(
         new BatchEntry(
@@ -664,10 +667,12 @@ class WorkbenchService {
 
   private TodoSection pendingAudit(UUID schoolId) {
     try {
-      actors.requireAction("ENROLLMENT_READ");
+      var reader = actors.requireAction("ENROLLMENT_READ");
       return tx.execute(
-          actors.permissions().tenantId(),
+          reader.tenantId(),
           () -> {
+            if (!actors.requireActionInTransaction("ENROLLMENT_READ").schools().contains(schoolId))
+              throw new AccessDeniedException("无该校待办权限");
             var items =
                 sql.fetch(
                         "select e.id,e.enrollment_no,e.student_id,s.name as student_name,"
@@ -704,10 +709,12 @@ class WorkbenchService {
 
   private TodoSection pendingCollection(UUID schoolId) {
     try {
-      actors.requireAction("FUNDS_READ");
+      var reader = actors.requireAction("FUNDS_READ");
       return tx.execute(
-          actors.permissions().tenantId(),
+          reader.tenantId(),
           () -> {
+            if (!actors.requireActionInTransaction("FUNDS_READ").schools().contains(schoolId))
+              throw new AccessDeniedException("无该校待办权限");
             var items =
                 sql.fetch(
                         "select * from (select e.id,e.enrollment_no,e.student_id,"

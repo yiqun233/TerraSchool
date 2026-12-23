@@ -27,6 +27,12 @@ const effects = [
   { value: "DENY", label: "拒绝" },
 ];
 const functional = "FUNCTION";
+function localDeadline(value: string) {
+  const date = new Date(value);
+  return new Date(date.getTime() - date.getTimezoneOffset() * 60000)
+    .toISOString()
+    .slice(0, 19);
+}
 function options(...lists: (Option[] | undefined)[]) {
   const merged = new Map<string, string>();
   for (const list of lists)
@@ -451,6 +457,25 @@ export function AuthorizationForm({
                     aria-label="允许或拒绝"
                     style={{ width: 100 }}
                     options={effects}
+                  />
+                </Form.Item>
+                <Form.Item
+                  name={[field.name, "expiresAt"]}
+                  label="支援截止"
+                  getValueProps={(value?: string) => ({
+                    value: value ? localDeadline(value) : "",
+                  })}
+                  normalize={(value: string) =>
+                    value ? new Date(value).toISOString() : undefined
+                  }
+                >
+                  <Input type="datetime-local" step={1} aria-label="支援截止" />
+                </Form.Item>
+                <Form.Item name={[field.name, "reason"]}>
+                  <Input
+                    aria-label="授权原因"
+                    placeholder="临时支援须填原因"
+                    maxLength={200}
                   />
                 </Form.Item>
                 <Button onClick={() => remove(field.name)}>移除规则</Button>

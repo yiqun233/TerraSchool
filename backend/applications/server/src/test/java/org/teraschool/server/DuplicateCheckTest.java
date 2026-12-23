@@ -84,6 +84,8 @@ class DuplicateCheckTest {
             "CUSTOMER_PHONE_READ",
             "CUSTOMER_IMPORT",
             "CUSTOMER_DUPLICATE_OVERRIDE")) grant(MANAGER, SCHOOL, action);
+    grant(MANAGER, SCHOOL, "CUSTOMER_DUPLICATE_COLLABORATE");
+    grant(MANAGER, OTHER_SCHOOL, "CUSTOMER_DUPLICATE_COLLABORATE");
     grant(LIMITED, OTHER_SCHOOL, "CUSTOMER_DUPLICATE_OVERRIDE");
     update(
         "insert into organization.employee(id,tenant_id,school_id,name,account_id) values (?,?,?,'王小管',?)",
@@ -115,6 +117,24 @@ class DuplicateCheckTest {
     assertThat(DuplicatePhoneNormalizer.isMobile("+14155552671")).isFalse();
     assertThat(DuplicatePhoneNormalizer.normalize(null)).isNull();
     assertThat(DuplicatePhoneNormalizer.normalize("  ")).isEmpty();
+  }
+
+  @Test
+  void collaborationRequiresBothSchoolsAndRevocationIsImmediate() throws Exception {
+    var phone = uniquePhone();
+    otherSchoolCustomer("协同边界", phone);
+    try {
+      update(
+          "delete from identity.account_permission where account_id=? and action='CUSTOMER_DUPLICATE_COLLABORATE' and school_id=?",
+          MANAGER,
+          OTHER_SCHOOL);
+      assertThat(as(MANAGER, () -> duplicates.check(SCHOOL, phone)).scope())
+          .isEqualTo(DuplicateScope.NONE);
+    } finally {
+      grant(MANAGER, OTHER_SCHOOL, "CUSTOMER_DUPLICATE_COLLABORATE");
+    }
+    assertThat(as(MANAGER, () -> duplicates.check(SCHOOL, phone)).scope())
+        .isEqualTo(DuplicateScope.OTHER_SCHOOL);
   }
 
   @Test

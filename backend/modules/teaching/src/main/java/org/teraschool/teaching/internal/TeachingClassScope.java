@@ -27,18 +27,13 @@ final class TeachingClassScope {
             .orElse(null);
     var predicate =
         new StringBuilder(
-            " and (exists (select 1 from identity.account_permission direct_grant"
+            " and (exists (select 1 from identity.active_account_permission direct_grant"
                 + " where direct_grant.tenant_id=? and direct_grant.account_id=?"
                 + " and direct_grant.action='TEACHING_READ' and direct_grant.school_id=?"
                 + " and direct_grant.effect='ALLOW')");
     args.add(tenantId);
     args.add(accountId);
     args.add(schoolId);
-    predicate.append(
-        " or exists (select 1 from identity.account admin"
-            + " where admin.tenant_id=? and admin.id=? and admin.tenant_admin)");
-    args.add(tenantId);
-    args.add(accountId);
     predicate.append(
         " or (not exists (select 1 from identity.account_role assignment"
             + " join identity.permission_role role on role.tenant_id=assignment.tenant_id"

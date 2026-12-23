@@ -19,31 +19,30 @@ import org.teraschool.admissions.api.DuplicateScope;
 class CustomerDuplicateLookup {
   private final DSLContext sql;
 
-  CustomerDuplicateLookup(DSLContext sql) {
+  private final org.teraschool.identity.api.CurrentActor actors;
+
+  CustomerDuplicateLookup(DSLContext sql, org.teraschool.identity.api.CurrentActor actors) {
+    this.actors = actors;
     this.sql = sql;
   }
 
   DuplicateScope scope(UUID tenantId, UUID schoolId, String normalizedPhone) {
     if (tenantId == null || schoolId == null || normalizedPhone == null) return DuplicateScope.NONE;
-    var row =
-        sql.fetchOne(
-            "select exists(select 1 from admissions.customer where tenant_id=? and school_id=? and normalized_phone=?) as same_school,"
-                + " exists(select 1 from admissions.customer where tenant_id=? and school_id<>? and normalized_phone=?) as other_school",
-            tenantId,
-            schoolId,
-            normalizedPhone,
-            tenantId,
-            schoolId,
-            normalizedPhone);
-    if (row == null) return DuplicateScope.NONE;
-    if (Boolean.TRUE.equals(row.get("same_school", Boolean.class)))
-      return DuplicateScope.SAME_SCHOOL;
-    if (Boolean.TRUE.equals(row.get("other_school", Boolean.class)))
-      return DuplicateScope.OTHER_SCHOOL;
-    return DuplicateScope.NONE;
+    return scopes(tenantId, schoolId, java.util.List.of(normalizedPhone))
+        .getOrDefault(normalizedPhone, DuplicateScope.NONE);
   }
 
-  /** 批量判重：键为规范化号码，值只含范围枚举，供导入预览一次性算出他校提示。 */
+  private String visibleSchools(UUID schoolId) {
+    try {
+      var allowed = actors.requireActionInTransaction("CUSTOMER_DUPLICATE_COLLABORATE").schools();
+      if (allowed.contains(schoolId))
+        return allowed.stream().map(UUID::toString).collect(Collectors.joining(","));
+    } catch (org.springframework.security.access.AccessDeniedException denied) {
+      // 未开通协同查重时仅查本校。
+    }
+    return schoolId.toString();
+  }
+
   Map<String, DuplicateScope> scopes(
       UUID tenantId, UUID schoolId, Collection<String> normalizedPhones) {
     if (tenantId == null || schoolId == null || normalizedPhones == null) return Map.of();
@@ -57,11 +56,12 @@ class CustomerDuplicateLookup {
     var scopes = new HashMap<String, DuplicateScope>();
     sql.fetch(
             "select normalized_phone,bool_or(school_id=?) as same_school,bool_or(school_id<>?) as other_school"
-                + " from admissions.customer where tenant_id=? and normalized_phone=any(string_to_array(?,','))"
+                + " from admissions.customer where tenant_id=? and school_id=any(string_to_array(?,',')::uuid[]) and normalized_phone=any(string_to_array(?,','))"
                 + " group by normalized_phone",
             schoolId,
             schoolId,
             tenantId,
+            visibleSchools(schoolId),
             joined)
         .forEach(
             row -> {

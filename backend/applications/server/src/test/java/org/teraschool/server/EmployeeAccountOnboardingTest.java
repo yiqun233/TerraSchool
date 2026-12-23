@@ -69,6 +69,13 @@ class EmployeeAccountOnboardingTest {
         tenant,
         adminLogin,
         PasswordEncoderFactories.createDelegatingPasswordEncoder().encode(PASSWORD));
+    for (var action : java.util.List.of("EMPLOYEE_READ", "EMPLOYEE_MAINTAIN"))
+      update(
+          "insert into identity.account_permission(tenant_id,account_id,school_id,action,effect) values (?,?,?,?,'ALLOW')",
+          tenant,
+          actor,
+          school,
+          action);
     update(
         "insert into organization.employee(id,tenant_id,school_id,name) values (?,?,?,'开户测试员工')",
         employee,
@@ -198,6 +205,13 @@ class EmployeeAccountOnboardingTest {
         tenant,
         "employee-onboard-admin-" + secondAdmin,
         PasswordEncoderFactories.createDelegatingPasswordEncoder().encode(PASSWORD));
+    for (var action : java.util.List.of("EMPLOYEE_READ", "EMPLOYEE_MAINTAIN"))
+      update(
+          "insert into identity.account_permission(tenant_id,account_id,school_id,action,effect) values (?,?,?,?,'ALLOW')",
+          tenant,
+          secondAdmin,
+          school,
+          action);
     var ready = new CountDownLatch(2);
     var start = new CountDownLatch(1);
     var outcomes = new ConcurrentLinkedQueue<String>();

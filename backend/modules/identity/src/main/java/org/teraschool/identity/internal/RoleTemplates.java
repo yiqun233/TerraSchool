@@ -1269,6 +1269,12 @@ public class RoleTemplates
     try (var trace = RequestTrace.open(RequestTrace.Source.APPLICATION)) {
       return authorization.managed(
           actor -> {
+            if (sql.fetchOne(
+                    "select 1 from identity.account_role where account_id=? and role_id=? limit 1",
+                    actor.accountId(),
+                    roleId)
+                != null) throw new AccessDeniedException("本人使用的角色须由其他授权管理员复核并修改");
+
             var preview = previewCurriculumScopes(roleId, change, actor);
             if (change.impactToken() == null || !preview.impactToken().equals(change.impactToken()))
               throw new AuthorizationConflict("ROLE_IMPACT_CHANGED");
@@ -1438,6 +1444,12 @@ public class RoleTemplates
     try (var trace = RequestTrace.open(RequestTrace.Source.APPLICATION)) {
       return authorization.managed(
           actor -> {
+            if (sql.fetchOne(
+                    "select 1 from identity.account_role where account_id=? and role_id=? limit 1",
+                    actor.accountId(),
+                    roleId)
+                != null) throw new AccessDeniedException("本人使用的角色须由其他授权管理员复核并修改");
+
             var preview = previewSupervisionScopes(roleId, change, actor);
             if (change.impactToken() == null || !preview.impactToken().equals(change.impactToken()))
               throw new AuthorizationConflict("ROLE_IMPACT_CHANGED");
@@ -1813,6 +1825,12 @@ public class RoleTemplates
           boundary(id, actor);
           if (!authorization.hasFullAdministrator())
             throw new AuthorizationConflict("LAST_AUTHORIZATION_ADMINISTRATOR");
+          if (sql.fetchOne(
+                  "select 1 from identity.account_role where account_id=? and role_id=? limit 1",
+                  actor.accountId(),
+                  id)
+              != null) throw new AccessDeniedException("本人使用的角色须由其他授权管理员复核并修改");
+
           // 模板变化影响所有分配账号，包括停用账号；使其旧编辑快照全部过期。
           int affected =
               sql.execute(

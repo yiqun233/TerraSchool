@@ -68,6 +68,9 @@ class TeamSummaryTest {
     account(CONSULTANT2, CONSULTANT2_PASSWORD, false);
     account(LEAD, LEAD_PASSWORD, false);
     account(ADMIN, ADMIN_PASSWORD, true);
+    grant(ADMIN, "TEAM_SUMMARY_READ");
+    grant(ADMIN, "CUSTOMER_READ");
+    grant(ADMIN, "CUSTOMER_POOL_READ");
     employee(CONSULTANT, "顾问甲");
     employee(CONSULTANT2, "顾问乙");
     employee(LEAD, "招生主管");

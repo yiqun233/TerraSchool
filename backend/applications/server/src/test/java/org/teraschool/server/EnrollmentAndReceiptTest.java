@@ -178,6 +178,8 @@ class EnrollmentAndReceiptTest {
           "ENROLLMENT_READ",
           "ENROLLMENT_MAINTAIN",
           "CONTRACT_USE",
+          "CONTRACT_PRINT",
+          "CONTRACT_BATCH_PRINT",
           "FUNDS_READ",
           "FUNDS_RECEIPT",
           "FUNDS_ALLOCATE"
@@ -1167,7 +1169,12 @@ class EnrollmentAndReceiptTest {
         "收款金额类型范围");
     for (var action :
         List.of(
-            "FUNDS_READ", "FUNDS_RECEIPT", "FUNDS_ALLOCATE", "ENROLLMENT_READ", "TEACHING_READ"))
+            "FUNDS_READ",
+            "RECEIPTS_EXPORT",
+            "FUNDS_RECEIPT",
+            "FUNDS_ALLOCATE",
+            "ENROLLMENT_READ",
+            "TEACHING_READ"))
       update(
           "insert into identity.role_action(tenant_id,role_id,action,effect) values (?,?,?,'ALLOW')",
           TENANT,
@@ -1661,6 +1668,16 @@ class EnrollmentAndReceiptTest {
                     issued.id(),
                     new EnrollmentContracts.RecordContractPrint(requestId, 2, "报名签约中心")));
     assertThat(printed.copies()).isEqualTo(2);
+    assertThatThrownBy(
+            () ->
+                asActor(
+                    CLERK,
+                    () ->
+                        contracts.recordPrint(
+                            issued.id(),
+                            new EnrollmentContracts.RecordContractPrint(
+                                UUID.randomUUID(), 1, "遗失补打"))))
+        .isInstanceOf(org.springframework.security.access.AccessDeniedException.class);
     assertThat(printed.layout()).isEqualTo("FORMAL");
     assertThat(printed.printedBy()).isEqualTo("enrollment-clerk");
     assertThat(

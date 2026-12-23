@@ -1634,7 +1634,11 @@ class ContractService implements EnrollmentContracts {
           var school = contractSchool(contractId);
           var verified = lockAndAuthorize(actor, READ, school);
           requireScope(actors.requireActionInTransaction(CONTRACT_USE), school);
-          var contract = requireContract(contractId);
+          var contract =
+              sql.fetchOne("select * from enrollment.contract where id=? for update", contractId);
+          if (contract == null) throw new AccessDeniedException("合同不可访问");
+          if (copies > 1)
+            requireScope(actors.requireActionInTransaction("CONTRACT_BATCH_PRINT"), school);
           var requestHash =
               hash((contractId + "|" + copies + "|" + purpose).getBytes(StandardCharsets.UTF_8));
           var previous =
@@ -1654,6 +1658,12 @@ class ContractService implements EnrollmentContracts {
                 previous.get("printed_at", java.time.OffsetDateTime.class));
           }
           var id = UUID.randomUUID();
+          if (java.util.Objects.requireNonNullElse(contract.get("print_count", Integer.class), 0)
+              > 0) {
+            requireScope(actors.requireActionInTransaction("CONTRACT_REPRINT"), school);
+            if (input.purpose() == null || input.purpose().isBlank() || "正式交付".equals(purpose))
+              throw new IllegalArgumentException("请填写合同补打原因");
+          } else requireScope(actors.requireActionInTransaction("CONTRACT_PRINT"), school);
           var layout = layout(contract.get("layout", String.class));
           sql.execute(
               "insert into enrollment.contract_print"

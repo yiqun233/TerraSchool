@@ -78,8 +78,12 @@ class PersonnelAttachmentTest {
     f = new AuthorizationManagementTest();
     f.seed();
     for (String action :
-        List.of("EMPLOYEE_READ", "EMPLOYEE_MAINTAIN", "PERSONNEL_READ", "PERSONNEL_MAINTAIN"))
-      f.grant(f.root, action, f.a, "ALLOW");
+        List.of(
+            "EMPLOYEE_READ",
+            "EMPLOYEE_MAINTAIN",
+            "PERSONNEL_READ",
+            "PERSONNEL_MAINTAIN",
+            "PERSONNEL_ATTACHMENT_DOWNLOAD")) f.grant(f.root, action, f.a, "ALLOW");
     employee =
         resources
             .create(

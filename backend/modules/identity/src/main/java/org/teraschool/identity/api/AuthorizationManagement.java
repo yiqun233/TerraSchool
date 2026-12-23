@@ -79,7 +79,16 @@ public interface AuthorizationManagement {
     }
   }
 
-  record Rule(String action, UUID schoolId, String effect) {}
+  record Rule(
+      String action,
+      UUID schoolId,
+      String effect,
+      java.time.OffsetDateTime expiresAt,
+      String reason) {
+    public Rule(String action, UUID schoolId, String effect) {
+      this(action, schoolId, effect, null, null);
+    }
+  }
 
   record Assignment(UUID roleId, UUID schoolId, Long expectedRoleVersion) {}
 

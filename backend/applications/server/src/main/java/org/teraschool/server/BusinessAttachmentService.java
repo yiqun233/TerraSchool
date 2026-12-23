@@ -519,6 +519,14 @@ class BusinessAttachmentService implements LegacyPersonnelAttachmentImporter {
       throw new OrganizationConflict("IDEMPOTENCY_MISMATCH");
   }
 
+  private void requireDownload(OwnerKind kind, UUID school) {
+    var grant =
+        kind == OwnerKind.PERSONNEL
+            ? actors.requireActionInTransaction("PERSONNEL_ATTACHMENT_DOWNLOAD")
+            : actors.requireActionInTransaction("ATTACHMENT_DOWNLOAD");
+    if (!grant.schools().contains(school)) throw new AccessDeniedException("无该学校附件下载权限");
+  }
+
   AttachmentContent read(OwnerKind kind, UUID owner, UUID attachment) {
     requireInput(kind, owner);
     if (attachment == null) throw new IllegalArgumentException("需要附件身份");
@@ -529,6 +537,7 @@ class BusinessAttachmentService implements LegacyPersonnelAttachmentImporter {
             () -> {
               Actor verified = actors.requireActionInTransaction(kind.action(false));
               UUID school = authorizeOwner(kind, owner, verified, false);
+              requireDownload(kind, school);
               var row =
                   sql.fetchOne(
                       "select object_key,original_name,content_type,content_size,sha256,status"
@@ -570,6 +579,7 @@ class BusinessAttachmentService implements LegacyPersonnelAttachmentImporter {
         () -> {
           Actor verified = actors.requireActionInTransaction(kind.action(false));
           UUID school = authorizeOwner(kind, owner, verified, false);
+          requireDownload(kind, school);
           var row =
               sql.fetchOne(
                   "select status from infra.business_attachment where id=? and owner_kind=? and owner_id=? and school_id=?",

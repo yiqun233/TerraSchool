@@ -12,7 +12,6 @@ import org.springframework.boot.test.web.server.LocalServerPort;
 import org.springframework.security.crypto.factory.PasswordEncoderFactories;
 import org.springframework.test.context.DynamicPropertyRegistry;
 import org.springframework.test.context.DynamicPropertySource;
-import org.teraschool.identity.api.PermissionCatalog;
 
 /**
  * 租户开通：一次平台操作产出可登录的租户与管理员，且不建学校（DEC-024）。
@@ -152,11 +151,16 @@ class TenantProvisioningTest {
 
     var fresh = client();
     login(fresh, admin, newPassword);
-    // 租户管理员不需要等建校：目录里的全部动作从一开始就开通，以后新增的动作也自动包含。
+    var governance =
+        java.util.Set.of(
+            "AUTHORIZATION_MANAGE",
+            "ORGANIZATION_READ",
+            "ORGANIZATION_MAINTAIN",
+            "TENANT_BRANDING_WRITE");
     var beforeSchool = json.readTree(get(fresh, "/api/session/permissions").body());
     var initialGranted = new java.util.ArrayList<String>();
     beforeSchool.get("grantedActions").forEach(node -> initialGranted.add(node.asText()));
-    assertThat(initialGranted).containsExactlyInAnyOrderElementsOf(PermissionCatalog.CODES);
+    assertThat(initialGranted).containsExactlyInAnyOrderElementsOf(governance);
     assertThat(beforeSchool.get("readableSchoolIds")).isEmpty();
 
     var csrf = json.readTree(get(fresh, "/api/session/csrf").body());
@@ -183,9 +187,7 @@ class TenantProvisioningTest {
     var permissions = json.readTree(get(fresh, "/api/session/permissions").body());
     var granted = new java.util.ArrayList<String>();
     permissions.get("grantedActions").forEach(node -> granted.add(node.asText()));
-    assertThat(granted)
-        .as("建校不应让管理员的动作集合缩水")
-        .containsExactlyInAnyOrderElementsOf(PermissionCatalog.CODES);
+    assertThat(granted).as("建校不得追加业务权限").containsExactlyInAnyOrderElementsOf(governance);
     assertThat(permissions.get("readableSchoolIds")).hasSize(1);
 
     // 学校不是租户管理员自己建的也要覆盖：范围按“本租户当前全部学校”现算，不是建校快照。

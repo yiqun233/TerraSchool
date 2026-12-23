@@ -72,13 +72,11 @@ final class CampusResourceAccess {
         """
             .formatted(school, scope);
     String predicate =
-        " and (exists (select 1 from identity.account_permission direct_grant"
+        " and (exists (select 1 from identity.active_account_permission direct_grant"
             + " where direct_grant.tenant_id=? and direct_grant.account_id=?"
             + " and direct_grant.action=? and direct_grant.school_id="
             + school
             + " and direct_grant.effect='ALLOW')"
-            + " or exists (select 1 from identity.account admin"
-            + " where admin.tenant_id=? and admin.id=? and admin.tenant_admin)"
             + " or "
             + roleGrant
             + ")";
@@ -88,8 +86,6 @@ final class CampusResourceAccess {
                 actor.tenantId(),
                 actor.accountId(),
                 permissionAction,
-                actor.tenantId(),
-                actor.accountId(),
                 permissionAction,
                 actor.tenantId(),
                 actor.accountId(),

@@ -243,7 +243,7 @@ function MineTab({
         />
         <span className={styles.meta}>
           {permissions?.tenantAdmin
-            ? "租户管理员：本租户全部动作与全部学校范围始终开通，含以后新增的功能。"
+            ? "租户管理员可管理全部学校的机构和授权。业务操作与数据范围须另行授权。"
             : "按动作分别计算学校范围；功能级允许不产生学校范围。"}
         </span>
       </div>

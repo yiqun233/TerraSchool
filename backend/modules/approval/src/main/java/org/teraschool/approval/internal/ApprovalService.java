@@ -129,7 +129,7 @@ public class ApprovalService
           + " and exists(select 1 from identity.account_role ar where ar.tenant_id=r.tenant_id"
           + " and ar.account_id=? and ar.role_id=st.target_role_id and ar.school_id=r.school_id))"
           + " or (st.target_account_id is null and st.target_role_id is null"
-          + " and (exists(select 1 from identity.account_permission ap where ap.tenant_id=r.tenant_id"
+          + " and (exists(select 1 from identity.active_account_permission ap where ap.tenant_id=r.tenant_id"
           + " and ap.account_id=? and ap.action='APPROVAL_DECIDE' and ap.effect='ALLOW'"
           + " and (ap.school_id is null or ap.school_id=r.school_id))"
           + " or exists(select 1 from identity.account_role ar2 join identity.role_action rl"

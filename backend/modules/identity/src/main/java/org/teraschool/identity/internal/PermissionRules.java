@@ -10,18 +10,18 @@ final class PermissionRules {
   /** 目录只在这里登记一次；界面与授权校验都从 {@link PermissionCatalog} 派生。 */
   static final Set<String> ACTIONS = PermissionCatalog.CODES;
 
-  /**
-   * 租户管理员的动作集合：目录全量。
-   *
-   * <p>不写死清单：目录新增动作时，租户管理员必须自动拥有，否则每次加功能都要回头补授权。
-   */
+  // 仅保留租户治理能力，新增业务动作默认不授予。
   static Set<String> tenantAdminActions() {
-    return PermissionCatalog.CODES;
+    return Set.of(
+        "ORGANIZATION_READ",
+        "ORGANIZATION_MAINTAIN",
+        "AUTHORIZATION_MANAGE",
+        "TENANT_BRANDING_WRITE");
   }
 
   static final String EXPANDED =
       """
-    SELECT p.account_id,p.tenant_id,p.action,p.school_id,p.effect FROM identity.account_permission p
+    SELECT p.account_id,p.tenant_id,p.action,p.school_id,p.effect FROM identity.active_account_permission p
     UNION ALL
     SELECT m.account_id,m.tenant_id,g.action,m.school_id,g.effect FROM identity.account_role m
       JOIN identity.permission_role r ON r.id=m.role_id AND r.tenant_id=m.tenant_id AND r.active
@@ -142,11 +142,12 @@ final class PermissionRules {
     var result = new ArrayList<ActionGrant>();
     for (var action : PermissionCatalog.ACTIONS) {
       var decision = decisions.get(action.code());
-      boolean enabled = decision.enabled() || tenantAdmin;
+      boolean override = tenantAdmin && tenantAdminActions().contains(action.code());
+      boolean enabled = decision.enabled() || override;
       if (!enabled) continue;
       // 租户管理员：按学校动作覆盖全部学校；租户级动作不随学校，仍标“仅功能”。
       Set<UUID> schools =
-          tenantAdmin
+          override
               ? (action.scope() == PermissionCatalog.Scope.SCHOOL
                   ? new LinkedHashSet<>(tenantSchoolIds)
                   : Set.of())
@@ -185,10 +186,6 @@ final class PermissionRules {
             "CUSTOMER",
             "REPORT")
         .contains(Objects.toString(kind, ""))) throw new IllegalArgumentException("无效资源类型");
-    if (tenantAdmin) {
-      var all = new LinkedHashSet<>(tenantSchoolIds);
-      return new org.teraschool.identity.api.ResourceScope(account, tenant, all, all, all, true);
-    }
     var read = new Decision();
     var maintain = new Decision();
     var sensitive = new Decision();
@@ -220,8 +217,8 @@ final class PermissionRules {
       String action,
       boolean tenantAdmin,
       Collection<UUID> tenantSchoolIds) {
-    // 租户管理员不需要逐动作规则；未知动作仍然拒绝，避免把目录外的字符串当成授权。
-    if (tenantAdmin && PermissionCatalog.CODES.contains(action))
+    // 仅治理动作不需要逐动作规则；未知动作仍然拒绝，避免把目录外的字符串当成授权。
+    if (tenantAdmin && tenantAdminActions().contains(action))
       return new org.teraschool.identity.api.Actor(
           account, tenant, new LinkedHashSet<>(tenantSchoolIds));
     var decision = new Decision();
@@ -256,9 +253,6 @@ final class PermissionRules {
             "CUSTOMER",
             "REPORT")
         .contains(Objects.toString(kind, ""))) throw new IllegalArgumentException("无效资源类型");
-    if (tenantAdmin)
-      return new org.teraschool.identity.api.Actor(
-          account, tenant, new LinkedHashSet<>(tenantSchoolIds));
     var read = new Decision();
     var maintain = new Decision();
     for (var rule : rules) {

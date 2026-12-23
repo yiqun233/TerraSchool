@@ -103,7 +103,7 @@ class SqlOwnershipTest {
               "admissions/CustomerService.java",
               Set.of(
                   "identity.account",
-                  "identity.account_permission",
+                  "identity.active_account_permission",
                   "identity.account_role",
                   "identity.permission_role",
                   "identity.role_action",
@@ -128,7 +128,7 @@ class SqlOwnershipTest {
                   "archive.student",
                   "enrollment.enrollment",
                   "identity.account",
-                  "identity.account_permission",
+                  "identity.active_account_permission",
                   "identity.account_role",
                   "identity.permission_role",
                   "identity.role_action")),
@@ -137,7 +137,7 @@ class SqlOwnershipTest {
               Set.of(
                   // 合并记录要展示操作人与撤销人，只读账户登录名
                   "identity.account",
-                  "identity.account_permission",
+                  "identity.active_account_permission",
                   "identity.account_role",
                   "identity.permission_role",
                   "identity.role_action",
@@ -328,8 +328,7 @@ class SqlOwnershipTest {
           Map.entry(
               "organization/CampusResourceAccess.java",
               Set.of(
-                  "identity.account",
-                  "identity.account_permission",
+                  "identity.active_account_permission",
                   "identity.account_role",
                   "identity.permission_role",
                   "identity.role_action",
@@ -343,8 +342,7 @@ class SqlOwnershipTest {
           Map.entry(
               "organization/EmployeeDepartmentAccess.java",
               Set.of(
-                  "identity.account",
-                  "identity.account_permission",
+                  "identity.active_account_permission",
                   "identity.account_role",
                   "identity.permission_role",
                   "identity.role_action",
@@ -380,8 +378,7 @@ class SqlOwnershipTest {
           Map.entry(
               "organization/TeachingRoomScope.java",
               Set.of(
-                  "identity.account",
-                  "identity.account_permission",
+                  "identity.active_account_permission",
                   "identity.account_role",
                   "identity.permission_role",
                   "identity.role_action",
@@ -426,7 +423,7 @@ class SqlOwnershipTest {
                   "archive.student",
                   "enrollment.enrollment",
                   "identity.account",
-                  "identity.account_permission",
+                  "identity.active_account_permission",
                   "organization.teacher",
                   "organization.teacher_school_share",
                   "product.curriculum")),
@@ -588,8 +585,7 @@ class SqlOwnershipTest {
           Map.entry(
               "teaching/TeachingClassScope.java",
               Set.of(
-                  "identity.account",
-                  "identity.account_permission",
+                  "identity.active_account_permission",
                   "identity.account_role",
                   "identity.permission_role",
                   "identity.role_action",
@@ -609,7 +605,7 @@ class SqlOwnershipTest {
               "admissions",
               Set.of(
                   "identity.account",
-                  "identity.account_permission",
+                  "identity.active_account_permission",
                   "identity.account_role",
                   "identity.permission_role",
                   "identity.role_action",
@@ -631,7 +627,7 @@ class SqlOwnershipTest {
                   "archive.student",
                   "enrollment.enrollment",
                   "identity.account",
-                  "identity.account_permission",
+                  "identity.active_account_permission",
                   "identity.account_role",
                   "identity.permission_role",
                   "identity.role_action")),
@@ -639,7 +635,7 @@ class SqlOwnershipTest {
               "archive",
               Set.of(
                   "identity.account",
-                  "identity.account_permission",
+                  "identity.active_account_permission",
                   "identity.account_role",
                   "identity.permission_role",
                   "identity.role_action",
@@ -741,7 +737,7 @@ class SqlOwnershipTest {
                   "funds.cash_refund",
                   "funds.receipt",
                   "identity.account",
-                  "identity.account_permission",
+                  "identity.active_account_permission",
                   "identity.account_role",
                   "identity.permission_role",
                   "identity.role_action",
@@ -798,7 +794,7 @@ class SqlOwnershipTest {
                   "funds.cash_refund",
                   "funds.receipt",
                   "identity.account",
-                  "identity.account_permission",
+                  "identity.active_account_permission",
                   "identity.account_role",
                   "identity.permission_role",
                   "identity.role_action",

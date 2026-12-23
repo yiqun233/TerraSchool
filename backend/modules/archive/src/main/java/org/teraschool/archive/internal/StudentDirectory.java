@@ -304,7 +304,7 @@ public class StudentDirectory implements StudentQueries, StudentCommands {
     args.add(scope.accountId());
     args.add(accessLevel);
     var predicate =
-        " and (exists (select 1 from identity.account_permission direct_grant"
+        " and (exists (select 1 from identity.active_account_permission direct_grant"
             + " where direct_grant.tenant_id=? and direct_grant.account_id=?"
             + " and direct_grant.action=? and direct_grant.school_id=s.school_id"
             + " and direct_grant.effect='ALLOW')"
@@ -1892,7 +1892,7 @@ public class StudentDirectory implements StudentQueries, StudentCommands {
     if (scope.tenantAdmin()) return false;
     var action = "STUDENT_" + (maintenance ? "MAINTAIN" : "READ");
     return !sql.fetchOne(
-            "select exists (select 1 from identity.account_permission direct_grant"
+            "select exists (select 1 from identity.active_account_permission direct_grant"
                 + " where direct_grant.tenant_id=? and direct_grant.account_id=?"
                 + " and direct_grant.action=? and direct_grant.school_id=?"
                 + " and direct_grant.effect='ALLOW'"

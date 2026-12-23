@@ -86,6 +86,12 @@ class StudentExportTest {
           TENANT,
           account,
           SCHOOL);
+    for (var account : List.of(READER, PHONE_ONLY))
+      update(
+          "insert into identity.account_permission(tenant_id,account_id,school_id,action,effect) values (?,?,?,'EXPORT_DOWNLOAD','ALLOW')",
+          TENANT,
+          account,
+          SCHOOL);
     for (String action :
         List.of(
             "ENROLLMENT_READ",
@@ -214,6 +220,19 @@ class StudentExportTest {
     assertThat(status.status()).isEqualTo("COMPLETED");
     assertThat(status.rowCount()).isEqualTo(1);
     assertThat(status.columnCount()).isEqualTo(3);
+    update(
+        "delete from identity.account_permission where account_id=? and action='EXPORT_DOWNLOAD'",
+        PHONE_ONLY);
+    try {
+      assertThatThrownBy(() -> asActor(PHONE_ONLY, () -> exportTasks.download(created.id())))
+          .isInstanceOf(org.springframework.security.access.AccessDeniedException.class);
+    } finally {
+      update(
+          "insert into identity.account_permission(tenant_id,account_id,school_id,action,effect) values (?,?,?,'EXPORT_DOWNLOAD','ALLOW')",
+          TENANT,
+          PHONE_ONLY,
+          SCHOOL);
+    }
     assertThat(status.snapshotAt()).isNotNull();
     var content =
         asActor(

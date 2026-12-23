@@ -96,7 +96,9 @@ class BusinessAttachmentTest {
   void seed() throws Exception {
     fixture = new AuthorizationManagementTest();
     fixture.seed();
-    for (String action : List.of("FUNDS_READ", "FUNDS_RECEIPT"))
+    for (String action :
+        List.of(
+            "FUNDS_READ", "FUNDS_RECEIPT", "ATTACHMENT_DOWNLOAD", "PERSONNEL_ATTACHMENT_DOWNLOAD"))
       fixture.grant(fixture.root, action, fixture.a, "ALLOW");
     receipt = UUID.randomUUID();
     secondReceipt = UUID.randomUUID();
@@ -143,6 +145,29 @@ class BusinessAttachmentTest {
   @AfterAll
   static void closeStore() {
     store.stop(0);
+  }
+
+  @Test
+  void receiptListDoesNotGrantDownload() throws Exception {
+    fixture.as(fixture.root);
+    var first =
+        attachments.upload(
+            BusinessAttachmentService.OwnerKind.RECEIPT,
+            receipt,
+            new BusinessAttachmentService.Upload(
+                UUID.randomUUID(),
+                null,
+                null,
+                "凭证.pdf",
+                "%PDF-1.7\nprivate".getBytes(java.nio.charset.StandardCharsets.UTF_8)));
+    EngineeringTest.update(
+        "delete from identity.account_permission where account_id=? and action='ATTACHMENT_DOWNLOAD'",
+        fixture.root);
+    assertThat(attachments.list(BusinessAttachmentService.OwnerKind.RECEIPT, receipt)).isNotEmpty();
+    assertThatThrownBy(
+            () ->
+                attachments.read(BusinessAttachmentService.OwnerKind.RECEIPT, receipt, first.id()))
+        .isInstanceOf(org.springframework.security.access.AccessDeniedException.class);
   }
 
   @Test

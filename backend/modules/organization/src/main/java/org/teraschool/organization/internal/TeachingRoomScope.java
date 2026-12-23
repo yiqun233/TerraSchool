@@ -161,12 +161,10 @@ final class TeachingRoomScope implements RoomTeachingAccess {
                     + " and configured.resource_kind='ROOM' and configured.access_level=?"
                     + " where scoped_assignment.tenant_id=? and scoped_assignment.account_id=?"
                     + " and scoped_assignment.school_id=?)"
-                    + " and not exists (select 1 from identity.account_permission direct_grant"
+                    + " and not exists (select 1 from identity.active_account_permission direct_grant"
                     + " where direct_grant.tenant_id=? and direct_grant.account_id=?"
                     + " and direct_grant.school_id=? and direct_grant.action=?"
                     + " and direct_grant.effect='ALLOW')"
-                    + " and not exists (select 1 from identity.account admin"
-                    + " where admin.tenant_id=? and admin.id=? and admin.tenant_admin)"
                     + " and not exists (select 1 from identity.account_role broad_assignment"
                     + " join identity.permission_role broad_role on broad_role.tenant_id=broad_assignment.tenant_id"
                     + " and broad_role.id=broad_assignment.role_id and broad_role.active"
@@ -188,8 +186,6 @@ final class TeachingRoomScope implements RoomTeachingAccess {
                 actor.accountId(),
                 schoolId,
                 action,
-                actor.tenantId(),
-                actor.accountId(),
                 action,
                 actor.tenantId(),
                 actor.accountId(),

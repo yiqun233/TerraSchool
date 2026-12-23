@@ -102,7 +102,7 @@ class ClassSettingsService implements ClassSettingsOperations {
             var rows =
                 sql.fetch(
                     "select distinct a.id,a.login from identity.account a"
-                        + " join identity.account_permission p"
+                        + " join identity.active_account_permission p"
                         + " on p.tenant_id=a.tenant_id and p.account_id=a.id"
                         + " where a.tenant_id=? and a.active and p.action='TEACHING_READ'"
                         + " and p.effect='ALLOW' order by a.login,a.id limit 500",
