@@ -233,6 +233,8 @@ function ExportDialog({
           onUnauthorized?.();
           throw new Error("登录已失效，请重新登录");
         }
+        if (response.status === 403)
+          throw new Error("当前学校未授权此类导出，请核对岗位和学校范围。");
         if (!response.ok) throw new Error("无法读取导出列和岗位模板");
         const view = (await response.json()) as ExportSettings;
         if (controller.signal.aborted) return;
@@ -269,6 +271,8 @@ function ExportDialog({
           onUnauthorized?.();
           throw new Error("登录已失效，请重新登录");
         }
+        if (response.status === 403)
+          throw new Error("当前学校未授权此类导出，请核对岗位和学校范围。");
         if (!response.ok) throw new Error("无法读取最近的导出任务");
         const tasks = (await response.json()) as ExportTask[];
         if (!controller.signal.aborted) setTask(tasks[0]);
@@ -557,6 +561,10 @@ function ExportDialog({
         onUnauthorized?.();
         throw new Error("登录已失效，请重新登录");
       }
+      if (response.status === 403)
+        throw new Error(
+          "当前权限或记录范围无法覆盖原文件，请核对授权后重新生成。",
+        );
       if (!response.ok)
         throw new Error("下载失败，可能是权限已变更或文件已过期");
       saveBlob(
@@ -778,7 +786,9 @@ function ExportDialog({
               </Space>
             </>
           ) : (
-            <Typography.Text role="status">正在读取导出模板…</Typography.Text>
+            !error && (
+              <Typography.Text role="status">正在读取导出模板…</Typography.Text>
+            )
           )}
           <Space wrap>
             {FORMATS.map((format) => (
@@ -851,7 +861,9 @@ function ExportDialog({
               </Button>
             ) : null}
           </Space>
-          {taskError ? <Alert title={taskError} type="error" showIcon /> : null}
+          {taskError && taskError !== error ? (
+            <Alert title={taskError} type="error" showIcon />
+          ) : null}
           {task?.errorCode === "EXPORT_LIMIT_EXCEEDED" ? (
             <Alert
               title="结果超过 5000 行，本次没有生成部分文件。请缩小条件后重试。"

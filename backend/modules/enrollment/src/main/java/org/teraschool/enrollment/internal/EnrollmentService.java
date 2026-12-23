@@ -1664,6 +1664,15 @@ public class EnrollmentService implements EnrollmentQueries, EnrollmentCommands,
       return tx.execute(
           scope.tenantId(),
           () -> {
+            if (!actors
+                    .requireResourceScopeInTransaction("ENROLLMENT")
+                    .readableSchoolIds()
+                    .contains(schoolId)
+                || !actors
+                    .requireActionInTransaction("ENROLLMENT_EXPORT")
+                    .schools()
+                    .contains(schoolId)) throw new AccessDeniedException("无本校导出权限");
+
             var rows =
                 sql.fetch(
                     "select e.id,e.enrollment_no,e.product_name,e.curriculum_name,e.price,e.hours,"

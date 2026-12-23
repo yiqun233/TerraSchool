@@ -7021,6 +7021,15 @@ public class TeachingService implements TeachingQueries, TeachingCommands, Consu
       return tx.execute(
           scope.tenantId(),
           () -> {
+            if (!actors
+                    .requireResourceScopeInTransaction("TEACHING")
+                    .readableSchoolIds()
+                    .contains(schoolId)
+                || !actors
+                    .requireActionInTransaction("LESSONS_EXPORT")
+                    .schools()
+                    .contains(schoolId)) throw new AccessDeniedException("无本校导出权限");
+
             var args = TeachingCurriculumScope.baseArguments(schoolId, start, end);
             var curriculumPredicate =
                 TeachingCurriculumScope.classPredicate(curriculumReadScope(schoolId), "c", args);

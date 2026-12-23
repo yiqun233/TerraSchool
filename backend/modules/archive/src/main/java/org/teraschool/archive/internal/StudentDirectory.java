@@ -2308,17 +2308,26 @@ public class StudentDirectory implements StudentQueries, StudentCommands {
                       new StudentExportField("studentNo", "学员号"),
                       new StudentExportField("name", "姓名"),
                       new StudentExportField("sex", "性别")));
-          if (full
-              || (granted.contains("STUDENT_BIRTHDAY") && !denied.contains("STUDENT_BIRTHDAY")))
+          if (!clearExport(schoolId)) return List.copyOf(fields);
+          if ((full || granted.contains("STUDENT_BIRTHDAY"))
+              && !denied.contains("STUDENT_BIRTHDAY"))
             fields.add(new StudentExportField("birthday", "出生日期"));
-          if (full || (granted.contains("STUDENT_CERT") && !denied.contains("STUDENT_CERT")))
+          if ((full || granted.contains("STUDENT_CERT")) && !denied.contains("STUDENT_CERT"))
             fields.add(new StudentExportField("certCode", "证件号"));
-          if (full || (granted.contains("STUDENT_PHONE") && !denied.contains("STUDENT_PHONE")))
+          if ((full || granted.contains("STUDENT_PHONE")) && !denied.contains("STUDENT_PHONE"))
             fields.add(new StudentExportField("phone", "电话"));
-          if (full || (granted.contains("STUDENT_EMAIL") && !denied.contains("STUDENT_EMAIL")))
+          if ((full || granted.contains("STUDENT_EMAIL")) && !denied.contains("STUDENT_EMAIL"))
             fields.add(new StudentExportField("email", "邮箱"));
           return List.copyOf(fields);
         });
+  }
+
+  private boolean clearExport(UUID school) {
+    try {
+      return actors.requireActionInTransaction("STUDENT_CLEAR_EXPORT").schools().contains(school);
+    } catch (AccessDeniedException denied) {
+      return false;
+    }
   }
 
   private void validateExportCriteria(String search, String status, List<UUID> studentIds) {
@@ -2380,16 +2389,24 @@ public class StudentDirectory implements StudentQueries, StudentCommands {
             // 导出与详情用同一套字段授权：没有字段权限的列一律输出脱敏值。
             var granted = fieldAccess.readableFields(verifiedScope.accountId(), schoolId);
             var denied = fieldAccess.deniedFields(verifiedScope.accountId(), schoolId);
+            boolean clear = clearExport(schoolId);
             var full = verifiedScope.sensitiveSchoolIds().contains(schoolId);
             var phoneOk =
-                (full || granted.contains("STUDENT_PHONE")) && !denied.contains("STUDENT_PHONE");
+                clear
+                    && (full || granted.contains("STUDENT_PHONE"))
+                    && !denied.contains("STUDENT_PHONE");
             var certOk =
-                (full || granted.contains("STUDENT_CERT")) && !denied.contains("STUDENT_CERT");
+                clear
+                    && (full || granted.contains("STUDENT_CERT"))
+                    && !denied.contains("STUDENT_CERT");
             var birthdayOk =
-                (full || granted.contains("STUDENT_BIRTHDAY"))
+                clear
+                    && (full || granted.contains("STUDENT_BIRTHDAY"))
                     && !denied.contains("STUDENT_BIRTHDAY");
             var emailOk =
-                (full || granted.contains("STUDENT_EMAIL")) && !denied.contains("STUDENT_EMAIL");
+                clear
+                    && (full || granted.contains("STUDENT_EMAIL"))
+                    && !denied.contains("STUDENT_EMAIL");
             var exposedFields = new LinkedHashSet<String>();
             if (birthdayOk) exposedFields.add("STUDENT_BIRTHDAY");
             if (certOk) exposedFields.add("STUDENT_CERT");
@@ -2407,7 +2424,7 @@ public class StudentDirectory implements StudentQueries, StudentCommands {
             var filter = exportFilter(verifiedScope, schoolId, search, status, studentIds);
             var rows =
                 sql.fetch(
-                    "select s.student_no,s.name,s.sex,s.birthday,s.cert_code,s.phone,s.email"
+                    "select s.id,s.student_no,s.name,s.sex,s.birthday,s.cert_code,s.phone,s.email"
                         + filter.where()
                         + " order by s.student_no limit 5001",
                     filter.args().toArray());
@@ -2439,7 +2456,8 @@ public class StudentDirectory implements StudentQueries, StudentCommands {
                   .append(NEWLINE);
             }
             audit(verifiedScope, "STUDENT_EXPORTED", schoolId, schoolId, "rows=" + rows.size());
-            return new StudentCsvExport(csv.toString(), exposedFields);
+            return new StudentCsvExport(
+                csv.toString(), exposedFields, rows.getValues("id", UUID.class));
           });
     }
   }
@@ -2476,6 +2494,8 @@ public class StudentDirectory implements StudentQueries, StudentCommands {
               throw new AccessDeniedException("导出数据范围已变化，请重新生成文件");
             var granted = fieldAccess.readableFields(verifiedScope.accountId(), schoolId);
             var denied = fieldAccess.deniedFields(verifiedScope.accountId(), schoolId);
+            if (!exposedFields.isEmpty() && !clearExport(schoolId))
+              throw new AccessDeniedException("学员明文导出权限已撤销");
             for (var field : exposedFields) {
               if (denied.contains(field)
                   || !(verifiedScope.sensitiveSchoolIds().contains(schoolId)

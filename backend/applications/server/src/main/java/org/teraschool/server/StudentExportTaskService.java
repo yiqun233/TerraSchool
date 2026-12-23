@@ -457,14 +457,19 @@ class StudentExportTaskService {
               rawFields == null || ((String) rawFields).isBlank()
                   ? Set.<String>of()
                   : Set.copyOf(Arrays.asList(((String) rawFields).split(",")));
-          if ("STUDENT".equals(type))
+          if ("STUDENT".equals(type)) {
+            var ids = parseStudentIds((String) row.get("snapshot_student_ids"));
+            if (row.get("snapshot_student_ids") == null
+                || ids.size() != ((Number) row.get("row_count")).longValue())
+              throw new AccessDeniedException("无法核实原始学员范围，请重新生成");
             students.authorizeCsvDownload(
                 (UUID) row.get("school_id"),
                 (String) row.get("student_search"),
                 (String) row.get("student_status"),
-                parseStudentIds((String) row.get("selected_student_ids")),
+                ids,
                 ((Number) row.get("row_count")).longValue(),
                 exposed);
+          }
           var content =
               app.queryForObject(
                   "select content from infra.export_task where id=? and tenant_id=? and owner_account_id=?",
@@ -509,7 +514,7 @@ class StudentExportTaskService {
           var retries = ((Number) row.get("manual_retry_count")).intValue();
           if (retries >= MAX_MANUAL_RETRIES) throw new IllegalStateException("手动重试次数已达上限");
           app.update(
-              "update infra.export_task set status='PENDING',attempt_count=0,manual_retry_count=manual_retry_count+1,error_code=null,row_count=null,snapshot_at=null,content=null,exposed_fields='',finished_at=null,run_token=null,lease_until=null,next_attempt_at=now()"
+              "update infra.export_task set status='PENDING',attempt_count=0,manual_retry_count=manual_retry_count+1,error_code=null,row_count=null,snapshot_at=null,content=null,snapshot_student_ids=null,exposed_fields='',finished_at=null,run_token=null,lease_until=null,next_attempt_at=now()"
                   + " where id=? and tenant_id=? and status='FAILED'",
               id,
               scope.tenantId());
@@ -520,7 +525,7 @@ class StudentExportTaskService {
   private Map<String, Object> taskRow(ResourceScope scope, UUID id, boolean lock) {
     var rows =
         app.queryForList(
-            "select id,school_id,export_type,export_format,date_from,date_to,status,attempt_count,row_count,export_columns,student_search,student_status,selected_student_ids,snapshot_at,error_code,created_at,started_at,finished_at,exposed_fields,manual_retry_count,expires_at>clock_timestamp() as unexpired"
+            "select id,school_id,export_type,export_format,date_from,date_to,status,attempt_count,row_count,export_columns,student_search,student_status,selected_student_ids,snapshot_student_ids,snapshot_at,error_code,created_at,started_at,finished_at,exposed_fields,manual_retry_count,expires_at>clock_timestamp() as unexpired"
                 + " from infra.export_task where id=? and tenant_id=? and owner_account_id=?"
                 + (lock ? " for update" : ""),
             id,
@@ -590,7 +595,7 @@ class StudentExportTaskService {
 
   private Claimed claim(UUID tenant) {
     app.update(
-        "update infra.export_task set status='EXPIRED',content=null,exposed_fields='',row_count=null,error_code=null"
+        "update infra.export_task set status='EXPIRED',content=null,snapshot_student_ids=null,exposed_fields='',row_count=null,error_code=null"
             + " where tenant_id=? and status='COMPLETED' and expires_at<=now()",
         tenant);
     app.update(
@@ -653,6 +658,7 @@ class StudentExportTaskService {
                   .map(ExportColumnCatalog.Column::key)
                   .toList()
               : List.of(task.columns().split(","));
+      String snapshotIds;
       String exposedFields;
       int rowCount;
       String csv;
@@ -665,6 +671,7 @@ class StudentExportTaskService {
                 task.to(),
                 task.reportParams(),
                 columns);
+        snapshotIds = null;
         exposedFields = "";
       } else if ("STUDENT".equals(task.exportType())) {
         StudentCsvExport export =
@@ -674,6 +681,10 @@ class StudentExportTaskService {
                 task.status(),
                 parseStudentIds(task.studentIds()),
                 columns);
+        snapshotIds =
+            export.recordIds().stream()
+                .map(UUID::toString)
+                .collect(java.util.stream.Collectors.joining(","));
         csv = export.content();
         var actuallyExposed = new LinkedHashSet<>(export.exposedFields());
         actuallyExposed.retainAll(ExportColumnCatalog.sensitiveFields(task.exportType(), columns));
@@ -686,6 +697,7 @@ class StudentExportTaskService {
               case "LESSONS" -> teaching.exportLessonsCsv(task.schoolId(), task.from(), task.to());
               default -> throw new IllegalStateException("未知导出类型");
             };
+        snapshotIds = null;
         exposedFields = "";
       }
       // 记录数据取完的数据库时点，避免把后续 XLSX/PDF 编码时间误报为取数时间。
@@ -704,8 +716,9 @@ class StudentExportTaskService {
           task.tenantId(),
           () -> {
             app.update(
-                "update infra.export_task set status='COMPLETED',content=?,exposed_fields=?,row_count=?,snapshot_at=?,finished_at=now(),expires_at=now()+(? * interval '1 hour'),lease_until=null,next_attempt_at=now()"
+                "update infra.export_task set status='COMPLETED',snapshot_student_ids=?,content=?,exposed_fields=?,row_count=?,snapshot_at=?,finished_at=now(),expires_at=now()+(? * interval '1 hour'),lease_until=null,next_attempt_at=now()"
                     + " where id=? and tenant_id=? and run_token=? and status='RUNNING'",
+                snapshotIds,
                 content,
                 exposedFields,
                 rowCount,
@@ -789,8 +802,14 @@ class StudentExportTaskService {
     String action =
         ReportService.isReportExportType(type)
             ? "REPORT_EXPORT"
-            : "STUDENT".equals(type) ? "STUDENT_EXPORT" : "";
-    if (action.isEmpty()) return;
+            : switch (type) {
+              case "STUDENT" -> "STUDENT_EXPORT";
+              case "ENROLLMENT" -> "ENROLLMENT_EXPORT";
+              case "RECEIPTS" -> "RECEIPTS_EXPORT";
+              case "LESSONS" -> "LESSONS_EXPORT";
+              default -> throw new IllegalArgumentException("未知导出类型");
+            };
+
     var schools =
         inTransaction
             ? actors.requireActionInTransaction(action).schools()

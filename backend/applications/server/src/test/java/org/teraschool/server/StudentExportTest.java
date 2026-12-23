@@ -86,7 +86,14 @@ class StudentExportTest {
           TENANT,
           account,
           SCHOOL);
-    for (String action : List.of("ENROLLMENT_READ", "FUNDS_READ", "TEACHING_READ"))
+    for (String action :
+        List.of(
+            "ENROLLMENT_READ",
+            "FUNDS_READ",
+            "TEACHING_READ",
+            "ENROLLMENT_EXPORT",
+            "RECEIPTS_EXPORT",
+            "LESSONS_EXPORT"))
       update(
           "insert into identity.account_permission(tenant_id,account_id,school_id,action,effect)"
               + " values (?,?,?,?,'ALLOW')",
@@ -94,6 +101,11 @@ class StudentExportTest {
           READER,
           SCHOOL,
           action);
+    update(
+        "insert into identity.account_permission(tenant_id,account_id,school_id,action,effect) values (?,?,?,'STUDENT_CLEAR_EXPORT','ALLOW')",
+        TENANT,
+        PHONE_ONLY,
+        SCHOOL);
     update(
         "insert into identity.field_grant(tenant_id,account_id,school_id,field_key,effect)"
             + " values (?,?,?,'STUDENT_PHONE','ALLOW')",
@@ -188,7 +200,7 @@ class StudentExportTest {
                         null,
                         "CSV",
                         List.of("studentNo", "name", "phone"),
-                        "",
+                        "导出学员",
                         "",
                         List.of())));
     var deadline = System.nanoTime() + java.time.Duration.ofSeconds(10).toNanos();
@@ -211,6 +223,35 @@ class StudentExportTest {
                     exportTasks.download(created.id()), java.nio.charset.StandardCharsets.UTF_8));
     assertThat(content).contains("导出学员").contains("13800001111");
     assertThat(content).doesNotContain("110101201503041234");
+    update(
+        "delete from identity.account_permission where account_id=? and action='STUDENT_CLEAR_EXPORT'",
+        PHONE_ONLY);
+    try {
+      assertThat(asActor(PHONE_ONLY, () -> students.exportCsv(SCHOOL)))
+          .doesNotContain("13800001111");
+      assertThatThrownBy(() -> asActor(PHONE_ONLY, () -> exportTasks.download(created.id())))
+          .isInstanceOf(org.springframework.security.access.AccessDeniedException.class);
+    } finally {
+      update(
+          "insert into identity.account_permission(tenant_id,account_id,school_id,action,effect) values (?,?,?,'STUDENT_CLEAR_EXPORT','ALLOW')",
+          TENANT,
+          PHONE_ONLY,
+          SCHOOL);
+    }
+    var replacement = UUID.randomUUID();
+    try {
+      update("update archive.student set name='已移出' where id=?", STUDENT);
+      update(
+          "insert into archive.student(id,tenant_id,student_no,name,sex,school_id) values(?,?,'E0002','导出学员乙','FEMALE',?)",
+          replacement,
+          TENANT,
+          SCHOOL);
+      assertThatThrownBy(() -> asActor(PHONE_ONLY, () -> exportTasks.download(created.id())))
+          .isInstanceOf(org.springframework.security.access.AccessDeniedException.class);
+    } finally {
+      update("delete from archive.student where id=?", replacement);
+      update("update archive.student set name='导出学员' where id=?", STUDENT);
+    }
   }
 
   @Test
@@ -362,6 +403,15 @@ class StudentExportTest {
             content,
             type,
             format);
+        if (type.equals("STUDENT")) {
+          assertThatThrownBy(() -> asActor(READER, () -> exportTasks.download(id)))
+              .isInstanceOf(org.springframework.security.access.AccessDeniedException.class)
+              .hasMessageContaining("原始学员范围");
+          update(
+              "update infra.export_task set snapshot_student_ids=? where id=?",
+              STUDENT.toString(),
+              id);
+        }
         assertThat(asActor(READER, () -> exportTasks.download(id))).isEqualTo(content);
         assertThatThrownBy(
                 () ->

@@ -75,9 +75,20 @@ class DataExportTest {
         encoder.encode(UUID.randomUUID().toString()));
     for (var action :
         new String[] {
-          "PRODUCT_READ", "PRODUCT_MAINTAIN", "PRICE_PUBLISH", "ENROLLMENT_READ",
-          "ENROLLMENT_MAINTAIN", "ENROLLMENT_APPROVE", "FUNDS_READ", "FUNDS_RECEIPT",
-          "FUNDS_ALLOCATE", "TEACHING_READ", "TEACHING_MAINTAIN"
+          "PRODUCT_READ",
+          "PRODUCT_MAINTAIN",
+          "PRICE_PUBLISH",
+          "ENROLLMENT_READ",
+          "ENROLLMENT_MAINTAIN",
+          "ENROLLMENT_APPROVE",
+          "FUNDS_READ",
+          "FUNDS_RECEIPT",
+          "ENROLLMENT_EXPORT",
+          "RECEIPTS_EXPORT",
+          "LESSONS_EXPORT",
+          "FUNDS_ALLOCATE",
+          "TEACHING_READ",
+          "TEACHING_MAINTAIN"
         })
       update(
           "insert into identity.account_permission(tenant_id,account_id,school_id,action,effect)"
@@ -86,6 +97,31 @@ class DataExportTest {
           OPS,
           SCHOOL,
           action);
+  }
+
+  @Test
+  void readAloneDoesNotAuthorizeBulkExports() throws Exception {
+    update(
+        "delete from identity.account_permission where tenant_id=? and account_id=? and school_id=? and action in ('ENROLLMENT_EXPORT','RECEIPTS_EXPORT','LESSONS_EXPORT')",
+        TENANT,
+        OPS,
+        SCHOOL);
+    try {
+      assertThatThrownBy(() -> asActor(OPS, () -> enrollmentQueries.exportCsv(SCHOOL)))
+          .isInstanceOf(org.springframework.security.access.AccessDeniedException.class);
+      assertThatThrownBy(() -> asActor(OPS, () -> fundsQueries.exportReceiptsCsv(SCHOOL, "", "")))
+          .isInstanceOf(org.springframework.security.access.AccessDeniedException.class);
+      assertThatThrownBy(() -> asActor(OPS, () -> teachingQueries.exportLessonsCsv(SCHOOL, "", "")))
+          .isInstanceOf(org.springframework.security.access.AccessDeniedException.class);
+    } finally {
+      for (var action : java.util.List.of("ENROLLMENT_EXPORT", "RECEIPTS_EXPORT", "LESSONS_EXPORT"))
+        update(
+            "insert into identity.account_permission(tenant_id,account_id,school_id,action,effect) values(?,?,?,?,'ALLOW')",
+            TENANT,
+            OPS,
+            SCHOOL,
+            action);
+    }
   }
 
   <T> T asActor(UUID account, Supplier<T> work) {

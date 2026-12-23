@@ -2234,6 +2234,15 @@ public class FundsService
           scope.tenantId(),
           () -> {
             schools.lockTenant(scope.tenantId());
+            if (!actors
+                    .requireResourceScopeInTransaction("FUNDS")
+                    .readableSchoolIds()
+                    .contains(schoolId)
+                || !actors
+                    .requireActionInTransaction("RECEIPTS_EXPORT")
+                    .schools()
+                    .contains(schoolId)) throw new AccessDeniedException("无本校导出权限");
+
             var verified = actors.requireResourceScopeInTransaction("FUNDS");
             if (!verified.readableSchoolIds().contains(schoolId))
               throw new AccessDeniedException("无该学校的收款读取权限");

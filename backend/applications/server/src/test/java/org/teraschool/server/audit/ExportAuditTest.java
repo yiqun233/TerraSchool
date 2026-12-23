@@ -39,7 +39,7 @@ class ExportAuditTest extends AuditFixture {
         SCHOOL,
         UUID.randomUUID(),
         "hash-student",
-        "2026-12-20T00:00:00+08:00",
+        java.time.OffsetDateTime.now().plusDays(1).toString(),
         "2026-12-09T09:00:00+08:00",
         "2026-12-09T09:01:00+08:00");
     update(

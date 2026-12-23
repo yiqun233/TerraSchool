@@ -383,3 +383,16 @@ it("previews checked students without mixing in the current filters", async () =
     status: "",
   });
 });
+
+it("查看不自动授予导出权限，当前学校拒绝时给出明确提示", async () => {
+  vi.stubGlobal(
+    "fetch",
+    vi.fn(async () => new Response(null, { status: 403 })),
+  );
+  render(
+    <PersistentCsvExportButton exportType="ENROLLMENT" schoolId="school-1" />,
+  );
+  await userEvent.click(screen.getByRole("button", { name: "导出报名" }));
+  await screen.findByText("当前学校未授权此类导出，请核对岗位和学校范围。");
+  expect(screen.queryByText("正在读取导出模板…")).toBeNull();
+});
