@@ -47,6 +47,17 @@ type ReceiptReviewDetail = components["schemas"]["ReceiptReviewDetail"];
 type ReceiptReviewBatchResult =
   components["schemas"]["ReceiptReviewBatchResult"];
 
+const delegateLabels = {
+  APPLY: "申请代办",
+  CANCEL: "撤销申请",
+  APPROVE: "批准反审核",
+  REJECT: "驳回申请",
+};
+type Delegation = {
+  row: ReceiptReviewDetail;
+  operation: keyof typeof delegateLabels;
+};
+const causes = { LEFT: "离职", LEAVE: "休假", DISABLED: "账号停用" };
 const PROBLEMS: Record<string, string> = {
   RECEIPT_SELF_REVIEW:
     "本批含本人经办的收款，未审核任何一笔。请交其他审核人办理。",
@@ -56,6 +67,9 @@ const PROBLEMS: Record<string, string> = {
   RECEIPT_REVIEW_CROSS_MONTH:
     "审核日期或实际审核时间已跨月，请交财务专项处理。",
   RECEIPT_REVIEW_CLOSED: "收款期或审核期已锁月或正式月结，不能直接反审核。",
+  DELEGATION_CHANGED: "代办申请、原审核或申请人权限已变化，请刷新后重新核对。",
+  DELEGATION_CONFLICT: "收款经办人、原审核人及代办申请人不能审批本单。",
+  REVIEWER_ACTIVE: "原审核账号仍启用，请核实代办原因。",
   RECEIPT_NOT_FOUND: "收款不存在或不在当前学校范围。",
   RECEIPT_NOT_CONFIRMED: "只有已确认的收款可以审核。",
   RECEIPT_NOT_REVIEWED: "未找到可操作的审核记录，请刷新核对。",
@@ -119,6 +133,11 @@ export function ReceiptReviewWorkspace({
   const [busy, setBusy] = useState(false);
 
   const [withdrawing, setWithdrawing] = useState(false);
+  const [delegation, setDelegation] = useState<Delegation>();
+  const apply = permissions?.grantedActions?.includes("REVIEW_DELEGATE");
+  const decide = permissions?.grantedActions?.includes(
+    "REVIEW_DELEGATE_DECIDE",
+  );
   const canWithdraw = !!permissions?.grantedActions?.includes(
     "RECEIPT_REVIEW_WITHDRAW",
   );
@@ -524,6 +543,57 @@ export function ReceiptReviewWorkspace({
                           更正审核日期
                         </Button>
                       )}
+                      {row.delegationId ? (
+                        <>
+                          <Tag color="gold">代办待审批</Tag>
+                          {apply && row.ownDelegation && (
+                            <Button
+                              size="small"
+                              onClick={() =>
+                                setDelegation({ row, operation: "CANCEL" })
+                              }
+                            >
+                              撤销申请
+                            </Button>
+                          )}
+                          {decide && !row.ownDelegation && !row.ownReview && (
+                            <>
+                              {!row.selfCollected && !row.operatorMissing && (
+                                <Button
+                                  size="small"
+                                  onClick={() =>
+                                    setDelegation({ row, operation: "APPROVE" })
+                                  }
+                                >
+                                  批准反审核
+                                </Button>
+                              )}
+                              <Button
+                                size="small"
+                                onClick={() =>
+                                  setDelegation({ row, operation: "REJECT" })
+                                }
+                              >
+                                驳回申请
+                              </Button>
+                            </>
+                          )}
+                        </>
+                      ) : (
+                        apply &&
+                        !row.ownReview &&
+                        !row.selfCollected &&
+                        !row.operatorMissing && (
+                          <Button
+                            size="small"
+                            onClick={() =>
+                              setDelegation({ row, operation: "APPLY" })
+                            }
+                          >
+                            申请代办
+                          </Button>
+                        )
+                      )}
                       {canWithdraw && row.ownReview && (
                         <Button
                           size="small"
@@ -572,6 +642,12 @@ export function ReceiptReviewWorkspace({
         )}
         {error && <Alert type="error" title={error} />}
       </Modal>
+      {delegation && delegation.row.schoolId === current && (
+        <DelegateDialog
+          {...delegation}
+          close={() => setDelegation(undefined)}
+        />
+      )}
       {correcting ? (
         <ReviewChangeDialog
           row={correcting}
@@ -721,6 +797,115 @@ function ReviewChangeDialog({
             style={{ marginTop: 12 }}
           />
         ) : null}
+      </Form>
+    </Modal>
+  );
+}
+
+function DelegateDialog({
+  row,
+  operation,
+  close,
+}: Delegation & { close: () => void }) {
+  const [form] = Form.useForm();
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState("");
+  const query = useQueryClient();
+  const [requestId] = useState(() => newRequestId());
+  const applying = operation === "APPLY";
+  const [code, ...reason] = (row.delegationReason ?? "").split(" · ");
+  const submit = async (values: { reason: string; cause?: string }) => {
+    if (busy) return;
+    setBusy(true);
+    setError("");
+    try {
+      const token = await csrf();
+      const result = await api.POST("/api/funds/receipt-reviews/delegate", {
+        headers: { [token.headerName ?? "X-CSRF-TOKEN"]: token.token ?? "" },
+        body: {
+          requestId,
+          receiptId: row.receiptId!,
+          reviewedAt: row.reviewedAt!,
+          operation,
+          delegationId: row.delegationId ?? undefined,
+          cause: values.cause,
+          reason: values.reason.trim(),
+        },
+      });
+      if (!result.response.ok) {
+        setError(
+          await problemText(
+            result.response,
+            "请核对代办权限和原审核状态。",
+            result.error,
+          ),
+        );
+        return;
+      }
+      close();
+      void query.invalidateQueries({ queryKey: ["receipt-reviews"] });
+      void query.invalidateQueries({ queryKey: ["month-settlement-preview"] });
+    } catch {
+      setError("提交结果未确认，请刷新核对。");
+    } finally {
+      setBusy(false);
+    }
+  };
+  return (
+    <Modal
+      open
+      title={delegateLabels[operation]}
+      onOk={() => form.submit()}
+      onCancel={close}
+      okText="确认提交"
+      cancelText="取消"
+      confirmLoading={busy}
+      closable={!busy}
+      keyboard={!busy}
+      mask={{ closable: false }}
+      cancelButtonProps={{ disabled: busy }}
+    >
+      <p>
+        {row.studentName} · {row.amount} 元 · 原审核人 {row.reviewedBy} ·{" "}
+        {row.reviewedOn}
+      </p>
+      {!applying && (
+        <p>
+          申请人 {row.delegationApplicant} ·{" "}
+          {causes[code as keyof typeof causes]} · {reason.join(" · ")}
+        </p>
+      )}
+      <Alert
+        type="warning"
+        title={
+          operation === "APPROVE"
+            ? "请独立核实原审核人无法办理的依据。批准后立即恢复待审核，不改变资金和课时。"
+            : "只有独立审批通过后才会撤回审核。"
+        }
+      />
+      <Form form={form} layout="vertical" onFinish={submit}>
+        {applying && (
+          <Form.Item
+            label="原审核人状态"
+            name="cause"
+            rules={[{ required: true }]}
+          >
+            <Select
+              options={Object.entries(causes).map(([value, label]) => ({
+                value,
+                label,
+              }))}
+            />
+          </Form.Item>
+        )}
+        <Form.Item
+          label={applying ? "代办原因及凭据编号" : "处理意见及核实依据"}
+          name="reason"
+          rules={[{ required: true, whitespace: true, message: "请填写依据" }]}
+        >
+          <Input.TextArea rows={3} maxLength={180} showCount />
+        </Form.Item>
+        {error && <Alert type="error" title={error} />}
       </Form>
     </Modal>
   );

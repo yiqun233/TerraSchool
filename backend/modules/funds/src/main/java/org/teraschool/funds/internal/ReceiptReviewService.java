@@ -20,6 +20,7 @@ import org.springframework.security.access.AccessDeniedException;
 import org.springframework.stereotype.Service;
 import org.teraschool.funds.api.ConfirmReceiptReviews;
 import org.teraschool.funds.api.CorrectReceiptReviewDate;
+import org.teraschool.funds.api.DelegateReview;
 import org.teraschool.funds.api.FundsConflict;
 import org.teraschool.funds.api.ReceiptReviewBatchResult;
 import org.teraschool.funds.api.ReceiptReviewCommands;
@@ -27,6 +28,7 @@ import org.teraschool.funds.api.ReceiptReviewDetail;
 import org.teraschool.funds.api.ReceiptReviewQueries;
 import org.teraschool.funds.api.ReceiptReviewSummary;
 import org.teraschool.funds.api.WithdrawReceiptReview;
+import org.teraschool.identity.api.AuthorizationEligibility;
 import org.teraschool.identity.api.CurrentActor;
 import org.teraschool.organization.api.SchoolAccess;
 import org.teraschool.platform.api.CsvExport;
@@ -47,9 +49,15 @@ public class ReceiptReviewService implements ReceiptReviewQueries, ReceiptReview
   private final TenantTransactions tx;
   private final DSLContext sql;
   private final SchoolAccess schools;
+  private final AuthorizationEligibility eligibility;
 
   public ReceiptReviewService(
-      CurrentActor actors, TenantTransactions tx, DSLContext sql, SchoolAccess schools) {
+      CurrentActor actors,
+      TenantTransactions tx,
+      DSLContext sql,
+      SchoolAccess schools,
+      AuthorizationEligibility eligibility) {
+    this.eligibility = eligibility;
     this.actors = actors;
     this.tx = tx;
     this.sql = sql;
@@ -393,21 +401,56 @@ public class ReceiptReviewService implements ReceiptReviewQueries, ReceiptReview
   }
 
   @Override
+  public ReceiptReviewDetail delegate(DelegateReview d) {
+    if (d == null
+        || d.operation() == null
+        || !Set.of("APPLY", "APPROVE", "REJECT", "CANCEL").contains(d.operation()))
+      throw new IllegalArgumentException("代办操作无效");
+    return changeReview(
+        new WithdrawReceiptReview(d.requestId(), d.receiptId(), d.reviewedAt(), d.reason()), d);
+  }
+
+  @Override
   public ReceiptReviewDetail withdraw(WithdrawReceiptReview command) {
+    return changeReview(command, null);
+  }
+
+  private ReceiptReviewDetail changeReview(WithdrawReceiptReview command, DelegateReview d) {
     if (command == null || command.requestId() == null || command.receiptId() == null)
       throw new IllegalArgumentException("需要请求身份与收款");
-    var reason = requiredText(command.reason(), 250, "反审核原因");
+    var reason = requiredText(command.reason(), d == null ? 250 : 180, "反审核原因");
     var expected = requiredText(command.reviewedAt(), 80, "原审核时间");
     var id = command.receiptId();
-    var fp = fingerprint("REVIEW_WITHDRAW", id.toString(), expected, reason);
-    var actor = actors.requireAction("RECEIPT_REVIEW_WITHDRAW");
+    var kind = d == null ? "REVIEW_WITHDRAW" : "REVIEW_DELEGATE";
+    var op = d == null ? "DIRECT" : d.operation();
+    var permission =
+        d == null
+            ? "RECEIPT_REVIEW_WITHDRAW"
+            : Set.of("APPLY", "CANCEL").contains(op) ? "REVIEW_DELEGATE" : "REVIEW_DELEGATE_DECIDE";
+    var fp =
+        d == null
+            ? fingerprint(kind, id.toString(), expected, reason)
+            : fingerprint(
+                kind,
+                id.toString(),
+                expected,
+                reason,
+                op,
+                String.valueOf(d.delegationId()),
+                String.valueOf(d.cause()));
+    var actor = actors.requireAction(permission);
     var tenant = actor.tenantId();
     try (var trace = RequestTrace.open(RequestTrace.Source.APPLICATION)) {
       return tx.execute(
           tenant,
           () -> {
             schools.lockTenant(tenant);
-            var verified = actors.requireActionInTransaction("RECEIPT_REVIEW_WITHDRAW");
+            var verified =
+                d == null
+                    ? actors.requireActionInTransaction("RECEIPT_REVIEW_WITHDRAW")
+                    : Set.of("APPLY", "CANCEL").contains(op)
+                        ? actors.requireActionInTransaction("REVIEW_DELEGATE")
+                        : actors.requireActionInTransaction("REVIEW_DELEGATE_DECIDE");
             var row =
                 sql.fetchOne(
                     "select r.school_id,r.occurred_on,r.amount,rr.reviewed_by,rr.reviewed_at,rr.reviewed_on,rr.withdrawn_at from funds.unreversed_receipt r join funds.receipt_review rr on rr.receipt_id=r.id and rr.tenant_id=r.tenant_id where r.id=? and r.tenant_id=? and r.status='CONFIRMED' for update of rr",
@@ -416,36 +459,124 @@ public class ReceiptReviewService implements ReceiptReviewQueries, ReceiptReview
             if (row == null) throw new FundsConflict("RECEIPT_NOT_REVIEWED");
             var school = row.get("school_id", UUID.class);
             requireSchool(verified.schools(), school);
-            if (previousRequest(
-                    tenant, actor.accountId(), command.requestId(), fp, "REVIEW_WITHDRAW")
-                != null) return detailOf(tenant, id);
-            if (!actor.accountId().equals(row.get("reviewed_by", UUID.class)))
+            if (previousRequest(tenant, actor.accountId(), command.requestId(), fp, kind) != null)
+              return detailOf(tenant, id);
+            if (d == null && !actor.accountId().equals(row.get("reviewed_by", UUID.class)))
               throw new FundsConflict("RECEIPT_REVIEW_OWNER_ONLY");
             var at = row.get("reviewed_at", OffsetDateTime.class);
             if (row.get("withdrawn_at") != null || !at.toInstant().toString().equals(expected))
               throw new FundsConflict("RECEIPT_REVIEW_CHANGED");
-            var zone = java.time.ZoneId.of("Asia/Shanghai");
-            var month = YearMonth.now(zone);
-            var date = row.get("reviewed_on", LocalDate.class);
-            if (!month.equals(YearMonth.from(date))
-                || !month.equals(YearMonth.from(at.atZoneSameInstant(zone))))
-              throw new FundsConflict("RECEIPT_REVIEW_CROSS_MONTH");
-            for (var period :
-                List.of(month, YearMonth.from(row.get("occurred_on", LocalDate.class)))) {
-              if (sql.fetchOne(
-                      "select 1 from finance.period where school_id=? and period=? and status='LOCKED' union all select 1 from finance.month_settlement where school_id=? and period=? and status='CONFIRMED' limit 1",
-                      school,
-                      period.toString(),
-                      school,
-                      period.toString())
-                  != null) throw new FundsConflict("RECEIPT_REVIEW_CLOSED");
+            var owner = row.get("reviewed_by", UUID.class);
+            var who = actor.accountId();
+            if (d != null && !Set.of("CANCEL", "REJECT").contains(op)) {
+              var original =
+                  sql.fetchOne(
+                      "select operator_id from funds.receipt_operator where receipt_id=? and school_id=?",
+                      id,
+                      school);
+              if (original == null) throw new FundsConflict("RECEIPT_OPERATOR_UNKNOWN");
+              if (who.equals(original.get("operator_id")))
+                throw new FundsConflict("DELEGATION_CONFLICT");
             }
+            if (d != null)
+              requireSchool(actors.requireActionInTransaction("RECEIPT_REVIEW").schools(), school);
+            var date = row.get("reviewed_on", LocalDate.class);
+            if (!Set.of("REJECT", "CANCEL").contains(op)) {
+              var zone = java.time.ZoneId.of("Asia/Shanghai");
+              var month = YearMonth.now(zone);
+
+              if (!month.equals(YearMonth.from(date))
+                  || !month.equals(YearMonth.from(at.atZoneSameInstant(zone))))
+                throw new FundsConflict("RECEIPT_REVIEW_CROSS_MONTH");
+              for (var period :
+                  List.of(month, YearMonth.from(row.get("occurred_on", LocalDate.class)))) {
+                if (sql.fetchOne(
+                        "select 1 from finance.period where school_id=? and period=? and status='LOCKED' union all select 1 from finance.month_settlement where school_id=? and period=? and status='CONFIRMED' limit 1",
+                        school,
+                        period.toString(),
+                        school,
+                        period.toString())
+                    != null) throw new FundsConflict("RECEIPT_REVIEW_CLOSED");
+              }
+            }
+            if (d != null) {
+              var pending =
+                  sql.fetchOne(
+                      "select * from funds.review_delegation where tenant_id=? and receipt_id=? and status='PENDING' for update",
+                      tenant,
+                      id);
+              var key = d.delegationId();
+              if (op.equals("APPLY")) {
+                if (pending != null || key != null) throw new FundsConflict("DELEGATION_CHANGED");
+                if (d.cause() == null || !Set.of("LEFT", "LEAVE", "DISABLED").contains(d.cause()))
+                  throw new IllegalArgumentException("请选择原审核人无法办理的原因");
+                if (who.equals(owner)) throw new FundsConflict("DELEGATION_CONFLICT");
+                if (d.cause().equals("DISABLED")
+                    && sql.fetchOne("select 1 from identity.account where id=? and active", owner)
+                        != null) throw new FundsConflict("REVIEWER_ACTIVE");
+                key = UUID.randomUUID();
+                sql.execute(
+                    "insert into funds.review_delegation(id,tenant_id,school_id,receipt_id,reviewer,reviewed_at,reviewed_on,applicant,cause,reason) values(?,?,?,?,?,?::timestamptz,?::date,?,?,?)",
+                    key,
+                    tenant,
+                    school,
+                    id,
+                    owner,
+                    at,
+                    row.get("reviewed_on"),
+                    who,
+                    d.cause(),
+                    reason);
+              } else {
+                if (pending == null || key == null || !key.equals(pending.get("id")))
+                  throw new FundsConflict("DELEGATION_CHANGED");
+                var applicant = pending.get("applicant", UUID.class);
+                if (op.equals("CANCEL")
+                    ? !who.equals(applicant)
+                    : who.equals(applicant) || who.equals(owner))
+                  throw new FundsConflict("DELEGATION_CONFLICT");
+                if (op.equals("APPROVE")) {
+                  if (!owner.equals(pending.get("reviewer"))
+                      || !at.equals(pending.get("reviewed_at", OffsetDateTime.class))
+                      || !row.get("reviewed_on").equals(pending.get("reviewed_on"))
+                      || !eligibility.hasActionAtSchool(applicant, "REVIEW_DELEGATE", school)
+                      || !eligibility.hasActionAtSchool(applicant, "RECEIPT_REVIEW", school))
+                    throw new FundsConflict("DELEGATION_CHANGED");
+                  if ("DISABLED".equals(pending.get("cause"))
+                      && sql.fetchOne("select 1 from identity.account where id=? and active", owner)
+                          != null) throw new FundsConflict("REVIEWER_ACTIVE");
+                }
+                sql.execute(
+                    "update funds.review_delegation set status=?,decided_by=?,decision=?,decided_at=clock_timestamp() where id=?",
+                    op.equals("APPROVE")
+                        ? "APPROVED"
+                        : op.equals("REJECT") ? "REJECTED" : "CANCELLED",
+                    who,
+                    reason,
+                    key);
+              }
+              audit(
+                  tenant,
+                  who,
+                  "REVIEW_DELEGATION",
+                  id,
+                  school,
+                  row.get("amount", BigDecimal.class),
+                  op + ";id=" + key + ";owner=" + owner + ";reason=" + reason);
+              if (!op.equals("APPROVE")) {
+                rememberRequest(tenant, who, command.requestId(), kind, id, fp);
+                return detailOf(tenant, id);
+              }
+            } else
+              sql.execute(
+                  "update funds.review_delegation set status='CANCELLED',decided_by=?,decision='原审核人自行撤回',decided_at=clock_timestamp() where receipt_id=? and status='PENDING'",
+                  who,
+                  id);
             sql.execute(
                 "update funds.receipt_review set withdrawn_at=clock_timestamp() where tenant_id=? and receipt_id=?",
                 tenant,
                 id);
-            rememberRequest(
-                tenant, actor.accountId(), command.requestId(), "REVIEW_WITHDRAW", id, fp);
+            rememberRequest(tenant, actor.accountId(), command.requestId(), kind, id, fp);
             audit(
                 tenant,
                 actor.accountId(),
@@ -490,7 +621,7 @@ public class ReceiptReviewService implements ReceiptReviewQueries, ReceiptReview
         + " r.school_id, u.name as school_name, e.campus_id, c.name as campus_name,"
         + " r.amount, r.method, r.occurred_on, r.status,"
         + " (rr.receipt_id is not null) as reviewed, rr.reviewed_on, rr.reviewed_at,"
-        + " a.login as reviewed_by,rr.reviewed_by as reviewer_id,o.operator_id"
+        + " a.login as reviewed_by,rr.reviewed_by as reviewer_id,o.operator_id,d.id as delegation_id,d.applicant,d.cause,d.reason,app.login as applicant_name"
         + " from funds.unreversed_receipt r"
         + " join organization.unit u on u.tenant_id=r.tenant_id and u.id=r.school_id"
         + " join archive.student s on s.tenant_id=r.tenant_id and s.id=r.student_id"
@@ -501,10 +632,17 @@ public class ReceiptReviewService implements ReceiptReviewQueries, ReceiptReview
         + " left join organization.unit c on c.tenant_id=e.tenant_id and c.id=e.campus_id"
         + " left join funds.receipt_operator o on o.tenant_id=r.tenant_id and o.school_id=r.school_id and o.receipt_id=r.id"
         + " left join funds.receipt_review rr on rr.tenant_id=r.tenant_id and rr.receipt_id=r.id and rr.withdrawn_at is null"
+        + " left join funds.review_delegation d on d.tenant_id=r.tenant_id and d.receipt_id=r.id and d.status='PENDING' left join identity.account app on app.id=d.applicant and app.tenant_id=d.tenant_id"
         + " left join identity.account a on a.tenant_id=rr.tenant_id and a.id=rr.reviewed_by";
   }
 
-  private static ReceiptReviewDetail detailView(Record row, UUID account) {
+  private ReceiptReviewDetail detailView(Record row, UUID account) {
+    boolean own = account.equals(row.get("applicant"));
+    boolean visible =
+        row.get("delegation_id") != null
+            && (own
+                || eligibility.hasActionAtSchool(
+                    account, "REVIEW_DELEGATE_DECIDE", row.get("school_id", UUID.class)));
     var reviewedOn = row.get("reviewed_on", LocalDate.class);
     var reviewedAt = row.get("reviewed_at", OffsetDateTime.class);
     return new ReceiptReviewDetail(
@@ -527,7 +665,11 @@ public class ReceiptReviewService implements ReceiptReviewQueries, ReceiptReview
         reviewedAt == null ? null : reviewedAt.toInstant().toString(),
         account.equals(row.get("reviewer_id", UUID.class)),
         account.equals(row.get("operator_id", UUID.class)),
-        row.get("operator_id") == null);
+        row.get("operator_id") == null,
+        row.get("delegation_id", UUID.class),
+        visible ? row.get("cause") + " · " + row.get("reason") : null,
+        visible ? row.get("applicant_name", String.class) : null,
+        own);
   }
 
   private static Set<UUID> readableSchools(UUID schoolId, Set<UUID> schools) {

@@ -407,6 +407,86 @@ class ReceiptReviewTest {
   }
 
   @Test
+  @Order(8)
+  void independentDelegationRechecksAuthorityAndOnlyWithdrawsOnce() throws Exception {
+    var decider = UUID.randomUUID();
+    update(
+        "insert into identity.account(id,tenant_id,login,password_hash) select ?,tenant_id,?,password_hash from identity.account where id=?",
+        decider,
+        loginName("delegate-check"),
+        REVIEWER);
+    var grant =
+        "insert into identity.account_permission(tenant_id,account_id,school_id,action,effect) values (?,?,?,?,'ALLOW')";
+    var original =
+        asActor(CORRECTOR, () -> queries.details(SCHOOL, DAY_2.toString(), DAY_2.toString()))
+            .getFirst();
+    java.util.function.BiFunction<String, UUID, DelegateReview> cmd =
+        (op, key) ->
+            new DelegateReview(
+                UUID.randomUUID(),
+                RECEIPT_C,
+                original.reviewedAt(),
+                op,
+                key,
+                "LEAVE",
+                "休假凭证 QA-423");
+    var apply = cmd.apply("APPLY", null);
+    assertThatThrownBy(() -> asActor(CORRECTOR, () -> commands.delegate(apply)))
+        .isInstanceOf(org.springframework.security.access.AccessDeniedException.class);
+    update(grant, TENANT, CORRECTOR, SCHOOL, "REVIEW_DELEGATE");
+    update(grant, TENANT, CORRECTOR, SCHOOL, "REVIEW_DELEGATE_DECIDE");
+    for (var action : List.of("FUNDS_READ", "RECEIPT_REVIEW", "REVIEW_DELEGATE_DECIDE"))
+      update(grant, TENANT, decider, SCHOOL, action);
+    var disabled =
+        new DelegateReview(
+            UUID.randomUUID(),
+            RECEIPT_C,
+            original.reviewedAt(),
+            "APPLY",
+            null,
+            "DISABLED",
+            "停用凭证 QA");
+    assertThatThrownBy(() -> asActor(CORRECTOR, () -> commands.delegate(disabled)))
+        .hasMessage("REVIEWER_ACTIVE");
+    var temporary = asActor(CORRECTOR, () -> commands.delegate(cmd.apply("APPLY", null)));
+    assertThat(
+            asActor(
+                    CORRECTOR,
+                    () -> commands.delegate(cmd.apply("CANCEL", temporary.delegationId())))
+                .reviewed())
+        .isTrue();
+    var first = asActor(CORRECTOR, () -> commands.delegate(apply));
+    assertThat(first.reviewed()).isTrue();
+    assertThat(first.delegationId()).isNotNull();
+    assertThat(asActor(CORRECTOR, () -> commands.delegate(apply)).delegationId())
+        .isEqualTo(first.delegationId());
+    assertThatThrownBy(
+            () ->
+                asActor(
+                    CORRECTOR, () -> commands.delegate(cmd.apply("APPROVE", first.delegationId()))))
+        .hasMessage("DELEGATION_CONFLICT");
+    assertThat(
+            asActor(decider, () -> commands.delegate(cmd.apply("REJECT", first.delegationId())))
+                .reviewed())
+        .isTrue();
+    var second = asActor(CORRECTOR, () -> commands.delegate(cmd.apply("APPLY", null)));
+    var approve = cmd.apply("APPROVE", second.delegationId());
+    update(
+        "delete from identity.account_permission where account_id=? and action='REVIEW_DELEGATE'",
+        CORRECTOR);
+    assertThatThrownBy(() -> asActor(decider, () -> commands.delegate(approve)))
+        .hasMessage("DELEGATION_CHANGED");
+    update(grant, TENANT, CORRECTOR, SCHOOL, "REVIEW_DELEGATE");
+    assertThat(asActor(decider, () -> commands.delegate(approve)).reviewed()).isFalse();
+    assertThat(asActor(decider, () -> commands.delegate(approve)).reviewed()).isFalse();
+    assertThat(
+            scalar(
+                "select count(*) from funds.review_delegation where receipt_id=? and status='APPROVED'",
+                RECEIPT_C))
+        .isOne();
+  }
+
+  @Test
   @Order(7)
   void withdrawNeedsIndependentPermissionSameMonthOwnerAndCurrentRevision() throws Exception {
     var reviewed =

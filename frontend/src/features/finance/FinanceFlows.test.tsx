@@ -24,6 +24,8 @@ vi.mock("../../app/session", () => ({
         "FINANCE_SETTLEMENT_MAINTAIN",
         "FINANCE_SETTLEMENT_REOPEN",
         "RECEIPT_REVIEW_WITHDRAW",
+        "REVIEW_DELEGATE",
+        "REVIEW_DELEGATE_DECIDE",
       ],
     },
   }),
@@ -196,4 +198,48 @@ it("月结预览突出待审笔数，阻止确认", async () => {
     (screen.getByRole("button", { name: "确认月结" }) as HTMLButtonElement)
       .disabled,
   ).toBe(true);
+});
+
+it("代办审批核对原审核和凭据，申请人不能自批", async () => {
+  get.mockImplementation(async (path: string, { params }) => ({
+    response: { ok: true, status: 200 },
+    data: path.endsWith("capabilities")
+      ? { schools }
+      : params.query.mode === "DETAIL"
+        ? [true, false].map((ownDelegation, i) => ({
+            schoolId: "a",
+            receiptId: "r" + i,
+            studentName: "待审" + i,
+            reviewed: true,
+            reviewedAt: "2026-12-23T01:00:00Z",
+            reviewedBy: "原财务",
+            amount: "38",
+            delegationId: "d" + i,
+            ownDelegation,
+            delegationApplicant: "主管",
+            delegationReason: "LEAVE · 凭证423",
+          }))
+        : [],
+  }));
+  post.mockResolvedValueOnce({
+    response: { ok: false, status: 409 },
+    error: { code: "DELEGATION_CHANGED" },
+  });
+  mount(<ReceiptReviewWorkspace onUnauthorized={vi.fn()} />);
+  fireEvent.click(await screen.findByText("明细"));
+  await screen.findByText("撤销申请");
+  fireEvent.click(screen.getByText("批准反审核"));
+  const dialog = await screen.findByRole("dialog");
+  expect(dialog.textContent).toContain("休假 · 凭证423");
+  fireEvent.change(within(dialog).getByLabelText("处理意见及核实依据"), {
+    target: { value: "已核实休假记录" },
+  });
+  fireEvent.click(within(dialog).getByText("确认提交"));
+  await within(dialog).findByText(/代办申请、原审核或申请人权限已变化/);
+  expect(post.mock.calls[0][1].body).toMatchObject({
+    operation: "APPROVE",
+    receiptId: "r1",
+    delegationId: "d1",
+    reason: "已核实休假记录",
+  });
 });

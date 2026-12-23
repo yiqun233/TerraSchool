@@ -48,6 +48,11 @@ class ReceiptReviewHttp {
     return commands.confirmBatch(command);
   }
 
+  @PostMapping(value = "/api/funds/receipt-reviews/delegate", consumes = "application/json")
+  ReceiptReviewDetail delegate(@RequestBody DelegateReview command) {
+    return commands.delegate(command);
+  }
+
   @PostMapping(value = "/api/funds/receipt-reviews/withdraw", consumes = "application/json")
   ReceiptReviewDetail withdraw(@RequestBody WithdrawReceiptReview command) {
     return commands.withdraw(command);

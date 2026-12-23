@@ -23,4 +23,8 @@ public record ReceiptReviewDetail(
     String reviewedAt,
     boolean ownReview,
     boolean selfCollected,
-    boolean operatorMissing) {}
+    boolean operatorMissing,
+    UUID delegationId,
+    String delegationReason,
+    String delegationApplicant,
+    boolean ownDelegation) {}
