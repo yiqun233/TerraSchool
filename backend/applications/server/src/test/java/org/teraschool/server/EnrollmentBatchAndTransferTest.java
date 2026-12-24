@@ -92,7 +92,7 @@ class EnrollmentBatchAndTransferTest {
         OTHER_PRICE,
         TENANT,
         OTHER_PRODUCT);
-    // 转班差价 500 低于免批门槛，避免测试为一个“准予转班”的审批单绕路。
+    // 跨课转班即使差价低于阈值也须审批。
     update(
         "insert into approval.policy(tenant_id,school_id,action,free_below,active)"
             + " values (?,?,'ENROLLMENT_TRANSFER',1000.00,true)",
@@ -409,14 +409,56 @@ class EnrollmentBatchAndTransferTest {
                                 "跨课程转班"))))
         .isInstanceOf(TeachingConflict.class)
         .hasMessageContaining("TRANSFER_PRICE_VERSION_MISMATCH");
-    // 差额 500 元，按补收方向落差额台账，转班单保存金额与审批金额。
+    var approval = UUID.randomUUID();
+    assertThatThrownBy(
+            () ->
+                asActor(
+                    CLERK,
+                    () ->
+                        teaching.transferMember(
+                            enrollment,
+                            new TransferClassMember(
+                                UUID.randomUUID(),
+                                fromClass,
+                                otherCurriculum,
+                                OTHER_PRICE,
+                                null,
+                                "跨课程转班"))))
+        .hasMessageContaining("APPROVAL_REQUIRED");
+    update(
+        "insert into enrollment.discount(tenant_id,enrollment_id,amount,reason,created_by,version_no,previous_total,new_total,action) values (?,?,100,'成交优惠',?,1,0,100,'PROMOTION')",
+        TENANT,
+        enrollment,
+        CLERK);
+    update(
+        "insert into teaching.consumption(tenant_id,enrollment_id,lesson_id,hours,amount,settlement_mode,price_snapshot,hours_snapshot,source,opening_occurred_on) values (?,?,null,2,180,1,1000,10,'OPENING',CURRENT_DATE)",
+        TENANT,
+        enrollment);
+    update(
+        "insert into enrollment.hours_cancellation(tenant_id,enrollment_id,hours,amount,reason) values (?,?,1,90,'已退')",
+        TENANT,
+        enrollment);
+    update(
+        "insert into approval.request(id,tenant_id,school_id,action,enrollment_id,amount,reason,status,requested_by,decided_by,decided_at) values (?,?,?,'ENROLLMENT_TRANSFER',?,870,'跨课程转班','APPROVED',?,?,CURRENT_TIMESTAMP)",
+        approval,
+        TENANT,
+        SCHOOL,
+        enrollment,
+        CLERK,
+        READER);
+    // 差额 870 元，按补收方向落差额台账，转班单保存金额与审批金额。
     asActor(
         CLERK,
         () ->
             teaching.transferMember(
                 enrollment,
                 new TransferClassMember(
-                    UUID.randomUUID(), fromClass, otherCurriculum, OTHER_PRICE, null, "跨课程转班")));
+                    UUID.randomUUID(),
+                    fromClass,
+                    otherCurriculum,
+                    OTHER_PRICE,
+                    approval,
+                    "跨课程转班")));
     var transfer =
         fetch(
             "select id,from_class_id,to_class_id,to_price_version_id,fee_delta,"
@@ -424,10 +466,10 @@ class EnrollmentBatchAndTransferTest {
                 + " from teaching.class_transfer where enrollment_id=? order by created_at desc",
             enrollment);
     assertThat(transfer.get("fee_delta", java.math.BigDecimal.class))
-        .isEqualByComparingTo("500.00");
+        .isEqualByComparingTo("870.00");
     assertThat(transfer.get("settlement_direction", String.class)).isEqualTo("CHARGE");
     assertThat(transfer.get("approval_amount", java.math.BigDecimal.class))
-        .isEqualByComparingTo("500.00");
+        .isEqualByComparingTo("870.00");
     assertThat(transfer.get("difference_id", UUID.class)).isNotNull();
     var difference =
         fetch(
@@ -436,9 +478,9 @@ class EnrollmentBatchAndTransferTest {
             transfer.get("id", UUID.class));
     assertThat(difference.get("source_type", String.class)).isEqualTo("CLASS_TRANSFER");
     assertThat(difference.get("amount_delta", java.math.BigDecimal.class))
-        .isEqualByComparingTo("500.00");
+        .isEqualByComparingTo("870.00");
     assertThat(difference.get("hours_delta", java.math.BigDecimal.class))
-        .isEqualByComparingTo("2.00");
+        .isEqualByComparingTo("5.00");
     assertThat(difference.get("status", String.class)).isEqualTo("PENDING");
     assertThat(difference.get("reason", String.class)).contains("转班差价");
     // 同校同课程且不换价格版本：0 元路径保持，不产生差额台账。

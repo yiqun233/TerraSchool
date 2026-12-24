@@ -277,7 +277,7 @@ export function TeachingWorkspace({
     },
   });
   const selectedClass = classes.data?.find((item) => item.id === classId);
-  // 跨课程、跨校转班靠目标价格版本算差价，所以目标班不再限定同课程，课程名在选项里标出。
+  // 仅在当前学校选班，跨课程需指定目标价格版本。
   const transferTargets =
     classes.data?.filter(
       (item) =>
@@ -718,7 +718,7 @@ export function TeachingWorkspace({
     setError("");
     try {
       const token = await csrf();
-      const { response } = await api.POST(
+      const { response, error: problem } = await api.POST(
         "/api/teaching/enrollments/{id}/transfer",
         {
           params: { path: { id: enrollmentId } },
@@ -738,8 +738,27 @@ export function TeachingWorkspace({
         return;
       }
       if (!response.ok) {
+        const code = problem as { code?: string; title?: string } | undefined;
+        const messages: Record<string, string> = {
+          TRANSFER_SCHEDULE_CONFLICT:
+            "目标班与学员其他班级的课次冲突，请重新选班。",
+          TRANSFER_ENROLLMENT_EXPIRED: "报名已过有效期，请先核对报名状态。",
+          TRANSFER_NO_REMAINING_HOURS: "报名已无可转课时。",
+          TRANSFER_INVALID_REMAINING_VALUE:
+            "剩余价值异常，请核对优惠、已消及已退金额。",
+          TRANSFER_COURSE_SCOPE_REQUIRED:
+            "请核对原报名课程，暂不支持多课程合并转出。",
+          TRANSFER_INTERSCHOOL_CONFIRMATION_REQUIRED:
+            "跨校须双方审批和财务核实，不能直接转班。",
+          TRANSFER_PRICE_VERSION_REQUIRED: "跨课程转班需填写目标价格版本。",
+          TRANSFER_PRICE_VERSION_MISMATCH:
+            "请核对价格版本所属学校、课程及发布状态。",
+          CLASS_CAPACITY_REACHED: "目标班已满，请重新选班。",
+          APPROVAL_REQUIRED: "请填写已批准的转班审批单号。",
+        };
         setError(
-          "转班失败：请核对目标班状态、跨课程时的目标价格版本、差价审批金额。原请求可重试。",
+          messages[code?.code ?? code?.title ?? ""] ??
+            "转班失败，请核对班级状态、价格版本与审批金额。",
         );
         return;
       }
@@ -1997,6 +2016,9 @@ export function TeachingWorkspace({
             transferTargets.find((item) => item.id === transferTargetClassId)
               ?.name
           }
+        </Typography.Paragraph>
+        <Typography.Paragraph type="secondary">
+          仅办理本校即时转班。跨校区、跨班型、跨课程或更换价格版本均需审批。差价按目标价扣除原报名剩余成交价值计算。
         </Typography.Paragraph>
         <label>
           转班原因（必填）

@@ -1061,7 +1061,8 @@ public class EnrollmentService implements EnrollmentQueries, EnrollmentCommands,
           new BigDecimal(line.amount()));
   }
 
-  private BigDecimal cancelledAmount(UUID enrollmentId) {
+  @Override
+  public BigDecimal cancelledAmount(UUID enrollmentId) {
     var value =
         sql.fetchOne(
                 "select coalesce(sum(amount),0) as total from enrollment.hours_cancellation"

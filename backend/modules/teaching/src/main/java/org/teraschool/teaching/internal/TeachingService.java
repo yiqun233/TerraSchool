@@ -2310,12 +2310,27 @@ public class TeachingService implements TeachingQueries, TeachingCommands, Consu
               throw new TeachingConflict("ENROLLMENT_NOT_ACTIVE");
             var sourceCurriculum = source.get("curriculum_id", UUID.class);
             var targetCurriculum = target.get("curriculum_id", UUID.class);
-            // 同校同课程是零差价转班；跨课程或跨校必须按目标价格版本核算补收或退差。
+            if (!schoolId.equals(targetSchoolId))
+              throw new TeachingConflict("TRANSFER_INTERSCHOOL_CONFIRMATION_REQUIRED");
+            boolean repriced =
+                command.toPriceVersionId() != null
+                    || !Objects.equals(sourceCurriculum, targetCurriculum);
+            boolean ordinary =
+                !repriced
+                    && Objects.equals(source.get("campus_id"), target.get("campus_id"))
+                    && Objects.equals(source.get("class_type"), target.get("class_type"))
+                    && Objects.equals(source.get("group_training"), target.get("group_training"));
+            var today = sql.fetchOne("select current_date as today").get("today", LocalDate.class);
+            if (enrollment.validUntil() != null && enrollment.validUntil().isBefore(today))
+              throw new TeachingConflict("TRANSFER_ENROLLMENT_EXPIRED");
+            var used = consumed(enrollmentId, null);
+            var remaining =
+                enrollment.hours().subtract(enrollment.cancelledHours()).subtract(used.hours());
+            if (remaining.signum() <= 0) throw new TeachingConflict("TRANSFER_NO_REMAINING_HOURS");
             var feeDelta = BigDecimal.ZERO.setScale(2);
             var hoursDelta = BigDecimal.ZERO.setScale(2);
             var settlementDirection = "NONE";
-            if (!schoolId.equals(targetSchoolId)
-                || !Objects.equals(sourceCurriculum, targetCurriculum)) {
+            if (repriced) {
               if (command.toPriceVersionId() == null)
                 throw new TeachingConflict("TRANSFER_PRICE_VERSION_REQUIRED");
               var targetPrice = prices.require(command.toPriceVersionId());
@@ -2323,13 +2338,25 @@ public class TeachingService implements TeachingQueries, TeachingCommands, Consu
                   || !Objects.equals(targetCurriculum, targetPrice.curriculumId())
                   || !"PUBLISHED".equals(targetPrice.status()))
                 throw new TeachingConflict("TRANSFER_PRICE_VERSION_MISMATCH");
+              if (enrollment.courses().size() != 1
+                  || !Objects.equals(
+                      enrollment.courses().getFirst().curriculumId(), sourceCurriculum))
+                throw new TeachingConflict("TRANSFER_COURSE_SCOPE_REQUIRED");
+              var credit =
+                  enrollment
+                      .price()
+                      .subtract(enrollment.discount())
+                      .subtract(enrollments.cancelledAmount(enrollmentId))
+                      .subtract(used.amount());
+              if (credit.signum() < 0)
+                throw new TeachingConflict("TRANSFER_INVALID_REMAINING_VALUE");
               feeDelta =
                   new BigDecimal(targetPrice.price())
-                      .subtract(enrollment.price())
+                      .subtract(credit)
                       .setScale(2, RoundingMode.HALF_UP);
               hoursDelta =
                   new BigDecimal(targetPrice.hours())
-                      .subtract(enrollment.hours())
+                      .subtract(remaining)
                       .setScale(2, RoundingMode.HALF_UP);
               settlementDirection =
                   feeDelta.signum() > 0 ? "CHARGE" : feeDelta.signum() < 0 ? "REFUND" : "NONE";
@@ -2355,6 +2382,25 @@ public class TeachingService implements TeachingQueries, TeachingCommands, Consu
             if (targetCapacity != null
                 && targetMembers + admission.reserved(command.toClassId(), enrollmentId)
                     >= targetCapacity) throw new TeachingConflict("CLASS_CAPACITY_REACHED");
+            if (!ordinary && command.approvalId() == null)
+              throw new org.teraschool.approval.api.ApprovalConflict("APPROVAL_REQUIRED");
+            if (sql.fetchOne(
+                    """
+                select 1 from teaching.lesson target
+                join teaching.lesson other on other.lesson_date=target.lesson_date
+                  and other.starts_at<target.ends_at and target.starts_at<other.ends_at
+                join teaching.enrollment_class m on m.class_id=other.class_id and m.active
+                join enrollment.enrollment e on e.id=m.enrollment_id
+                where target.class_id=? and target.lesson_date>=current_date
+                  and target.status in ('DRAFT','PUBLISHED') and other.status in ('DRAFT','PUBLISHED')
+                  and e.student_id=? and not(m.enrollment_id=? and m.class_id=?)
+                limit 1
+                """,
+                    command.toClassId(),
+                    enrollment.studentId(),
+                    enrollmentId,
+                    command.expectedFromClassId())
+                != null) throw new TeachingConflict("TRANSFER_SCHEDULE_CONFLICT");
             approvals.consume(
                 "ENROLLMENT_TRANSFER",
                 schoolId,

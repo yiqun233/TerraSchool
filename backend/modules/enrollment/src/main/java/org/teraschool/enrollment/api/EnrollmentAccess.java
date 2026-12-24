@@ -61,6 +61,8 @@ public interface EnrollmentAccess {
 
   record Discounts(BigDecimal manual, BigDecimal standard, BigDecimal special) {}
 
+  BigDecimal cancelledAmount(UUID enrollmentId);
+
   Discounts discounts(UUID id);
 
   List<UUID> feeItemIds(UUID id);
