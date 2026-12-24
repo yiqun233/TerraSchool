@@ -1045,15 +1045,29 @@ class FinancePeriodTest {
 
   @Test
   void lockingTwiceIsIdempotentAndAudited() throws Exception {
-    lock("2026-07");
-    var again = lock("2026-07");
-    assertThat(again.status()).isEqualTo("LOCKED");
+    var period = "2026-07";
+    var before = lockAuditCount(period);
+    var locked = lock(period);
+    assertThat(locked.status()).isEqualTo("LOCKED");
+    assertThat(lockAuditCount(period)).isEqualTo(before + 1);
+
+    assertThat(lock(period)).isEqualTo(locked);
+    assertThat(lockAuditCount(period)).isEqualTo(before + 1);
+  }
+
+  private long lockAuditCount(String period) throws Exception {
     try (var c = EngineeringTest.admin();
         var s =
-            c.prepareStatement("select count(*) from audit.period_event where period='2026-07'")) {
-      var r = s.executeQuery();
-      r.next();
-      assertThat(r.getLong(1)).isEqualTo(1);
+            c.prepareStatement(
+                "select count(*) from audit.period_event"
+                    + " where tenant_id=? and school_id=? and period=? and action='PERIOD_LOCKED'")) {
+      s.setObject(1, TENANT);
+      s.setObject(2, SCHOOL);
+      s.setString(3, period);
+      try (var r = s.executeQuery()) {
+        r.next();
+        return r.getLong(1);
+      }
     }
   }
 
