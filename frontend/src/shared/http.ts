@@ -9,7 +9,11 @@ export async function csrf() {
   return data;
 }
 export class SessionExpired extends Error {}
-export async function login(values: { username: string; password: string }) {
+export async function login(values: {
+  username: string;
+  password: string;
+  tenantCode?: string;
+}) {
   const token = await csrf();
   const response = await fetch("/api/session/login", {
     method: "POST",

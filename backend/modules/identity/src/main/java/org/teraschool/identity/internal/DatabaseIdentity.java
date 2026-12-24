@@ -29,17 +29,36 @@ public class DatabaseIdentity implements UserDetailsService, CurrentActor {
 
   @Override
   public UserDetails loadUserByUsername(String login) {
+    var scope = LoginScope.current();
+    var code = scope == null ? "" : scope.code();
     var users =
         jdbc.query(
-            "select a.id,a.password_hash,a.credential_version from identity.account a join identity.tenant t on t.id=a.tenant_id where a.login=? and a.active and t.active",
+            """
+      select a.id,a.password_hash,a.credential_version,a.active and t.active,
+             coalesce(l.failures>=5 and l.until_at>now(),false)
+      from identity.account a join identity.tenant t on t.id=a.tenant_id
+      left join identity.login_attempt l on l.account_id=a.id and l.version=a.credential_version
+      where lower(btrim(a.login))=lower(?) and
+        (t.code=? or (?='' and not (select scoped from identity.login_policy)))
+      limit 2
+      """,
             (r, n) ->
                 User.withUsername(r.getString(1) + "~" + r.getLong(3))
                     .password(r.getString(2))
+                    .disabled(!r.getBoolean(4))
+                    .accountLocked(r.getBoolean(5))
                     .authorities("AUTHENTICATED")
                     .build(),
-            login);
+            login.strip(),
+            code,
+            code);
     if (users.size() != 1) throw new UsernameNotFoundException("账号或凭据无效");
-    return users.getFirst();
+    var user = users.getFirst();
+    if (scope != null) {
+      var key = user.getUsername().split("~");
+      scope.resolved(UUID.fromString(key[0]), Long.parseLong(key[1]));
+    }
+    return user;
   }
 
   private record Snapshot(

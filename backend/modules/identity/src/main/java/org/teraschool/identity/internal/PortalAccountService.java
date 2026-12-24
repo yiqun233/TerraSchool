@@ -165,8 +165,8 @@ public class PortalAccountService implements PortalAccountCommands {
     var login = value.strip();
     if (login.isEmpty()
         || login.length() > 150
-        || login.codePoints().anyMatch(Character::isISOControl))
-      throw new IllegalArgumentException("登录名须为1到150字符且不含控制字符");
+        || org.teraschool.identity.api.LoginScope.invalidName(login))
+      throw new IllegalArgumentException("登录名须为1到150字符且不含空格或不可见字符");
     return login;
   }
 

@@ -42,6 +42,9 @@ class WebSecurity {
     this.loginEvents = loginEvents;
   }
 
+  @org.springframework.beans.factory.annotation.Value("${teraschool.login.default-code:}")
+  private String defaultCode;
+
   @Bean
   PasswordEncoder encoder() {
     return PasswordEncoderFactories.createDelegatingPasswordEncoder();
@@ -55,6 +58,34 @@ class WebSecurity {
                     .permitAll()
                     .anyRequest()
                     .authenticated())
+        .addFilterBefore(
+            new org.springframework.web.filter.OncePerRequestFilter() {
+              @Override
+              protected void doFilterInternal(
+                  jakarta.servlet.http.HttpServletRequest request,
+                  jakarta.servlet.http.HttpServletResponse response,
+                  jakarta.servlet.FilterChain chain)
+                  throws java.io.IOException, jakarta.servlet.ServletException {
+                var codes = request.getParameterValues("tenantCode");
+                String code = codes == null ? defaultCode : codes.length == 1 ? codes[0] : "!";
+                code = code.strip().toLowerCase(java.util.Locale.ROOT);
+                if (codes != null && code.isEmpty()) code = "!";
+                org.teraschool.identity.api.LoginScope.begin(code);
+                try {
+                  chain.doFilter(request, response);
+                } finally {
+                  org.teraschool.identity.api.LoginScope.end();
+                }
+              }
+
+              @Override
+              protected boolean shouldNotFilter(jakarta.servlet.http.HttpServletRequest request) {
+                return !"POST".equals(request.getMethod())
+                    || !request.getRequestURI().endsWith("/api/session/login");
+              }
+            },
+            org.springframework.security.web.authentication.UsernamePasswordAuthenticationFilter
+                .class)
         .formLogin(
             f ->
                 f.loginProcessingUrl("/api/session/login")
@@ -127,7 +158,7 @@ class WebSecurity {
   /**
    * 记录成功的员工登录。
    *
-   * <p>登录名本身全局唯一，认证通过后的 principal 形如“账号id~凭据版本”，这里只取账号 id；租户与登录名由日志服务按账号回读。 强制改密不是登录失败：它在后续过滤器里以
+   * <p>认证通过后的 principal 形如“账号id~凭据版本”，这里只取账号 id；租户与登录名由日志服务按账号回读。 强制改密不是登录失败：它在后续过滤器里以
    * PASSWORD_CHANGE_REQUIRED 拒绝业务接口，并由 RejectedRequestAudit 留痕，因此不写登录事件。
    */
   private void recordLoginSuccess(

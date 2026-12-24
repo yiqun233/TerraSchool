@@ -4,6 +4,7 @@ import { signIn } from "./session";
 import styles from "./auth.module.css";
 
 interface Credentials {
+  tenantCode?: string;
   username: string;
   password: string;
 }
@@ -20,6 +21,9 @@ export function LoginPage({
   onSignedIn: () => void;
   notice?: string;
 }) {
+  const dedicatedCode = new URLSearchParams(window.location.search).get(
+    "tenantCode",
+  );
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState("");
 
@@ -27,7 +31,11 @@ export function LoginPage({
     setSubmitting(true);
     setError("");
     try {
+      const tenantCode = (dedicatedCode ?? values.tenantCode ?? "").trim();
+      if (dedicatedCode !== null && !tenantCode)
+        throw new Error("机构入口无效，请检查链接");
       await signIn({
+        ...(tenantCode ? { tenantCode } : {}),
         username: values.username.trim(),
         password: values.password,
       });
@@ -70,6 +78,19 @@ export function LoginPage({
           requiredMark={false}
           onFinish={(values) => void submit(values)}
         >
+          <Form.Item
+            name="tenantCode"
+            label="机构短码"
+            initialValue={dedicatedCode ?? ""}
+          >
+            <Input
+              autoComplete="organization"
+              maxLength={24}
+              readOnly={dedicatedCode !== null}
+              placeholder="多机构登录请填写机构短码"
+              size="large"
+            />
+          </Form.Item>
           <Form.Item
             name="username"
             label="登录名"

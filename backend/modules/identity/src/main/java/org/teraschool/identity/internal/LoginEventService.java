@@ -64,11 +64,6 @@ public class LoginEventService implements LoginEventQueries, LoginEventRecorder 
     record(null, value, false, failureCode, ip, userAgent);
   }
 
-  /**
-   * 失败记录要按登录名反查租户：登录名全局唯一，但失败时还没有租户上下文。
-   *
-   * <p>未知登录名查不到租户，无法满足 tenant_id 非空与行级安全，只能跳过持久化；这次尝试仍由 RejectedRequestAudit 写入操作失败审计。
-   */
   private void record(
       UUID accountId,
       String login,
@@ -77,6 +72,13 @@ public class LoginEventService implements LoginEventQueries, LoginEventRecorder 
       String ip,
       String userAgent) {
     try {
+      var scope = org.teraschool.identity.api.LoginScope.current();
+      if (scope != null) {
+        if (scope.account() == null) return;
+        accountId = scope.account();
+        identity.queryForList(
+            "select identity.login_result(?,?,?)", accountId, scope.version(), succeeded);
+      }
       var account = accountId == null ? findByLogin(login) : findById(accountId);
       if (account == null) {
         log.warn("LOGIN_EVENT_SKIPPED login={} 账号不存在，无法确定租户", login == null ? "-" : login);
@@ -112,15 +114,13 @@ public class LoginEventService implements LoginEventQueries, LoginEventRecorder 
 
   private Account findByLogin(String login) {
     if (login == null || login.isBlank()) return null;
-    return identity
-        .query(
-            "select id,tenant_id,login from identity.account where login=?",
+    var matches =
+        identity.query(
+            "select id,tenant_id,login from identity.account where login=? and not (select scoped from identity.login_policy)",
             (r, n) ->
                 new Account(r.getObject(1, UUID.class), r.getObject(2, UUID.class), r.getString(3)),
-            login)
-        .stream()
-        .findFirst()
-        .orElse(null);
+            login);
+    return matches.size() == 1 ? matches.getFirst() : null;
   }
 
   private Account findById(UUID id) {

@@ -47,7 +47,9 @@ class TenantProvisioning {
         || name.codePoints().anyMatch(Character::isISOControl))
       throw new IllegalArgumentException("机构名称需在 1～100 字符且不含控制字符");
     var login = request.adminLogin() == null ? "" : request.adminLogin().strip();
-    if (login.length() < 3 || login.length() > 60)
+    if (login.length() < 3
+        || login.length() > 60
+        || org.teraschool.identity.api.LoginScope.invalidName(login))
       throw new IllegalArgumentException("管理员登录名需在 3～60 字符");
     var password = request.adminPassword() == null ? "" : request.adminPassword();
     if (password.length() < MIN_PASSWORD) throw new IllegalArgumentException("初始密码至少 12 位");
@@ -83,7 +85,7 @@ class TenantProvisioning {
               code);
       return rows.getFirst();
     } catch (org.springframework.dao.DuplicateKeyException duplicate) {
-      // identity.account.login 全局唯一：登录名被占用时给出稳定业务码。
+      // 登录名被占用时给出稳定业务码。
       throw new ProvisioningConflict("ADMIN_LOGIN_TAKEN");
     } catch (org.springframework.dao.DataAccessException error) {
       var message = error.getMostSpecificCause().getMessage();

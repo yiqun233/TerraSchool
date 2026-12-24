@@ -108,8 +108,8 @@ public class AccountLifecycleService {
           String login = input.login().strip();
           if (login.isEmpty()
               || login.length() > 150
-              || login.codePoints().anyMatch(Character::isISOControl))
-            throw new IllegalArgumentException("登录名须为1到150字符且不含控制字符");
+              || org.teraschool.identity.api.LoginScope.invalidName(login))
+            throw new IllegalArgumentException("登录名须为1到150字符且不含空格或不可见字符");
           String hash = password(input.password());
           UUID id;
           try {
@@ -249,8 +249,8 @@ public class AccountLifecycleService {
           String login = input.login().strip();
           if (login.isEmpty()
               || login.length() > 150
-              || login.codePoints().anyMatch(Character::isISOControl))
-            throw new IllegalArgumentException("登录名须为1到150字符且不含控制字符");
+              || org.teraschool.identity.api.LoginScope.invalidName(login))
+            throw new IllegalArgumentException("登录名须为1到150字符且不含空格或不可见字符");
           if (login.equals(before.login())) return before;
           try {
             if (sql.execute(
@@ -317,8 +317,10 @@ public class AccountLifecycleService {
           }
           // 原登录名转入可复用状态：归档行不再占用历史名，新账号可以重新申请。
           sql.execute(
-              "update identity.account_login_history set released_at=CURRENT_TIMESTAMP,released_by=? where login=? and released_at is null",
+              "update identity.account_login_history set released_at=CURRENT_TIMESTAMP,released_by=? where tenant_id=? and account_id=? and lower(btrim(login))=lower(btrim(?)) and released_at is null",
               actor.accountId(),
+              actor.tenantId(),
+              id,
               before.login());
           if (!authorization.hasFullAdministrator())
             throw new AuthorizationConflict("LAST_AUTHORIZATION_ADMINISTRATOR");
@@ -346,7 +348,7 @@ public class AccountLifecycleService {
     if (value == null || value.isBlank()) return null;
     String text = value.strip();
     if (text.length() > 200 || text.codePoints().anyMatch(Character::isISOControl))
-      throw new IllegalArgumentException("撤销原因不得超过200字符且不含控制字符");
+      throw new IllegalArgumentException("撤销原因不得超过200字符且不含空格或不可见字符");
     return text;
   }
 

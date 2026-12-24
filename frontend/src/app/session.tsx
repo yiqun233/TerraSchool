@@ -155,7 +155,11 @@ export function endSession(client: QueryClient, tenantId: string) {
 }
 
 /** 登录：成功后清空旧缓存与旧品牌，避免上一个身份的请求或颜色回灌。 */
-export async function signIn(values: { username: string; password: string }) {
+export async function signIn(values: {
+  username: string;
+  password: string;
+  tenantCode?: string;
+}) {
   await login(values);
   rememberSchool("");
   clearBrandingCache();

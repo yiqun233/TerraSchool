@@ -170,10 +170,16 @@ class LoginEventTest {
   }
 
   HttpResponse<String> login(HttpClient client, String login, String password) throws Exception {
+    return login(client, login, password, null);
+  }
+
+  HttpResponse<String> login(HttpClient client, String login, String password, String code)
+      throws Exception {
     var mapper = JsonMapper.builder().build();
     var csrf = mapper.readTree(get(client, "/api/session/csrf").body());
     var body =
-        "username="
+        (code == null ? "" : "tenantCode=" + code + "&")
+            + "username="
             + URLEncoder.encode(login, StandardCharsets.UTF_8)
             + "&password="
             + URLEncoder.encode(password, StandardCharsets.UTF_8)
@@ -422,5 +428,32 @@ class LoginEventTest {
     // 跨校查看学校范围之外的审计日志：403。
     assertThat(get(viewer, "/api/audit/login-events?schoolId=" + OTHER_SCHOOL).statusCode())
         .isEqualTo(403);
+  }
+
+  @Test
+  void tenantCodeScopesLoginAndLock() throws Exception {
+    var code =
+        rows("select code from identity.tenant where id=?", TENANT)
+            .getFirst()
+            .get("code")
+            .toString();
+    var id = UUID.randomUUID();
+    var name = loginName(id);
+    update(
+        "insert into identity.account(id,tenant_id,login,password_hash) select ?,tenant_id,?,password_hash from identity.account where id=?",
+        id,
+        name,
+        EMP1);
+    assertThat(login(client(), name, EMP1_PASSWORD, "invalid-code").statusCode()).isEqualTo(401);
+    assertThat(rows("select * from identity.login_event where account_id=?", id)).isEmpty();
+    assertThat(
+            login(client(), name.toUpperCase(java.util.Locale.ROOT), EMP1_PASSWORD, code)
+                .statusCode())
+        .isEqualTo(204);
+    for (int n = 0; n < 5; n++)
+      assertThat(login(client(), name, "wrong", code).statusCode()).isEqualTo(401);
+    assertThat(login(client(), name, EMP1_PASSWORD, code).statusCode()).isEqualTo(401);
+    update("update identity.account set credential_version=credential_version+1 where id=?", id);
+    assertThat(login(client(), name, EMP1_PASSWORD, code).statusCode()).isEqualTo(204);
   }
 }
