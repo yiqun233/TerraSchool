@@ -1,5 +1,5 @@
 import { expect, it, vi } from "vitest";
-import { render, screen, waitFor } from "@testing-library/react";
+import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import {
@@ -166,6 +166,11 @@ it("确认已付必须填写凭据并携带版本", async () => {
   expect(post).not.toHaveBeenCalled();
   const reference = screen.getByLabelText("支付凭据");
   await user.type(reference, "CASH-2026-0001");
+  await user.click(screen.getByRole("button", { name: /保存支付结果/ }));
+  expect(post).not.toHaveBeenCalled();
+  fireEvent.change(screen.getByLabelText("实际付款时间（上海）"), {
+    target: { value: "2026-01-31T23:59:59" },
+  });
   csrf.mockResolvedValue({ headerName: "X-CSRF-TOKEN", token: "test" });
   post.mockResolvedValue({ response: { ok: true, status: 200 }, data: {} });
   await user.click(screen.getByRole("button", { name: /保存支付结果/ }));
@@ -173,6 +178,7 @@ it("确认已付必须填写凭据并携带版本", async () => {
   expect(post.mock.calls[0][1].body).toEqual({
     expectedVersion: 3,
     reference: "CASH-2026-0001",
+    paidAt: "2026-01-31T23:59:59+08:00",
   });
   expect(done).toHaveBeenCalled();
 });

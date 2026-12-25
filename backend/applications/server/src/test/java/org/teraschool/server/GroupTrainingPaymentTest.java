@@ -547,7 +547,11 @@ class GroupTrainingPaymentTest {
               () ->
                   funds.confirmCashRefundPaid(
                       r.id(),
-                      new ConfirmCashRefund(unknown.version(), "回执-" + r.id(), "VERIFIED_PAID")));
+                      new ConfirmCashRefund(
+                          unknown.version(),
+                          "回执-" + r.id(),
+                          "VERIFIED_PAID",
+                          java.time.OffsetDateTime.now())));
       assertThat(paid.status()).isEqualTo("PAID");
     }
     var summary = asActor(OPS, () -> groupQueries.groupReturnPreview(room, member, "0"));

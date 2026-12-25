@@ -694,7 +694,10 @@ class ApprovalWorkbenchTest {
                     null,
                     null,
                     null,
-                    "CASH_REFUND".equals(action) ? "家长" : null)));
+                    "CASH_REFUND".equals(action) ? "家长" : null,
+                    "REFUND_HOURS".equals(action) ? "2" : null,
+                    null,
+                    null)));
   }
 
   private ApprovalRequestView approve(ApprovalRequestView request) {

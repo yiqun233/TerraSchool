@@ -195,9 +195,36 @@ class RefundPolicyTest {
                     hours,
                     "部分退课",
                     switch (hours) {
-                      case "10.00" -> approvedAction(enrollment, "1000", "REFUND_HOURS");
-                      case "6.00" -> approvedAction(enrollment, "480", "REFUND_HOURS");
-                      case "9.00" -> approvedAction(enrollment, "720", "REFUND_HOURS");
+                      case "10.00" ->
+                          RefundFixture.approved(
+                              refundApprovals,
+                              TENANT,
+                              SCHOOL,
+                              enrollment.id(),
+                              "1000",
+                              "REFUND_HOURS",
+                              null,
+                              hours);
+                      case "6.00" ->
+                          RefundFixture.approved(
+                              refundApprovals,
+                              TENANT,
+                              SCHOOL,
+                              enrollment.id(),
+                              "480",
+                              "REFUND_HOURS",
+                              null,
+                              hours);
+                      case "9.00" ->
+                          RefundFixture.approved(
+                              refundApprovals,
+                              TENANT,
+                              SCHOOL,
+                              enrollment.id(),
+                              "720",
+                              "REFUND_HOURS",
+                              null,
+                              hours);
                       default -> null;
                     })));
   }

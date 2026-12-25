@@ -137,12 +137,38 @@ public class ApprovalService
           + " where ar2.tenant_id=r.tenant_id and ar2.account_id=? and ar2.school_id=r.school_id"
           + " and rl.action='APPROVAL_DECIDE' and rl.effect='ALLOW')))))";
 
+  private static final java.util.Map<String, String> FEE_DUTIES =
+      java.util.Map.of(
+          "SERVICE_FEE_BUSINESS_CONFIRM", "业务负责人确认",
+          "SERVICE_FEE_REVIEW", "服务费复核",
+          "SERVICE_FEE_FINANCE_APPROVE", "财务审核",
+          "SERVICE_FEE_FINANCE_SUPERVISE", "第三方财务主管审批");
+
+  private String pendingFor(UUID actor, Collection<UUID> schools, List<Object> args) {
+    for (int i = 0; i < 4; i++) args.add(actor);
+    var condition = new StringBuilder(PENDING_PREDICATE);
+    condition.append(
+        " and not exists(select 1 from approval.request_stage fs where fs.request_id=r.id and fs.stage_number=r.current_stage and fs.required_action is not null and (r.requested_by=? or exists(select 1 from approval.request_stage prev where prev.request_id=r.id and prev.decided_by=?) or not (false");
+    args.add(actor);
+    args.add(actor);
+    for (var school : schools) {
+      if (!authorization.hasActionAtSchool(actor, "APPROVAL_DECIDE", school)) continue;
+      for (var duty : FEE_DUTIES.keySet()) {
+        if (!authorization.hasActionAtSchool(actor, duty, school)) continue;
+        condition.append(" or (r.school_id=? and fs.required_action=?)");
+        args.add(school);
+        args.add(duty);
+      }
+    }
+    return condition.append(")))").toString();
+  }
+
   private static final String ROW_SELECT =
       "select r.id,r.school_id,r.action,r.enrollment_id,s.name as student_name,r.amount,r.reason,"
           + "r.status,r.requested_by,ra.login as requested_by_name,r.decided_by,"
           + "da.login as decided_by_name,r.decision_note,r.used_at,r.version,r.created_at,"
           + "r.requested_until,r.requested_from,r.current_stage,r.stage_count,r.policy_version,r.promotion_id,"
-          + "r.coupon_code,r.trial_request_id,cr.name as current_role_name,ca.login as current_account_name,"
+          + "r.coupon_code,r.trial_request_id,cs.required_action,cr.name as current_role_name,ca.login as current_account_name,"
           + "(select rr.read_at from approval.request_read rr where rr.tenant_id=r.tenant_id"
           + " and rr.request_id=r.id and rr.account_id=?) as read_at";
   private static final String ROW_FROM =
@@ -932,6 +958,8 @@ public class ApprovalService
     var subject = trial ? trialRequestId : enrollmentId;
     var requestedHours =
         command.requestedHours() == null ? null : amount(command.requestedHours(), "申请课时", false);
+    if ("REFUND_HOURS".equals(action) && requestedHours == null)
+      throw new IllegalArgumentException("退课必须填写申请课时");
     if (requestedHours != null && !"REFUND_HOURS".equals(action))
       throw new IllegalArgumentException("仅退课审批填写课时");
     var baseFingerprint =
@@ -1074,8 +1102,10 @@ public class ApprovalService
               "SERVICE_FEE_REFUND".equals(action)
                   ? feeReview(command, enrollmentId, amount, reason)
                   : null;
-          if (feeReview != null && feeReview.special())
-            stages.add(new ApprovalPolicyStage(null, null));
+          if (feeReview != null) {
+            if (feeReview.fulfilled()) stages.add(0, new ApprovalPolicyStage(null, null));
+            if (feeReview.special()) stages.add(new ApprovalPolicyStage(null, null));
+          }
           if (destination != null) stages.add(new ApprovalPolicyStage(null, null));
           sql.execute(
               "insert into approval.request(id,tenant_id,school_id,action,enrollment_id,amount,reason,"
@@ -1115,8 +1145,8 @@ public class ApprovalService
             var stage = stages.get(index);
             sql.execute(
                 "insert into approval.request_stage(tenant_id,request_id,stage_number,target_role_id,"
-                    + "target_account_id,condition_operator,condition_amount,department_ids)"
-                    + " values (?,?,?,?,?,?,?,cast(? as uuid[]))",
+                    + "target_account_id,condition_operator,condition_amount,department_ids,required_action)"
+                    + " values (?,?,?,?,?,?,?,cast(? as uuid[]),?)",
                 apply.tenantId(),
                 id,
                 index + 1,
@@ -1126,9 +1156,10 @@ public class ApprovalService
                 stage.conditionAmount() == null
                     ? null
                     : amount(stage.conditionAmount(), "节点金额阈值", false),
-                uuidArrayText(stage.departmentIds()));
+                uuidArrayText(stage.departmentIds()),
+                feeReview == null ? null : feeReview.requiredAction(index, stages.size()));
           }
-          if ((stages.size() > 1 || stages.get(0).roleId() != null)
+          if ((feeReview != null || stages.size() > 1 || stages.get(0).roleId() != null)
               && uncoveredStage(id, schoolId, approvers(apply.tenantId(), schoolId)) > 0)
             throw new ApprovalConflict("APPROVAL_STAGE_NO_APPROVER");
           sql.execute(
@@ -1196,7 +1227,7 @@ public class ApprovalService
           var stageNumber = row.get("current_stage", Integer.class);
           var stage =
               sql.fetchOne(
-                  "select id,target_role_id,target_account_id,status from approval.request_stage"
+                  "select id,target_role_id,target_account_id,status,required_action from approval.request_stage"
                       + " where request_id=? and stage_number=? for update",
                   id,
                   stageNumber);
@@ -1217,14 +1248,19 @@ public class ApprovalService
                   .requireActionInTransaction("REFUND_RECONCILE")
                   .schools()
                   .contains(schoolId)) throw new AccessDeniedException("变更退款去向需要本校退款对账权限");
-          if (stageNumber.equals(row.get("stage_count", Integer.class))
-              && "SERVICE_FEE_REFUND".equals(row.get("action"))
-              && sql.fetchOne("select 1 from approval.request where id=? and fee_exception", id)
-                  != null
-              && !actors
-                  .requireActionInTransaction("SERVICE_FEE_REVIEW")
-                  .schools()
-                  .contains(schoolId)) throw new AccessDeniedException("项目例外须由本校服务费复核人员审批");
+          if ("APPROVED".equals(decision)) {
+            if ("REFUND_HOURS".equals(row.get("action")) && row.get("requested_hours") == null)
+              throw new ApprovalConflict("APPROVAL_MISMATCH");
+
+            if ("SERVICE_FEE_REFUND".equals(row.get("action"))
+                && stageNumber.equals(row.get("stage_count", Integer.class))
+                && stage.get("required_action") == null)
+              throw new ApprovalConflict("APPROVAL_MISMATCH");
+          }
+          String requiredAction = stage.get("required_action", String.class);
+          if (requiredAction != null
+              && !actors.requireActionInTransaction(requiredAction).schools().contains(schoolId))
+            throw new AccessDeniedException("无本校项目退费节点所需岗位权限");
           var stageStatus = decision.equals("APPROVED") ? "APPROVED" : "REJECTED";
           var stageUpdated =
               sql.execute(
@@ -1495,6 +1531,9 @@ public class ApprovalService
                   command.target().accountId(),
                   current.get("id", UUID.class));
           if (updated != 1) throw new ApprovalConflict("VERSION_CONFLICT");
+          if ("SERVICE_FEE_REFUND".equals(request.get("action"))
+              && uncoveredStage(id, schoolId, approvers(manager.tenantId(), schoolId)) > 0)
+            throw new ApprovalConflict("APPROVAL_STAGE_NO_APPROVER");
           int requestUpdated =
               sql.execute(
                   "update approval.request set version=version+1 where id=? and status='PENDING' and version=?",
@@ -1557,7 +1596,7 @@ public class ApprovalService
   private void verifyHours(UUID id, BigDecimal hours) {
     if (id != null
         && sql.fetchOne(
-                "select 1 from approval.request where id=? and requested_hours is not null and requested_hours<>?",
+                "select 1 from approval.request where id=? and requested_hours is distinct from ?",
                 id,
                 hours)
             != null) throw new ApprovalConflict("APPROVAL_MISMATCH");
@@ -1616,6 +1655,12 @@ public class ApprovalService
       throw new ApprovalConflict("APPROVAL_MISMATCH");
     if (row.get("used_at", java.time.OffsetDateTime.class) != null)
       throw new ApprovalConflict("APPROVAL_ALREADY_USED");
+    if ("SERVICE_FEE_REFUND".equals(action)
+        && sql.fetchOne(
+                "select 1 from approval.request_stage where request_id=? and stage_number=? and required_action in ('SERVICE_FEE_FINANCE_APPROVE','SERVICE_FEE_FINANCE_SUPERVISE')",
+                approvalId,
+                row.get("stage_count"))
+            == null) throw new ApprovalConflict("APPROVAL_MISMATCH");
     if ("ENROLLMENT_DISCOUNT".equals(action))
       verifySnapshot(approvalId, action, enrollmentId, null, null);
     int updated =
@@ -1831,17 +1876,12 @@ public class ApprovalService
     var owners = new java.util.HashMap<UUID, Integer>();
     for (var stage :
         sql.fetch(
-            "select s.stage_number,s.target_account_id,s.target_role_id,r.stage_count,r.fee_exception,r.destination_review,r.requested_by from approval.request r join approval.request_stage s on s.request_id=r.id where r.id=? and s.stage_number>=r.current_stage order by s.stage_number",
+            "select s.stage_number,s.target_account_id,s.target_role_id,s.required_action,r.stage_count,r.fee_exception,r.destination_review,r.requested_by from approval.request r join approval.request_stage s on s.request_id=r.id where r.id=? and s.stage_number>=r.current_stage order by s.stage_number",
             request)) {
       var number = stage.get("stage_number", Integer.class);
-      String extra =
-          !number.equals(stage.get("stage_count"))
-              ? null
-              : Boolean.TRUE.equals(stage.get("fee_exception"))
-                  ? "SERVICE_FEE_REVIEW"
-                  : Boolean.TRUE.equals(stage.get("destination_review"))
-                      ? "REFUND_RECONCILE"
-                      : null;
+      String extra = stage.get("required_action", String.class);
+      if (number.equals(stage.get("stage_count"))
+          && Boolean.TRUE.equals(stage.get("destination_review"))) extra = "REFUND_RECONCILE";
       excluded.add(stage.get("requested_by", UUID.class));
       options.add(eligible(stage, candidates, school, excluded, extra));
       if (!allocate(options.size() - 1, options, owners, new java.util.HashSet<>())) return number;
@@ -1922,17 +1962,14 @@ public class ApprovalService
         () -> {
           var args = new ArrayList<Object>();
           var in = inClause(scope.readableSchoolIds(), args);
-          args.add(scope.accountId());
-          args.add(scope.accountId());
-          args.add(scope.accountId());
-          args.add(scope.accountId());
+          var pending = pendingFor(scope.accountId(), scope.readableSchoolIds(), args);
           args.add(scope.accountId());
           var row =
               sql.fetchOne(
                   "select count(*) as n from approval.request r where r.school_id in ("
                       + in
                       + ")"
-                      + PENDING_PREDICATE
+                      + pending
                       + " and not exists(select 1 from approval.request_read rr where"
                       + " rr.tenant_id=r.tenant_id and rr.request_id=r.id and rr.account_id=?)",
                   args.toArray());
@@ -2618,11 +2655,7 @@ public class ApprovalService
         args.add(accountId);
       }
       case "PENDING" -> {
-        where.append(PENDING_PREDICATE);
-        args.add(accountId);
-        args.add(accountId);
-        args.add(accountId);
-        args.add(accountId);
+        where.append(pendingFor(accountId, List.of(filter.schoolId()), args));
       }
       case "DECIDED" -> {
         where.append(
@@ -2691,6 +2724,8 @@ public class ApprovalService
     var roleName = row.get("current_role_name", String.class);
     var accountName = row.get("current_account_name", String.class);
     var approver = roleName == null ? accountName : roleName;
+    String duty = row.get("required_action", String.class);
+    if (duty != null) approver = FEE_DUTIES.get(duty) + (approver == null ? "" : " · " + approver);
     return new ApprovalWorkbenchRow(
         row.get("id", UUID.class),
         row.get("school_id", UUID.class),
@@ -3331,7 +3366,7 @@ public class ApprovalService
       String body) {
     var stage =
         sql.fetchOne(
-            "select target_role_id,target_account_id from approval.request_stage"
+            "select target_role_id,target_account_id,required_action from approval.request_stage"
                 + " where request_id=? and stage_number=?",
             requestId,
             stageNumber);
@@ -3343,11 +3378,27 @@ public class ApprovalService
     if (stage != null) {
       var targetAccount = stage.get("target_account_id", UUID.class);
       var targetRole = stage.get("target_role_id", UUID.class);
-      if (targetAccount != null) {
+      if (stage.get("required_action") != null) {
+        var excluded =
+            new java.util.HashSet<>(
+                sql.fetch(
+                        "select decided_by from approval.request_stage where request_id=? and status='APPROVED'",
+                        requestId)
+                    .getValues("decided_by", UUID.class));
+        excluded.add(requesterId);
+        todoAccounts.addAll(
+            eligible(
+                stage,
+                approvers(tenantId, schoolId),
+                schoolId,
+                excluded,
+                stage.get("required_action", String.class)));
+        accounts.addAll(todoAccounts);
+      } else if (targetAccount != null) {
         accounts.add(targetAccount);
         todoAccounts.add(targetAccount);
       }
-      if (targetRole != null) {
+      if (targetRole != null && stage.get("required_action") == null) {
         roles.add(targetRole);
         todoRoles.add(targetRole);
       }
@@ -3593,7 +3644,15 @@ public class ApprovalService
         Map.of("campaignVersion", version, "net", enrollments.require(enrollment).netAmount()));
   }
 
-  private record FeeReview(boolean special, String reason) {}
+  private record FeeReview(boolean special, boolean fulfilled, boolean thirdParty, String reason) {
+    String requiredAction(int index, int size) {
+      if (fulfilled && index == 0) return "SERVICE_FEE_BUSINESS_CONFIRM";
+      if (index == size - 1)
+        return thirdParty ? "SERVICE_FEE_FINANCE_SUPERVISE" : "SERVICE_FEE_FINANCE_APPROVE";
+      if (special && index == size - 2) return "SERVICE_FEE_REVIEW";
+      return null;
+    }
+  }
 
   private FeeReview feeReview(
       CreateApprovalRequest command, UUID id, BigDecimal requested, String reason) {
@@ -3631,6 +3690,8 @@ public class ApprovalService
     }
     return new FeeReview(
         special,
+        fee != null && fee.fulfilled(),
+        "THIRD_PARTY".equals(policy),
         text(
             label
                 + (extra ? " · 附带消费" : "")

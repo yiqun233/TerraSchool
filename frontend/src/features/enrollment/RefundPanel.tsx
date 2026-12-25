@@ -64,6 +64,7 @@ function useRefundApprovals(
         (item) =>
           item.enrollmentId === enrollmentId &&
           item.action === action &&
+          (action !== "REFUND_HOURS" || !!item.requestedHours) &&
           !item.usedAt,
       );
     },
@@ -438,6 +439,31 @@ export function RefundPanel({
                 },
                 { title: "凭据", dataIndex: "reference" },
                 {
+                  title: "实际付款（上海）",
+                  dataIndex: "paidAt",
+                  render: (
+                    value: string | undefined,
+                    record: CashRefundView,
+                  ) =>
+                    value && !record.confirmedAt
+                      ? "历史时间待核实"
+                      : value
+                        ? new Date(value).toLocaleString("zh-CN", {
+                            timeZone: "Asia/Shanghai",
+                          })
+                        : "—",
+                },
+                {
+                  title: "确认入账（上海）",
+                  dataIndex: "confirmedAt",
+                  render: (value?: string) =>
+                    value
+                      ? new Date(value).toLocaleString("zh-CN", {
+                          timeZone: "Asia/Shanghai",
+                        })
+                      : "—",
+                },
+                {
                   title: "操作",
                   key: "actions",
                   render: (_: unknown, refund: CashRefundView) => (
@@ -719,7 +745,7 @@ export function CancelHoursModal({
             : code === "REFUND_SOURCE_UNCLEAR"
               ? "历史消费或退课无法归属课程，请交财务复核。"
               : code?.startsWith("APPROVAL_")
-                ? "请核对审批单的申请人、金额和审批状态。"
+                ? "请核对审批单的原课程、课时、金额及状态。历史审批单缺少课时时须核实后重新申请。"
                 : "请核对可退课时、退费上限及重复请求。",
         );
         return;
@@ -1140,6 +1166,14 @@ export function ConfirmPaidModal({
           body: {
             expectedVersion: refund.version,
             reference: values.reference,
+            paidAt:
+              !executing &&
+              ["PAID", "VERIFIED_PAID"].includes(values.result) &&
+              values.paidAt
+                ? values.paidAt.replace(/\.000$/, "") +
+                  (values.paidAt.length === 16 ? ":00" : "") +
+                  "+08:00"
+                : undefined,
             result: executing
               ? "EXECUTE"
               : values.result === "PAID"
@@ -1151,11 +1185,13 @@ export function ConfirmPaidModal({
       if (response.status === 409) {
         const code = (error as { code?: string } | undefined)?.code;
         onError(
-          code === "REFUND_ROLE_CONFLICT"
-            ? "本单岗位冲突，请更换独立经办人或确认人。"
-            : code === "PERIOD_LOCKED"
-              ? "付款所属月份已锁定。"
-              : "状态已变化，请刷新核对，切勿重复付款。",
+          code === "REFUND_PAYMENT_TIME_INVALID"
+            ? "实付时间不得早于本次执行登记或晚于当前时间，请核对回单。"
+            : code === "REFUND_ROLE_CONFLICT"
+              ? "本单岗位冲突，请更换独立经办人或确认人。"
+              : code === "PERIOD_LOCKED"
+                ? "付款所属月份已锁定。"
+                : "状态已变化，请刷新核对，切勿重复付款。",
         );
         return;
       }
@@ -1222,6 +1258,25 @@ export function ConfirmPaidModal({
                     ]
               }
             />
+          </Form.Item>
+        )}
+        {!executing && (
+          <Form.Item noStyle shouldUpdate>
+            {({ getFieldValue }) =>
+              ["PAID", "VERIFIED_PAID"].includes(getFieldValue("result")) ? (
+                <Form.Item
+                  name="paidAt"
+                  label="实际付款时间（上海）"
+                  preserve={false}
+                  rules={[
+                    { required: true, message: "请按支付回单填写实际付款时间" },
+                  ]}
+                  extra="按实付月份入账。跨月核实时请填写原回单时间。"
+                >
+                  <Input type="datetime-local" step={1} disabled={busy} />
+                </Form.Item>
+              ) : null
+            }
           </Form.Item>
         )}
         <Form.Item

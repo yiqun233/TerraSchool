@@ -267,7 +267,10 @@ class ApprovalWorkflowTest {
                     null,
                     null,
                     null,
-                    "CASH_REFUND".equals(action) ? "家长" : null)));
+                    "CASH_REFUND".equals(action) ? "家长" : null,
+                    "REFUND_HOURS".equals(action) ? "2" : null,
+                    null,
+                    null)));
   }
 
   private CreateApprovalRequest deferCommand(UUID requestId, UUID enrollmentId, String until) {
@@ -336,6 +339,33 @@ class ApprovalWorkflowTest {
         .hasMessage("APPROVAL_REQUIRED");
     // 50 元低于阈值：免审批。
     assertThat(refund(enrollment, "0.50", null).amount()).isEqualTo("50.00");
+  }
+
+  @Test
+  void refundHoursAreRequiredOnSubmissionAndCannotBeChangedOrLost() throws Exception {
+    var enrollment = paidEnrollment(freshStudent());
+    policy("REFUND_HOURS", "0");
+    assertThatThrownBy(
+            () ->
+                asActor(
+                    APPLICANT,
+                    () ->
+                        approvalCommands.request(
+                            new CreateApprovalRequest(
+                                UUID.randomUUID(),
+                                enrollment.id(),
+                                "REFUND_HOURS",
+                                "200",
+                                "缺少课时",
+                                null))))
+        .isInstanceOf(IllegalArgumentException.class)
+        .hasMessageContaining("课时");
+    var approved = approve(request(enrollment, "REFUND_HOURS", "200"));
+    assertThatThrownBy(() -> refund(enrollment, "1", approved.id()))
+        .hasMessage("APPROVAL_MISMATCH");
+    update("update approval.request set requested_hours=null where id=?", approved.id());
+    assertThatThrownBy(() -> refund(enrollment, "2", approved.id()))
+        .hasMessage("APPROVAL_MISMATCH");
   }
 
   @Test

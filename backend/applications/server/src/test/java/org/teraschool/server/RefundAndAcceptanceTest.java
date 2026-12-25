@@ -258,7 +258,9 @@ class RefundAndAcceptanceTest {
         OPS,
         () ->
             funds.confirmCashRefundPaid(
-                executing.id(), new ConfirmCashRefund(executing.version(), reference)));
+                executing.id(),
+                new ConfirmCashRefund(
+                    executing.version(), reference, null, java.time.OffsetDateTime.now())));
   }
 
   CashRefundView executePayment(CashRefundView refund, UUID actor) {
@@ -305,7 +307,9 @@ class RefundAndAcceptanceTest {
                     confirmer,
                     () ->
                         funds.confirmCashRefundPaid(
-                            task.id(), new ConfirmCashRefund(retry.version(), "支付成功")))
+                            task.id(),
+                            new ConfirmCashRefund(
+                                retry.version(), "支付成功", null, java.time.OffsetDateTime.now())))
                 .status())
         .isEqualTo("PAID");
     assertThat(asActor(OPS, () -> fundsQueries.balance(student)).total()).isEqualTo("0.00");
@@ -388,7 +392,7 @@ class RefundAndAcceptanceTest {
     assertThatThrownBy(() -> cancelHours(enrollment, "9.00", OPS)).hasMessage("APPROVAL_REQUIRED");
     var approval =
         RefundFixture.approved(
-            cashApprovals, TENANT, SCHOOL, enrollment.id(), "900", "REFUND_HOURS");
+            cashApprovals, TENANT, SCHOOL, enrollment.id(), "900", "REFUND_HOURS", null, "9");
     assertThat(
             asActor(
                     OPS,
@@ -478,7 +482,12 @@ class RefundAndAcceptanceTest {
                     APPLIER,
                     () ->
                         funds.confirmCashRefundPaid(
-                            prepared.id(), new ConfirmCashRefund(prepared.version(), "CASH-Y"))))
+                            prepared.id(),
+                            new ConfirmCashRefund(
+                                prepared.version(),
+                                "CASH-Y",
+                                null,
+                                java.time.OffsetDateTime.now()))))
         .isInstanceOf(org.springframework.security.access.AccessDeniedException.class);
   }
 
@@ -595,7 +604,11 @@ class RefundAndAcceptanceTest {
     var refundId = json.readTree(prepared.body()).get("id").asText();
     var oldBody =
         json.writeValueAsString(
-            new ConfirmCashRefund(json.readTree(prepared.body()).get("version").asLong(), "旧入口"));
+            new ConfirmCashRefund(
+                json.readTree(prepared.body()).get("version").asLong(),
+                "旧入口",
+                null,
+                java.time.OffsetDateTime.now()));
     assertThat(
             post(client, "/api/funds/refunds/" + refundId + "/confirm", oldBody, token)
                 .statusCode())
@@ -605,7 +618,9 @@ class RefundAndAcceptanceTest {
             json.readValue(prepared.body(), CashRefundView.class),
             RefundFixture.user(TENANT, SCHOOL, "REFUND_EXECUTE"));
     var confirmBody =
-        json.writeValueAsString(new ConfirmCashRefund(execution.version(), "CASH-2026-0002"));
+        json.writeValueAsString(
+            new ConfirmCashRefund(
+                execution.version(), "CASH-2026-0002", null, java.time.OffsetDateTime.now()));
     var paid = post(client, "/api/funds/refunds/" + refundId + "/confirm", confirmBody, token);
     assertThat(paid.statusCode()).isEqualTo(200);
     assertThat(json.readTree(paid.body()).get("status").asText()).isEqualTo("PAID");
@@ -641,7 +656,7 @@ class RefundAndAcceptanceTest {
   }
 
   @Test
-  void uncertainResultRetainsHoldUntilReconciliation() {
+  void uncertainResultRetainsHoldUntilReconciliation() throws Exception {
     var student = freshStudent();
     var enrollment = activeEnrollment(student);
     var receipt = receipt(student, "1000");
@@ -654,7 +669,9 @@ class RefundAndAcceptanceTest {
                     OPS,
                     () ->
                         funds.confirmCashRefundPaid(
-                            prepared.id(), new ConfirmCashRefund(prepared.version(), "绕过执行"))))
+                            prepared.id(),
+                            new ConfirmCashRefund(
+                                prepared.version(), "绕过执行", null, java.time.OffsetDateTime.now()))))
         .hasMessage("REFUND_RESULT_INVALID");
     var executing = executePayment(prepared, RefundFixture.user(TENANT, SCHOOL, "REFUND_EXECUTE"));
     assertThat(executing.status()).isEqualTo("EXECUTING");
@@ -683,13 +700,50 @@ class RefundAndAcceptanceTest {
                     () ->
                         funds.cancelCashRefund(unknown.id(), new FundsVersion(unknown.version()))))
         .hasMessage("REFUND_CANCEL_BLOCKED");
-    var paid =
-        asActor(
-            OPS,
-            () ->
-                funds.confirmCashRefundPaid(
-                    unknown.id(),
-                    new ConfirmCashRefund(unknown.version(), "回单001", "VERIFIED_PAID")));
+    var actual =
+        java.time.YearMonth.now(java.time.ZoneId.of("Asia/Shanghai"))
+            .atDay(1)
+            .atStartOfDay(java.time.ZoneId.of("Asia/Shanghai"))
+            .minusSeconds(1)
+            .toOffsetDateTime();
+    var month = java.time.YearMonth.from(actual).toString();
+    java.util.function.Function<java.time.OffsetDateTime, CashRefundView> confirm =
+        when ->
+            asActor(
+                OPS,
+                () ->
+                    funds.confirmCashRefundPaid(
+                        unknown.id(),
+                        new ConfirmCashRefund(unknown.version(), "回单001", "VERIFIED_PAID", when)));
+    assertThatThrownBy(() -> confirm.apply(null)).isInstanceOf(IllegalArgumentException.class);
+    assertThatThrownBy(() -> confirm.apply(java.time.OffsetDateTime.now().plusDays(1)))
+        .hasMessage("REFUND_PAYMENT_TIME_INVALID");
+    assertThatThrownBy(() -> confirm.apply(actual)).hasMessage("REFUND_PAYMENT_TIME_INVALID");
+    update(
+        "update funds.cash_refund set prepared_at=?::timestamptz where id=?",
+        actual.minusHours(1).toString(),
+        unknown.id());
+    update(
+        "update funds.refund_result_event set created_at=?::timestamptz where refund_id=? and result='EXECUTE'",
+        actual.minusMinutes(1).toString(),
+        unknown.id());
+    update(
+        "insert into finance.period(tenant_id,school_id,period,status) values (?,?,?,'LOCKED')",
+        TENANT,
+        SCHOOL,
+        month);
+    try {
+      assertThatThrownBy(() -> confirm.apply(actual)).hasMessage("PERIOD_LOCKED");
+    } finally {
+      update(
+          "delete from finance.period where tenant_id=? and school_id=? and period=?",
+          TENANT,
+          SCHOOL,
+          month);
+    }
+    var paid = confirm.apply(actual);
+    assertThat(java.time.Instant.parse(paid.paidAt())).isEqualTo(actual.toInstant());
+    assertThat(java.time.Instant.parse(paid.confirmedAt())).isAfter(actual.toInstant());
     assertThat(paid.status()).isEqualTo("PAID");
     assertThatThrownBy(() -> pay(paid, "重复")).hasMessage("CASH_REFUND_NOT_PREPARED");
   }
@@ -862,7 +916,9 @@ class RefundAndAcceptanceTest {
                     decider,
                     () ->
                         funds.confirmCashRefundPaid(
-                            refund.id(), new ConfirmCashRefund(refund.version(), "自付"))))
+                            refund.id(),
+                            new ConfirmCashRefund(
+                                refund.version(), "自付", null, java.time.OffsetDateTime.now()))))
         .hasMessage("REFUND_ROLE_CONFLICT");
     update(
         "insert into identity.account_permission(tenant_id,account_id,school_id,action,effect) values (?,?,?,'REFUND_COMBINED_PAY','ALLOW')",

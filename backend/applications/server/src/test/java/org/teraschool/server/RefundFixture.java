@@ -67,15 +67,17 @@ final class RefundFixture {
       UUID subject,
       String extra) {
     var approver = user(tenant, school, "APPROVAL_DECIDE");
-    var finance =
-        "SERVICE_FEE_REFUND".equals(action) ? user(tenant, school, "APPROVAL_DECIDE") : null;
-    if (finance != null) {
+    var finance = user(tenant, school, "APPROVAL_DECIDE");
+    if ("SERVICE_FEE_REFUND".equals(action)) {
       try {
-        EngineeringTest.update(
-            "insert into identity.account_permission(tenant_id,account_id,school_id,action,effect) values (?,?,?,'SERVICE_FEE_REVIEW','ALLOW')",
-            tenant,
-            finance,
-            school);
+        for (var account : List.of(approver, finance))
+          for (var permission : List.of("SERVICE_FEE_REVIEW", "SERVICE_FEE_FINANCE_APPROVE"))
+            EngineeringTest.update(
+                "insert into identity.account_permission(tenant_id,account_id,school_id,action,effect) values (?,?,?,?,'ALLOW')",
+                tenant,
+                account,
+                school,
+                permission);
       } catch (Exception ex) {
         throw new IllegalStateException(ex);
       }
@@ -98,9 +100,9 @@ final class RefundFixture {
                         null,
                         null,
                         "CASH_REFUND".equals(action) ? "家长" : null,
-                        null,
+                        "REFUND_HOURS".equals(action) ? extra : null,
                         subject,
-                        extra)));
+                        "REFUND_HOURS".equals(action) ? null : extra)));
     var result =
         as(
             approver,

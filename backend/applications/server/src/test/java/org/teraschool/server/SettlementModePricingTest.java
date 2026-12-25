@@ -863,7 +863,7 @@ class SettlementModePricingTest {
                             "200",
                             "REFUND_HOURS",
                             CHINESE,
-                            null),
+                            "1"),
                         CHINESE)));
     assertThat(refunded.amount()).isEqualTo("200.00");
     assertThat(refunded.netAmount()).isEqualTo("1800.00");

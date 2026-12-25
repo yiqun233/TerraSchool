@@ -1232,7 +1232,7 @@ public class FundsService
               actors.requireAmountTypeScopeInTransaction(enrollment.schoolId(), false);
           var query =
               "select f.id,f.enrollment_id,f.student_id,f.amount,f.status,f.reference,f.prepared_at,"
-                  + "f.paid_at,f.version,f.source_receipt_id,f.approval_id,f.phase,f.payee,f.channel,f.original_payer,f.bank_tail,f.group_payment_id from funds.cash_refund f "
+                  + "f.paid_at,f.confirmed_at,f.version,f.source_receipt_id,f.approval_id,f.phase,f.payee,f.channel,f.original_payer,f.bank_tail,f.group_payment_id from funds.cash_refund f "
                   + "left join funds.receipt r on r.id=f.source_receipt_id "
                   + "where f.enrollment_id=?"
                   + codedValueFilterAllowingMissing("r.purpose", amountTypes)
@@ -1954,6 +1954,9 @@ public class FundsService
     if (reference == null) throw new IllegalArgumentException("需要实际支付凭据");
     var result = command.result() == null ? "PAID" : command.result();
     var executing = "EXECUTE".equals(result);
+    var paidAt = command.paidAt();
+    if (paidAt != null && !Set.of("PAID", "VERIFIED_PAID").contains(result))
+      throw new IllegalArgumentException("非支付成功结果不能填写实付时间");
     var pay =
         executing ? actors.requireAction("REFUND_EXECUTE") : actors.requireAction("REFUND_PAY");
     return tx.execute(
@@ -2032,13 +2035,27 @@ public class FundsService
             return cashRefundView(requireCashRefund(id));
           }
           var studentId = row.get("student_id", UUID.class);
-          periods.requireOpen(schoolId, businessDate());
+          if (paidAt == null) throw new IllegalArgumentException("须按回单填写实际付款时间");
+          var times =
+              sql.fetchOne(
+                  "select clock_timestamp() as confirmed,max(created_at) as started from funds.refund_result_event where refund_id=? and result='EXECUTE'",
+                  id);
+          var confirmed = times.get("confirmed", java.time.OffsetDateTime.class);
+          var started = times.get("started", java.time.OffsetDateTime.class);
+          if (started == null) started = row.get("prepared_at", java.time.OffsetDateTime.class);
+          if (started == null || paidAt.isBefore(started.withNano(0)) || paidAt.isAfter(confirmed))
+            throw new FundsConflict("REFUND_PAYMENT_TIME_INVALID");
+          periods.requireOpen(
+              schoolId,
+              paidAt.atZoneSameInstant(java.time.ZoneId.of("Asia/Shanghai")).toLocalDate());
           lockStudent(studentId);
           int updated =
               sql.execute(
-                  "update funds.cash_refund set status='PAID',reference=?,paid_at=CURRENT_TIMESTAMP,"
+                  "update funds.cash_refund set status='PAID',reference=?,paid_at=?::timestamptz,confirmed_at=?::timestamptz,"
                       + "paid_by=?,version=version+1 where id=? and version=? and status='PREPARED'",
                   reference,
+                  paidAt,
+                  confirmed,
                   executor,
                   id,
                   command.expectedVersion());
@@ -2131,7 +2148,7 @@ public class FundsService
     var row =
         sql.fetchOne(
             "select id,enrollment_id,student_id,school_id,reservation_id,amount,status,reference,"
-                + "prepared_at,paid_at,version,source_receipt_id,approval_id,phase,payee,channel,original_payer,bank_tail,group_payment_id from funds.cash_refund where id=?",
+                + "prepared_at,paid_at,confirmed_at,version,source_receipt_id,approval_id,phase,payee,channel,original_payer,bank_tail,group_payment_id from funds.cash_refund where id=?",
             id);
     if (row == null) throw new AccessDeniedException("退款单不存在或不可访问");
     return row;
@@ -2141,7 +2158,7 @@ public class FundsService
     var row =
         sql.fetchOne(
             "select id,enrollment_id,student_id,school_id,reservation_id,amount,status,reference,"
-                + "prepared_at,paid_at,version,source_receipt_id,approval_id,phase,payee,channel,original_payer,bank_tail,executor_id,applicant,group_payment_id from funds.cash_refund where id=? for update",
+                + "prepared_at,paid_at,confirmed_at,version,source_receipt_id,approval_id,phase,payee,channel,original_payer,bank_tail,executor_id,applicant,group_payment_id from funds.cash_refund where id=? for update",
             id);
     if (row == null) throw new AccessDeniedException("退款单不存在或不可访问");
     return row;
@@ -2167,6 +2184,7 @@ public class FundsService
         row.get("reference", String.class),
         instant(row.get("prepared_at", java.time.OffsetDateTime.class)),
         instant(row.get("paid_at", java.time.OffsetDateTime.class)),
+        instant(row.get("confirmed_at", java.time.OffsetDateTime.class)),
         row.get("version", Long.class),
         row.get("source_receipt_id", UUID.class),
         row.get("approval_id", UUID.class),

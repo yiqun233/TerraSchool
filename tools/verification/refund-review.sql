@@ -1,4 +1,4 @@
--- V250 后只读清点。由已授权的单租户会话运行。没有租户上下文时直接报错。
+-- V264 后只读清点。由已授权的单租户会话运行。没有租户上下文时直接报错。
 -- 按学校、问题类型返回原单号和金额，避免导出人员、账户和凭证明文。
 WITH scope AS (
   SELECT current_setting('app.tenant_id')::uuid AS tenant_id
@@ -44,8 +44,13 @@ WITH scope AS (
   SELECT f.tenant_id,f.school_id,f.id,f.amount,'CHECK_PAYMENT_PERIOD'
     FROM funds.cash_refund f JOIN funds.account_entry e
       ON e.tenant_id=f.tenant_id AND e.source_id=f.id AND e.kind='CASH_REFUND'
-    WHERE f.status='PAID' AND date_trunc('month',e.created_at AT TIME ZONE 'Asia/Shanghai')
-       <>date_trunc('month',f.paid_at AT TIME ZONE 'Asia/Shanghai')
+    WHERE f.status='PAID' AND (f.paid_at>f.confirmed_at OR
+      date_trunc('month',e.created_at AT TIME ZONE 'Asia/Shanghai')
+       <>date_trunc('month',coalesce(f.confirmed_at,f.paid_at) AT TIME ZONE 'Asia/Shanghai'))
+  UNION ALL
+  -- 旧时间可能仅代表确认日，须凭回单核实。新单实付与确认跨月允许不同。
+  SELECT f.tenant_id,f.school_id,f.id,f.amount,'LEGACY_PAYMENT_TIME'
+    FROM funds.cash_refund f WHERE f.status='PAID' AND f.confirmed_at IS NULL
   UNION ALL
   SELECT x.tenant_id,x.school_id,x.receipt_id,x.amount,'CHECK_REVERSAL_PERIOD'
     FROM funds.receipt_reversal x JOIN funds.receipt r ON r.tenant_id=x.tenant_id AND r.id=x.receipt_id

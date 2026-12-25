@@ -284,7 +284,9 @@ class CombinedInvariantTest {
                   request, f.school, f.student, "100", "CASH", LocalDate.now().toString()));
       case PAY ->
           funds.confirmCashRefundPaid(
-              f.cash.id(), new ConfirmCashRefund(f.cash.version(), "COMBINED-PAID"));
+              f.cash.id(),
+              new ConfirmCashRefund(
+                  f.cash.version(), "COMBINED-PAID", null, java.time.OffsetDateTime.now()));
     };
   }
 
@@ -796,7 +798,9 @@ class CombinedInvariantTest {
           RefundFixture.user(f.tenant, f.school, "REFUND_PAY"),
           () ->
               funds.confirmCashRefundPaid(
-                  current.id(), new ConfirmCashRefund(current.version(), "独立确认")));
+                  current.id(),
+                  new ConfirmCashRefund(
+                      current.version(), "独立确认", null, java.time.OffsetDateTime.now())));
       assertThat(count(f, "funds.account_entry", " and kind='CASH_REFUND'")).isEqualTo(1);
     }
   }

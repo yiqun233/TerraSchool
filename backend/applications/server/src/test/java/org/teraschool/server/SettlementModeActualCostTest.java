@@ -661,6 +661,64 @@ class SettlementModeActualCostTest {
                                 request.requestId(), "10", "5", "材料已用", null, assessment.id()))))
         .isInstanceOf(FundsConflict.class)
         .hasMessage("IDEMPOTENCY_MISMATCH");
+    // 已发生额外消费的项目，再退时先核履约；第三方项目最后需财务主管。
+    update(
+        "update enrollment.service_fee_item set refund_policy='THIRD_PARTY' where id=?",
+        material.id());
+    var applicant = RefundFixture.user(TENANT, SCHOOL, "REFUND_APPLY");
+    var business = RefundFixture.user(TENANT, SCHOOL, "APPROVAL_DECIDE");
+    var reviewer = RefundFixture.user(TENANT, SCHOOL, "APPROVAL_DECIDE");
+    var supervisor = RefundFixture.user(TENANT, SCHOOL, "APPROVAL_DECIDE");
+    var ordinary = RefundFixture.user(TENANT, SCHOOL, "APPROVAL_DECIDE");
+    var grant =
+        "insert into identity.account_permission(tenant_id,account_id,school_id,action,effect) values (?,?,?,?,'ALLOW')";
+    update(grant, TENANT, business, SCHOOL, "SERVICE_FEE_BUSINESS_CONFIRM");
+    update(grant, TENANT, reviewer, SCHOOL, "SERVICE_FEE_REVIEW");
+    update(grant, TENANT, ordinary, SCHOOL, "SERVICE_FEE_FINANCE_APPROVE");
+    var feeCommand =
+        new org.teraschool.approval.api.CreateApprovalRequest(
+            UUID.randomUUID(),
+            enrollment.id(),
+            "SERVICE_FEE_REFUND",
+            "1",
+            "部分履约核实",
+            null,
+            null,
+            null,
+            null,
+            null,
+            null,
+            null,
+            null,
+            material.id(),
+            "0",
+            null,
+            new org.teraschool.approval.api.CreateApprovalRequest.FeeEvidence("对账凭证", "20"));
+    assertThatThrownBy(() -> RefundFixture.as(applicant, () -> refundApprovals.request(feeCommand)))
+        .hasMessage("APPROVAL_STAGE_NO_APPROVER");
+    update(grant, TENANT, supervisor, SCHOOL, "SERVICE_FEE_FINANCE_SUPERVISE");
+    var pending = RefundFixture.as(applicant, () -> refundApprovals.request(feeCommand));
+    assertThat(pending.stageCount()).isEqualTo(3);
+    java.util.function.BiFunction<UUID, Long, org.teraschool.approval.api.ApprovalRequestView>
+        sign =
+            (who, version) ->
+                RefundFixture.as(
+                    who,
+                    () ->
+                        refundApprovals.decide(
+                            pending.id(),
+                            new org.teraschool.approval.api.DecideApproval(
+                                version, "APPROVED", "复核")));
+    assertThatThrownBy(() -> sign.apply(reviewer, pending.version()))
+        .isInstanceOf(org.springframework.security.access.AccessDeniedException.class);
+    var checked = sign.apply(business, pending.version());
+    var reviewed = sign.apply(reviewer, checked.version());
+    assertThatThrownBy(() -> sign.apply(ordinary, reviewed.version()))
+        .isInstanceOf(org.springframework.security.access.AccessDeniedException.class);
+    assertThat(sign.apply(supervisor, reviewed.version()).status()).isEqualTo("APPROVED");
+    update(
+        "update enrollment.service_fee_item set refund_policy='STANDARD' where id=?",
+        material.id());
     update(
         "update organization.unit set block_consumed_service_fee_refund=true,"
             + "block_consumed_service_fee_refund_override=true where id=?",
@@ -931,7 +989,7 @@ class SettlementModeActualCostTest {
                               "360",
                               "REFUND_HOURS",
                               CHINESE,
-                              null);
+                              hours);
                       case "18" ->
                           RefundFixture.approved(
                               refundApprovals,
@@ -941,7 +999,7 @@ class SettlementModeActualCostTest {
                               "179.99",
                               "REFUND_HOURS",
                               CHINESE,
-                              null);
+                              hours);
                       default -> null;
                     },
                     CHINESE,

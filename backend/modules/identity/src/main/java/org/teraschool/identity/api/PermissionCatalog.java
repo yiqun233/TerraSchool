@@ -798,6 +798,30 @@ public final class PermissionCatalog {
               Scope.SCHOOL,
               Risk.NORMAL),
           new Action(
+              "SERVICE_FEE_BUSINESS_CONFIRM",
+              "退款",
+              "项目退费业务负责人确认",
+              "项目退费业务负责人确认",
+              List.of("报名与收款"),
+              Scope.SCHOOL,
+              Risk.SENSITIVE),
+          new Action(
+              "SERVICE_FEE_FINANCE_APPROVE",
+              "退款",
+              "项目退费财务审核",
+              "项目退费财务审核",
+              List.of("报名与收款"),
+              Scope.SCHOOL,
+              Risk.SENSITIVE),
+          new Action(
+              "SERVICE_FEE_FINANCE_SUPERVISE",
+              "退款",
+              "第三方退费财务主管审批",
+              "第三方退费财务主管审批",
+              List.of("报名与收款"),
+              Scope.SCHOOL,
+              Risk.SENSITIVE),
+          new Action(
               "HOURS_REVERSAL_VERIFY",
               "退款",
               "退课冲正业务核实",
@@ -1663,6 +1687,9 @@ public final class PermissionCatalog {
   public static final Set<String> SCHOOL_PROVISION_EXCLUDED =
       Set.of(
           "APPROVAL_CONFIG_REVIEW",
+          "SERVICE_FEE_BUSINESS_CONFIRM",
+          "SERVICE_FEE_FINANCE_APPROVE",
+          "SERVICE_FEE_FINANCE_SUPERVISE",
           "HOURS_REVERSAL_VERIFY",
           "HOURS_REVERSAL_APPROVE",
           "HOURS_REVERSAL_EXECUTE",

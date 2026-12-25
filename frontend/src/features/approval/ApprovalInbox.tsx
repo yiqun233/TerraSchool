@@ -947,6 +947,11 @@ function RequestEditor({
               </Form.Item>
             )}
             {subjectAction === "SERVICE_FEE_REFUND" && (
+              <p>
+                部分履约须先由业务负责人确认。特殊项目需服务费复核，第三方费用由财务主管终审，其他项目由财务审核。每个节点须由不同人员办理。
+              </p>
+            )}
+            {subjectAction === "SERVICE_FEE_REFUND" && (
               <>
                 <Form.Item
                   name="feeProof"
