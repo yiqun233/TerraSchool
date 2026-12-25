@@ -61,6 +61,16 @@ public interface EnrollmentAccess {
 
   record Discounts(BigDecimal manual, BigDecimal standard, BigDecimal special) {}
 
+  void transferCredit(
+      UUID source,
+      UUID target,
+      UUID curriculum,
+      UUID actor,
+      UUID plan,
+      BigDecimal hours,
+      BigDecimal amount,
+      BigDecimal offset);
+
   BigDecimal cancelledAmount(UUID enrollmentId);
 
   Discounts discounts(UUID id);

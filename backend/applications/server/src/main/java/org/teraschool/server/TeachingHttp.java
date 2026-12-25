@@ -437,6 +437,26 @@ class TeachingHttp {
     return commands.addMembers(command);
   }
 
+  @PostMapping(
+      value = "/api/teaching/enrollments/{id}/transfer-plans",
+      consumes = "application/json")
+  TransferPlan.TransferPlanView planTransfer(
+      @PathVariable UUID id, @RequestBody TransferPlan plan) {
+    return commands.planTransfer(id, plan);
+  }
+
+  @GetMapping("/api/teaching/transfer-plans")
+  List<TransferPlan.TransferPlanView> transferPlans(
+      @RequestParam UUID schoolId, @RequestParam(defaultValue = "false") boolean finance) {
+    return commands.transferPlans(schoolId, finance);
+  }
+
+  @PostMapping(value = "/api/teaching/transfer-plans/{id}", consumes = "application/json")
+  TransferPlan.TransferPlanView decideTransfer(
+      @PathVariable UUID id, @RequestBody TransferPlan.TransferDecision decision) {
+    return commands.decideTransfer(id, decision);
+  }
+
   @PostMapping(value = "/api/teaching/enrollments/{id}/transfer", consumes = "application/json")
   ClassView transferMember(@PathVariable UUID id, @RequestBody TransferClassMember command) {
     return commands.transferMember(id, command);

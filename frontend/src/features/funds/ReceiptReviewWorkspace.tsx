@@ -1,3 +1,4 @@
+import { TransferPlans } from "../teaching/TransferPlans";
 import { useFinanceRequest } from "../finance/useFinanceRequest";
 import { FinanceDateRange } from "../finance/FinanceDateRange";
 import { QueryContent } from "../../shared/ui/Page";
@@ -323,6 +324,7 @@ export function ReceiptReviewWorkspace({
         }
       />
       <Toolbar>
+        {current && <TransferPlans key={current} schoolId={current} finance />}
         {!globalSchool && (
           <Select
             aria-label="归属学校"

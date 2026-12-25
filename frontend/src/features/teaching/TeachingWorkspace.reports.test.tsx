@@ -379,10 +379,10 @@ it("同课程转班提交已批准单据和稳定请求身份", async () => {
   expect(await screen.findByText("转班学员")).toBeTruthy();
   expect(screen.getByText("课时对账")).toBeTruthy();
   expect(
-    (screen.getByRole("button", { name: /转\s*班/ }) as HTMLButtonElement)
+    (screen.getByRole("button", { name: /^转\s*班$/ }) as HTMLButtonElement)
       .disabled,
   ).toBe(false);
-  await user.click(await screen.findByRole("button", { name: /转\s*班/ }));
+  await user.click(await screen.findByRole("button", { name: /^转\s*班$/ }));
   expect(post).not.toHaveBeenCalled();
   fillText(await screen.findByLabelText("转班原因"), "同课程调整");
   await user.click(screen.getByRole("button", { name: "确认转班" }));

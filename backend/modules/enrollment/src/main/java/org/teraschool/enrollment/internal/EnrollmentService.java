@@ -1062,6 +1062,40 @@ public class EnrollmentService implements EnrollmentQueries, EnrollmentCommands,
   }
 
   @Override
+  public void transferCredit(
+      UUID source,
+      UUID target,
+      UUID curriculum,
+      UUID actor,
+      UUID plan,
+      BigDecimal hours,
+      BigDecimal amount,
+      BigDecimal offset) {
+    String reason = "转班内部权益 " + plan;
+    sql.execute(
+        "insert into enrollment.hours_cancellation(tenant_id,enrollment_id,hours,amount,reason,curriculum_id,requested_by,transfer_out) select tenant_id,id,?,?,?,?,?,true from enrollment.enrollment where id=?",
+        hours,
+        amount,
+        reason,
+        curriculum,
+        actor,
+        source);
+    if (sql.execute(
+            "update enrollment.enrollment_course set cancelled_hours=cancelled_hours+?,cancelled_amount=cancelled_amount+?,version=version+1 where enrollment_id=? and curriculum_id=?",
+            hours,
+            amount,
+            source,
+            curriculum)
+        != 1) throw new IllegalStateException("转出课程已变化");
+    if (offset.signum() > 0)
+      sql.execute(
+          "insert into enrollment.charge(tenant_id,enrollment_id,kind,amount,reason) select tenant_id,id,'ADJUSTMENT',?,? from enrollment.enrollment where id=?",
+          offset.negate(),
+          reason,
+          target);
+  }
+
+  @Override
   public BigDecimal cancelledAmount(UUID enrollmentId) {
     var value =
         sql.fetchOne(
@@ -2013,7 +2047,7 @@ public class EnrollmentService implements EnrollmentQueries, EnrollmentCommands,
     if (!"ACTIVE".equals(row.get("status"))) throw new EnrollmentConflict("ENROLLMENT_NOT_ACTIVE");
     var r =
         sql.fetchOne(
-            "select * from enrollment.hours_cancellation where id=? and enrollment_id=? and reversal_of is null",
+            "select * from enrollment.hours_cancellation where id=? and enrollment_id=? and reversal_of is null and not transfer_out",
             original,
             id);
     if (r == null) throw new EnrollmentConflict("CANCELLATION_NOT_FOUND");

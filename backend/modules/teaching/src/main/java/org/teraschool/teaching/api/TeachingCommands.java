@@ -38,7 +38,13 @@ public interface TeachingCommands {
   /** 原子将一条报名加入多个匹配课程班级，任一不满足时全部回滚。 */
   List<ClassView> addMembers(AddClassMembers command);
 
-  /** 经审批/免批策略后在同校同课程班级间转班；报名金额与课时留在原报名上。 */
+  /** 冻结转班计划；生效前不变更原班或资金。 */
+  TransferPlan.TransferPlanView planTransfer(UUID enrollmentId, TransferPlan plan);
+
+  TransferPlan.TransferPlanView decideTransfer(UUID id, TransferPlan.TransferDecision decision);
+
+  java.util.List<TransferPlan.TransferPlanView> transferPlans(UUID schoolId, boolean finance);
+
   ClassView transferMember(UUID enrollmentId, TransferClassMember command);
 
   /** 经 ENROLLMENT_WITHDRAWAL 审批后结束班级成员关系，保留原报名资金/课时事实。 */

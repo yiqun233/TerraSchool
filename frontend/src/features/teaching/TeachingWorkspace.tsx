@@ -1,3 +1,4 @@
+import { TransferPlans } from "./TransferPlans";
 import { EmbeddedServiceRecords } from "../service-records/EmbeddedServiceRecords";
 import { usePageActions } from "../../app/session";
 import { useSchoolId } from "../../app/school";
@@ -747,9 +748,11 @@ export function TeachingWorkspace({
           TRANSFER_INVALID_REMAINING_VALUE:
             "剩余价值异常，请核对优惠、已消及已退金额。",
           TRANSFER_COURSE_SCOPE_REQUIRED:
-            "请核对原报名课程，暂不支持多课程合并转出。",
+            "原课时或金额无法按课程核对，请先补齐课程归属。",
           TRANSFER_INTERSCHOOL_CONFIRMATION_REQUIRED:
             "跨校须双方审批和财务核实，不能直接转班。",
+          TRANSFER_TARGET_ENROLLMENT_REQUIRED:
+            "请使用预约或权益转班，并关联目标报名。",
           TRANSFER_PRICE_VERSION_REQUIRED: "跨课程转班需填写目标价格版本。",
           TRANSFER_PRICE_VERSION_MISMATCH:
             "请核对价格版本所属学校、课程及发布状态。",
@@ -1224,6 +1227,9 @@ export function TeachingWorkspace({
       />
       {!globalSchool && (
         <Toolbar>
+          {current && school?.maintainable && (
+            <TransferPlans key={current} schoolId={current} />
+          )}
           <Select
             aria-label="归属学校"
             style={{ width: 200 }}
@@ -1796,6 +1802,22 @@ export function TeachingWorkspace({
                                     >
                                       课时对账
                                     </Button>
+                                    {school?.maintainable &&
+                                      current &&
+                                      classId &&
+                                      member.enrollmentId && (
+                                        <TransferPlans
+                                          key={classId + member.enrollmentId}
+                                          schoolId={current}
+                                          source={{
+                                            id: member.enrollmentId,
+                                            classId,
+                                            to: transferTargetClassId,
+                                            price: transferPriceVersionId,
+                                            approval: transferApprovalId,
+                                          }}
+                                        />
+                                      )}
                                     <Button
                                       size="small"
                                       disabled={
@@ -2018,7 +2040,7 @@ export function TeachingWorkspace({
           }
         </Typography.Paragraph>
         <Typography.Paragraph type="secondary">
-          仅办理本校即时转班。跨校区、跨班型、跨课程或更换价格版本均需审批。差价按目标价扣除原报名剩余成交价值计算。
+          本入口办理本校同课程即时转班。跨校区、跨班型需审批。换价或跨课程请使用“预约或权益转班”。
         </Typography.Paragraph>
         <label>
           转班原因（必填）

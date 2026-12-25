@@ -18,6 +18,7 @@ import org.springframework.test.context.DynamicPropertySource;
 import org.teraschool.enrollment.api.*;
 import org.teraschool.funds.api.FundsQueries;
 import org.teraschool.teaching.api.*;
+import org.teraschool.teaching.api.TransferPlan;
 
 /**
  * 按班独立报名（D04-01）与跨课程转班差价（D13-01）：逐班一条报名、逐班收费，转班按差价补收/退差。
@@ -127,6 +128,11 @@ class EnrollmentBatchAndTransferTest {
     update(
         "insert into identity.account_permission(tenant_id,account_id,school_id,action,effect)"
             + " values (?,?,?,'ENROLLMENT_READ','ALLOW')",
+        TENANT,
+        READER,
+        SCHOOL);
+    update(
+        "insert into identity.account_permission(tenant_id,account_id,school_id,action,effect) values (?,?,?,'RECEIPT_REVIEW','ALLOW')",
         TENANT,
         READER,
         SCHOOL);
@@ -447,18 +453,58 @@ class EnrollmentBatchAndTransferTest {
         CLERK,
         READER);
     // 差额 870 元，按补收方向落差额台账，转班单保存金额与审批金额。
+    var receiving = UUID.randomUUID();
+    update(
+        "insert into enrollment.enrollment(id,tenant_id,school_id,student_id,product_id,price_version_id,curriculum_name,product_name,price,hours,service_fee,settlement_mode,status) select ?,tenant_id,school_id,student_id,?,?,'差价课程','差价产品',1500,12,0,1,'ACTIVE' from enrollment.enrollment where id=?",
+        receiving,
+        OTHER_PRODUCT,
+        OTHER_PRICE,
+        enrollment);
+    update(
+        "insert into enrollment.charge(tenant_id,enrollment_id,kind,amount) values (?,?,'ORIGINAL',1500)",
+        TENANT,
+        receiving);
+    update(
+        "insert into enrollment.enrollment_course(tenant_id,enrollment_id,curriculum_id,hours,amount) values (?,?,?,12,1500)",
+        TENANT,
+        receiving,
+        OTHER_CURRICULUM);
+    var command =
+        new TransferClassMember(
+            UUID.randomUUID(), fromClass, otherCurriculum, OTHER_PRICE, approval, "跨课程转班");
+    var plan =
+        new TransferPlan(
+            command, receiving, null, java.time.LocalDate.now(), "PACKAGE", null, false, "");
+    var staged = asActor(CLERK, () -> teaching.planTransfer(enrollment, plan));
+    assertThat(staged.state()).isEqualTo("REVIEW");
+    assertThat(staged.paidCredit()).isZero();
+    assertThat(staged.credit()).isEqualByComparingTo("630");
+    var execute = new TransferPlan.TransferDecision("EXECUTE", null);
+    assertThatThrownBy(() -> asActor(CLERK, () -> teaching.decideTransfer(staged.id(), execute)))
+        .hasMessageContaining("TRANSFER_REVIEW_REQUIRED");
     asActor(
-        CLERK,
+        READER,
         () ->
-            teaching.transferMember(
-                enrollment,
-                new TransferClassMember(
-                    UUID.randomUUID(),
-                    fromClass,
-                    otherCurriculum,
-                    OTHER_PRICE,
-                    approval,
-                    "跨课程转班")));
+            teaching.decideTransfer(
+                staged.id(), new TransferPlan.TransferDecision("APPROVE", null)));
+    var posted = asActor(CLERK, () -> teaching.decideTransfer(staged.id(), execute));
+    assertThat(asActor(CLERK, () -> teaching.decideTransfer(staged.id(), execute)))
+        .isEqualTo(posted);
+    assertThat(
+            count(
+                "select count(*) from enrollment.hours_cancellation where enrollment_id=? and transfer_out",
+                enrollment))
+        .isEqualTo(1);
+    assertThat(
+            count(
+                "select count(*) from enrollment.charge where enrollment_id=? and amount=-630",
+                receiving))
+        .isEqualTo(1);
+    assertThat(
+            count(
+                "select count(*) from teaching.enrollment_class where enrollment_id=? and active",
+                receiving))
+        .isEqualTo(1);
     var transfer =
         fetch(
             "select id,from_class_id,to_class_id,to_price_version_id,fee_delta,"
@@ -508,6 +554,229 @@ class EnrollmentBatchAndTransferTest {
                 "select count(*) from finance.difference_ledger where source_id=?",
                 freeTransfer.get("id", UUID.class)))
         .isZero();
+  }
+
+  @Test
+  void futureMoveKeepsSourceUntilDue() throws Exception {
+    var id = activeEnrollment();
+    var from = newClass(CURRICULUM, "预约原班");
+    var to = newClass(CURRICULUM, "预约目标班");
+    asActor(CLERK, () -> teaching.addMember(from, new AddClassMember(id)));
+    var c = new TransferClassMember(UUID.randomUUID(), from, to, null, null, "预约");
+    var plan =
+        new TransferPlan(
+            c, null, null, java.time.LocalDate.now().plusDays(2), "MOVE", null, false, "");
+    var staged = asActor(CLERK, () -> teaching.planTransfer(id, plan));
+    assertThat(staged.state()).isEqualTo("READY");
+    assertThatThrownBy(
+            () ->
+                asActor(
+                    CLERK,
+                    () ->
+                        teaching.decideTransfer(
+                            staged.id(), new TransferPlan.TransferDecision("EXECUTE", null))))
+        .hasMessageContaining("TRANSFER_EFFECTIVE_DATE");
+    assertThat(
+            count(
+                "select count(*) from teaching.enrollment_class where enrollment_id=? and class_id=? and active",
+                id,
+                from))
+        .isOne();
+    assertThat(
+            asActor(
+                    CLERK,
+                    () ->
+                        teaching.decideTransfer(
+                            staged.id(), new TransferPlan.TransferDecision("CANCEL", null)))
+                .state())
+        .isEqualTo("REJECTED");
+  }
+
+  UUID transferApproval(UUID school, UUID enrollment, int amount) throws Exception {
+    var id = UUID.randomUUID();
+    update(
+        "insert into approval.request(id,tenant_id,school_id,action,enrollment_id,amount,reason,status,requested_by,decided_by,decided_at) values (?,?,?,'ENROLLMENT_TRANSFER',?,?,'跨校审批','APPROVED',?,?,CURRENT_TIMESTAMP)",
+        id,
+        TENANT,
+        school,
+        enrollment,
+        amount,
+        CLERK,
+        READER);
+    return id;
+  }
+
+  @Test
+  void crossSchoolPartialRequiresDebtExceptionAndManualSettlement() throws Exception {
+    var school = UUID.randomUUID();
+    var curriculum = UUID.randomUUID();
+    var product = UUID.randomUUID();
+    var price = UUID.randomUUID();
+    var to = UUID.randomUUID();
+    var receiving = UUID.randomUUID();
+    update(
+        "insert into organization.unit(id,tenant_id,school_id,kind,name) values (?,?,?,'SCHOOL','转入校')",
+        school,
+        TENANT,
+        school);
+    update(
+        "insert into product.curriculum(id,tenant_id,school_id,name) values (?,?,?,'转入课程')",
+        curriculum,
+        TENANT,
+        school);
+    update(
+        "insert into product.product(id,tenant_id,school_id,curriculum_id,name,settlement_mode) values (?,?,?,?,'转入产品',1)",
+        product,
+        TENANT,
+        school,
+        curriculum);
+    update(
+        "insert into product.price_version(id,tenant_id,product_id,version_no,status,price,hours,service_fee,settlement_mode,effective_from) values (?,?,?,1,'PUBLISHED',500,5,0,1,'2026-01-01')",
+        price,
+        TENANT,
+        product);
+    update(
+        "insert into approval.policy(tenant_id,school_id,action,free_below,active) values (?,?,'ENROLLMENT_TRANSFER',1000,true)",
+        TENANT,
+        school);
+    update(
+        "insert into identity.account_permission(tenant_id,account_id,school_id,action,effect) select tenant_id,account_id,?,action,effect from identity.account_permission where tenant_id=? and school_id=?",
+        school,
+        TENANT,
+        SCHOOL);
+    update(
+        "insert into teaching.class(id,tenant_id,school_id,curriculum_id,name,status) values (?,?,?,?,'转入班','ACTIVE')",
+        to,
+        TENANT,
+        school,
+        curriculum);
+    var id = activeEnrollment();
+    var from = newClass(CURRICULUM, "跨校原班");
+    asActor(CLERK, () -> teaching.addMember(from, new AddClassMember(id)));
+    update(
+        "insert into enrollment.enrollment(id,tenant_id,school_id,student_id,product_id,price_version_id,curriculum_name,product_name,price,hours,service_fee,settlement_mode,status) select ?,tenant_id,?,student_id,?,?,'转入课程','转入产品',500,5,0,1,'ACTIVE' from enrollment.enrollment where id=?",
+        receiving,
+        school,
+        product,
+        price,
+        id);
+    update(
+        "insert into enrollment.charge(tenant_id,enrollment_id,kind,amount) values (?,?,'ORIGINAL',500)",
+        TENANT,
+        receiving);
+    update(
+        "insert into enrollment.enrollment_course(tenant_id,enrollment_id,curriculum_id,hours,amount) values (?,?,?,5,500)",
+        TENANT,
+        receiving,
+        curriculum);
+    var c =
+        new TransferClassMember(
+            UUID.randomUUID(), from, to, price, transferApproval(SCHOOL, id, 0), "跨校部分转班");
+    var incoming = transferApproval(school, receiving, 0);
+    var date = java.time.LocalDate.now();
+    var hours = new java.math.BigDecimal("5");
+    var blocked = new TransferPlan(c, receiving, incoming, date, "HOURS", hours, true, "已核合同及身份");
+    assertThatThrownBy(() -> asActor(CLERK, () -> teaching.planTransfer(id, blocked)))
+        .hasMessageContaining("TRANSFER_DEBT_OUTSTANDING");
+    var approved =
+        new TransferPlan(
+            c,
+            receiving,
+            incoming,
+            date,
+            "HOURS",
+            hours,
+            true,
+            "已核合同及身份",
+            transferApproval(SCHOOL, id, 1000),
+            "原校负责催收及收款，承担欠费",
+            hours.multiply(java.math.BigDecimal.valueOf(100)));
+    var v = asActor(CLERK, () -> teaching.planTransfer(id, approved));
+    asActor(
+        READER,
+        () -> teaching.decideTransfer(v.id(), new TransferPlan.TransferDecision("APPROVE", null)));
+    var result =
+        asActor(
+            CLERK,
+            () ->
+                teaching.decideTransfer(
+                    v.id(), new TransferPlan.TransferDecision("EXECUTE", null)));
+    assertThat(result.paidCredit()).isZero();
+    assertThat(result.releasable()).isZero();
+    assertThat(
+            count(
+                "select count(*) from teaching.enrollment_class where enrollment_id=? and active",
+                id))
+        .isOne();
+    assertThat(
+            count(
+                "select count(*) from teaching.enrollment_class where enrollment_id=? and active",
+                receiving))
+        .isOne();
+    assertThat(count("select count(*) from funds.allocation where enrollment_id=?", receiving))
+        .isZero();
+    assertThat(
+            asActor(
+                    READER,
+                    () ->
+                        teaching.decideTransfer(
+                            v.id(), new TransferPlan.TransferDecision("SETTLE", "内部对账001")))
+                .state())
+        .isEqualTo("SETTLED");
+  }
+
+  @Test
+  void valueConversionRechecksAfterReview() throws Exception {
+    var enrollment = activeEnrollment();
+    var from = newClass(CURRICULUM, "保金额原班");
+    var to = newClass(OTHER_CURRICULUM, "保金额目标");
+    asActor(CLERK, () -> teaching.addMember(from, new AddClassMember(enrollment)));
+    var receiving = UUID.randomUUID();
+    update(
+        "insert into enrollment.enrollment(id,tenant_id,school_id,student_id,product_id,price_version_id,curriculum_name,product_name,price,hours,service_fee,settlement_mode,status) select ?,tenant_id,school_id,student_id,?,?,'差价课程','差价产品',1000,8,0,1,'ACTIVE' from enrollment.enrollment where id=?",
+        receiving,
+        OTHER_PRODUCT,
+        OTHER_PRICE,
+        enrollment);
+    update(
+        "insert into enrollment.charge(tenant_id,enrollment_id,kind,amount) values (?,?,'ORIGINAL',1000)",
+        TENANT,
+        receiving);
+    update(
+        "insert into enrollment.enrollment_course(tenant_id,enrollment_id,curriculum_id,hours,amount) values (?,?,?,8,1000)",
+        TENANT,
+        receiving,
+        OTHER_CURRICULUM);
+
+    var approval = transferApproval(SCHOOL, enrollment, 0);
+    var c = new TransferClassMember(UUID.randomUUID(), from, to, OTHER_PRICE, approval, "保金额");
+    var plan =
+        new TransferPlan(c, receiving, null, java.time.LocalDate.now(), "VALUE", null, false, "");
+    var staged = asActor(CLERK, () -> teaching.planTransfer(enrollment, plan));
+    assertThat(staged.inHours()).isEqualByComparingTo("8.00");
+    assertThat(staged.delta()).isZero();
+    asActor(
+        READER,
+        () ->
+            teaching.decideTransfer(
+                staged.id(), new TransferPlan.TransferDecision("APPROVE", null)));
+    update("update teaching.class set version=version+1 where id=?", to);
+    assertThatThrownBy(
+            () ->
+                asActor(
+                    CLERK,
+                    () ->
+                        teaching.decideTransfer(
+                            staged.id(), new TransferPlan.TransferDecision("EXECUTE", null))))
+        .hasMessageContaining("TRANSFER_PLAN_CHANGED");
+    assertThat(
+            count("select count(*) from approval.request where id=? and used_at is null", approval))
+        .isOne();
+    assertThat(
+            count(
+                "select count(*) from teaching.enrollment_class where enrollment_id=? and active",
+                enrollment))
+        .isOne();
   }
 
   long count(String sqlText, Object... args) {

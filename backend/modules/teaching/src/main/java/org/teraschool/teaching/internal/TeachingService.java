@@ -2248,8 +2248,241 @@ public class TeachingService implements TeachingQueries, TeachingCommands, Consu
         });
   }
 
+  private TransferPlan.TransferPlanView entry(Record r) {
+    return new TransferPlan.TransferPlanView(
+        r.get("id", UUID.class),
+        r.get("enrollment_id", UUID.class),
+        r.get("target_id", UUID.class),
+        r.get("from_class", UUID.class),
+        r.get("to_class", UUID.class),
+        r.get("effective_on", LocalDate.class),
+        r.get("strategy", String.class),
+        r.get("out_hours", BigDecimal.class),
+        r.get("in_hours", BigDecimal.class),
+        r.get("credit", BigDecimal.class),
+        r.get("delta", BigDecimal.class),
+        r.get("debt", BigDecimal.class),
+        r.get("paid_credit", BigDecimal.class),
+        r.get("releasable", BigDecimal.class),
+        r.get("internal_amount", BigDecimal.class),
+        r.get("independent", Boolean.class),
+        r.get("terms", String.class),
+        r.get("reason", String.class),
+        r.get("state", String.class),
+        r.get("transfer_id", UUID.class),
+        r.get("applicant", UUID.class),
+        r.get("reviewer", UUID.class),
+        r.get("reference", String.class),
+        r.get("special_id", UUID.class),
+        r.get("debt_terms", String.class),
+        r.get("settlement", BigDecimal.class),
+        r.get("school_id", UUID.class),
+        r.get("target_school", UUID.class),
+        r.get("approval_id", UUID.class),
+        r.get("target_approval", UUID.class));
+  }
+
+  private Record planRow(UUID id) {
+    var row = sql.fetchOne("select * from teaching.transfer_plan where id=?", id);
+    if (row == null) throw new TeachingConflict("TRANSFER_PLAN_NOT_FOUND");
+    return row;
+  }
+
+  private BigDecimal receivedForTransfer(UUID id) {
+    return sql.fetchOne(
+            "select coalesce(sum(a.amount),0) total from funds.allocation a join funds.receipt r on r.id=a.receipt_id and r.tenant_id=a.tenant_id where a.enrollment_id=? and a.status='ACTIVE' and r.status='CONFIRMED'",
+            id)
+        .get("total", BigDecimal.class);
+  }
+
+  @Override
+  public List<TransferPlan.TransferPlanView> transferPlans(UUID schoolId, boolean finance) {
+    String action = finance ? "RECEIPT_REVIEW" : "TEACHING_MAINTAIN";
+    var actor = actors.requireAction(action);
+    return tx.execute(
+        actor.tenantId(),
+        () -> {
+          var who = actors.requireActionInTransaction(action);
+          if (!who.schools().contains(schoolId)) throw new AccessDeniedException("无转班台账权限");
+          return sql
+              .fetch(
+                  "select * from teaching.transfer_plan where school_id=? or target_school=? order by created_at desc",
+                  schoolId,
+                  schoolId)
+              .stream()
+              .filter(
+                  r ->
+                      who.schools().contains(r.get("school_id", UUID.class))
+                          && who.schools().contains(r.get("target_school", UUID.class))
+                          && (finance || who.accountId().equals(r.get("applicant"))))
+              .map(this::entry)
+              .toList();
+        });
+  }
+
+  @Override
+  public TransferPlan.TransferPlanView planTransfer(UUID id, TransferPlan plan) {
+    if (plan == null
+        || plan.transfer() == null
+        || plan.effectiveOn() == null
+        || plan.strategy() == null) throw new IllegalArgumentException("转班计划不完整");
+    runTransfer(id, plan.transfer(), plan, true);
+    return ownPlan(plan.transfer().requestId());
+  }
+
+  private TransferPlan.TransferPlanView ownPlan(UUID id) {
+    var scope = actors.requireAction("TEACHING_MAINTAIN");
+    return tx.execute(scope.tenantId(), () -> entry(ownPlanRow(id)));
+  }
+
+  private Record ownPlanRow(UUID id) {
+    var actor = actors.requireActionInTransaction("TEACHING_MAINTAIN");
+    var row = planRow(id);
+    if (!actor.accountId().equals(row.get("applicant"))
+        || !actor.schools().contains(row.get("school_id", UUID.class))
+        || !actor.schools().contains(row.get("target_school", UUID.class)))
+      throw new AccessDeniedException("请由原经办人办理");
+    return row;
+  }
+
+  @Override
+  public TransferPlan.TransferPlanView decideTransfer(
+      UUID id, TransferPlan.TransferDecision decision) {
+    if (decision == null || decision.action() == null) throw new IllegalArgumentException("需要操作");
+    if ("EXECUTE".equals(decision.action())) {
+      var actor = actors.requireAction("TEACHING_MAINTAIN");
+      var row = tx.execute(actor.tenantId(), () -> ownPlanRow(id));
+      var v = entry(row);
+      if (v.transferId() != null) return v;
+      var c =
+          new TransferClassMember(
+              id,
+              v.fromClass(),
+              v.toClass(),
+              row.get("price_id", UUID.class),
+              row.get("approval_id", UUID.class),
+              v.reason());
+      runTransfer(
+          v.enrollmentId(),
+          c,
+          new TransferPlan(
+              c,
+              v.targetEnrollmentId(),
+              row.get("target_approval", UUID.class),
+              v.effectiveOn(),
+              v.strategy(),
+              v.outHours(),
+              v.independent(),
+              v.terms(),
+              v.specialApprovalId(),
+              v.debtTerms(),
+              v.settlement()),
+          false);
+      return ownPlan(id);
+    }
+    boolean cancel = "CANCEL".equals(decision.action());
+    String action = cancel ? "TEACHING_MAINTAIN" : "RECEIPT_REVIEW";
+    var actor = actors.requireAction(action);
+    return tx.execute(
+        actor.tenantId(),
+        () -> {
+          schools.lockTenant(actor.tenantId());
+          var who = actors.requireActionInTransaction(action);
+          var r = cancel ? ownPlanRow(id) : planRow(id);
+          var v = entry(r);
+          if (!who.schools().contains(r.get("school_id", UUID.class))
+              || !who.schools().contains(r.get("target_school", UUID.class))
+              || (!cancel && who.accountId().equals(v.applicant())))
+            throw new AccessDeniedException("需要双方学校独立财务复核");
+          if (cancel && Set.of("READY", "REVIEW").contains(v.state()))
+            sql.execute("update teaching.transfer_plan set state='REJECTED' where id=?", id);
+          else if ("REVIEW".equals(v.state())
+              && Set.of("APPROVE", "REJECT").contains(decision.action())) {
+            sql.execute(
+                "update teaching.transfer_plan set state=?,reviewer=?,reviewed_at=current_timestamp where id=?",
+                "APPROVE".equals(decision.action()) ? "READY" : "REJECTED",
+                who.accountId(),
+                id);
+          } else if ("SETTLE".equals(decision.action())
+              && v.independent()
+              && "POSTED".equals(v.state())) {
+            var ref = text(decision.reference(), 200, "结算凭证");
+            if (ref == null) throw new IllegalArgumentException("请填写结算凭证");
+            sql.execute(
+                "update teaching.transfer_plan set state='SETTLED',settled_by=?,settled_at=current_timestamp,reference=? where id=?",
+                who.accountId(),
+                ref,
+                id);
+          } else throw new TeachingConflict("TRANSFER_PLAN_STATE");
+          return entry(planRow(id));
+        });
+  }
+
   @Override
   public ClassView transferMember(UUID enrollmentId, TransferClassMember command) {
+    return runTransfer(enrollmentId, command, null, false);
+  }
+
+  private record TransferBalance(
+      BigDecimal purchased, BigDecimal hours, BigDecimal net, BigDecimal value) {}
+
+  // 与退课一致，累计分摊优惠，尾差随最后一门课程。旧流水不能定位课程时拒绝猜分。
+  private TransferBalance transferBalance(
+      org.teraschool.enrollment.api.EnrollmentAccess.EnrollmentRef e,
+      UUID curriculum,
+      boolean repriced) {
+    var total = consumed(e.id(), null);
+    var cancelled = enrollments.cancelledAmount(e.id());
+    if (e.courses().size() <= 1) {
+      if (repriced
+          && (e.courses().isEmpty()
+              || !Objects.equals(curriculum, e.courses().getFirst().curriculumId())))
+        throw new TeachingConflict("TRANSFER_COURSE_SCOPE_REQUIRED");
+      var net = e.price().subtract(e.discount());
+      return new TransferBalance(
+          e.hours(),
+          e.hours().subtract(e.cancelledHours()).subtract(total.hours()),
+          net,
+          net.subtract(cancelled).subtract(total.amount()));
+    }
+    var gross = BigDecimal.ZERO;
+    var allocated = BigDecimal.ZERO;
+    var unknown = total.hours();
+    var unknownMoney = total.amount();
+    var unknownCancelled = e.cancelledHours();
+    TransferBalance result = null;
+    if (e.price().signum() <= 0) throw new TeachingConflict("TRANSFER_COURSE_SCOPE_REQUIRED");
+    for (var course : e.courses()) {
+      gross = gross.add(course.amount());
+      var discount = e.discount().multiply(gross).divide(e.price(), 2, RoundingMode.HALF_UP);
+      var part = consumed(e.id(), course.curriculumId());
+      unknown = unknown.subtract(part.hours());
+      unknownMoney = unknownMoney.subtract(part.amount());
+      unknownCancelled = unknownCancelled.subtract(course.cancelledHours());
+      cancelled = cancelled.subtract(course.cancelledAmount());
+      if (Objects.equals(curriculum, course.curriculumId())) {
+        if (result != null) throw new TeachingConflict("TRANSFER_COURSE_SCOPE_REQUIRED");
+        var net = course.amount().subtract(discount.subtract(allocated));
+        result =
+            new TransferBalance(
+                course.hours(),
+                course.hours().subtract(course.cancelledHours()).subtract(part.hours()),
+                net,
+                net.subtract(course.cancelledAmount()).subtract(part.amount()));
+      }
+      allocated = discount;
+    }
+    if (result == null
+        || gross.compareTo(e.price()) != 0
+        || unknown.signum() != 0
+        || unknownMoney.signum() != 0
+        || unknownCancelled.signum() != 0
+        || cancelled.signum() != 0) throw new TeachingConflict("TRANSFER_COURSE_SCOPE_REQUIRED");
+    return result;
+  }
+
+  private ClassView runTransfer(
+      UUID enrollmentId, TransferClassMember command, TransferPlan plan, boolean stage) {
     try (var trace = RequestTrace.open(RequestTrace.Source.APPLICATION)) {
       if (enrollmentId == null
           || command == null
@@ -2310,58 +2543,171 @@ public class TeachingService implements TeachingQueries, TeachingCommands, Consu
               throw new TeachingConflict("ENROLLMENT_NOT_ACTIVE");
             var sourceCurriculum = source.get("curriculum_id", UUID.class);
             var targetCurriculum = target.get("curriculum_id", UUID.class);
-            if (!schoolId.equals(targetSchoolId))
+            boolean cross = !schoolId.equals(targetSchoolId);
+            if (cross && plan == null)
               throw new TeachingConflict("TRANSFER_INTERSCHOOL_CONFIRMATION_REQUIRED");
+            if (!verified.schools().contains(targetSchoolId))
+              throw new AccessDeniedException("无转入学校权限");
             boolean repriced =
-                command.toPriceVersionId() != null
+                cross
+                    || command.toPriceVersionId() != null
                     || !Objects.equals(sourceCurriculum, targetCurriculum);
             boolean ordinary =
                 !repriced
+                    && enrollment.settlementMode() != 0
                     && Objects.equals(source.get("campus_id"), target.get("campus_id"))
                     && Objects.equals(source.get("class_type"), target.get("class_type"))
                     && Objects.equals(source.get("group_training"), target.get("group_training"));
             var today = sql.fetchOne("select current_date as today").get("today", LocalDate.class);
-            if (enrollment.validUntil() != null && enrollment.validUntil().isBefore(today))
+            var effective = plan == null ? today : plan.effectiveOn();
+            if (stage && effective.isBefore(today) || !stage && effective.isAfter(today))
+              throw new TeachingConflict("TRANSFER_EFFECTIVE_DATE");
+            if (enrollment.validUntil() != null
+                && enrollment.validUntil().isBefore(stage ? effective : today))
               throw new TeachingConflict("TRANSFER_ENROLLMENT_EXPIRED");
-            var used = consumed(enrollmentId, null);
-            var remaining =
-                enrollment.hours().subtract(enrollment.cancelledHours()).subtract(used.hours());
+            if (enrollments.suspensionOn(enrollmentId, stage ? effective : today) != null)
+              throw new TeachingConflict("TRANSFER_SUSPENDED");
+            var balance = transferBalance(enrollment, sourceCurriculum, repriced);
+            var remaining = balance.hours();
             if (remaining.signum() <= 0) throw new TeachingConflict("TRANSFER_NO_REMAINING_HOURS");
-            var feeDelta = BigDecimal.ZERO.setScale(2);
-            var hoursDelta = BigDecimal.ZERO.setScale(2);
-            var settlementDirection = "NONE";
+            var zero = BigDecimal.ZERO.setScale(2);
+            var feeDelta = zero;
+            var hoursDelta = zero;
+            var credit = zero;
+            var outHours = remaining;
+            var inHours = remaining;
+            var moving = enrollment;
+            var debt = zero;
+            var paidCredit = zero;
+            var releasable = zero;
+            var offset = zero;
+            String terms = plan == null || plan.terms() == null ? "" : plan.terms().trim();
+            if (terms.length() > 500) throw new IllegalArgumentException("专项说明过长");
             if (repriced) {
               if (command.toPriceVersionId() == null)
                 throw new TeachingConflict("TRANSFER_PRICE_VERSION_REQUIRED");
-              var targetPrice = prices.require(command.toPriceVersionId());
-              if (!targetSchoolId.equals(targetPrice.schoolId())
-                  || !Objects.equals(targetCurriculum, targetPrice.curriculumId())
-                  || !"PUBLISHED".equals(targetPrice.status()))
+              var price =
+                  prices.require(command.toPriceVersionId(), target.get("campus_id", UUID.class));
+              if (!targetSchoolId.equals(price.schoolId())
+                  || !Objects.equals(targetCurriculum, price.curriculumId())
+                  || !"PUBLISHED".equals(price.status()))
                 throw new TeachingConflict("TRANSFER_PRICE_VERSION_MISMATCH");
-              if (enrollment.courses().size() != 1
-                  || !Objects.equals(
-                      enrollment.courses().getFirst().curriculumId(), sourceCurriculum))
-                throw new TeachingConflict("TRANSFER_COURSE_SCOPE_REQUIRED");
-              var credit =
-                  enrollment
-                      .price()
-                      .subtract(enrollment.discount())
-                      .subtract(enrollments.cancelledAmount(enrollmentId))
-                      .subtract(used.amount());
-              if (credit.signum() < 0)
+              if (command.approvalId() == null)
+                throw new org.teraschool.approval.api.ApprovalConflict("APPROVAL_REQUIRED");
+              if (plan == null
+                  || plan.targetEnrollmentId() == null
+                  || plan.targetEnrollmentId().equals(enrollmentId))
+                throw new TeachingConflict("TRANSFER_TARGET_ENROLLMENT_REQUIRED");
+              if (!actors
+                  .requireActionInTransaction("ENROLLMENT_READ")
+                  .schools()
+                  .containsAll(List.of(schoolId, targetSchoolId)))
+                throw new AccessDeniedException("需要双方报名查询权限");
+              moving = enrollments.require(plan.targetEnrollmentId());
+              if (!moving.schoolId().equals(targetSchoolId)
+                  || enrollments.suspensionOn(moving.id(), stage ? effective : today) != null
+                  || moving.campusId() != null
+                      && target.get("campus_id") != null
+                      && !moving.campusId().equals(target.get("campus_id"))
+                  || (!cross && !moving.studentId().equals(enrollment.studentId()))
+                  || !"ACTIVE".equals(moving.status())
+                  || moving.courses().size() != 1
+                  || !targetCurriculum.equals(moving.courses().getFirst().curriculumId())
+                  || moving.validUntil() != null
+                      && moving.validUntil().isBefore(stage ? effective : today)
+                  || moving.cancelledHours().signum() != 0
+                  || consumed(moving.id(), null).hours().signum() != 0
+                  || receivedForTransfer(moving.id()).signum() != 0
+                  || sql.fetchOne(
+                          "select 1 from enrollment.enrollment e where e.id=? and e.price_version_id=? and not exists(select 1 from teaching.enrollment_class where enrollment_id=e.id) and not exists(select 1 from teaching.transfer_plan where target_id=e.id and transfer_id is not null)",
+                          moving.id(),
+                          command.toPriceVersionId())
+                      == null) throw new TeachingConflict("TRANSFER_TARGET_UNAVAILABLE");
+              if (cross
+                  && !moving.studentId().equals(enrollment.studentId())
+                  && sql.fetchOne(
+                          "select 1 from archive.student a join archive.student b on a.cert_type=b.cert_type and a.cert_code=b.cert_code where a.id=? and b.id=? and nullif(trim(a.cert_code),'') is not null",
+                          enrollment.studentId(),
+                          moving.studentId())
+                      == null) throw new TeachingConflict("TRANSFER_STUDENT_MISMATCH");
+              if (cross && plan.targetApprovalId() == null)
+                throw new TeachingConflict("TRANSFER_INTERSCHOOL_CONFIRMATION_REQUIRED");
+              if ((cross
+                      || moving.settlementMode() != enrollment.settlementMode()
+                      || moving.discount().signum() > 0)
+                  && terms.isBlank()) throw new TeachingConflict("TRANSFER_SPECIAL_TERMS_REQUIRED");
+              var net = balance.net();
+              var left = balance.value();
+              if (plan.hours() != null && plan.hours().stripTrailingZeros().scale() > 2)
+                throw new IllegalArgumentException("转出课时最多两位小数");
+              outHours =
+                  plan.hours() == null
+                      ? remaining
+                      : plan.hours().setScale(2, RoundingMode.UNNECESSARY);
+              if (outHours.signum() <= 0 || outHours.compareTo(remaining) > 0 || left.signum() < 0)
                 throw new TeachingConflict("TRANSFER_INVALID_REMAINING_VALUE");
-              feeDelta =
-                  new BigDecimal(targetPrice.price())
-                      .subtract(credit)
-                      .setScale(2, RoundingMode.HALF_UP);
-              hoursDelta =
-                  new BigDecimal(targetPrice.hours())
-                      .subtract(remaining)
-                      .setScale(2, RoundingMode.HALF_UP);
-              settlementDirection =
-                  feeDelta.signum() > 0 ? "CHARGE" : feeDelta.signum() < 0 ? "REFUND" : "NONE";
-            }
-            resolveAutoMode(enrollment, command.toClassId());
+              credit =
+                  outHours.compareTo(remaining) == 0
+                      ? left
+                      : net.multiply(outHours).divide(balance.purchased(), 2, RoundingMode.HALF_UP);
+              boolean gift = "GIFT".equals(plan.strategy());
+              if (credit.compareTo(left) > 0
+                  || (gift ? net.signum() != 0 || credit.signum() != 0 : credit.signum() <= 0))
+                throw new TeachingConflict("TRANSFER_INVALID_REMAINING_VALUE");
+              var unitPrice = new BigDecimal(price.price());
+              var unitHours = new BigDecimal(price.hours());
+              if ((!gift && unitPrice.signum() <= 0) || unitHours.signum() <= 0)
+                throw new TeachingConflict("TRANSFER_PRICE_VERSION_MISMATCH");
+              inHours =
+                  switch (plan.strategy()) {
+                    case "PACKAGE" -> unitHours;
+                    case "HOURS", "GIFT" -> outHours;
+                    case "VALUE" ->
+                        credit.multiply(unitHours).divide(unitPrice, 2, RoundingMode.DOWN);
+                    default -> throw new IllegalArgumentException("请选择权益折算方式");
+                  };
+              var targetDue =
+                  unitPrice
+                      .multiply(inHours)
+                      .divide(unitHours, 2, RoundingMode.HALF_UP)
+                      .subtract(moving.discount());
+              if (gift && targetDue.signum() != 0
+                  || inHours.signum() <= 0
+                  || moving.hours().compareTo(inHours) != 0
+                  || moving.price().subtract(moving.discount()).compareTo(targetDue) != 0
+                  || moving.netAmount().compareTo(targetDue) < 0
+                  || targetDue.signum() < 0)
+                throw new TeachingConflict("TRANSFER_TARGET_PRICE_MISMATCH");
+              feeDelta = targetDue.subtract(credit);
+              hoursDelta = inHours.subtract(outHours);
+              debt = enrollment.netAmount().subtract(receivedForTransfer(enrollmentId)).max(zero);
+              paidCredit = credit.subtract(debt).max(zero);
+              releasable = feeDelta.negate().max(zero).min(paidCredit);
+              offset = credit.min(targetDue);
+              if (cross
+                  && debt.signum() > 0
+                  && (plan.specialApprovalId() == null
+                      || text(plan.debtTerms(), 500, "催收、收款与欠费归属") == null
+                      || plan.settlement() == null))
+                throw new TeachingConflict("TRANSFER_DEBT_OUTSTANDING");
+              if ((gift
+                      || moving.settlementMode() != enrollment.settlementMode()
+                      || moving.discount().signum() > 0)
+                  && (plan.specialApprovalId() == null || terms.isBlank()))
+                throw new TeachingConflict("TRANSFER_SPECIAL_TERMS_REQUIRED");
+              if (plan.specialApprovalId() != null
+                  && (plan.specialApprovalId().equals(command.approvalId())
+                      || plan.specialApprovalId().equals(plan.targetApprovalId())))
+                throw new TeachingConflict("TRANSFER_SPECIAL_TERMS_REQUIRED");
+            } else if (plan != null
+                && (!"MOVE".equals(plan.strategy())
+                    || plan.targetEnrollmentId() != null
+                    || plan.independent()
+                    || plan.targetApprovalId() != null))
+              throw new TeachingConflict("TRANSFER_PRICE_VERSION_REQUIRED");
+            var settlementDirection =
+                feeDelta.signum() > 0 ? "CHARGE" : feeDelta.signum() < 0 ? "REFUND" : "NONE";
+            var movingId = moving.id();
             var membership =
                 sql.fetchOne(
                     "select 1 from teaching.enrollment_class where enrollment_id=? and class_id=?"
@@ -2373,14 +2719,14 @@ public class TeachingService implements TeachingQueries, TeachingCommands, Consu
                 sql.fetchOne(
                     "select 1 from teaching.enrollment_class where enrollment_id=? and class_id=?"
                         + " and active for update",
-                    enrollmentId,
+                    movingId,
                     command.toClassId());
             if (targetMembership != null) throw new TeachingConflict("TARGET_CLASS_ALREADY_ACTIVE");
             var targetCapacity = target.get("capacity", Integer.class);
             var targetMembers = target.get("member_count", Integer.class);
-            admission.requireSeat(enrollment, target.get("class_type", String.class));
+            admission.requireSeat(moving, target.get("class_type", String.class));
             if (targetCapacity != null
-                && targetMembers + admission.reserved(command.toClassId(), enrollmentId)
+                && targetMembers + admission.reserved(command.toClassId(), movingId)
                     >= targetCapacity) throw new TeachingConflict("CLASS_CAPACITY_REACHED");
             if (!ordinary && command.approvalId() == null)
               throw new org.teraschool.approval.api.ApprovalConflict("APPROVAL_REQUIRED");
@@ -2391,24 +2737,135 @@ public class TeachingService implements TeachingQueries, TeachingCommands, Consu
                   and other.starts_at<target.ends_at and target.starts_at<other.ends_at
                 join teaching.enrollment_class m on m.class_id=other.class_id and m.active
                 join enrollment.enrollment e on e.id=m.enrollment_id
-                where target.class_id=? and target.lesson_date>=current_date
+                where target.class_id=? and target.lesson_date>=greatest(current_date,?::date)
                   and target.status in ('DRAFT','PUBLISHED') and other.status in ('DRAFT','PUBLISHED')
-                  and e.student_id=? and not(m.enrollment_id=? and m.class_id=?)
+                  and e.student_id in (?,?) and not(? and m.enrollment_id=? and m.class_id=?)
                 limit 1
                 """,
                     command.toClassId(),
+                    effective,
+                    moving.studentId(),
                     enrollment.studentId(),
+                    outHours.compareTo(remaining) == 0,
                     enrollmentId,
                     command.expectedFromClassId())
                 != null) throw new TeachingConflict("TRANSFER_SCHEDULE_CONFLICT");
+
+            if (plan != null) {
+              if (plan.settlement() != null && plan.settlement().stripTrailingZeros().scale() > 2)
+                throw new IllegalArgumentException("结算金额最多两位小数");
+              var settlement =
+                  plan.settlement() == null
+                      ? offset
+                      : plan.settlement().setScale(2, RoundingMode.UNNECESSARY);
+              if (settlement.signum() < 0
+                  || (!plan.independent() && settlement.compareTo(offset) != 0)
+                  || settlement.compareTo(offset) != 0 && terms.isBlank())
+                throw new TeachingConflict("TRANSFER_SETTLEMENT_INVALID");
+              if (!repriced && (plan.specialApprovalId() != null || plan.debtTerms() != null))
+                throw new TeachingConflict("TRANSFER_PRICE_VERSION_REQUIRED");
+              var snapshot =
+                  fingerprint(
+                      requestFingerprint,
+                      schoolId.toString(),
+                      targetSchoolId.toString(),
+                      source.get("version").toString(),
+                      target.get("version").toString(),
+                      enrollment.toString(),
+                      balance.toString(),
+                      moving.toString(),
+                      effective.toString(),
+                      plan.strategy(),
+                      outHours.toPlainString(),
+                      inHours.toPlainString(),
+                      credit.toPlainString(),
+                      feeDelta.toPlainString(),
+                      debt.toPlainString(),
+                      Objects.toString(plan.targetApprovalId(), ""),
+                      Boolean.toString(plan.independent()),
+                      Objects.toString(plan.specialApprovalId(), ""),
+                      Objects.toString(plan.debtTerms(), ""),
+                      settlement.toPlainString(),
+                      terms);
+              if (stage)
+                sql.execute(
+                    """
+ insert into teaching.transfer_plan(tenant_id,id,school_id,target_school,enrollment_id,target_id,from_class,to_class,price_id,approval_id,target_approval,effective_on,strategy,out_hours,in_hours,credit,delta,debt,paid_credit,releasable,internal_amount,independent,terms,reason,snapshot,applicant,state,special_id,debt_terms,settlement)
+ values (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?) on conflict do nothing
+ """,
+                    scope.tenantId(),
+                    command.requestId(),
+                    schoolId,
+                    targetSchoolId,
+                    enrollmentId,
+                    plan.targetEnrollmentId(),
+                    command.expectedFromClassId(),
+                    command.toClassId(),
+                    command.toPriceVersionId(),
+                    command.approvalId(),
+                    plan.targetApprovalId(),
+                    effective,
+                    plan.strategy(),
+                    outHours,
+                    inHours,
+                    credit,
+                    feeDelta,
+                    debt,
+                    paidCredit,
+                    releasable,
+                    offset,
+                    plan.independent(),
+                    terms,
+                    reason,
+                    snapshot,
+                    scope.accountId(),
+                    repriced ? "REVIEW" : "READY",
+                    plan.specialApprovalId(),
+                    plan.debtTerms(),
+                    settlement);
+              var row = ownPlanRow(command.requestId());
+              if (!snapshot.equals(row.get("snapshot")))
+                throw new TeachingConflict("TRANSFER_PLAN_CHANGED");
+              if (stage) return classView(target, schools.require(targetSchoolId).name());
+              if (!"READY".equals(row.get("state")) || repriced && row.get("reviewer") == null)
+                throw new TeachingConflict("TRANSFER_REVIEW_REQUIRED");
+            } else if (sql.fetchOne(
+                    "select 1 from teaching.transfer_plan where id=?", command.requestId())
+                != null) throw new TeachingConflict("TRANSFER_PLAN_STATE");
+            resolveAutoMode(moving, command.toClassId());
             approvals.consume(
                 "ENROLLMENT_TRANSFER",
                 schoolId,
                 enrollmentId,
                 feeDelta.abs(),
                 command.approvalId());
-            admission.joined(command.toClassId(), enrollmentId, verified.accountId());
-            endMembership(enrollmentId, command.expectedFromClassId(), "TRANSFERRED", reason);
+            if (repriced && plan.specialApprovalId() != null)
+              approvals.consume(
+                  "ENROLLMENT_TRANSFER",
+                  schoolId,
+                  enrollmentId,
+                  cross ? debt : zero,
+                  plan.specialApprovalId());
+            if (cross)
+              approvals.consume(
+                  "ENROLLMENT_TRANSFER",
+                  targetSchoolId,
+                  movingId,
+                  feeDelta.abs(),
+                  plan.targetApprovalId());
+            if (repriced)
+              enrollments.transferCredit(
+                  enrollmentId,
+                  movingId,
+                  sourceCurriculum,
+                  verified.accountId(),
+                  command.requestId(),
+                  outHours,
+                  credit,
+                  offset);
+            admission.joined(command.toClassId(), movingId, verified.accountId());
+            if (outHours.compareTo(remaining) == 0)
+              endMembership(enrollmentId, command.expectedFromClassId(), "TRANSFERRED", reason);
             int joined =
                 sql.execute(
                     "insert into teaching.enrollment_class(tenant_id,enrollment_id,class_id,joined_on)"
@@ -2416,7 +2873,7 @@ public class TeachingService implements TeachingQueries, TeachingCommands, Consu
                         + " do update set active=true,joined_on=excluded.joined_on"
                         + " where not teaching.enrollment_class.active",
                     scope.tenantId(),
-                    enrollmentId,
+                    movingId,
                     command.toClassId());
             if (joined != 1) throw new TeachingConflict("TARGET_CLASS_ALREADY_ACTIVE");
             var transferId = UUID.randomUUID();
@@ -2464,6 +2921,11 @@ public class TeachingService implements TeachingQueries, TeachingCommands, Consu
                     differenceId,
                     transferId);
             }
+            if (plan != null)
+              sql.execute(
+                  "update teaching.transfer_plan set transfer_id=?,state='POSTED' where id=?",
+                  transferId,
+                  command.requestId());
             rememberRequest(
                 verifiedTeaching,
                 command.requestId(),
@@ -2481,7 +2943,7 @@ public class TeachingService implements TeachingQueries, TeachingCommands, Consu
                     + (feeDelta.signum() == 0 ? "" : "；差价" + feeDelta.toPlainString()));
             return classView(
                 requireClass(verifiedTeaching, command.toClassId()),
-                schools.require(schoolId).name());
+                schools.require(targetSchoolId).name());
           });
     }
   }
