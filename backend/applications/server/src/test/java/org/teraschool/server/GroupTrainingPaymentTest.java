@@ -14,11 +14,13 @@ import org.springframework.security.authentication.UsernamePasswordAuthenticatio
 import org.springframework.security.core.context.SecurityContextHolder;
 import org.springframework.test.context.DynamicPropertyRegistry;
 import org.springframework.test.context.DynamicPropertySource;
+import org.teraschool.approval.api.*;
 import org.teraschool.enrollment.api.*;
+import org.teraschool.funds.api.*;
 import org.teraschool.product.api.*;
 import org.teraschool.teaching.api.*;
 
-/** 团体培训付款：登记即按人数或课时分摊到成员报名，合计必须等于付款金额（尾差落最后一名成员）； 成员变动只做影响预览不自动改账，重算才整体替换分摊，重复请求号幂等。 */
+/** 团体培训付款：登记即按人数或课时分摊到成员报名，合计必须等于付款金额（按累计金额取整）； 成员变动只做影响预览不自动改账，重算追加版本，重复请求号幂等。 */
 @SpringBootTest(webEnvironment = SpringBootTest.WebEnvironment.RANDOM_PORT)
 class GroupTrainingPaymentTest {
   static final UUID TENANT = UUID.randomUUID(),
@@ -109,6 +111,10 @@ class GroupTrainingPaymentTest {
 
   /** 建一条已审核报名并直接进班：成员关系是本模块分摊的唯一来源。 */
   UUID member(UUID classId, String price, String hours) throws Exception {
+    return member(classId, price, hours, null);
+  }
+
+  UUID member(UUID classId, String price, String hours, UUID[] priceOut) throws Exception {
     var priceVersion =
         asActor(
             OPS,
@@ -129,6 +135,7 @@ class GroupTrainingPaymentTest {
         () ->
             catalog.publishPriceVersion(
                 priceVersion.id(), new ExpectedVersion(priceVersion.version())));
+    if (priceOut != null) priceOut[0] = priceVersion.id();
     var student = UUID.randomUUID();
     update(
         "insert into archive.student(id,tenant_id,student_no,name,sex,school_id) values (?,?,?,?,?,?)",
@@ -148,12 +155,13 @@ class GroupTrainingPaymentTest {
     var approved =
         asActor(
             OPS, () -> enrollments.approve(created.id(), new EnrollmentVersion(created.version())));
-    update(
-        "insert into teaching.enrollment_class(tenant_id,enrollment_id,class_id,joined_on)"
-            + " values (?,?,?,'2026-02-10')",
-        TENANT,
-        approved.id(),
-        classId);
+    if (classId != null)
+      update(
+          "insert into teaching.enrollment_class(tenant_id,enrollment_id,class_id,joined_on)"
+              + " values (?,?,?,'2026-02-10')",
+          TENANT,
+          approved.id(),
+          classId);
     return approved.id();
   }
 
@@ -171,6 +179,61 @@ class GroupTrainingPaymentTest {
     var total = BigDecimal.ZERO;
     for (var allocation : allocations) total = total.add(new BigDecimal(allocation.amount()));
     return total;
+  }
+
+  @Test
+  void oneStudentTwoEnrollmentsIsOnePerson() throws Exception {
+    var id = groupClass("三人四单");
+    var first = member(id, "4000", "20");
+    var second = member(id, "4000", "20");
+    member(id, "4000", "20");
+    member(id, "4000", "20");
+    update(
+        "update enrollment.enrollment set student_id=(select student_id from enrollment.enrollment where id=?) where id=?",
+        first,
+        second);
+    var result = record(id, "12000.00", "HEADCOUNT");
+    assertThat(result.memberCount()).isEqualTo(3);
+    assertThat(result.allocations())
+        .extracting(GroupAllocationView::amount)
+        .containsExactlyInAnyOrder("2000.00", "2000.00", "4000.00", "4000.00");
+  }
+
+  @Test
+  void consumedShareSurvivesExitAndOldPreviewCannotReplay() throws Exception {
+    var id = groupClass("已消保留");
+    var first = member(id, "4000", "20");
+    member(id, "4000", "20");
+    var pay = record(id, "8000.00", "HEADCOUNT");
+    var before = asActor(OPS, () -> groupQueries.groupImpact(pay.id(), "HEADCOUNT"));
+    update(
+        "insert into teaching.consumption(tenant_id,enrollment_id,hours,amount,settlement_mode,price_snapshot,hours_snapshot,source,opening_occurred_on) values (?,?,8,1600,1,4000,20,'OPENING',CURRENT_DATE)",
+        TENANT,
+        first);
+    update("update teaching.enrollment_class set active=false where enrollment_id=?", first);
+    assertThatThrownBy(
+            () ->
+                asActor(
+                    OPS,
+                    () ->
+                        groupCommands.reallocateGroupPayment(
+                            pay.id(),
+                            new ReallocateGroupPayment(
+                                UUID.randomUUID(), "HEADCOUNT", before.previewToken()))))
+        .hasMessageContaining("GROUP_PREVIEW_CHANGED");
+    var impact = asActor(OPS, () -> groupQueries.groupImpact(pay.id(), "HEADCOUNT"));
+    var result =
+        asActor(
+            OPS,
+            () ->
+                groupCommands.reallocateGroupPayment(
+                    pay.id(),
+                    new ReallocateGroupPayment(
+                        UUID.randomUUID(), "HEADCOUNT", impact.previewToken())));
+    assertThat(result.allocations())
+        .extracting(GroupAllocationView::amount)
+        .containsExactlyInAnyOrder("1600.00", "6400.00");
+    assertThat(result.allocatedAmount()).isEqualTo("8000.00");
   }
 
   @Test
@@ -283,10 +346,221 @@ class GroupTrainingPaymentTest {
             OPS,
             () ->
                 groupCommands.reallocateGroupPayment(
-                    payment.id(), new ReallocateGroupPayment(UUID.randomUUID(), "HEADCOUNT")));
+                    payment.id(),
+                    new ReallocateGroupPayment(
+                        UUID.randomUUID(), "HEADCOUNT", impact.previewToken())));
     assertThat(reallocated.memberCount()).isEqualTo(2);
     assertThat(reallocated.allocations()).hasSize(2);
     assertThat(total(reallocated.allocations())).isEqualByComparingTo("900.00");
     assertThat(reallocated.unallocatedAmount()).isEqualTo("0.00");
+  }
+
+  @Test
+  void mixedSourcesAndReplacementPreserveHistory() throws Exception {
+    var room = groupClass("共同承担班");
+    update("update teaching.class set status='ACTIVE' where id=?", room);
+    var first = member(room, "4000.00", "20.00");
+    var a = record(room, "3200.00", "CONTRACT");
+    var b = record(room, "800.00", "AGREED");
+    update(
+        "insert into teaching.consumption(tenant_id,enrollment_id,hours,amount,settlement_mode,price_snapshot,hours_snapshot,source,opening_occurred_on) values (?,?,8,1600,1,4000,20,'OPENING',CURRENT_DATE)",
+        TENANT,
+        first);
+    var preview = asActor(OPS, () -> groupQueries.groupReturnPreview(room, first, "2000.00"));
+    assertThat(preview)
+        .extracting(GroupTrainingQueries.GroupReturnSource::proposed)
+        .containsExactlyInAnyOrder("1600.00", "400.00");
+    assertThatThrownBy(
+            () -> asActor(OPS, () -> groupQueries.groupReturnPreview(room, first, "2400.01")))
+        .hasMessageContaining("GROUP_RETURN_OVER_LIMIT");
+    var price = new UUID[1];
+    var target = member(null, "2400.00", "12.00", price);
+    var approval = UUID.randomUUID();
+    var finance = UUID.randomUUID();
+    update(
+        "insert into identity.account(id,tenant_id,login,password_hash) values (?,?,?,?)",
+        finance,
+        TENANT,
+        "group-review",
+        "{noop}unused");
+    update(
+        "insert into identity.account_permission(tenant_id,account_id,school_id,action,effect) values (?,?,?,'RECEIPT_REVIEW','ALLOW')",
+        TENANT,
+        finance,
+        SCHOOL);
+    update(
+        "insert into approval.policy(tenant_id,school_id,action,free_below,active) values (?,?,'ENROLLMENT_TRANSFER',0,true)",
+        TENANT,
+        SCHOOL);
+    update(
+        "insert into approval.request(id,tenant_id,school_id,action,enrollment_id,amount,reason,status,requested_by,decided_by,decided_at) values (?,?,?,'ENROLLMENT_TRANSFER',?,0,'团培换人','APPROVED',?,?,CURRENT_TIMESTAMP)",
+        approval,
+        TENANT,
+        SCHOOL,
+        first,
+        OPS,
+        finance);
+    var c = new TransferClassMember(UUID.randomUUID(), room, room, price[0], approval, "合同换人");
+    var plan =
+        new TransferPlan(
+            c, target, null, java.time.LocalDate.now(), "REPLACE", null, false, "核对团培合同 123");
+    var staged = asActor(OPS, () -> teaching.planTransfer(first, plan));
+    assertThat(staged.credit()).isEqualByComparingTo("2400");
+    assertThat(staged.outHours()).isEqualByComparingTo("12");
+    asActor(
+        finance,
+        () ->
+            teaching.decideTransfer(
+                staged.id(), new TransferPlan.TransferDecision("APPROVE", null)));
+    asActor(
+        OPS,
+        () ->
+            teaching.decideTransfer(
+                staged.id(), new TransferPlan.TransferDecision("EXECUTE", null)));
+    assertThat(asActor(OPS, () -> groupQueries.groupAllocations(a.id())))
+        .extracting(GroupAllocationView::amount)
+        .containsExactlyInAnyOrder("1280.00", "1920.00");
+    assertThat(asActor(OPS, () -> groupQueries.groupAllocations(b.id())))
+        .extracting(GroupAllocationView::amount)
+        .containsExactlyInAnyOrder("320.00", "480.00");
+    assertThat(asActor(OPS, () -> groupQueries.groupPayments(room))).hasSize(2);
+  }
+
+  @Autowired ApprovalCommands approvals;
+  @Autowired FundsQueries fundQueries;
+  @Autowired FundsCommands funds;
+
+  @Test
+  void groupReturnHoldsAndSettlesEachOriginalSource() throws Exception {
+    update(
+        "insert into approval.policy(tenant_id,school_id,action,free_below,active) values (?,?,'CASH_REFUND',0,true) on conflict do nothing",
+        TENANT,
+        SCHOOL);
+    var room = groupClass("团培退款双控");
+    var member = member(room, "4000", "20");
+    var a = record(room, "3200", "HEADCOUNT");
+    var b = record(room, "800", "HEADCOUNT");
+    var reviewer = RefundFixture.user(TENANT, SCHOOL, "RECEIPT_REVIEW");
+    for (var payment : List.of(a, b))
+      asActor(
+          reviewer,
+          () -> {
+            groupCommands.confirmReturnLimit(
+                payment.id(),
+                new GroupTrainingCommands.GroupReturnLimit(
+                    member, payment == a ? "1600" : "400", "合同解除单 A01"));
+            return true;
+          });
+    var applicant = RefundFixture.user(TENANT, SCHOOL, "REFUND_APPLY");
+    var approver = RefundFixture.user(TENANT, SCHOOL, "APPROVAL_DECIDE");
+    var executor = RefundFixture.user(TENANT, SCHOOL, "REFUND_EXECUTE");
+    var payer = RefundFixture.user(TENANT, SCHOOL, "REFUND_PAY");
+    Supplier<CreateApprovalRequest> cmd =
+        () ->
+            new CreateApprovalRequest(
+                UUID.randomUUID(),
+                member,
+                "CASH_REFUND",
+                "2000",
+                "解除合同",
+                null,
+                null,
+                null,
+                null,
+                null,
+                List.of(
+                    new CreateApprovalRequest.RefundSource(null, "1600", a.id()),
+                    new CreateApprovalRequest.RefundSource(null, "400", b.id())),
+                "原付款方");
+    update(
+        "insert into identity.account_permission(tenant_id,account_id,school_id,action,effect) values (?,?,?,'REFUND_RECONCILE','ALLOW')",
+        TENANT,
+        payer,
+        SCHOOL);
+    var bad =
+        new CreateApprovalRequest(
+            UUID.randomUUID(),
+            member,
+            "CASH_REFUND",
+            "2001",
+            "测试逐来源回滚",
+            null,
+            null,
+            null,
+            null,
+            null,
+            List.of(
+                new CreateApprovalRequest.RefundSource(null, "1600", a.id()),
+                new CreateApprovalRequest.RefundSource(null, "401", b.id())),
+            "原付款方");
+    assertThatThrownBy(() -> asActor(applicant, () -> approvals.request(bad)))
+        .hasMessageContaining("GROUP_RETURN_OVER_LIMIT");
+    var rejected = asActor(applicant, () -> approvals.request(cmd.get()));
+    asActor(
+        approver,
+        () ->
+            approvals.decide(
+                rejected.id(), new DecideApproval(rejected.version(), "REJECTED", "退回")));
+    var withdraw = asActor(applicant, () -> approvals.request(cmd.get()));
+    assertThatThrownBy(() -> asActor(applicant, () -> approvals.request(cmd.get())))
+        .hasMessageContaining("GROUP_RETURN_OVER_LIMIT");
+    asActor(applicant, () -> approvals.withdraw(withdraw.id(), withdraw.version()));
+    var req = asActor(applicant, () -> approvals.request(cmd.get()));
+    asActor(
+        approver,
+        () -> approvals.decide(req.id(), new DecideApproval(req.version(), "APPROVED", "原路退")));
+    var ready =
+        asActor(OPS, () -> fundQueries.cashRefunds(member)).stream()
+            .filter(r -> req.id().equals(r.approvalId()))
+            .toList();
+    assertThat(ready).hasSize(2);
+    for (var r : ready) {
+      assertThat(r.groupPaymentId()).isIn(a.id(), b.id());
+      var paying =
+          asActor(
+              executor,
+              () ->
+                  funds.confirmCashRefundPaid(
+                      r.id(), new ConfirmCashRefund(r.version(), "付款-" + r.id(), "EXECUTE")));
+      var unknown =
+          asActor(
+              payer,
+              () ->
+                  funds.confirmCashRefundPaid(
+                      r.id(), new ConfirmCashRefund(paying.version(), "回执待核", "UNKNOWN")));
+      assertThatThrownBy(
+              () ->
+                  asActor(
+                      executor,
+                      () ->
+                          funds.confirmCashRefundPaid(
+                              r.id(), new ConfirmCashRefund(unknown.version(), "重复执行", "EXECUTE"))))
+          .hasMessageContaining("REFUND_RESULT_UNKNOWN");
+      var held = asActor(OPS, () -> groupQueries.groupReturnPreview(room, member, "0"));
+      assertThat(held)
+          .filteredOn(x -> x.paymentId().equals(r.groupPaymentId()))
+          .extracting(GroupTrainingQueries.GroupReturnSource::frozen)
+          .containsExactly(r.amount());
+      var paid =
+          asActor(
+              payer,
+              () ->
+                  funds.confirmCashRefundPaid(
+                      r.id(),
+                      new ConfirmCashRefund(unknown.version(), "回执-" + r.id(), "VERIFIED_PAID")));
+      assertThat(paid.status()).isEqualTo("PAID");
+    }
+    var summary = asActor(OPS, () -> groupQueries.groupReturnPreview(room, member, "0"));
+    assertThat(summary)
+        .extracting(GroupTrainingQueries.GroupReturnSource::paid)
+        .containsExactlyInAnyOrder("1600.00", "400.00");
+    assertThat(summary)
+        .allMatch(
+            x ->
+                new BigDecimal(x.frozen()).signum() == 0
+                    && new BigDecimal(x.available()).signum() == 0);
+    assertThatThrownBy(
+            () -> asActor(OPS, () -> groupQueries.groupReturnPreview(room, member, "0.01")))
+        .hasMessageContaining("GROUP_RETURN_OVER_LIMIT");
   }
 }

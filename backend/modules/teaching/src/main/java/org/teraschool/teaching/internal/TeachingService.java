@@ -56,6 +56,7 @@ public class TeachingService implements TeachingQueries, TeachingCommands, Consu
   private final SchoolAccess schools;
   private final RoomTeachingAccess roomAccess;
   private final DataDictionaries dictionaries;
+  private final org.teraschool.enrollment.api.GroupReplacement groupReplacement;
   private final EnrollmentAccess enrollments;
   private final EnrollmentQueries enrollmentQueries;
   private final CurriculumAccess curricula;
@@ -84,6 +85,7 @@ public class TeachingService implements TeachingQueries, TeachingCommands, Consu
       SchoolAccess schools,
       RoomTeachingAccess roomAccess,
       DataDictionaries dictionaries,
+      org.teraschool.enrollment.api.GroupReplacement groupReplacement,
       EnrollmentAccess enrollments,
       EnrollmentQueries enrollmentQueries,
       CurriculumAccess curricula,
@@ -110,6 +112,7 @@ public class TeachingService implements TeachingQueries, TeachingCommands, Consu
     this.schools = schools;
     this.roomAccess = roomAccess;
     this.dictionaries = dictionaries;
+    this.groupReplacement = groupReplacement;
     this.enrollments = enrollments;
     this.enrollmentQueries = enrollmentQueries;
     this.curricula = curricula;
@@ -2489,7 +2492,8 @@ public class TeachingService implements TeachingQueries, TeachingCommands, Consu
           || command.requestId() == null
           || command.expectedFromClassId() == null
           || command.toClassId() == null
-          || command.expectedFromClassId().equals(command.toClassId()))
+          || command.expectedFromClassId().equals(command.toClassId())
+              != (plan != null && "REPLACE".equals(plan.strategy())))
         throw new IllegalArgumentException("需要请求身份、原班、新班和报名");
       var reason = text(command.reason(), 200, "转班原因");
       if (reason == null) throw new IllegalArgumentException("转班原因必填");
@@ -2543,13 +2547,20 @@ public class TeachingService implements TeachingQueries, TeachingCommands, Consu
               throw new TeachingConflict("ENROLLMENT_NOT_ACTIVE");
             var sourceCurriculum = source.get("curriculum_id", UUID.class);
             var targetCurriculum = target.get("curriculum_id", UUID.class);
+            boolean replacement = plan != null && "REPLACE".equals(plan.strategy());
+            if (replacement
+                && (!Boolean.TRUE.equals(source.get("group_training"))
+                    || plan.terms() == null
+                    || plan.terms().isBlank()))
+              throw new TeachingConflict("GROUP_CONTRACT_REQUIRED");
             boolean cross = !schoolId.equals(targetSchoolId);
             if (cross && plan == null)
               throw new TeachingConflict("TRANSFER_INTERSCHOOL_CONFIRMATION_REQUIRED");
             if (!verified.schools().contains(targetSchoolId))
               throw new AccessDeniedException("无转入学校权限");
             boolean repriced =
-                cross
+                replacement
+                    || cross
                     || command.toPriceVersionId() != null
                     || !Objects.equals(sourceCurriculum, targetCurriculum);
             boolean ordinary =
@@ -2609,7 +2620,7 @@ public class TeachingService implements TeachingQueries, TeachingCommands, Consu
                   || moving.campusId() != null
                       && target.get("campus_id") != null
                       && !moving.campusId().equals(target.get("campus_id"))
-                  || (!cross && !moving.studentId().equals(enrollment.studentId()))
+                  || (!cross && (replacement == moving.studentId().equals(enrollment.studentId())))
                   || !"ACTIVE".equals(moving.status())
                   || moving.courses().size() != 1
                   || !targetCurriculum.equals(moving.courses().getFirst().curriculumId())
@@ -2661,7 +2672,7 @@ public class TeachingService implements TeachingQueries, TeachingCommands, Consu
               inHours =
                   switch (plan.strategy()) {
                     case "PACKAGE" -> unitHours;
-                    case "HOURS", "GIFT" -> outHours;
+                    case "HOURS", "GIFT", "REPLACE" -> outHours;
                     case "VALUE" ->
                         credit.multiply(unitHours).divide(unitPrice, 2, RoundingMode.DOWN);
                     default -> throw new IllegalArgumentException("请选择权益折算方式");
@@ -2678,9 +2689,15 @@ public class TeachingService implements TeachingQueries, TeachingCommands, Consu
                   || moving.netAmount().compareTo(targetDue) < 0
                   || targetDue.signum() < 0)
                 throw new TeachingConflict("TRANSFER_TARGET_PRICE_MISMATCH");
+              if (replacement
+                  && (outHours.compareTo(remaining) != 0
+                      || targetDue.compareTo(credit) != 0
+                      || receivedForTransfer(enrollmentId).signum() != 0))
+                throw new TeachingConflict("GROUP_REPLACEMENT_AMOUNT_MISMATCH");
               feeDelta = targetDue.subtract(credit);
               hoursDelta = inHours.subtract(outHours);
               debt = enrollment.netAmount().subtract(receivedForTransfer(enrollmentId)).max(zero);
+              if (replacement) debt = zero;
               paidCredit = credit.subtract(debt).max(zero);
               releasable = feeDelta.negate().max(zero).min(paidCredit);
               offset = credit.min(targetDue);
@@ -2726,7 +2743,9 @@ public class TeachingService implements TeachingQueries, TeachingCommands, Consu
             var targetMembers = target.get("member_count", Integer.class);
             admission.requireSeat(moving, target.get("class_type", String.class));
             if (targetCapacity != null
-                && targetMembers + admission.reserved(command.toClassId(), movingId)
+                && targetMembers
+                        - (replacement ? 1 : 0)
+                        + admission.reserved(command.toClassId(), movingId)
                     >= targetCapacity) throw new TeachingConflict("CLASS_CAPACITY_REACHED");
             if (!ordinary && command.approvalId() == null)
               throw new org.teraschool.approval.api.ApprovalConflict("APPROVAL_REQUIRED");
@@ -2767,6 +2786,15 @@ public class TeachingService implements TeachingQueries, TeachingCommands, Consu
               var snapshot =
                   fingerprint(
                       requestFingerprint,
+                      replacement
+                          ? groupReplacement.replacementSnapshot(
+                              command.expectedFromClassId(),
+                              enrollmentId,
+                              movingId,
+                              credit,
+                              verified.accountId(),
+                              false)
+                          : "",
                       schoolId.toString(),
                       targetSchoolId.toString(),
                       source.get("version").toString(),
@@ -2853,6 +2881,14 @@ public class TeachingService implements TeachingQueries, TeachingCommands, Consu
                   movingId,
                   feeDelta.abs(),
                   plan.targetApprovalId());
+            if (replacement)
+              groupReplacement.replacementSnapshot(
+                  command.expectedFromClassId(),
+                  enrollmentId,
+                  movingId,
+                  credit,
+                  verified.accountId(),
+                  true);
             if (repriced)
               enrollments.transferCredit(
                   enrollmentId,
@@ -2881,8 +2917,8 @@ public class TeachingService implements TeachingQueries, TeachingCommands, Consu
                 "insert into teaching.class_transfer(id,tenant_id,enrollment_id,from_class_id,"
                     + "to_class_id,approval_id,reason,actor_id,from_school_id,to_school_id,"
                     + "from_curriculum_id,to_curriculum_id,to_price_version_id,fee_delta,"
-                    + "settlement_direction,approval_amount)"
-                    + " values (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
+                    + "settlement_direction,approval_amount,group_replacement)"
+                    + " values (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
                 transferId,
                 scope.tenantId(),
                 enrollmentId,
@@ -2898,7 +2934,8 @@ public class TeachingService implements TeachingQueries, TeachingCommands, Consu
                 command.toPriceVersionId(),
                 feeDelta,
                 settlementDirection,
-                feeDelta.abs());
+                feeDelta.abs(),
+                replacement);
             if (feeDelta.signum() != 0) {
               var differenceId =
                   differences.record(

@@ -31,7 +31,7 @@ class PaymentEvidence implements EnrollmentPaymentEvidence {
                 + " coalesce((select sum(e.amount) from funds.account_entry e"
                 + " where e.student_id=d.student_id),0)"
                 + " - coalesce((select sum(z.amount) from funds.reservation z"
-                + " where z.student_id=d.student_id and z.status='ACTIVE'),0)))),0)"
+                + " where z.student_id=d.student_id and z.status='ACTIVE' and not z.group_only),0)))),0)"
                 + " from (select r.student_id,sum(greatest(0,r.amount"
                 + " - coalesce((select sum(a.amount) from funds.allocation a"
                 + " where a.tenant_id=r.tenant_id and a.receipt_id=r.id and a.status='ACTIVE'),0)"

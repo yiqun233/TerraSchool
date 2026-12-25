@@ -259,6 +259,25 @@ class EnrollmentHttp {
   }
 
   /** 影响预览：只看重算后每人多少，不写库；成员退出或转入时先看再决定。 */
+  @PostMapping(
+      value = "/api/enrollment/group-payments/{paymentId}/return-limit",
+      consumes = "application/json")
+  java.util.Map<String, Boolean> confirmGroupLimit(
+      @PathVariable UUID paymentId,
+      @RequestBody org.teraschool.enrollment.api.GroupTrainingCommands.GroupReturnLimit command) {
+    groupCommands.confirmReturnLimit(paymentId, command);
+    return java.util.Map.of("confirmed", true);
+  }
+
+  @GetMapping("/api/enrollment/classes/{classId}/group-return-preview")
+  java.util.List<org.teraschool.enrollment.api.GroupTrainingQueries.GroupReturnSource>
+      groupReturnPreview(
+          @PathVariable UUID classId,
+          @RequestParam UUID enrollmentId,
+          @RequestParam String amount) {
+    return groupQueries.groupReturnPreview(classId, enrollmentId, amount);
+  }
+
   @GetMapping("/api/enrollment/group-payments/{paymentId}/impact")
   GroupImpactPreview groupImpact(
       @PathVariable UUID paymentId, @RequestParam(defaultValue = "HEADCOUNT") String method) {

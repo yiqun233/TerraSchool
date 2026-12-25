@@ -2907,10 +2907,13 @@ public class ApprovalService
     }
     if (command.refundSources() != null)
       for (var part : command.refundSources()) {
-        if (part == null || part.receiptId() == null) throw new IllegalArgumentException("缺少退款来源");
+        if (part == null || part.receiptId() == null && part.groupPaymentId() == null)
+          throw new IllegalArgumentException("缺少退款来源");
+        var sourceId = part.groupPaymentId() == null ? part.receiptId() : part.groupPaymentId();
+        if (part.groupPaymentId() != null) summary.append(" 团培");
         summary
             .append(" · ")
-            .append(part.receiptId().toString(), 30, 36)
+            .append(sourceId.toString(), 30, 36)
             .append(" ")
             .append(part.amount())
             .append("元");

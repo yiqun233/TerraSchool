@@ -28,6 +28,8 @@ function issue(problem: unknown) {
   const messages: Record<string, string> = {
     TRANSFER_DEBT_OUTSTANDING:
       "跨校前请先清欠，例外请提交专项审批、欠费责任与结算金额。",
+    GROUP_CONTRACT_REQUIRED: "请填写团培换人合同依据。",
+    GROUP_REPLACEMENT_AMOUNT_MISMATCH: "请核对剩余课时、合同金额及付款分摊。",
     TRANSFER_STUDENT_MISMATCH: "两校学员身份无法核对，请先核实证件或共享档案。",
     TRANSFER_TARGET_PRICE_MISMATCH: "请核对目标报名的冻结价格、优惠和课时。",
     TRANSFER_REVIEW_REQUIRED: "请先由财务独立复核。",
@@ -50,6 +52,7 @@ type Options = {
   source?: {
     id: string;
     classId: string;
+    group?: boolean;
     to?: string;
     price?: string;
     approval?: string;
@@ -117,7 +120,10 @@ export function TransferPlans({ schoolId, finance = false, source }: Options) {
               transfer: {
                 requestId: request.current.id,
                 expectedFromClassId: source.classId,
-                toClassId: fields.to.trim(),
+                toClassId:
+                  fields.strategy === "REPLACE"
+                    ? source.classId
+                    : fields.to.trim(),
                 toPriceVersionId: move ? undefined : fields.price?.trim(),
                 approvalId: fields.approval?.trim() || undefined,
                 reason: fields.reason,
@@ -234,19 +240,27 @@ export function TransferPlans({ schoolId, finance = false, source }: Options) {
                   options={[
                     ["MOVE", "仅调整班级"],
                     ["PACKAGE", "按目标整包核价"],
+                    ...(source.group ? [["REPLACE", "团培原班换人"]] : []),
                     ["GIFT", "赠课按原活动转入（不折现）"],
                     ["HOURS", "保课时补退差价"],
                     ["VALUE", "保金额折算课时"],
                   ].map(([value, label]) => ({ value, label }))}
                 />
               </Form.Item>
-              <Form.Item
-                name="to"
-                label="目标班级 ID"
-                rules={[{ required: true }]}
-              >
-                <Input />
-              </Form.Item>
+              {strategy === "REPLACE" ? (
+                <Alert
+                  type="info"
+                  title="请核实合同并填写批准单，关联新学员未使用的报名。原班只结转未消权益，不新增收款。"
+                />
+              ) : (
+                <Form.Item
+                  name="to"
+                  label="目标班级 ID"
+                  rules={[{ required: true }]}
+                >
+                  <Input />
+                </Form.Item>
+              )}
               <Form.Item
                 name="date"
                 label="生效日期"

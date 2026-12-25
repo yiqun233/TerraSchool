@@ -422,6 +422,11 @@ export function RefundPanel({
                   render: (_, r) => (
                     <>
                       {r.payee}{" "}
+                      {r.groupPaymentId && (
+                        <Tag title={r.groupPaymentId}>
+                          团培原单 {r.groupPaymentId.slice(-8)}
+                        </Tag>
+                      )}
                       {r.originalPayer && (
                         <Tag color="orange">
                           变更申请 · 原付款人 {r.originalPayer}

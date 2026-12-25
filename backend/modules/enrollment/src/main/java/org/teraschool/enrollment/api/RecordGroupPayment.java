@@ -10,4 +10,17 @@ public record RecordGroupPayment(
     String method,
     String occurredOn,
     UUID receiptId,
-    String allocationMethod) {}
+    String allocationMethod,
+    String contractingParty,
+    String costBearer) {
+  public RecordGroupPayment(
+      UUID requestId,
+      String payerName,
+      String amount,
+      String method,
+      String occurredOn,
+      UUID receiptId,
+      String allocationMethod) {
+    this(requestId, payerName, amount, method, occurredOn, receiptId, allocationMethod, null, null);
+  }
+}

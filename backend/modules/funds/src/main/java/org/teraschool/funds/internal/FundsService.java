@@ -53,6 +53,7 @@ public class FundsService
   private final SchoolAccess schools;
   private final DataDictionaries dictionaries;
   private final StudentAccess students;
+  private final org.teraschool.enrollment.api.GroupRefundAccess groupRefunds;
   private final EnrollmentAccess enrollments;
   private final ConsumptionAccess consumption;
   private final EnrollmentCommands enrollmentCommands;
@@ -68,6 +69,7 @@ public class FundsService
       SchoolAccess schools,
       DataDictionaries dictionaries,
       StudentAccess students,
+      org.teraschool.enrollment.api.GroupRefundAccess groupRefunds,
       EnrollmentAccess enrollments,
       ConsumptionAccess consumption,
       EnrollmentCommands enrollmentCommands,
@@ -81,6 +83,7 @@ public class FundsService
     this.schools = schools;
     this.dictionaries = dictionaries;
     this.students = students;
+    this.groupRefunds = groupRefunds;
     this.enrollments = enrollments;
     this.consumption = consumption;
     this.enrollmentCommands = enrollmentCommands;
@@ -1229,7 +1232,7 @@ public class FundsService
               actors.requireAmountTypeScopeInTransaction(enrollment.schoolId(), false);
           var query =
               "select f.id,f.enrollment_id,f.student_id,f.amount,f.status,f.reference,f.prepared_at,"
-                  + "f.paid_at,f.version,f.source_receipt_id,f.approval_id,f.phase,f.payee,f.channel,f.original_payer,f.bank_tail from funds.cash_refund f "
+                  + "f.paid_at,f.version,f.source_receipt_id,f.approval_id,f.phase,f.payee,f.channel,f.original_payer,f.bank_tail,f.group_payment_id from funds.cash_refund f "
                   + "left join funds.receipt r on r.id=f.source_receipt_id "
                   + "where f.enrollment_id=?"
                   + codedValueFilterAllowingMissing("r.purpose", amountTypes)
@@ -1746,6 +1749,70 @@ public class FundsService
     var e = enrollments.require(command.enrollmentId());
     if (!actor.schools().contains(e.schoolId())) throw new AccessDeniedException("无退款申请权限");
     lockStudent(e.studentId());
+    if (command.refundSources() != null
+        && command.refundSources().stream()
+            .anyMatch(x -> x != null && x.groupPaymentId() != null)) {
+      if (command.destination() != null || amount == null || amount.signum() <= 0)
+        throw new FundsConflict("REFUND_DESTINATION_INVALID");
+      var seenGroups = new HashSet<UUID>();
+      var totalGroup = BigDecimal.ZERO;
+      UUID room = null;
+      for (var part : command.refundSources()) {
+        if (part == null || part.groupPaymentId() == null || !seenGroups.add(part.groupPaymentId()))
+          throw new FundsConflict("REFUND_SOURCE_REQUIRED");
+        var value = moneyAmount(part.amount(), "团培原路金额");
+        var id = UUID.randomUUID();
+        var source = groupRefunds.hold(part.groupPaymentId(), e.id(), id, value);
+        if (!java.util.Objects.equals(source.receiptId(), part.receiptId())
+            || room != null && !room.equals(source.classId()))
+          throw new FundsConflict("REFUND_SOURCE_UNCLEAR");
+        room = source.classId();
+        String channel = source.method();
+        if (source.receiptId() != null) {
+          refundSource(e, source.receiptId(), value);
+          var receipt = requireReceiptForUpdate(source.receiptId());
+          if ("DEPOSIT".equals(receipt.get("purpose"))
+              || availableBalance(e.studentId()).compareTo(value) < 0)
+            throw new FundsConflict("INSUFFICIENT_AVAILABLE");
+          channel = receipt.get("method", String.class);
+        }
+        var reservation = UUID.randomUUID();
+        sql.execute(
+            "insert into funds.reservation(id,tenant_id,student_id,amount,refund_id,group_only) values (?,?,?,?,?,?)",
+            reservation,
+            actor.tenantId(),
+            e.studentId(),
+            value,
+            id,
+            source.receiptId() == null);
+        sql.execute(
+            "insert into funds.cash_refund(id,tenant_id,school_id,student_id,enrollment_id,reservation_id,amount,source_receipt_id,approval_id,applicant,payee,channel,group_payment_id,phase) values (?,?,?,?,?,?,?,?,?,?,?,?,?,'PENDING')",
+            id,
+            actor.tenantId(),
+            e.schoolId(),
+            e.studentId(),
+            e.id(),
+            reservation,
+            value,
+            source.receiptId(),
+            approvalId,
+            actor.accountId(),
+            source.payer(),
+            channel,
+            part.groupPaymentId());
+        audit(
+            actor,
+            "RESERVATION_CREATED",
+            id,
+            e.schoolId(),
+            value,
+            "group:" + part.groupPaymentId());
+        totalGroup = totalGroup.add(value);
+      }
+      if (totalGroup.compareTo(amount) != 0)
+        throw new FundsConflict("REFUND_SOURCE_TOTAL_MISMATCH");
+      return;
+    }
     if (amount == null
         || amount.signum() <= 0
         || amount.compareTo(availableBalance(e.studentId())) > 0)
@@ -1773,6 +1840,8 @@ public class FundsService
       if (part == null || part.receiptId() == null || !seen.add(part.receiptId()))
         throw new FundsConflict("REFUND_SOURCE_REQUIRED");
       var value = moneyAmount(part.amount(), "来源金额");
+      if (groupRefunds.groupReceipt(part.receiptId()))
+        throw new FundsConflict("GROUP_REFUND_REQUIRED");
       var source = refundSource(e, part.receiptId(), value);
       var receipt = requireReceiptForUpdate(source);
       if ("DEPOSIT".equals(receipt.get("purpose"))
@@ -1825,7 +1894,7 @@ public class FundsService
     var actor = actors.requireIdentityInTransaction();
     var rows =
         sql.fetch(
-            "select id,student_id,school_id,reservation_id,amount from funds.cash_refund where approval_id=? and phase='PENDING' and status='PREPARED' for update",
+            "select id,student_id,school_id,reservation_id,amount,group_payment_id from funds.cash_refund where approval_id=? and phase='PENDING' and status='PREPARED' for update",
             approvalId);
     if (rows.isEmpty() && approved) throw new FundsConflict("REFUND_SOURCE_UNCLEAR");
     for (var row : rows) {
@@ -1849,6 +1918,8 @@ public class FundsService
   }
 
   private void settleHold(Record row, String status) {
+    if (row.get("group_payment_id") != null)
+      groupRefunds.resolveGroupHold(row.get("id", UUID.class), status);
     if (sql.execute(
             "update funds.reservation set status=? where id=? and refund_id=? and amount=? and status='ACTIVE'",
             status,
@@ -1912,6 +1983,7 @@ public class FundsService
               throw new FundsConflict(
                   "UNKNOWN".equals(phase) ? "REFUND_RESULT_UNKNOWN" : "REFUND_RESULT_INVALID");
             periods.requireOpen(schoolId, businessDate());
+            if (row.get("group_payment_id") != null) groupRefunds.checkGroupHold(id);
           } else {
             if ("UNKNOWN".equals(phase)) {
               if (!Set.of("VERIFIED_PAID", "VERIFIED_UNPAID").contains(result))
@@ -1972,13 +2044,14 @@ public class FundsService
                   command.expectedVersion());
           if (updated != 1) throw new FundsConflict("VERSION_CONFLICT");
           settleHold(row, "SETTLED");
-          sql.execute(
-              "insert into funds.account_entry(tenant_id,student_id,kind,amount,source_id)"
-                  + " values (?,?,'CASH_REFUND',?,?)",
-              pay.tenantId(),
-              studentId,
-              amount.negate(),
-              id);
+          if (row.get("group_payment_id") == null || row.get("source_receipt_id") != null)
+            sql.execute(
+                "insert into funds.account_entry(tenant_id,student_id,kind,amount,source_id)"
+                    + " values (?,?,'CASH_REFUND',?,?)",
+                pay.tenantId(),
+                studentId,
+                amount.negate(),
+                id);
           audit(pay, "CASH_REFUND_PAID", id, schoolId, amount, "paid");
           return cashRefundView(requireCashRefund(id));
         });
@@ -2058,7 +2131,7 @@ public class FundsService
     var row =
         sql.fetchOne(
             "select id,enrollment_id,student_id,school_id,reservation_id,amount,status,reference,"
-                + "prepared_at,paid_at,version,source_receipt_id,approval_id,phase,payee,channel,original_payer,bank_tail from funds.cash_refund where id=?",
+                + "prepared_at,paid_at,version,source_receipt_id,approval_id,phase,payee,channel,original_payer,bank_tail,group_payment_id from funds.cash_refund where id=?",
             id);
     if (row == null) throw new AccessDeniedException("退款单不存在或不可访问");
     return row;
@@ -2068,7 +2141,7 @@ public class FundsService
     var row =
         sql.fetchOne(
             "select id,enrollment_id,student_id,school_id,reservation_id,amount,status,reference,"
-                + "prepared_at,paid_at,version,source_receipt_id,approval_id,phase,payee,channel,original_payer,bank_tail,executor_id,applicant from funds.cash_refund where id=? for update",
+                + "prepared_at,paid_at,version,source_receipt_id,approval_id,phase,payee,channel,original_payer,bank_tail,executor_id,applicant,group_payment_id from funds.cash_refund where id=? for update",
             id);
     if (row == null) throw new AccessDeniedException("退款单不存在或不可访问");
     return row;
@@ -2105,7 +2178,8 @@ public class FundsService
             ? ids.getFirst()
             : null,
         money(total),
-        ids);
+        ids,
+        row.get("group_payment_id", UUID.class));
   }
 
   private String instant(java.time.OffsetDateTime value) {
@@ -2430,7 +2504,7 @@ public class FundsService
     var value =
         sql.fetchOne(
                 "select coalesce(sum(amount),0) as total from funds.reservation"
-                    + " where student_id=? and status='ACTIVE'",
+                    + " where student_id=? and status='ACTIVE' and not group_only",
                 studentId)
             .get("total", BigDecimal.class);
     return value == null ? BigDecimal.ZERO : value;

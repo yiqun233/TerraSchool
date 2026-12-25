@@ -20,6 +20,9 @@ public record GroupPaymentView(
     String unallocatedAmount,
     int memberCount,
     String createdAt,
+    String contractingParty,
+    String costBearer,
+    long revision,
     List<GroupAllocationView> allocations) {
   public GroupPaymentView {
     allocations = List.copyOf(allocations);

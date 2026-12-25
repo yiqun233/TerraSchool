@@ -118,6 +118,9 @@ export function SettlementPage({
         </Toolbar>
       </Panel>
       <GroupTrainingPanel
+        key={current}
+        canReview={!!actions?.includes("RECEIPT_REVIEW")}
+        canApply={!!actions?.includes("REFUND_APPLY")}
         schoolId={current!}
         canMaintain={!!actions?.includes("FUNDS_RECEIPT")}
         onUnauthorized={onUnauthorized}

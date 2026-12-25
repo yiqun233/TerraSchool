@@ -10,6 +10,7 @@ public record GroupImpactPreview(
     String method,
     String methodLabel,
     String paymentAmount,
+    String previewToken,
     List<MemberImpact> members) {
   public GroupImpactPreview {
     members = List.copyOf(members);
@@ -20,6 +21,7 @@ public record GroupImpactPreview(
       UUID studentId,
       String studentName,
       String weight,
+      String lockedAmount,
       String currentAmount,
       String nextAmount,
       String change,

@@ -37,7 +37,9 @@ const METHODS = [
 
 const ALLOCATION_METHODS = [
   { value: "HEADCOUNT", label: "按人数" },
-  { value: "HOURS", label: "按课时" },
+  { value: "HOURS", label: "剩余课时" },
+  { value: "AGREED", label: "约定课时" },
+  { value: "CONTRACT", label: "合同金额" },
 ] as const;
 
 function today() {
@@ -49,16 +51,20 @@ function today() {
 
 /**
  * 团体培训付款登记与分摊。
- * 登记只记录付款事实与分摊明细；分摊合计恒等于付款金额，尾差落在最后一名成员。
+ * 登记只记录付款事实与分摊明细；分摊合计恒等于付款金额，按累计金额舍入至分。
  * 成员变动后不自动改账，由财务手工触发重算，并先看影响预览。
  */
 export function GroupTrainingPanel({
   schoolId,
   canMaintain,
+  canApply = false,
+  canReview = false,
   onUnauthorized,
 }: {
   schoolId: string;
   canMaintain: boolean;
+  canApply?: boolean;
+  canReview?: boolean;
   onUnauthorized: () => void;
 }) {
   const queryClient = useQueryClient();
@@ -67,7 +73,96 @@ export function GroupTrainingPanel({
   const [recordOpen, setRecordOpen] = useState(false);
   const [reallocateOf, setReallocateOf] = useState<GroupPaymentView>();
   const [impactOf, setImpactOf] = useState<GroupPaymentView>();
+  const [returnMember, setReturnMember] = useState<string>();
+  const [returnAmount, setReturnAmount] = useState("");
+  const [contract, setContract] = useState("");
+  const [maximum, setMaximum] = useState("");
+  const [reason, setReason] = useState("");
+  const [applicationId, setApplicationId] = useState(requestId);
+  const [message, setMessage] = useState("");
+  const returns = useMutation({
+    mutationFn: ({
+      room,
+      id,
+      amount,
+    }: {
+      room: string;
+      id: string;
+      amount: string;
+    }) =>
+      getJson<
+        {
+          payerName: string;
+          paymentId: string;
+          receiptId?: string;
+          costBearer?: string;
+          method: string;
+          available: string;
+          proposed: string;
+          maximum?: string;
+          paid: string;
+          frozen: string;
+          evidence?: string;
+        }[]
+      >(
+        "/api/enrollment/classes/" +
+          encodeURIComponent(room) +
+          "/group-return-preview?" +
+          new URLSearchParams({ enrollmentId: id, amount }),
+      ),
+  });
   const [paymentsOf, setPaymentsOf] = useState<GroupPaymentView>();
+  const limit = useMutation({
+    mutationFn: () =>
+      postJson(
+        "/api/enrollment/group-payments/" +
+          encodeURIComponent(paymentsOf!.id) +
+          "/return-limit",
+        { enrollmentId: returnMember, maximum, evidence: contract },
+      ),
+    onSuccess: () => {
+      setMessage("本付款来源的合同上限已核定，请刷新预览。");
+      returns.reset();
+      setMaximum("");
+      setContract("");
+    },
+  });
+  const proposed =
+    returns.data?.filter((item) => Number(item.proposed) > 0) ?? [];
+  const apply = useMutation({
+    mutationFn: () =>
+      postJson<{ id: string }>("/api/approval/requests", {
+        requestId: applicationId,
+        enrollmentId: returnMember,
+        action: "CASH_REFUND",
+        amount: returnAmount,
+        reason: reason.trim(),
+        payee: "原付款方",
+        refundSources: proposed.map((item) => ({
+          groupPaymentId: item.paymentId,
+          receiptId: item.receiptId ?? undefined,
+          amount: item.proposed,
+        })),
+      }),
+    onSuccess: (result) => {
+      setMessage(
+        "申请已提交，原款已冻结。审批单 " +
+          result.id +
+          "，审批通过后到报名退款明细分岗办理。",
+      );
+      returns.reset();
+      setApplicationId(requestId());
+      setReason("");
+      void queryClient.invalidateQueries({ queryKey: ["cash-refunds"] });
+    },
+  });
+  const resetReturn = () => {
+    setMessage("");
+    limit.reset();
+    apply.reset();
+    returns.reset();
+    setApplicationId(requestId());
+  };
   const [form, setForm] = useState<RecordGroupPaymentCommand>({
     requestId: requestId(),
     payerName: "",
@@ -117,13 +212,17 @@ export function GroupTrainingPanel({
   });
 
   const impact = useQuery({
-    queryKey: ["group-impact", impactOf?.id, reallocateMethod],
-    enabled: !!impactOf,
+    queryKey: [
+      "group-impact",
+      (reallocateOf ?? impactOf)?.id,
+      reallocateMethod,
+    ],
+    enabled: !!(reallocateOf ?? impactOf),
     queryFn: async () => {
       try {
         return await getJson<GroupImpactPreview>(
           "/api/enrollment/group-payments/" +
-            encodeURIComponent(impactOf!.id) +
+            encodeURIComponent((reallocateOf ?? impactOf)!.id) +
             "/impact?method=" +
             reallocateMethod,
         );
@@ -169,7 +268,11 @@ export function GroupTrainingPanel({
         "/api/enrollment/group-payments/" +
           encodeURIComponent(reallocateOf!.id) +
           "/reallocate",
-        { requestId: requestId(), allocationMethod: reallocateMethod },
+        {
+          requestId: requestId(),
+          allocationMethod: reallocateMethod,
+          previewToken: impact.data?.previewToken,
+        },
       ),
     onSuccess: () => {
       setReallocateOf(undefined);
@@ -180,6 +283,9 @@ export function GroupTrainingPanel({
   });
 
   const paymentColumns: TableColumnsType<GroupPaymentView> = [
+    { title: "签约方", dataIndex: "contractingParty" },
+    { title: "费用承担方", dataIndex: "costBearer" },
+    { title: "分摊版本", dataIndex: "revision" },
     { title: "付款方", dataIndex: "payerName" },
     { title: "发生日期", dataIndex: "occurredOn", width: 108 },
     {
@@ -207,7 +313,23 @@ export function GroupTrainingPanel({
       width: 200,
       render: (_: unknown, row: GroupPaymentView) => (
         <Space size={8}>
-          <Button size="small" onClick={() => setPaymentsOf(row)}>
+          <Button
+            size="small"
+            onClick={() => {
+              setPaymentsOf(row);
+              setContract("");
+              setMaximum("");
+              setReason("");
+              resetReturn();
+              setReturnMember(
+                row.allocations.length === 1
+                  ? row.allocations[0].enrollmentId
+                  : undefined,
+              );
+              setReturnAmount("");
+              returns.reset();
+            }}
+          >
             分摊明细
           </Button>
           <Button
@@ -246,6 +368,12 @@ export function GroupTrainingPanel({
     {
       title: "权重",
       dataIndex: "weight",
+      align: "right",
+      className: "ts-numeric",
+    },
+    {
+      title: "已消保留",
+      dataIndex: "lockedAmount",
       align: "right",
       className: "ts-numeric",
     },
@@ -349,8 +477,30 @@ export function GroupTrainingPanel({
         okButtonProps={{ disabled: !form.payerName || !form.amount }}
       >
         {error && <Alert type="error" title={error} />}
-        <Space direction="vertical" size={12} style={{ width: "100%" }}>
+        <Space orientation="vertical" size={12} style={{ width: "100%" }}>
           <div>
+            <Typography.Paragraph>
+              共同付款请按实际来源分别登记，每张原收款只关联一次。签约方和承担方留空时沿用付款方。
+            </Typography.Paragraph>
+            <Input
+              aria-label="签约方"
+              placeholder="合同签约方"
+              value={form.contractingParty ?? ""}
+              onChange={(e) =>
+                setForm({
+                  ...form,
+                  contractingParty: e.target.value || undefined,
+                })
+              }
+            />
+            <Input
+              aria-label="费用承担方"
+              placeholder="费用承担方"
+              value={form.costBearer ?? ""}
+              onChange={(e) =>
+                setForm({ ...form, costBearer: e.target.value || undefined })
+              }
+            />
             <Typography.Text type="secondary">付款方名称</Typography.Text>
             <Input
               aria-label="付款方名称"
@@ -448,6 +598,10 @@ export function GroupTrainingPanel({
         open={!!reallocateOf}
         title="重算分摊"
         onCancel={() => setReallocateOf(undefined)}
+        okButtonProps={{
+          disabled:
+            impact.isFetching || impact.isError || !impact.data?.previewToken,
+        }}
         onOk={() => reallocate.mutate()}
         okText="确认重算"
         confirmLoading={reallocate.isPending}
@@ -457,9 +611,9 @@ export function GroupTrainingPanel({
         cancelButtonProps={{ disabled: reallocate.isPending }}
       >
         {error && <Alert type="error" title={error} />}
-        <Space direction="vertical" size={12} style={{ width: "100%" }}>
+        <Space orientation="vertical" size={12} style={{ width: "100%" }}>
           <Typography.Text type="secondary">
-            {"重算会用当前在班成员替换原分摊；同一笔分摊不会重复计收入。"}
+            {"已消费金额保留，只重分未消费部分。确认后追加新版本。"}
           </Typography.Text>
           <Segmented
             block
@@ -470,6 +624,7 @@ export function GroupTrainingPanel({
             }))}
             onChange={(value) => setReallocateMethod(value as string)}
           />
+          {impact.error && <Alert type="error" title={impact.error.message} />}
           <Table<GroupMemberImpact>
             rowKey={(row) => row.enrollmentId}
             size="small"
@@ -488,7 +643,7 @@ export function GroupTrainingPanel({
         footer={<Button onClick={() => setImpactOf(undefined)}>关闭</Button>}
         width={720}
       >
-        <Space direction="vertical" size={12} style={{ width: "100%" }}>
+        <Space orientation="vertical" size={12} style={{ width: "100%" }}>
           <Typography.Text type="secondary">
             {"只做预览，不写账；确认后再用「重算分摊」落账。"}
           </Typography.Text>
@@ -501,6 +656,7 @@ export function GroupTrainingPanel({
             }))}
             onChange={(value) => setReallocateMethod(value as string)}
           />
+          {impact.error && <Alert type="error" title={impact.error.message} />}
           <Table<GroupMemberImpact>
             rowKey={(row) => row.enrollmentId}
             size="small"
@@ -519,6 +675,122 @@ export function GroupTrainingPanel({
         footer={<Button onClick={() => setPaymentsOf(undefined)}>关闭</Button>}
         width={680}
       >
+        <Typography.Paragraph>
+          每个付款来源分别核定合同累计上限。拟退金额留空可查已退和冻结。提交审批后按原付款方冻结，付款需独立复核。
+        </Typography.Paragraph>
+        <Space wrap>
+          <Select
+            aria-label="拟退报名"
+            style={{ width: 230 }}
+            placeholder="选择报名"
+            value={returnMember}
+            options={paymentsOf?.allocations.map((a) => ({
+              value: a.enrollmentId,
+              label:
+                (a.studentName ?? "学员") + " · " + a.enrollmentId.slice(0, 8),
+            }))}
+            onChange={(v) => {
+              returns.reset();
+              setReturnMember(v);
+              setContract("");
+              setMaximum("");
+              resetReturn();
+            }}
+          />
+          <Input
+            aria-label="拟退金额"
+            placeholder="拟退金额"
+            value={returnAmount}
+            onChange={(e) => {
+              returns.reset();
+              setReturnAmount(e.target.value);
+              resetReturn();
+            }}
+          />
+          <Button
+            loading={returns.isPending}
+            disabled={!returnMember || apply.isPending || limit.isPending}
+            onClick={() =>
+              returns.mutate({
+                room: paymentsOf!.classId,
+                id: returnMember!,
+                amount: returnAmount || "0",
+              })
+            }
+          >
+            预览退款来源
+          </Button>
+        </Space>
+        {canReview && returnMember && (
+          <Space wrap>
+            <Typography.Text>
+              仅核定当前原单 {paymentsOf?.payerName} ·{" "}
+              {paymentsOf?.id.slice(-8)}
+            </Typography.Text>
+            <Input
+              aria-label="合同累计可退上限"
+              placeholder="合同累计可退上限"
+              value={maximum}
+              onChange={(e) => setMaximum(e.target.value)}
+            />
+            <Input
+              aria-label="合同依据"
+              placeholder="合同编号及条款"
+              maxLength={180}
+              value={contract}
+              onChange={(e) => setContract(e.target.value)}
+            />
+            <Button
+              disabled={!maximum || !contract.trim() || apply.isPending}
+              loading={limit.isPending}
+              onClick={() => limit.mutate()}
+            >
+              核定本单上限
+            </Button>
+          </Space>
+        )}
+        {message && <Alert type="success" title={message} />}
+        {limit.error && <Alert type="error" title={limit.error.message} />}
+        {apply.error && <Alert type="error" title={apply.error.message} />}
+        {returns.error && <Alert type="error" title={returns.error.message} />}
+        {returns.data?.map((line) => (
+          <p key={line.paymentId}>
+            {line.payerName} · {line.method} · 承担方{" "}
+            {line.costBearer ?? "待核"} · 可用 ¥{line.available} · 拟退 ¥
+            {line.proposed}
+            <br />
+            原单 {line.receiptId ?? line.paymentId}
+            <br />
+            合同上限 {line.maximum ?? "未核定"} · 已冻结 ¥{line.frozen} · 已退 ¥
+            {line.paid} · {line.evidence}
+          </p>
+        ))}
+        {canApply && proposed.length > 0 && (
+          <Space wrap>
+            <Input
+              aria-label="团培退款原因"
+              value={reason}
+              placeholder="退款原因"
+              maxLength={80}
+              onChange={(e) => {
+                setReason(e.target.value);
+                setApplicationId(requestId());
+              }}
+            />
+            <Button
+              loading={apply.isPending}
+              disabled={
+                limit.isPending ||
+                returns.isPending ||
+                !reason.trim() ||
+                proposed.some((x) => !x.maximum)
+              }
+              onClick={() => apply.mutate()}
+            >
+              提交原路退款审批
+            </Button>
+          </Space>
+        )}
         <Table
           rowKey={(row) => row.id}
           size="small"

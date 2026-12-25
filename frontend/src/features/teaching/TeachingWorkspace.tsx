@@ -1812,6 +1812,7 @@ export function TeachingWorkspace({
                                           source={{
                                             id: member.enrollmentId,
                                             classId,
+                                            group: selectedClass?.groupTraining,
                                             to: transferTargetClassId,
                                             price: transferPriceVersionId,
                                             approval: transferApprovalId,

@@ -21,4 +21,5 @@ public record CashRefundView(
     String bankTail,
     UUID recoveryReceiptId,
     String recoveredAmount,
-    java.util.List<UUID> recoveryReceiptIds) {}
+    java.util.List<UUID> recoveryReceiptIds,
+    UUID groupPaymentId) {}

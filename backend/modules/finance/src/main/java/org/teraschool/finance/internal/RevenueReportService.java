@@ -64,7 +64,7 @@ class RevenueReportService implements RevenueReportQueries {
           + " union all "
           + "select 'GROUP_TRAINING', ga.enrollment_id, e.student_id, 'GROUP_PAYMENT', p.id, p.occurred_on, ga.amount "
           + "from enrollment.group_training_allocation ga "
-          + "join enrollment.group_training_payment p on p.id=ga.payment_id "
+          + "join enrollment.group_training_payment p on p.id=ga.payment_id and ga.revision=p.revision "
           + "join enrollment.enrollment e on e.id=ga.enrollment_id "
           + "where p.school_id=? and p.status='CONFIRMED' and p.occurred_on between ? and ?"
           + " union all "

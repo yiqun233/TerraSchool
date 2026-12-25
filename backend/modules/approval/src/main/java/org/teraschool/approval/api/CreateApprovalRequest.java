@@ -165,7 +165,11 @@ public record CreateApprovalRequest(
         null);
   }
 
-  public record RefundSource(UUID receiptId, String amount) {}
+  public record RefundSource(UUID receiptId, String amount, UUID groupPaymentId) {
+    public RefundSource(UUID receiptId, String amount) {
+      this(receiptId, amount, null);
+    }
+  }
 
   public CreateApprovalRequest(
       UUID requestId,

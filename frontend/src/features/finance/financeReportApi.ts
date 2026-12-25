@@ -148,6 +148,9 @@ export interface GroupAllocationView {
 }
 
 export interface GroupPaymentView {
+  contractingParty?: string;
+  costBearer?: string;
+  revision: number;
   id: string;
   schoolId: string;
   classId: string;
@@ -167,6 +170,7 @@ export interface GroupPaymentView {
 }
 
 export interface GroupMemberImpact {
+  lockedAmount: string;
   enrollmentId: string;
   studentId?: string;
   studentName?: string;
@@ -179,6 +183,7 @@ export interface GroupMemberImpact {
 }
 
 export interface GroupImpactPreview {
+  previewToken: string;
   paymentId: string;
   classId: string;
   method: string;
@@ -188,6 +193,8 @@ export interface GroupImpactPreview {
 }
 
 export interface RecordGroupPaymentCommand {
+  contractingParty?: string;
+  costBearer?: string;
   requestId: string;
   payerName: string;
   amount: string;
@@ -205,7 +212,22 @@ interface Problem {
 
 async function problem(response: Response, fallback: string) {
   const detail = (await response.json().catch(() => null)) as Problem | null;
-  return detail?.detail ?? detail?.title ?? fallback;
+  const explanations: Record<string, string> = {
+    GROUP_ZERO_WEIGHT: "当前总权重为零，请财务核对后明确选择其他分摊方式。",
+    GROUP_LIMIT_REVIEW_REQUIRED:
+      "各来源须由独立财务人员核定合同上限，核定人不能代为申请。",
+    GROUP_RETURN_LOCKED: "本付款单已有冻结或已付退款，不能直接调账或换人。",
+    GROUP_RETURN_SOURCE_INVALID: "原付款失效或已冲正，请核查来源。",
+    GROUP_RETURN_OVER_LIMIT: "拟退金额超过未消费的来源合计，请核对原付款。",
+    GROUP_PREVIEW_CHANGED: "成员、课消或分摊版本已变化，请刷新预览后重新确认。",
+    GROUP_RECEIPT_NOT_FOUND: "请核对原收款的学校、确认状态和金额。",
+  };
+  return (
+    explanations[detail?.code ?? ""] ??
+    detail?.detail ??
+    detail?.title ??
+    fallback
+  );
 }
 
 /** 读取 JSON：401 交给调用方回登录页，403 直接用后端中文说明。 */
