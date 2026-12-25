@@ -196,8 +196,8 @@ class CustomerDuplicateExceptionService implements CustomerDuplicateExceptions {
   }
 
   private static final String IMPORT_EXISTS =
-      "exists(select 1 from admissions.customer_import_row r where r.tenant_id=e.tenant_id"
-          + " and r.customer_id=e.customer_id and r.message like '重复手机号已按例外创建%')";
+      "(exists(select 1 from admissions.duplicate_review v where v.customer_id=e.customer_id and v.batch_id is not null) or exists(select 1 from admissions.customer_import_row r where r.tenant_id=e.tenant_id"
+          + " and r.customer_id=e.customer_id and r.message like '重复手机号已按例外创建%'))";
 
   private static final String IMPORT_FILTER = " and " + IMPORT_EXISTS;
 

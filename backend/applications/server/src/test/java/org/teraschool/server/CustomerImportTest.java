@@ -409,6 +409,25 @@ class CustomerImportTest {
                     UUID.randomUUID(), SCHOOL, "存量客户", existing, null, null, null, null)));
     var requestId = UUID.randomUUID();
     var command = overrideCommit(requestId, List.of(row("重复客户", existing)), "老客户二次登记");
+    var waiting = as(IMPORTER, () -> imports.commit(command, SCHOOL));
+    assertThat(waiting.createdRows()).isZero();
+    var supervisor = CustomerTest.duplicateSupervisor(TENANT, SCHOOL, IMPORTER);
+    var review =
+        as(supervisor, () -> customers.duplicateReviews(SCHOOL)).stream()
+            .filter(x -> waiting.id().equals(x.batchId()))
+            .findFirst()
+            .orElseThrow();
+    assertThat(review.canDecide()).isTrue();
+    as(
+        supervisor,
+        () ->
+            customers.handleDuplicateReview(
+                review.id(), new CustomerCommands.DuplicateReviewDecision("APPROVE", "已核对")));
+    as(
+        IMPORTER,
+        () ->
+            customers.handleDuplicateReview(
+                review.id(), new CustomerCommands.DuplicateReviewDecision("EXECUTE", null)));
     var batch = as(IMPORTER, () -> imports.commit(command, SCHOOL));
     assertThat(batch.createdRows()).isEqualTo(1);
     assertThat(batch.duplicateRows()).isZero();

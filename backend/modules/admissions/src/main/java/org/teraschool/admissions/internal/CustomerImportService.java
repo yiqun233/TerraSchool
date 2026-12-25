@@ -154,6 +154,19 @@ class CustomerImportService implements CustomerImportCommands, CustomerImportQue
                 result =
                     create(
                         rowRequestId, schoolId, row, result.confirmationToken(), duplicateReason);
+              if ("DUPLICATE_PENDING".equals(result.status())) {
+                if (sql.execute(
+                        "update admissions.duplicate_review set batch_id=?,row_no=?,owner_id=? where id=? and applicant=? and batch_id is null and status='PENDING'",
+                        batchId,
+                        row.rowNo(),
+                        row.ownerAccountId(),
+                        result.confirmationToken(),
+                        verified.accountId())
+                    != 1) throw new CustomerConflict("IDEMPOTENCY_MISMATCH");
+                results.add(store(row, "DUPLICATE", "DUPLICATE_PENDING", "已提交主管审批，尚未建档", null));
+                duplicate++;
+                continue;
+              }
               if (!"CREATED".equals(result.status()) || result.customer() == null) {
                 results.add(store(row, "DUPLICATE", "DUPLICATE_EXISTING", "校内已有相同手机号客户，已跳过", null));
                 duplicate++;
@@ -315,7 +328,8 @@ class CustomerImportService implements CustomerImportCommands, CustomerImportQue
       UUID ownerAccountId = null;
       if (row.ownerEmployeeId() != null) {
         ownerAccountId =
-            owners.computeIfAbsent(row.ownerEmployeeId(), id -> ownerAccount(schoolId, id));
+            owners.computeIfAbsent(
+                row.ownerEmployeeId(), id -> ownerAccount(sql, schoolId, id, null));
         if (ownerAccountId == null) {
           planned.add(invalid(rowNo, name, phone, "OWNER_UNAVAILABLE", "归属顾问不是本校在职员工"));
           continue;
@@ -422,17 +436,18 @@ class CustomerImportService implements CustomerImportCommands, CustomerImportQue
   }
 
   /** 归属顾问用员工标识定位其绑定账号；员工须本校在职或已共享到本校且账号启用。 */
-  private UUID ownerAccount(UUID schoolId, UUID employeeId) {
+  static UUID ownerAccount(DSLContext sql, UUID schoolId, UUID employeeId, UUID accountId) {
     var row =
         sql.fetchOne(
-            "select e.account_id from organization.employee e"
+            "select distinct e.account_id from organization.employee e"
                 + " join identity.account a on a.id=e.account_id and a.tenant_id=e.tenant_id and a.active"
                 + " join organization.unit s on s.id=? and s.tenant_id=e.tenant_id and s.active"
-                + " where e.id=? and e.active and e.account_id is not null"
+                + " where (e.id=? or e.account_id=?) and e.active and e.account_id is not null"
                 + " and (e.school_id=s.id or exists (select 1 from organization.employee_school_share sh"
                 + " where sh.tenant_id=e.tenant_id and sh.employee_id=e.id and sh.target_school_id=s.id))",
             schoolId,
-            employeeId);
+            employeeId,
+            accountId);
     return row == null ? null : row.get("account_id", UUID.class);
   }
 
@@ -448,8 +463,14 @@ class CustomerImportService implements CustomerImportCommands, CustomerImportQue
     if (batch == null) throw new CustomerConflict("IMPORT_BATCH_NOT_FOUND");
     var rows =
         sql.fetch(
-            "select row_no,name,phone,outcome,error_code,message,customer_id"
-                + " from admissions.customer_import_row where batch_id=? order by row_no",
+            """
+ select r.row_no,r.name,r.phone,case when v.status='CREATED' then 'CREATED' else r.outcome end outcome,
+ case when v.status='CREATED' then null when v.status is not null then 'DUPLICATE_'||v.status else r.error_code end error_code,
+ case v.status when 'CREATED' then '重复手机号已按例外创建：'||v.reason when 'APPROVED' then '主管已通过，待申请人建档' when 'REJECTED' then '主管已驳回' when 'CANCELLED' then '申请已撤回' else r.message end message,
+ coalesce(v.customer_id,r.customer_id) customer_id
+ from admissions.customer_import_row r left join admissions.duplicate_review v on v.batch_id=r.batch_id and v.row_no=r.row_no
+ where r.batch_id=? order by r.row_no
+ """,
             batchId);
     var views =
         rows.stream()
@@ -476,8 +497,8 @@ class CustomerImportService implements CustomerImportCommands, CustomerImportQue
         batch.get("school_id", UUID.class),
         batch.get("file_name", String.class),
         batch.get("total_rows", Integer.class),
-        batch.get("created_rows", Integer.class),
-        batch.get("duplicate_rows", Integer.class),
+        (int) views.stream().filter(x -> "CREATED".equals(x.outcome())).count(),
+        (int) views.stream().filter(x -> "DUPLICATE".equals(x.outcome())).count(),
         batch.get("invalid_rows", Integer.class),
         Boolean.TRUE.equals(batch.get("duplicate_override", Boolean.class)),
         batch.get("duplicate_override_reason", String.class),

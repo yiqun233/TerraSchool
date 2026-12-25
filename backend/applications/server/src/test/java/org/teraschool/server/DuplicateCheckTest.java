@@ -180,6 +180,75 @@ class DuplicateCheckTest {
   }
 
   @Test
+  void duplicateRejectionAndWithdrawalAreFinal() throws Exception {
+    var phone = uniquePhone();
+    as(
+        MANAGER,
+        () ->
+            customers.create(
+                new CustomerCommands.CustomerCreate(
+                    UUID.randomUUID(), SCHOOL, "原客户", phone, null, null, null, null)));
+    var supervisor = CustomerTest.duplicateSupervisor(TENANT, SCHOOL, MANAGER);
+    for (var action : List.of("REJECT", "WITHDRAW")) {
+      var request = UUID.randomUUID();
+      var token =
+          as(
+                  MANAGER,
+                  () ->
+                      customers.create(
+                          new CustomerCommands.CustomerCreate(
+                              request, SCHOOL, "新客户", phone, null, null, null, null)))
+              .confirmationToken();
+      var input =
+          new CustomerCommands.CustomerCreate(
+              request, SCHOOL, "新客户", phone, null, null, token, "共".repeat(300));
+      assertThat(as(MANAGER, () -> customers.create(input)).status())
+          .isEqualTo("DUPLICATE_PENDING");
+      assertThat(as(MANAGER, () -> customers.create(input)).status())
+          .isEqualTo("DUPLICATE_PENDING");
+      assertThatThrownBy(
+              () ->
+                  as(
+                      supervisor,
+                      () ->
+                          customers.handleDuplicateReview(
+                              token, new CustomerCommands.DuplicateReviewDecision("REJECT", " "))))
+          .isInstanceOf(IllegalArgumentException.class);
+      var unrelated = CustomerTest.duplicateSupervisor(TENANT, SCHOOL, LIMITED);
+      assertThat(as(unrelated, () -> customers.duplicateReviews(SCHOOL)))
+          .noneMatch(item -> token.equals(item.id()));
+      assertThatThrownBy(
+              () ->
+                  as(
+                      unrelated,
+                      () ->
+                          customers.handleDuplicateReview(
+                              token,
+                              new CustomerCommands.DuplicateReviewDecision("APPROVE", "不同团队"))))
+          .isInstanceOf(org.springframework.security.access.AccessDeniedException.class);
+      var closed =
+          as(
+              action.equals("REJECT") ? supervisor : MANAGER,
+              () ->
+                  customers.handleDuplicateReview(
+                      token,
+                      new CustomerCommands.DuplicateReviewDecision(action, "核".repeat(300))));
+      assertThat(closed.status()).isEqualTo(action.equals("REJECT") ? "REJECTED" : "CANCELLED");
+      assertThat(closed.maskedPhone()).doesNotContain(phone);
+      assertThat(closed.customerId()).isNull();
+      assertThatThrownBy(
+              () ->
+                  as(
+                      MANAGER,
+                      () ->
+                          customers.handleDuplicateReview(
+                              token,
+                              new CustomerCommands.DuplicateReviewDecision("EXECUTE", null))))
+          .hasMessageContaining("DUPLICATE_REVIEW_CLOSED");
+    }
+  }
+
+  @Test
   void sameSchoolDuplicateStillRequiresOverrideReason() throws Exception {
     var phone = uniquePhone();
     var requestId = UUID.randomUUID();
@@ -219,7 +288,22 @@ class DuplicateCheckTest {
                         null,
                         pending.confirmationToken(),
                         "家长确认同一人，先分别建档")));
-    assertThat(created.status()).isEqualTo("CREATED");
+    assertThat(created.status()).isEqualTo("DUPLICATE_PENDING");
+    var supervisor = CustomerTest.duplicateSupervisor(TENANT, SCHOOL, MANAGER);
+    as(
+        supervisor,
+        () ->
+            customers.handleDuplicateReview(
+                pending.confirmationToken(),
+                new CustomerCommands.DuplicateReviewDecision("APPROVE", "核对通过")));
+    var executed =
+        as(
+            MANAGER,
+            () ->
+                customers.handleDuplicateReview(
+                    pending.confirmationToken(),
+                    new CustomerCommands.DuplicateReviewDecision("EXECUTE", null)));
+    assertThat(executed.status()).isEqualTo("CREATED");
     assertThat(created.duplicateScope()).isEqualTo(DuplicateScope.SAME_SCHOOL);
     assertThat(
             count(
@@ -230,7 +314,7 @@ class DuplicateCheckTest {
     assertThat(
             scalar(
                 "select detail from audit.customer_event where customer_id=? and action='DUPLICATE_OVERRIDE'",
-                created.customer().id()))
+                executed.customerId()))
         .isEqualTo("家长确认同一人，先分别建档");
   }
 
@@ -295,11 +379,26 @@ class DuplicateCheckTest {
                         null,
                         pending.confirmationToken(),
                         "手工覆盖原因")));
-    assertThat(manual.status()).isEqualTo("CREATED");
+    assertThat(manual.status()).isEqualTo("DUPLICATE_PENDING");
+    var supervisor = CustomerTest.duplicateSupervisor(TENANT, SCHOOL, MANAGER);
+    as(
+        supervisor,
+        () ->
+            customers.handleDuplicateReview(
+                pending.confirmationToken(),
+                new CustomerCommands.DuplicateReviewDecision("APPROVE", "核对通过")));
+    var executed =
+        as(
+            MANAGER,
+            () ->
+                customers.handleDuplicateReview(
+                    pending.confirmationToken(),
+                    new CustomerCommands.DuplicateReviewDecision("EXECUTE", null)));
+    assertThat(executed.status()).isEqualTo("CREATED");
     update(
         "update audit.customer_event set happened_at=? where customer_id=? and action='DUPLICATE_OVERRIDE'",
         OffsetDateTime.parse("2026-11-01T09:00:00+08:00"),
-        manual.customer().id());
+        executed.customerId());
 
     var importPhone = uniquePhone();
     as(
@@ -321,13 +420,30 @@ class DuplicateCheckTest {
                     "导入覆盖原因"),
                 SCHOOL));
 
+    var importedReview =
+        as(supervisor, () -> customers.duplicateReviews(SCHOOL)).stream()
+            .filter(x -> x.batchId() != null && x.canDecide())
+            .findFirst()
+            .orElseThrow();
+    as(
+        supervisor,
+        () ->
+            customers.handleDuplicateReview(
+                importedReview.id(),
+                new CustomerCommands.DuplicateReviewDecision("APPROVE", "核对通过")));
+    as(
+        MANAGER,
+        () ->
+            customers.handleDuplicateReview(
+                importedReview.id(),
+                new CustomerCommands.DuplicateReviewDecision("EXECUTE", null)));
     var manualPage =
         as(
             MANAGER,
             () -> exceptions.search(SCHOOL, "2026-11-01", "2026-11-01", MANAGER, "MANUAL", 0, 20));
     assertThat(manualPage.items()).hasSize(1);
     var event = manualPage.items().get(0);
-    assertThat(event.customerId()).isEqualTo(manual.customer().id());
+    assertThat(event.customerId()).isEqualTo(executed.customerId());
     assertThat(event.customerName()).isEqualTo("手工原客户");
     assertThat(event.reason()).isEqualTo("手工覆盖原因");
     assertThat(event.source()).isEqualTo("MANUAL");

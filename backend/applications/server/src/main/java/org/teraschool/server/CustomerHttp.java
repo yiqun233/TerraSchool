@@ -28,6 +28,18 @@ class CustomerHttp {
     this.conversions = conversions;
   }
 
+  @GetMapping("/duplicate-reviews")
+  ResponseEntity<java.util.List<CustomerCommands.DuplicateReviewView>> duplicateReviews(
+      @RequestParam UUID schoolId) {
+    return noStore(commands.duplicateReviews(schoolId));
+  }
+
+  @PostMapping(value = "/duplicate-reviews/{id}", consumes = "application/json")
+  ResponseEntity<CustomerCommands.DuplicateReviewView> decideDuplicate(
+      @PathVariable UUID id, @RequestBody CustomerCommands.DuplicateReviewDecision decision) {
+    return noStore(commands.handleDuplicateReview(id, decision));
+  }
+
   @GetMapping("/capabilities")
   ResponseEntity<CustomerQueries.CustomerCapabilities> capabilities() {
     return noStore(queries.capabilities());

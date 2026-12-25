@@ -1082,6 +1082,32 @@ class CustomerTest {
         .isInstanceOf(org.springframework.security.access.AccessDeniedException.class);
     grant(A, SCHOOL, "CUSTOMER_DUPLICATE_OVERRIDE");
     var confirmed = withToken(request, challenge.confirmationToken());
+    var pendingReview = as(A, () -> commands.create(confirmed));
+    assertThat(pendingReview.status()).isEqualTo("DUPLICATE_PENDING");
+    var token = pendingReview.confirmationToken();
+    assertThatThrownBy(
+            () ->
+                as(
+                    A,
+                    () ->
+                        commands.handleDuplicateReview(
+                            token,
+                            new CustomerCommands.DuplicateReviewDecision("APPROVE", "本人确认"))))
+        .isInstanceOf(org.springframework.security.access.AccessDeniedException.class);
+    assertThatThrownBy(
+            () ->
+                as(
+                    A,
+                    () ->
+                        commands.handleDuplicateReview(
+                            token, new CustomerCommands.DuplicateReviewDecision("EXECUTE", null))))
+        .hasMessage("DUPLICATE_REVIEW_REQUIRED");
+    var supervisor = duplicateSupervisor(TENANT, SCHOOL, A);
+    as(
+        supervisor,
+        () ->
+            commands.handleDuplicateReview(
+                token, new CustomerCommands.DuplicateReviewDecision("APPROVE", "号码共用")));
     var second = created(A, confirmed);
     assertThat(second.id()).isNotEqualTo(first.id());
     assertThat(created(A, confirmed)).isEqualTo(second);
@@ -2424,5 +2450,43 @@ class CustomerTest {
         return r.getString(1);
       }
     }
+  }
+
+  static UUID duplicateSupervisor(UUID tenant, UUID school, UUID applicant) throws Exception {
+    var manager = UUID.randomUUID();
+    var role = UUID.randomUUID();
+    update(
+        "insert into identity.account(id,tenant_id,login,password_hash) values (?,?,?,?)",
+        manager,
+        tenant,
+        "manager-" + manager,
+        "unused");
+    update(
+        "insert into identity.permission_role(id,tenant_id,code,name) values (?,?,?,?)",
+        role,
+        tenant,
+        "TEAM_" + role,
+        "例外主管" + role);
+    for (var action : List.of("CUSTOMER_READ", "CUSTOMER_MAINTAIN", "CUSTOMER_ASSIGN"))
+      update(
+          "insert into identity.role_action(tenant_id,role_id,action,effect) values (?,?,?,'ALLOW')",
+          tenant,
+          role,
+          action);
+    update(
+        "insert into identity.account_role(tenant_id,account_id,role_id,school_id) values (?,?,?,?)",
+        tenant,
+        manager,
+        role,
+        school);
+    for (var level : List.of("READ", "MAINTAIN"))
+      update(
+          "insert into identity.role_team_member(tenant_id,role_id,school_id,resource_kind,access_level,member_account_id) values (?,?,?,'CUSTOMER',?,?)",
+          tenant,
+          role,
+          school,
+          level,
+          applicant);
+    return manager;
   }
 }

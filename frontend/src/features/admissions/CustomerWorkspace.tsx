@@ -1,3 +1,4 @@
+import { DuplicateReviews } from "./DuplicateReviews";
 import stylesEntry from "./customerEntry.module.css";
 import { CustomerFilters } from "./CustomerFilters";
 import { useSchoolId } from "../../app/school";
@@ -608,7 +609,35 @@ export function CustomerWorkspace({
       ) {
         setDuplicate({ token: data.confirmationToken });
         setNotice(
-          "本校发现相同号码，系统不会显示重复客户的身份信息；如需继续，须由具备例外权限的人员填写原因。",
+          "本校发现相同号码，系统不会显示重复客户的身份信息；如需继续，须由具备例外权限的人员填写原因并提交主管审批。",
+        );
+        return;
+      }
+      if (
+        data?.status &&
+        [
+          "DUPLICATE_PENDING",
+          "DUPLICATE_APPROVED",
+          "DUPLICATE_REJECTED",
+        ].includes(data.status)
+      ) {
+        localStorage.removeItem(storageKey);
+        setPending(null);
+        draft.current = { name: "", phone: "" };
+        setFormKey((key) => key + 1);
+        setChannelId(undefined);
+        setSourceCategoryId(undefined);
+        setCampaignId(undefined);
+        setDuplicate(null);
+        setDuplicateOverrideReason("");
+        setPage(0);
+        setOtherSchoolHint(false);
+        setNotice(
+          data.status === "DUPLICATE_REJECTED"
+            ? "申请已拒绝，请查看重复登记审批。"
+            : data.status === "DUPLICATE_APPROVED"
+              ? "已通过，请到「重复登记审批」完成建档。"
+              : "已提交主管审批，尚未建档。请到「重复登记审批」查看并在通过后完成建档。",
         );
         return;
       }
@@ -1239,6 +1268,15 @@ export function CustomerWorkspace({
         description="查看本人负责的客户，按渠道和来源筛选。电话号码默认脱敏。"
         actions={
           <>
+            {current &&
+              (currentSchool?.canOverrideDuplicate ||
+                currentSchool?.assignmentManageable) && (
+                <DuplicateReviews
+                  key={current}
+                  schoolId={current}
+                  onUnauthorized={onUnauthorized}
+                />
+              )}
             {currentSchool?.canManageConversionOwner ? (
               <Button
                 onClick={() => setConversionPolicySchool(currentSchool.id)}
@@ -1340,7 +1378,7 @@ export function CustomerWorkspace({
                       sourceUnavailable
                     }
                   >
-                    填写原因并继续
+                    提交主管审批
                   </Button>
                 </Space>
               </Space>

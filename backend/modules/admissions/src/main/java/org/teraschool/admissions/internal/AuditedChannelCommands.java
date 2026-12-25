@@ -65,6 +65,19 @@ class AuditedChannelCommands
   }
 
   @Override
+  public java.util.List<DuplicateReviewView> duplicateReviews(UUID schoolId) {
+    return customers.duplicateReviews(schoolId);
+  }
+
+  @Override
+  public DuplicateReviewView handleDuplicateReview(UUID id, DuplicateReviewDecision decision) {
+    return invoke(
+        FailureAudit.Action.CUSTOMER_CREATE,
+        null,
+        () -> customers.handleDuplicateReview(id, decision));
+  }
+
+  @Override
   public CustomerCreateResult create(CustomerCreate command) {
     return invoke(FailureAudit.Action.CUSTOMER_CREATE, null, () -> customers.create(command));
   }

@@ -1349,6 +1349,152 @@ class CustomerService implements CustomerQueries, CustomerCommands, CustomerDupl
         });
   }
 
+  private Set<UUID> reviewTeam(ResourceScope scope, UUID school) {
+    if (!scope.maintainableSchoolIds().contains(school)) return Set.of();
+    try {
+      if (actors.requireActionInTransaction("CUSTOMER_ASSIGN").schools().contains(school))
+        return ownerAccounts(scope, school, true);
+    } catch (AccessDeniedException ignored) {
+      return Set.of();
+    }
+    return Set.of();
+  }
+
+  private DuplicateReviewView reviewView(Record r, UUID actor, Set<UUID> team) {
+    var applicant = r.get("applicant", UUID.class);
+    var mine = actor.equals(applicant);
+    return new DuplicateReviewView(
+        r.get("id", UUID.class),
+        r.get("school_id", UUID.class),
+        applicant,
+        r.get("name", String.class),
+        r.get("masked_phone", String.class),
+        r.get("reason", String.class),
+        r.get("status", String.class),
+        r.get("reviewer", UUID.class),
+        r.get("decision_note", String.class),
+        Objects.toString(r.get("created_at"), null),
+        Objects.toString(r.get("decided_at"), null),
+        Objects.toString(r.get("finished_at"), null),
+        r.get("customer_id", UUID.class),
+        r.get("batch_id", UUID.class),
+        r.get("row_no", Integer.class),
+        mine,
+        !mine && team.contains(applicant) && "PENDING".equals(r.get("status")));
+  }
+
+  @Override
+  public List<DuplicateReviewView> duplicateReviews(UUID school) {
+    var actor = actors.requireResourceScope("CUSTOMER");
+    return tx.execute(
+        actor.tenantId(),
+        () -> {
+          var scope = actors.requireResourceScopeInTransaction("CUSTOMER");
+          if (!scope.readableSchoolIds().contains(school) || !schools.require(school).active())
+            throw new AccessDeniedException("无本校客户例外查询权限");
+          var team = reviewTeam(scope, school);
+          return sql
+              .fetch(
+                  "select id,school_id,applicant,name,masked_phone,reason,status,reviewer,decision_note,created_at,decided_at,finished_at,customer_id,batch_id,row_no from admissions.duplicate_review where school_id=? order by created_at desc,id",
+                  school)
+              .stream()
+              .filter(
+                  r ->
+                      scope.accountId().equals(r.get("applicant"))
+                          || team.contains(r.get("applicant", UUID.class)))
+              .map(r -> reviewView(r, scope.accountId(), team))
+              .toList();
+        });
+  }
+
+  private String duplicateMatches(UUID school, String normalized) {
+    return fingerprint(
+        sql.fetch(
+                "select id from admissions.customer where school_id=? and normalized_phone=? order by id",
+                school,
+                normalized)
+            .getValues(0, UUID.class)
+            .toString());
+  }
+
+  @Override
+  public DuplicateReviewView handleDuplicateReview(UUID id, DuplicateReviewDecision decision) {
+    if (id == null || decision == null || decision.action() == null)
+      throw new IllegalArgumentException("需要例外申请与处理动作");
+    var actor = actors.requireResourceScope("CUSTOMER");
+    return tx.execute(
+        actor.tenantId(),
+        () -> {
+          schools.lockTenant(actor.tenantId());
+          var scope = actors.requireResourceScopeInTransaction("CUSTOMER");
+          var row =
+              sql.fetchOne("select * from admissions.duplicate_review where id=? for update", id);
+          if (row == null) throw new AccessDeniedException("无权处理该申请");
+          var school = row.get("school_id", UUID.class);
+          var applicant = row.get("applicant", UUID.class);
+          var status = row.get("status", String.class);
+          var mine = scope.accountId().equals(applicant);
+          if (!scope.maintainableSchoolIds().contains(school) || !schools.require(school).active())
+            throw new AccessDeniedException("无本校客户管理权限");
+          var team = reviewTeam(scope, school);
+          switch (decision.action()) {
+            case "APPROVE", "REJECT" -> {
+              if (mine || !team.contains(applicant))
+                throw new AccessDeniedException("须由本校管理范围内的其他主管审批");
+              var note = cleanDuplicateOverrideReason(decision.note());
+              if (note == null) throw new IllegalArgumentException("请填写审批意见");
+              if (!"PENDING".equals(status)) throw new CustomerConflict("DUPLICATE_REVIEW_CLOSED");
+              boolean approve = "APPROVE".equals(decision.action());
+              if (approve
+                  && !row.get("matches")
+                      .equals(
+                          duplicateMatches(
+                              school,
+                              DuplicatePhoneNormalizer.normalize(row.get("phone", String.class)))))
+                throw new CustomerConflict("DUPLICATE_REVIEW_CHANGED");
+              sql.execute(
+                  "update admissions.duplicate_review set status=?,reviewer=?,decision_note=?,decided_at=clock_timestamp(),phone=case when ? then phone else null end,finished_at=case when ? then null else clock_timestamp() end where id=?",
+                  approve ? "APPROVED" : "REJECTED",
+                  scope.accountId(),
+                  note,
+                  approve,
+                  approve,
+                  id);
+            }
+            case "WITHDRAW", "EXECUTE" -> {
+              if (!mine) throw new AccessDeniedException("须由原申请人操作");
+              if ("EXECUTE".equals(decision.action()) && "CREATED".equals(status))
+                return reviewView(row, scope.accountId(), team);
+              if (!Set.of("PENDING", "APPROVED").contains(status))
+                throw new CustomerConflict("DUPLICATE_REVIEW_CLOSED");
+              var input =
+                  new CustomerCreate(
+                      row.get("request_id", UUID.class),
+                      school,
+                      row.get("name", String.class),
+                      row.get("phone", String.class),
+                      row.get("channel_id", UUID.class),
+                      row.get("category_id", UUID.class),
+                      id,
+                      row.get("reason", String.class),
+                      row.get("campaign_id", UUID.class));
+              if ("WITHDRAW".equals(decision.action())) cancel(input);
+              else {
+                if (!"APPROVED".equals(status))
+                  throw new CustomerConflict("DUPLICATE_REVIEW_REQUIRED");
+                if (!"CREATED".equals(create(input).status()))
+                  throw new CustomerConflict("DUPLICATE_REVIEW_CHANGED");
+              }
+            }
+            default -> throw new IllegalArgumentException("不支持的例外审批操作");
+          }
+          return reviewView(
+              sql.fetchOne("select * from admissions.duplicate_review where id=?", id),
+              scope.accountId(),
+              team);
+        });
+  }
+
   @Override
   public CustomerCreateResult create(CustomerCreate command) {
     try (var trace = RequestTrace.open(RequestTrace.Source.APPLICATION)) {
@@ -1417,6 +1563,25 @@ class CustomerService implements CustomerQueries, CustomerCommands, CustomerDupl
                 command.sourceCategoryId(),
                 command.channelId(),
                 true)) throw new AccessDeniedException("当前角色不在该客户来源维护范围内");
+            var review =
+                sql.fetchOne(
+                    "select * from admissions.duplicate_review where applicant=? and request_id=? for update",
+                    scope.accountId(),
+                    command.requestId());
+            if (review != null) {
+              if (!fingerprint.equals(review.get("fingerprint"))
+                  || !command.schoolId().equals(review.get("school_id")))
+                throw new CustomerConflict("IDEMPOTENCY_MISMATCH");
+              if (command.confirmationToken() == null)
+                return new CustomerCreateResult(
+                    "DUPLICATE_" + review.get("status", String.class),
+                    null,
+                    review.get("id", UUID.class),
+                    DuplicateScope.SAME_SCHOOL);
+              if (!command.confirmationToken().equals(review.get("id"))
+                  || !Objects.equals(overrideReason, review.get("reason")))
+                throw new CustomerConflict("DUPLICATE_CONFIRMATION_INVALID");
+            }
             var priorChallenge =
                 sql.fetchOne(
                     "select id,fingerprint,(used_at is null and expires_at>clock_timestamp()) as valid from admissions.customer_duplicate_challenge where actor_id=? and request_id=? order by expires_at desc limit 1",
@@ -1459,20 +1624,61 @@ class CustomerService implements CustomerQueries, CustomerCommands, CustomerDupl
                   "DUPLICATE_CONFIRMATION_REQUIRED", null, token, duplicateScope);
             }
             if (duplicateId != null) {
-              int consumed =
-                  sql.execute(
-                      "update admissions.customer_duplicate_challenge set used_at=clock_timestamp() where id=? and actor_id=? and school_id=? and request_id=? and fingerprint=? and used_at is null and expires_at>clock_timestamp()",
-                      command.confirmationToken(),
-                      scope.accountId(),
-                      command.schoolId(),
-                      command.requestId(),
-                      fingerprint);
-              if (consumed != 1) throw new CustomerConflict("DUPLICATE_CONFIRMATION_INVALID");
+              if (review == null
+                  && (priorChallenge == null
+                      || !command.confirmationToken().equals(priorChallenge.get("id"))
+                      || !Boolean.TRUE.equals(priorChallenge.get("valid"))))
+                throw new CustomerConflict("DUPLICATE_CONFIRMATION_INVALID");
               if (!actors
                   .requireActionInTransaction("CUSTOMER_DUPLICATE_OVERRIDE")
                   .schools()
                   .contains(command.schoolId())) throw new AccessDeniedException("无该学校客户重复录入例外权限");
               if (overrideReason == null) throw new IllegalArgumentException("重复客户例外录入必须填写原因");
+              if (review == null) {
+                int consumed =
+                    sql.execute(
+                        "update admissions.customer_duplicate_challenge set used_at=clock_timestamp() where id=? and actor_id=? and school_id=? and request_id=? and fingerprint=? and used_at is null and expires_at>clock_timestamp()",
+                        command.confirmationToken(),
+                        scope.accountId(),
+                        command.schoolId(),
+                        command.requestId(),
+                        fingerprint);
+                if (consumed != 1) throw new CustomerConflict("DUPLICATE_CONFIRMATION_INVALID");
+                sql.execute(
+                    """
+ insert into admissions.duplicate_review(tenant_id,id,school_id,applicant,request_id,fingerprint,matches,name,phone,masked_phone,channel_id,category_id,campaign_id,reason)
+ values(?,?,?,?,?,?,?,?,?,?,?,?,?,?)
+ """,
+                    scope.tenantId(),
+                    command.confirmationToken(),
+                    command.schoolId(),
+                    scope.accountId(),
+                    command.requestId(),
+                    fingerprint,
+                    duplicateMatches(command.schoolId(), normalized),
+                    name,
+                    phone,
+                    masked(normalized),
+                    command.channelId(),
+                    command.sourceCategoryId(),
+                    command.campaignId(),
+                    overrideReason);
+                return new CustomerCreateResult(
+                    "DUPLICATE_PENDING", null, command.confirmationToken(), duplicateScope);
+              }
+              if (!"APPROVED".equals(review.get("status")))
+                return new CustomerCreateResult(
+                    "DUPLICATE_" + review.get("status", String.class),
+                    null,
+                    command.confirmationToken(),
+                    duplicateScope);
+              if (!review.get("matches").equals(duplicateMatches(command.schoolId(), normalized)))
+                throw new CustomerConflict("DUPLICATE_REVIEW_CHANGED");
+              if (review.get("batch_id") != null
+                  && !actors
+                      .requireActionInTransaction("CUSTOMER_IMPORT")
+                      .schools()
+                      .contains(command.schoolId())) throw new AccessDeniedException("无本校客户导入权限");
             } else if (command.confirmationToken() != null || overrideReason != null) {
               throw new CustomerConflict("DUPLICATE_CONFIRMATION_INVALID");
             }
@@ -1499,6 +1705,24 @@ class CustomerService implements CustomerQueries, CustomerCommands, CustomerDupl
                 id,
                 fingerprint,
                 overrideReason);
+            if (review != null) {
+              var owner = review.get("owner_id", UUID.class);
+              if (owner != null && !owner.equals(scope.accountId())) {
+                if (!ownerAccounts(verified, command.schoolId(), true).contains(owner)
+                    || CustomerImportService.ownerAccount(sql, command.schoolId(), null, owner)
+                        == null) throw new AccessDeniedException("原导入负责人已不在可管理范围");
+                sql.execute(
+                    "update admissions.customer set owner_id=?,owner_assigned_at=now(),version=version+1 where id=?",
+                    owner,
+                    id);
+                audit(
+                    verified, command.schoolId(), id, command.requestId(), "OWNER_ASSIGNED", false);
+              }
+              sql.execute(
+                  "update admissions.duplicate_review set status='CREATED',phone=null,customer_id=?,finished_at=clock_timestamp() where id=?",
+                  id,
+                  command.confirmationToken());
+            }
             if (duplicateId != null)
               sql.execute(
                   "insert into audit.customer_event(tenant_id,actor_id,school_id,customer_id,request_id,action,duplicate_confirmed,detail,trace_id) values (?,?,?,?,?,'DUPLICATE_OVERRIDE',true,?,?)",
@@ -1674,6 +1898,10 @@ class CustomerService implements CustomerQueries, CustomerCommands, CustomerDupl
                 command.requestId(),
                 command.schoolId(),
                 fingerprint);
+            sql.execute(
+                "update admissions.duplicate_review set status='CANCELLED',phone=null,finished_at=clock_timestamp() where applicant=? and request_id=? and status in ('PENDING','APPROVED')",
+                scope.accountId(),
+                command.requestId());
             audit(verified, command.schoolId(), null, command.requestId(), "CANCELLED", false);
             return new CustomerCreateResult("CANCELLED", null, null, DuplicateScope.NONE);
           });

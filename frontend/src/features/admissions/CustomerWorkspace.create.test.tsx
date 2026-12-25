@@ -131,9 +131,7 @@ it("重复提示先锁定输入，确认时使用服务端凭证并保留同一�
         confirmationToken: "server-token",
       }),
     )
-    .mockResolvedValueOnce(
-      response({ status: "CREATED", customer: { id: "new" } }),
-    );
+    .mockResolvedValueOnce(response({ status: "DUPLICATE_PENDING" }));
   const user = userEvent.setup();
   renderWorkspace();
   fillText(await screen.findByLabelText("客户姓名"), "测试客户");
@@ -147,8 +145,8 @@ it("重复提示先锁定输入，确认时使用服务端凭证并保留同一�
     localStorage.getItem("teraschool.customer-create.tenant:user"),
   ).not.toContain("13800001001");
   fillText(screen.getByLabelText("重复客户例外原因"), "已核验为不同家庭");
-  await user.click(screen.getByRole("button", { name: "填写原因并继续" }));
-  await screen.findByText("客户已录入，当前负责人可查看。");
+  await user.click(screen.getByRole("button", { name: "提交主管审批" }));
+  await screen.findByText(/已提交主管审批，尚未建档/);
   expect(post.mock.calls[0][1].body.requestId).toBe(
     post.mock.calls[1][1].body.requestId,
   );
@@ -285,7 +283,7 @@ it("初次结果不确定后重挂载，原内容重试会重新取得重复确�
   await user.click(screen.getByRole("button", { name: "重试录入" }));
   await screen.findByText(/具备例外权限的人员填写原因/);
   fillText(screen.getByLabelText("重复客户例外原因"), "经复核允许建档");
-  await user.click(screen.getByRole("button", { name: "填写原因并继续" }));
+  await user.click(screen.getByRole("button", { name: "提交主管审批" }));
   await screen.findByText("客户已录入，当前负责人可查看。");
   expect(post.mock.calls.map((call) => call[1].body.requestId)).toEqual([
     "request-1",
@@ -342,4 +340,43 @@ it("学校停用且渠道不可读时仍保留原渠道身份，核对后可取�
   expect(post.mock.calls[0][0]).toBe("/api/admissions/customers/cancel");
   expect(post.mock.calls[0][1].body.channelId).toBe("c1");
   expect(localStorage.length).toBe(0);
+});
+
+it("主管必须填写意见才能审核，申请人获批后可建档", async () => {
+  const user = userEvent.setup();
+  renderWorkspace();
+  const button = await screen.findByRole("button", { name: "重复登记审批" });
+  get.mockResolvedValue(
+    response([
+      {
+        id: "review",
+        status: "PENDING",
+        canDecide: true,
+        reason: "家属共用电话",
+      },
+      { id: "mine", status: "APPROVED", mine: true },
+    ]),
+  );
+  post.mockResolvedValue(response({}));
+  await user.click(button);
+  const approve = await screen.findByRole("button", { name: /通\s*过/ });
+  expect(approve.hasAttribute("disabled")).toBe(true);
+  fillText(screen.getByLabelText("审批意见"), "已核实");
+  await user.click(approve);
+  await waitFor(() =>
+    expect(post.mock.calls[0]?.[1].body).toEqual({
+      action: "APPROVE",
+      note: "已核实",
+    }),
+  );
+  await waitFor(() =>
+    expect(
+      screen.getByRole("button", { name: "完成建档" }).hasAttribute("disabled"),
+    ).toBe(false),
+  );
+  await user.click(screen.getByRole("button", { name: "完成建档" }));
+  await waitFor(() =>
+    expect(post.mock.calls[1]?.[1].params.path.id).toBe("mine"),
+  );
+  expect(post.mock.calls[1][1].body.action).toBe("EXECUTE");
 });

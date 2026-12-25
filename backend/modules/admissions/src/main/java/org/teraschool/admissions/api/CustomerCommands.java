@@ -110,6 +110,31 @@ public interface CustomerCommands {
 
   CustomerClaimResult decideClaim(UUID claimRequestId, CustomerClaimDecision command);
 
+  record DuplicateReviewView(
+      UUID id,
+      UUID schoolId,
+      UUID applicant,
+      String name,
+      String maskedPhone,
+      String reason,
+      String status,
+      UUID reviewer,
+      String decisionNote,
+      String createdAt,
+      String decidedAt,
+      String finishedAt,
+      UUID customerId,
+      UUID batchId,
+      Integer rowNo,
+      boolean mine,
+      boolean canDecide) {}
+
+  record DuplicateReviewDecision(String action, String note) {}
+
+  List<DuplicateReviewView> duplicateReviews(UUID schoolId);
+
+  DuplicateReviewView handleDuplicateReview(UUID id, DuplicateReviewDecision decision);
+
   CustomerCreateResult create(CustomerCreate command);
 
   /** 对请求身份记取消标记，阻止在途或未来相同请求创建。 */

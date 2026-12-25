@@ -1,3 +1,4 @@
+import { DuplicateReviews } from "./DuplicateReviews";
 import { useSchoolId } from "../../app/school";
 import {
   Alert,
@@ -126,7 +127,7 @@ export function CustomerImportWorkspace({
   async function commit() {
     if (!current || rows.length === 0) return;
     if (allowDuplicate && !duplicateReason.trim()) {
-      setError("按例外创建重复客户时必须填写例外原因。");
+      setError("申请重复登记时必须填写例外原因。");
       return;
     }
     setBusy(true);
@@ -151,7 +152,7 @@ export function CustomerImportWorkspace({
         },
       );
       if (response.status === 403) {
-        setError("没有按例外录入重复客户的权限，请取消开关或联系管理员授权。");
+        setError("请核对本校客户导入及重复登记申请权限。");
         return;
       }
       if (response.status === 409) {
@@ -196,6 +197,32 @@ export function CustomerImportWorkspace({
     <Page>
       <PageHeader
         title="客户资源批量导入"
+        actions={
+          current &&
+          (canOverrideDuplicate ||
+            permissions?.grantedActions?.includes("CUSTOMER_ASSIGN")) ? (
+            <DuplicateReviews
+              key={current}
+              schoolId={current}
+              onUnauthorized={onUnauthorized}
+              onChange={async () => {
+                if (batch?.id) {
+                  const { data } = await api.GET(
+                    "/api/admissions/customers/imports/{batchId}",
+                    {
+                      params: {
+                        path: { batchId: batch.id },
+                        query: { schoolId: current },
+                      },
+                    },
+                  );
+                  if (!data) throw new Error();
+                  setBatch((old) => (old?.id === data.id ? data : old));
+                }
+              }}
+            />
+          ) : undefined
+        }
         description="上传两列或三列 CSV（姓名,电话[,备注]），先预览逐行结论再提交。重复手机号默认只跳过不覆盖；导入归属为当前操作人，需要分给他人时再用客户转派。单次最多 500 行。"
       />
       {error ? (
@@ -252,7 +279,10 @@ export function CustomerImportWorkspace({
           onChange={(event) => setRemark(event.target.value)}
         />
         {canOverrideDuplicate ? (
-          <Space direction="vertical" style={{ marginTop: 12, width: "100%" }}>
+          <Space
+            orientation="vertical"
+            style={{ marginTop: 12, width: "100%" }}
+          >
             <Space>
               <Switch
                 checked={allowDuplicate}
@@ -262,7 +292,7 @@ export function CustomerImportWorkspace({
                 }}
               />
               <Typography.Text>
-                重复手机号按例外创建（不覆盖原客户，另建一条并留审计）
+                校内已有号码逐行申请主管审批，通过后由本人建档。文件内新增的重复号码仍跳过
               </Typography.Text>
             </Space>
             {allowDuplicate ? (
@@ -283,7 +313,7 @@ export function CustomerImportWorkspace({
             items={[
               { label: "总行数", value: preview.total ?? 0 },
               { label: "可创建", value: preview.creatable ?? 0 },
-              { label: "将跳过（重复）", value: preview.duplicate ?? 0 },
+              { label: "重复行（默认跳过）", value: preview.duplicate ?? 0 },
               { label: "需修正", value: preview.invalid ?? 0 },
             ]}
           />
@@ -300,7 +330,7 @@ export function CustomerImportWorkspace({
               {
                 title: "结论",
                 dataIndex: "outcome",
-                render: (value: string) => (
+                render: (value: string, row) => (
                   <Tag
                     color={
                       value === "CREATABLE"
@@ -313,12 +343,22 @@ export function CustomerImportWorkspace({
                     {value === "CREATABLE"
                       ? "可创建"
                       : value === "DUPLICATE"
-                        ? "重复跳过"
+                        ? allowDuplicate &&
+                          row.errorCode === "DUPLICATE_EXISTING"
+                          ? "申请审批"
+                          : "重复跳过"
                         : "需修正"}
                   </Tag>
                 ),
               },
-              { title: "说明", dataIndex: "message" },
+              {
+                title: "说明",
+                dataIndex: "message",
+                render: (msg, row) =>
+                  allowDuplicate && row.errorCode === "DUPLICATE_EXISTING"
+                    ? "提交后等待主管审批"
+                    : msg,
+              },
             ]}
           />
         </Panel>
@@ -330,14 +370,14 @@ export function CustomerImportWorkspace({
               批次结果：{batch.fileName}
             </Typography.Title>
             {batch.duplicateOverride ? (
-              <Tag color="warning">按例外录入重复客户</Tag>
+              <Tag color="warning">重复行需主管审批</Tag>
             ) : null}
           </Space>
           <StatStrip
             items={[
               { label: "总行数", value: batch.totalRows ?? 0 },
               { label: "已创建", value: batch.createdRows ?? 0 },
-              { label: "重复跳过", value: batch.duplicateRows ?? 0 },
+              { label: "重复未建档", value: batch.duplicateRows ?? 0 },
               { label: "无效", value: batch.invalidRows ?? 0 },
             ]}
           />
