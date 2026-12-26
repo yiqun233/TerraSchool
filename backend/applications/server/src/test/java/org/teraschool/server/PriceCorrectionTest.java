@@ -13,6 +13,7 @@ import org.springframework.security.authentication.UsernamePasswordAuthenticatio
 import org.springframework.security.core.context.SecurityContextHolder;
 import org.springframework.test.context.DynamicPropertyRegistry;
 import org.springframework.test.context.DynamicPropertySource;
+import org.teraschool.approval.api.*;
 import org.teraschool.enrollment.api.*;
 import org.teraschool.finance.api.PeriodConflict;
 
@@ -46,6 +47,10 @@ class PriceCorrectionTest {
         TENANT,
         SCHOOL);
     EngineeringTest.seedExplicitApprovalPolicy(TENANT, SCHOOL);
+    update(
+        "insert into approval.policy(tenant_id,school_id,action,free_below,active) values (?,?,'ENROLLMENT_REDUCTION',0,true)",
+        TENANT,
+        SCHOOL);
     update(
         "insert into product.curriculum(id,tenant_id,school_id,name) values (?,?,?,'改价课程')",
         CURRICULUM,
@@ -93,6 +98,9 @@ class PriceCorrectionTest {
         CORRECTOR,
         SCHOOL);
   }
+
+  @Autowired ApprovalCommands approvals;
+  @Autowired SettlementQueries settlement;
 
   <T> T asActor(UUID account, Supplier<T> work) {
     var old = SecurityContextHolder.getContext();
@@ -248,6 +256,59 @@ class PriceCorrectionTest {
   void offsettingCorrectionKeepsReceivableAndWritesNoLedger() {
     var enrollment = activeEnrollment();
     var line = courseLine(enrollment.id());
+    assertThatThrownBy(
+            () ->
+                asActor(
+                    CORRECTOR,
+                    () ->
+                        corrections.correct(
+                            enrollment.id(),
+                            new PriceCorrections.CorrectEnrollmentPrice(
+                                UUID.randomUUID(), null, line, "1100", "100", "原价与优惠同步更正"))))
+        .hasMessageContaining("APPROVAL_REQUIRED");
+    var req =
+        asActor(
+            CORRECTOR,
+            () ->
+                approvals.request(
+                    new CreateApprovalRequest(
+                        UUID.randomUUID(),
+                        enrollment.id(),
+                        "ENROLLMENT_REDUCTION",
+                        "100",
+                        "原价与优惠同步更正",
+                        null,
+                        null,
+                        null,
+                        null,
+                        null,
+                        null,
+                        null,
+                        null,
+                        null,
+                        null,
+                        null,
+                        null,
+                        new CreateApprovalRequest.Correction(CURRICULUM, "1100", "100"))));
+    asActor(
+        RefundFixture.user(TENANT, SCHOOL, "APPROVAL_DECIDE"),
+        () -> approvals.decide(req.id(), new DecideApproval(req.version(), "APPROVED", "同意")));
+    assertThatThrownBy(
+            () ->
+                asActor(
+                    CORRECTOR,
+                    () ->
+                        corrections.correct(
+                            enrollment.id(),
+                            new PriceCorrections.CorrectEnrollmentPrice(
+                                UUID.randomUUID(),
+                                null,
+                                line,
+                                "1101",
+                                "100",
+                                "原价与优惠同步更正",
+                                req.id()))))
+        .hasMessageContaining("APPROVAL_MISMATCH");
     var correction =
         asActor(
             CORRECTOR,
@@ -255,11 +316,20 @@ class PriceCorrectionTest {
                 corrections.correct(
                     enrollment.id(),
                     new PriceCorrections.CorrectEnrollmentPrice(
-                        UUID.randomUUID(), null, line, "1100", "100", "原价与优惠同步更正")));
+                        UUID.randomUUID(),
+                        null,
+                        CURRICULUM,
+                        "1100",
+                        "100",
+                        "原价与优惠同步更正",
+                        req.id())));
     assertThat(correction.differenceAmount()).isEqualTo("0.00");
     assertThat(correction.previousDiscount()).isEqualTo("0.00");
     assertThat(correction.correctedDiscount()).isEqualTo("100.00");
     assertThat(ledger(correction.id())).isEmpty();
+    var preview = asActor(CORRECTOR, () -> settlement.settlementPreview(enrollment.id(), "4"));
+    assertThat(preview.discount()).isEqualTo("100.00");
+    assertThat(preview.netPrice()).isEqualTo("1000.00");
     assertThat(asActor(CORRECTOR, () -> enrollmentQueries.detail(enrollment.id())).netAmount())
         .isEqualTo("1000.00");
   }

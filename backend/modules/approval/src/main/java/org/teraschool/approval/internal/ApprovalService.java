@@ -113,7 +113,8 @@ public class ApprovalService
           Map.entry("ENROLLMENT_TRANSFER", new TypeDefault("转班", "学员从一个班转到另一个班", "ENROLLMENT")),
           Map.entry("ENROLLMENT_WITHDRAWAL", new TypeDefault("退班", "学员退出所在班级", "ENROLLMENT")),
           Map.entry("ENROLLMENT_DEFER", new TypeDefault("延期", "延长报名有效期", "ENROLLMENT")),
-          Map.entry("ENROLLMENT_REDUCTION", new TypeDefault("减课时", "减少报名包含的课时", "ENROLLMENT")),
+          Map.entry(
+              "ENROLLMENT_REDUCTION", new TypeDefault("报名减款", "报名学费特殊减款或原售价纠错", "ENROLLMENT")),
           Map.entry("SERVICE_FEE_REDUCTION", new TypeDefault("服务费减免", "减免应收服务费", "SETTLEMENT")),
           Map.entry("PROMOTION_REDEMPTION", new TypeDefault("优惠核销", "核销活动或优惠券", "ENROLLMENT")),
           Map.entry("TRIAL_REQUEST", new TypeDefault("试听申请", "安排试听并转正式报名", "ENROLLMENT")));
@@ -483,6 +484,8 @@ public class ApprovalService
           var freeBelow = policy.get("free_below", BigDecimal.class);
           if (!Set.of(
                       "ENROLLMENT_DISCOUNT",
+                      "ENROLLMENT_REDUCTION",
+                      "SERVICE_FEE_REDUCTION",
                       "CASH_REFUND",
                       "REFUND_HOURS",
                       "SERVICE_FEE_REFUND",
@@ -910,6 +913,10 @@ public class ApprovalService
       throw new IllegalArgumentException("报名与试听申请必须二选一");
     if (trial != (trialRequestId != null))
       throw new IllegalArgumentException("试听申请审批必须关联试听申请，其他审批动作不得关联");
+    var correction = command.correction();
+    if (correction != null
+        && (!"ENROLLMENT_REDUCTION".equals(action) || correction.curriculumId() == null))
+      throw new IllegalArgumentException("纠错须指定报名课程并使用报名减款审批");
     final BigDecimal amount;
     if (trial) {
       if (command.amount() != null && !command.amount().isBlank())
@@ -920,14 +927,17 @@ public class ApprovalService
           amount(
               command.amount(),
               "申请金额",
-              Set.of(
-                      "ENROLLMENT_TRANSFER",
-                      "ENROLLMENT_WITHDRAWAL",
-                      "ENROLLMENT_DEFER",
-                      "ENROLLMENT_SUSPEND")
-                  .contains(action));
+              correction != null
+                  || Set.of(
+                          "ENROLLMENT_TRANSFER",
+                          "ENROLLMENT_WITHDRAWAL",
+                          "ENROLLMENT_DEFER",
+                          "ENROLLMENT_SUSPEND")
+                      .contains(action));
     }
     var reason = text(command.reason(), 200, "申请原因");
+    if (REDUCTIONS.contains(action) && reason == null)
+      throw new IllegalArgumentException("特殊减款须填写申请原因");
     if ("CASH_REFUND".equals(action) && reason == null)
       throw new IllegalArgumentException("退款必须填写原因和核验依据");
     var requestedUntil = command.requestedUntil();
@@ -962,12 +972,20 @@ public class ApprovalService
       throw new IllegalArgumentException("退课必须填写申请课时");
     if (requestedHours != null && !"REFUND_HOURS".equals(action))
       throw new IllegalArgumentException("仅退课审批填写课时");
+    var proof =
+        correction == null
+            ? null
+            : correctionProof(
+                correction.curriculumId(),
+                amount(correction.correctedAmount(), "更正后原价", true),
+                amount(correction.correctedDiscount(), "更正后优惠", true),
+                reason);
     var baseFingerprint =
         fingerprint(
             action,
             subject.toString(),
             amount == null ? "" : amount.toPlainString(),
-            Objects.toString(reason, ""),
+            proof == null ? Objects.toString(reason, "") : proof,
             Objects.toString(requestedUntil, ""),
             Objects.toString(promotionId, ""),
             Objects.toString(couponCode, ""),
@@ -995,7 +1013,7 @@ public class ApprovalService
             : evidence == null
                 ? baseFingerprint
                 : fingerprint(baseFingerprint, JSON.writeValueAsString(evidence));
-    var permission = requestPermission(action);
+    var permission = correction == null ? requestPermission(action) : "ENROLLMENT_PRICE_CORRECT";
     var apply = actors.requireAction(permission);
     return tx.execute(
         apply.tenantId(),
@@ -1049,6 +1067,44 @@ public class ApprovalService
           }
           if (!schools.require(schoolId).active()) throw new AccessDeniedException("学校已停用，不能申请审批");
           requireEnabledType(schoolId, action);
+          var requestReason = reason;
+          if (correction != null) {
+            var original = enrollments.require(enrollmentId);
+            var course =
+                original.courses().stream()
+                    .filter(c -> c.curriculumId().equals(correction.curriculumId()))
+                    .findFirst()
+                    .orElseThrow(() -> new ApprovalConflict("ENROLLMENT_COURSE_NOT_FOUND"));
+            var after = amount(correction.correctedAmount(), "更正后原价", true);
+            var discount = amount(correction.correctedDiscount(), "更正后优惠", true);
+            if (amount.compareTo(discount.add(course.amount().subtract(after).max(BigDecimal.ZERO)))
+                != 0) throw new ApprovalConflict("APPROVAL_MISMATCH");
+            requestReason =
+                text(
+                    "【原售价纠错】课程"
+                        + course.curriculumId()
+                        + " 原价"
+                        + course.amount()
+                        + "→"
+                        + after
+                        + " 优惠"
+                        + original.discount()
+                        + "→"
+                        + discount
+                        + " "
+                        + reason,
+                    200,
+                    "纠错摘要");
+          } else if (REDUCTIONS.contains(action)) {
+            var deal =
+                priceDiscount(
+                    schoolId,
+                    enrollmentId,
+                    action,
+                    "SERVICE_FEE_REDUCTION".equals(action) ? "SERVICE_FEE" : "TUITION",
+                    amount);
+            if (deal.exception()) requestReason = text("【突破成交底线特批】" + reason, 200, "特批原因");
+          }
           var pending =
               trial
                   ? sql.fetchOne(
@@ -1120,7 +1176,7 @@ public class ApprovalService
               amount,
               "CASH_REFUND".equals(action)
                   ? refundSummary(command, reason)
-                  : feeReview == null ? reason : feeReview.reason(),
+                  : feeReview == null ? requestReason : feeReview.reason(),
               apply.accountId(),
               requestedUntil,
               workflow.policyId(),
@@ -1131,7 +1187,8 @@ public class ApprovalService
               resolvedTrialRequestId,
               requestedFrom);
           sql.execute(
-              "update approval.request set fee_exception=?,destination_review=?,risk_basis=?::jsonb,requested_hours=?,benefit_snapshot=?::jsonb where id=?",
+              "update approval.request set discount_correction=?::jsonb,fee_exception=?,destination_review=?,risk_basis=?::jsonb,requested_hours=?,benefit_snapshot=?::jsonb where id=?",
+              proof,
               feeReview != null && feeReview.special(),
               destination != null,
               JSON.writeValueAsString(risk),
@@ -1628,6 +1685,7 @@ public class ApprovalService
         throw new ApprovalConflict("DISCOUNT_STACKING_NOT_ALLOWED");
     }
     if (!special
+        && !REDUCTIONS.contains(action)
         && !Set.of("CASH_REFUND", "REFUND_HOURS", "SERVICE_FEE_REFUND", "SERVICE_FEE_REVERSAL")
             .contains(action)
         && approvalId == null
@@ -3087,7 +3145,7 @@ public class ApprovalService
       if ("ENROLLMENT_DISCOUNT".equals(action) && e.price().signum() > 0) {
         var discounts = enrollments.discounts(enrollmentId);
         total = amount.add(discounts.manual());
-        var base = e.price().subtract(discounts.standard());
+        var base = e.price().subtract(discounts.tuitionPromotion());
         if (base.signum() <= 0) throw new ApprovalConflict("DISCOUNT_EXCEED_RECEIVABLE");
         basis.put(
             "RATE",
@@ -3470,7 +3528,7 @@ public class ApprovalService
       case "ENROLLMENT_TRANSFER" -> "转班";
       case "ENROLLMENT_WITHDRAWAL" -> "退班";
       case "ENROLLMENT_DEFER" -> "延期";
-      case "ENROLLMENT_REDUCTION" -> "减课时";
+      case "ENROLLMENT_REDUCTION" -> "报名减款";
       case "SERVICE_FEE_REDUCTION" -> "服务费减免";
       case "PROMOTION_REDEMPTION" -> "优惠核销";
       case "TRIAL_REQUEST" -> "试听申请";
@@ -3589,6 +3647,16 @@ public class ApprovalService
         || t.mode() == null
         || !Set.of("ALL", "AMOUNT", "RATE", "BOTH").contains(t.mode()))
       throw new IllegalArgumentException("手工优惠控制模式无效");
+    var targets = new java.util.HashSet<String>();
+    for (var floor : t.priceFloors()) {
+      if (floor.scope() == null
+          || !Set.of("PRODUCT", "COURSE").contains(floor.scope())
+          || !targets.add(floor.scope() + ":" + floor.targetId()))
+        throw new IllegalArgumentException("成交底线范围无效或重复");
+      amount(floor.minimumAmount(), "最低成交金额", true);
+      if (amount(floor.minimumRate(), "最低成交折扣", true).compareTo(BigDecimal.valueOf(100)) > 0)
+        throw new IllegalArgumentException("最低成交折扣不能超过100%");
+    }
     boolean rate = Set.of("RATE", "BOTH").contains(t.mode());
     if (rate == t.floors().isEmpty()) throw new IllegalArgumentException("折扣控制必须配置岗位下限");
     var available =
@@ -3615,6 +3683,175 @@ public class ApprovalService
         .toList();
   }
 
+  private static final Set<String> REDUCTIONS =
+      Set.of("ENROLLMENT_REDUCTION", "SERVICE_FEE_REDUCTION");
+
+  private record PricingPolicy(long version, DiscountTerms terms) {}
+
+  private PricingPolicy pricingPolicy(UUID school) {
+    var policy =
+        sql.fetchOne(
+            "select version,active,discount_terms::text as terms from approval.policy where school_id=? and action='ENROLLMENT_DISCOUNT'",
+            school);
+    if (policy == null || !Boolean.TRUE.equals(policy.get("active")))
+      throw new ApprovalConflict("APPROVAL_POLICY_NOT_CONFIGURED");
+    requireEnabledType(school, "ENROLLMENT_DISCOUNT");
+    var t = terms(policy);
+    return new PricingPolicy(
+        policy.get("version", Long.class),
+        t == null ? new DiscountTerms("ALL", false, List.of()) : t);
+  }
+
+  @Override
+  public void consumeCorrection(
+      UUID school,
+      UUID id,
+      UUID approval,
+      UUID curriculum,
+      BigDecimal before,
+      BigDecimal after,
+      BigDecimal discount,
+      String reason) {
+    if (approval == null) throw new ApprovalConflict("APPROVAL_REQUIRED");
+    if (sql.fetchOne(
+            "select 1 from approval.request where id=? and discount_correction=?::jsonb",
+            approval,
+            correctionProof(curriculum, after, discount, reason))
+        == null) throw new ApprovalConflict("APPROVAL_MISMATCH");
+    verifySnapshot(approval, "ENROLLMENT_REDUCTION", id, null, null);
+    var old = enrollments.require(id).discount();
+    if (discount.compareTo(old) > 0
+        && (old.signum() > 0 || enrollments.discounts(id).standard().signum() > 0)
+        && !pricingPolicy(school).terms().allowSpecialStack())
+      throw new ApprovalConflict("DISCOUNT_STACKING_NOT_ALLOWED");
+    consumeChecked(
+        "ENROLLMENT_REDUCTION",
+        school,
+        id,
+        discount.add(before.subtract(after).max(BigDecimal.ZERO)),
+        approval,
+        false);
+  }
+
+  private String correctionProof(
+      UUID course, BigDecimal price, BigDecimal discount, String reason) {
+    return JSON.writeValueAsString(
+        Map.of("course", course, "price", price, "discount", discount, "reason", reason));
+  }
+
+  @Override
+  public void consumeReduction(
+      String action, UUID school, UUID id, BigDecimal amount, UUID approval, String reason) {
+    if (!REDUCTIONS.contains(action) || approval == null)
+      throw new ApprovalConflict("APPROVAL_REQUIRED");
+    var deal =
+        priceDiscount(
+            school,
+            id,
+            action,
+            "SERVICE_FEE_REDUCTION".equals(action) ? "SERVICE_FEE" : "TUITION",
+            amount);
+    if (reason == null
+        || sql.fetchOne(
+                "select 1 from approval.request where id=? and discount_correction is null and reason=?",
+                approval,
+                deal.exception() ? "【突破成交底线特批】" + reason : reason)
+            == null) throw new ApprovalConflict("APPROVAL_MISMATCH");
+    verifySnapshot(approval, action, id, null, null);
+    consumeChecked(action, school, id, amount, approval, false);
+  }
+
+  private boolean checkPrice(
+      DiscountTerms t,
+      String scope,
+      UUID target,
+      BigDecimal gross,
+      BigDecimal net,
+      boolean special) {
+    boolean exception = false;
+    for (var rule : t.priceFloors()) {
+      if (!scope.equals(rule.scope()) || rule.targetId() != null && !rule.targetId().equals(target))
+        continue;
+      if (net.compareTo(new BigDecimal(rule.minimumAmount())) < 0
+          || net.multiply(BigDecimal.valueOf(100))
+                  .compareTo(gross.multiply(new BigDecimal(rule.minimumRate())))
+              < 0) {
+        if (!special || !rule.allowException()) throw new ApprovalConflict("DISCOUNT_PRICE_FLOOR");
+        exception = true;
+      }
+    }
+    return exception;
+  }
+
+  @Override
+  public org.teraschool.enrollment.api.DiscountPricing.Quote priceDiscount(
+      UUID school, UUID id, String action, String scope, BigDecimal amount) {
+    var e = enrollments.require(id);
+    if (!school.equals(e.schoolId())) throw new AccessDeniedException("报名学校不匹配");
+    var policy = pricingPolicy(school);
+    boolean special = REDUCTIONS.contains(action);
+    if ("SERVICE_FEE".equals(scope) && amount.compareTo(enrollments.remainingServiceFee(id)) > 0)
+      throw new ApprovalConflict("SERVICE_FEE_REDUCTION_EXCEEDS_REMAINING");
+    var prior = enrollments.discounts(id);
+    if (special
+        && !policy.terms().allowSpecialStack()
+        && (prior.manual().signum() > 0
+            || prior.standard().signum() > 0
+            || prior.special().signum() > 0))
+      throw new ApprovalConflict("DISCOUNT_STACKING_NOT_ALLOWED");
+    var fee = "SERVICE_FEE".equals(scope) ? amount : BigDecimal.ZERO;
+    var product = enrollments.productId(id);
+    var gross = e.price();
+    var total = e.discount().add(amount).subtract(fee);
+    if ("ALL".equals(scope) && total.compareTo(gross) > 0) {
+      fee = total.subtract(gross);
+      if (fee.compareTo(enrollments.remainingServiceFee(id)) > 0)
+        throw new ApprovalConflict("DISCOUNT_EXCEED_RECEIVABLE");
+      total = gross;
+    }
+    if (total.signum() < 0 || total.compareTo(gross) > 0)
+      throw new ApprovalConflict("DISCOUNT_EXCEED_RECEIVABLE");
+    var net = gross.subtract(total);
+    boolean exception = checkPrice(policy.terms(), "PRODUCT", product, gross, net, special);
+    var rows = new ArrayList<Map<String, Object>>();
+    var prefix = BigDecimal.ZERO;
+    var allocated = BigDecimal.ZERO;
+    for (var c : e.courses()) {
+      prefix = prefix.add(c.amount());
+      var cumulative =
+          gross.signum() == 0
+              ? BigDecimal.ZERO
+              : total.multiply(prefix).divide(gross, 2, RoundingMode.HALF_UP);
+      var share = cumulative.subtract(allocated);
+      allocated = cumulative;
+      var remaining = c.amount().subtract(share);
+      if (remaining.signum() < 0) throw new ApprovalConflict("DISCOUNT_ALLOCATION_INVALID");
+      exception |=
+          checkPrice(policy.terms(), "COURSE", c.curriculumId(), c.amount(), remaining, special);
+      rows.add(
+          Map.of(
+              "course",
+              c.curriculumId(),
+              "gross",
+              c.amount(),
+              "discount",
+              share,
+              "net",
+              remaining));
+    }
+    if (!rows.isEmpty() && prefix.compareTo(gross) != 0)
+      throw new ApprovalConflict("DISCOUNT_ALLOCATION_INVALID");
+    var snapshot = new java.util.HashMap<String, Object>();
+    snapshot.put("product", product);
+    snapshot.put("policy", policy);
+    snapshot.put("exception", exception);
+    snapshot.put("net", net);
+    snapshot.put("courses", rows);
+    snapshot.put("scope", scope);
+    return new org.teraschool.enrollment.api.DiscountPricing.Quote(
+        fee, JSON.writeValueAsString(snapshot), exception);
+  }
+
   private boolean manualExempt(Record policy, UUID school, UUID id, BigDecimal amount) {
     var t = terms(policy);
     var mode = t == null ? "AMOUNT" : t.mode();
@@ -3625,7 +3862,7 @@ public class ApprovalService
       return false;
     if ("AMOUNT".equals(mode)) return true;
     var floors = discountRolesForUser(actors.requireIdentityInTransaction().accountId(), school, t);
-    var base = enrollments.require(id).price().subtract(d.standard());
+    var base = enrollments.require(id).price().subtract(d.tuitionPromotion());
     return !floors.isEmpty()
         && base.signum() > 0
         && floors.stream()
@@ -3641,7 +3878,15 @@ public class ApprovalService
     var version = enrollments.promotionVersion(school, promotion);
     if (version == null) throw new ApprovalConflict("PROMOTION_REVIEW_REQUIRED");
     return JSON.writeValueAsString(
-        Map.of("campaignVersion", version, "net", enrollments.require(enrollment).netAmount()));
+        Map.of(
+            "campaignVersion",
+            version,
+            "net",
+            enrollments.require(enrollment).netAmount(),
+            "pricing",
+            pricingPolicy(school),
+            "courses",
+            enrollments.require(enrollment).courses()));
   }
 
   private record FeeReview(boolean special, boolean fulfilled, boolean thirdParty, String reason) {
@@ -3704,10 +3949,26 @@ public class ApprovalService
   }
 
   private String benefitSnapshot(String action, UUID id, UUID subject, String additional) {
-    if (!Set.of("REFUND_HOURS", "SERVICE_FEE_REFUND", "ENROLLMENT_DISCOUNT").contains(action))
+    if (!REDUCTIONS.contains(action)
+        && !Set.of("REFUND_HOURS", "SERVICE_FEE_REFUND", "ENROLLMENT_DISCOUNT").contains(action))
       return null;
     var e = enrollments.require(id);
     var snapshot = new java.util.HashMap<String, Object>();
+    if (REDUCTIONS.contains(action) || "ENROLLMENT_DISCOUNT".equals(action)) {
+      snapshot.put("pricing", pricingPolicy(e.schoolId()));
+      snapshot.put("product", enrollments.productId(id));
+      snapshot.put("price", e.price());
+      snapshot.put("serviceFee", e.serviceFee());
+      snapshot.put("feeRefunded", e.serviceFeeRefunded());
+      snapshot.put("prior", enrollments.discounts(id));
+      if (REDUCTIONS.contains(action))
+        snapshot.put(
+            "items",
+            enrollments.feeItemIds(id).stream()
+                .sorted()
+                .map(item -> java.util.Arrays.asList(item, enrollments.feePolicy(id, item)))
+                .toList());
+    }
     snapshot.put("discount", e.discount());
     snapshot.put("net", e.netAmount());
     snapshot.put("hours", e.cancelledHours());

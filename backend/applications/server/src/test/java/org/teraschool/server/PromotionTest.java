@@ -239,6 +239,11 @@ class PromotionTest {
     assertThat(result.discountAmount()).isEqualTo("50.00");
     assertThat(result.ruleSnapshot()).contains("基数:300.00");
     assertThat(result.netAmount()).isEqualTo("2250.00");
+    assertThat(
+            count(
+                "select count(*) from enrollment.discount where enrollment_id=? and service_share=50 and (pricing_snapshot->>'net')::numeric=2000",
+                enrollment.id()))
+        .isEqualTo(1);
 
     var tuition = approvedEnrollment(FEE_PRICE);
     var tuitionOnly = activePromotion("学费立减", "FIXED", null, "200", "TUITION", "0", 10);

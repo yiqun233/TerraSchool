@@ -5,7 +5,25 @@ import java.time.LocalDate;
 import java.util.UUID;
 
 /** 优惠调整的审批闸门，由审批模块在同一租户事务内实现。 */
-public interface DiscountApproval {
+public interface DiscountApproval extends DiscountPricing {
+  void consumeCorrection(
+      UUID school,
+      UUID id,
+      UUID approval,
+      UUID curriculum,
+      BigDecimal before,
+      BigDecimal after,
+      BigDecimal discount,
+      String reason);
+
+  void consumeReduction(
+      String action,
+      UUID schoolId,
+      UUID enrollmentId,
+      BigDecimal amount,
+      UUID approvalId,
+      String reason);
+
   void consume(UUID schoolId, UUID enrollmentId, BigDecimal amount, UUID approvalId);
 
   void consume(String action, UUID schoolId, UUID enrollmentId, BigDecimal amount, UUID approvalId);

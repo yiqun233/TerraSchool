@@ -276,8 +276,10 @@ class SettlementService implements SettlementQueries {
         sql.fetchOne(
             "select e.id,e.tenant_id,e.school_id,e.student_id,e.price,e.hours,e.service_fee,"
                 + "e.settlement_mode,"
-                + " coalesce((select sum(d.amount) from enrollment.discount d"
-                + "   where d.enrollment_id=e.id and d.tenant_id=e.tenant_id),0) as discount,"
+                + " coalesce((select sum(d.amount-coalesce(d.service_share,0)) from enrollment.discount d"
+                + "   where d.enrollment_id=e.id and d.tenant_id=e.tenant_id),0)"
+                + " + coalesce((select sum(pc.corrected_discount-pc.previous_discount)"
+                + " from enrollment.price_correction pc where pc.enrollment_id=e.id and pc.tenant_id=e.tenant_id),0) as discount,"
                 + " coalesce((select sum(c.hours) from enrollment.hours_cancellation c"
                 + "   where c.enrollment_id=e.id and c.tenant_id=e.tenant_id),0) as cancelled_hours,"
                 + " coalesce((select sum(c.amount) from enrollment.hours_cancellation c"

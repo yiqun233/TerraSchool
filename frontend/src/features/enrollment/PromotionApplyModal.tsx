@@ -42,6 +42,8 @@ const CONFLICT_REASON: Record<string, string> = {
   PROMOTION_NOT_FOUND: "活动不存在，或不属于该报名的学校。",
   PROMOTION_SCHOOL_MISMATCH: "活动与报名不在同一学校。",
   ENROLLMENT_NOT_ACTIVE: "报名未生效，不能核销优惠。",
+  DISCOUNT_PRICE_FLOOR: "活动优惠后低于产品或课程成交底线。",
+  DISCOUNT_STACKING_NOT_ALLOWED: "当前优惠组合未获授权或顺序不符。",
   DISCOUNT_AFTER_REFUND: "报名已发生退课，不能再使用优惠。",
   VERSION_CONFLICT: "报名已被他人修改，请关闭后重新打开。",
   PROMOTION_APPROVAL_REQUIRED:

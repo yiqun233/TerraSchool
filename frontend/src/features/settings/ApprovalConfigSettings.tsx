@@ -833,6 +833,18 @@ function policyDetails(p?: Revision["proposed"]) {
           {p.discountTerms.allowAfterPromotion
             ? "允许活动后手工优惠"
             : "禁止叠加"}
+          <div>
+            {p.discountTerms.allowSpecialStack
+              ? "允许另行特批叠加"
+              : "禁止特殊减款叠加"}
+          </div>
+          {p.discountTerms.priceFloors?.map((r, i) => (
+            <div key={i}>
+              {r.scope === "COURSE" ? "课程" : "产品"}{" "}
+              {r.targetId || "本校全部"} · 至少 {r.minimumAmount} 元且不低于{" "}
+              {r.minimumRate}% · {r.allowException ? "允许特批" : "不得突破"}
+            </div>
+          ))}
           {p.discountTerms.floors?.map((r) => (
             <div key={r.roleId}>
               岗位 {r.roleId} · 下限 {r.minimumRate}%

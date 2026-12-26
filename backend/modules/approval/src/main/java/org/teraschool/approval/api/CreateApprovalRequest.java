@@ -26,7 +26,49 @@ public record CreateApprovalRequest(
     UUID refundSubjectId,
     String additionalConsume,
     RefundDestination destination,
-    FeeEvidence feeEvidence) {
+    FeeEvidence feeEvidence,
+    Correction correction) {
+  public record Correction(UUID curriculumId, String correctedAmount, String correctedDiscount) {}
+
+  public CreateApprovalRequest(
+      UUID requestId,
+      UUID enrollmentId,
+      String action,
+      String amount,
+      String reason,
+      LocalDate requestedUntil,
+      UUID promotionId,
+      String couponCode,
+      UUID trialRequestId,
+      LocalDate requestedFrom,
+      java.util.List<RefundSource> refundSources,
+      String payee,
+      String requestedHours,
+      UUID refundSubjectId,
+      String additionalConsume,
+      RefundDestination destination,
+      FeeEvidence feeEvidence) {
+    this(
+        requestId,
+        enrollmentId,
+        action,
+        amount,
+        reason,
+        requestedUntil,
+        promotionId,
+        couponCode,
+        trialRequestId,
+        requestedFrom,
+        refundSources,
+        payee,
+        requestedHours,
+        refundSubjectId,
+        additionalConsume,
+        destination,
+        feeEvidence,
+        null);
+  }
+
   public record FeeEvidence(String reference, String recoverable) {}
 
   public CreateApprovalRequest(

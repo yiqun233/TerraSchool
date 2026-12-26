@@ -332,8 +332,8 @@ class EnrollmentSettlementService implements ServiceFeeConsumptions, ExtraConsum
             .get(0, BigDecimal.class);
     var reduced =
         sql.fetchOne(
-                "select coalesce(sum(amount),0) from enrollment.discount"
-                    + " where enrollment_id=? and action='SERVICE_FEE_REDUCTION'",
+                "select coalesce(sum(coalesce(service_share,case when action='SERVICE_FEE_REDUCTION' then amount else 0 end)),0) from enrollment.discount"
+                    + " where enrollment_id=?",
                 enrollmentId)
             .get(0, BigDecimal.class);
     var approvedAll =

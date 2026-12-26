@@ -335,3 +335,49 @@ it("已通过的延期审批可执行并使用审批单中的截止日", async (
     validUntil: "2026-09-01",
   });
 });
+
+it("成交底线和特殊叠加须随学校优惠政策提交复核", async () => {
+  vi.clearAllMocks();
+  get.mockImplementation(async (path: string) => ({
+    response: { ok: true },
+    data:
+      path === "/api/approval/approvers"
+        ? [{ type: "ROLE", id: "role-1", name: "审核岗" }]
+        : path === "/api/product/catalog"
+          ? { products: [], curricula: [] }
+          : [],
+  }));
+  csrf.mockResolvedValue({ headerName: "X-CSRF", token: "test" });
+  post.mockResolvedValue({ response: { ok: true, status: 200 } });
+  const user = userEvent.setup({ pointerEventsCheck: 0 });
+  renderWithClient(
+    <PolicyEditor
+      schoolId="school-1"
+      policy={{
+        schoolId: "school-1",
+        action: "ENROLLMENT_DISCOUNT",
+        freeBelow: "0",
+        active: true,
+        version: 1,
+        stages: [{ roleId: "role-1" }],
+      }}
+      onCancel={vi.fn()}
+      onSaved={vi.fn()}
+    />,
+  );
+  await user.click(screen.getByRole("button", { name: "添加成交底线" }));
+  await user.click(
+    screen.getByRole("switch", { name: "允许已有优惠后另行申请特殊减款" }),
+  );
+  const rate = screen.getByRole("spinbutton", { name: "最低成交比例（%）" });
+  await user.clear(rate);
+  await user.type(rate, "80");
+  await user.click(screen.getByRole("button", { name: /保\s*存/ }));
+  await waitFor(() => expect(post).toHaveBeenCalledTimes(1));
+  expect(post.mock.calls[0][1].body.discountTerms).toMatchObject({
+    allowSpecialStack: true,
+    priceFloors: [
+      { scope: "PRODUCT", minimumRate: "80", allowException: false },
+    ],
+  });
+});

@@ -88,6 +88,10 @@ class ApprovalWorkbenchTest {
         PRICE,
         TENANT,
         PRODUCT);
+    update(
+        "insert into approval.policy(tenant_id,school_id,action,free_below,active) values (?,?,'ENROLLMENT_DISCOUNT',0,true)",
+        TENANT,
+        SCHOOL);
     var encoder = PasswordEncoderFactories.createDelegatingPasswordEncoder();
     for (var entry :
         Map.of(

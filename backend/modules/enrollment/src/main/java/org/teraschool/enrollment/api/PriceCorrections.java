@@ -19,7 +19,18 @@ public interface PriceCorrections {
       UUID courseId,
       String correctedAmount,
       String correctedDiscount,
-      String reason) {}
+      String reason,
+      UUID approvalId) {
+    public CorrectEnrollmentPrice(
+        UUID requestId,
+        Long expectedVersion,
+        UUID courseId,
+        String correctedAmount,
+        String correctedDiscount,
+        String reason) {
+      this(requestId, expectedVersion, courseId, correctedAmount, correctedDiscount, reason, null);
+    }
+  }
 
   record PriceCorrectionView(
       UUID id,

@@ -1267,7 +1267,7 @@ class EnrollmentChangeService
   private BigDecimal discountAmount(UUID enrollmentId) {
     var value =
         sql.fetchOne(
-                "select (select coalesce(sum(amount),0) from enrollment.discount where enrollment_id=?)"
+                "select (select coalesce(sum(amount-coalesce(service_share,0)),0) from enrollment.discount where enrollment_id=?)"
                     + " + (select coalesce(sum(corrected_discount-previous_discount),0)"
                     + " from enrollment.price_correction where enrollment_id=?) as total",
                 enrollmentId,

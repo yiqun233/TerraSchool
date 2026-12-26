@@ -300,6 +300,12 @@ public class EnrollmentService implements EnrollmentQueries, EnrollmentCommands,
   }
 
   @Override
+  public UUID productId(UUID enrollmentId) {
+    return sql.fetchOne("select product_id from enrollment.enrollment where id=?", enrollmentId)
+        .get(0, UUID.class);
+  }
+
+  @Override
   public EnrollmentRef require(UUID enrollmentId) {
     if (enrollmentId == null) throw new IllegalArgumentException("需要报名");
     var row =
@@ -1448,7 +1454,7 @@ public class EnrollmentService implements EnrollmentQueries, EnrollmentCommands,
 
   private BigDecimal serviceFeeReduced(UUID id) {
     return sql.fetchOne(
-            "select coalesce(sum(amount),0) from enrollment.discount where enrollment_id=? and action='SERVICE_FEE_REDUCTION'",
+            "select coalesce(sum(coalesce(service_share,case when action='SERVICE_FEE_REDUCTION' then amount else 0 end)),0) from enrollment.discount where enrollment_id=?",
             id)
         .get(0, BigDecimal.class);
   }
@@ -1581,7 +1587,16 @@ public class EnrollmentService implements EnrollmentQueries, EnrollmentCommands,
           var newNetAmount = outstanding.subtract(amount);
           for (var guard : discountGuards)
             guard.requireAllowed(id, schoolId, row.get("student_id", UUID.class), newNetAmount);
-          discountApproval.consume(action, schoolId, id, amount, approvalId);
+          var pricing =
+              discountApproval.priceDiscount(
+                  schoolId,
+                  id,
+                  action,
+                  "SERVICE_FEE_REDUCTION".equals(action) ? "SERVICE_FEE" : "TUITION",
+                  amount);
+          if (!"ENROLLMENT_DISCOUNT".equals(action))
+            discountApproval.consumeReduction(action, schoolId, id, amount, approvalId, reason);
+          else discountApproval.consume(action, schoolId, id, amount, approvalId);
           var discountVersion =
               sql.fetchOne(
                       "select coalesce(max(version_no),0)+1 from enrollment.discount"
@@ -1590,8 +1605,8 @@ public class EnrollmentService implements EnrollmentQueries, EnrollmentCommands,
                   .get(0, Long.class);
           sql.execute(
               "insert into enrollment.discount(tenant_id,enrollment_id,amount,reason,created_by,"
-                  + "version_no,previous_total,new_total,approval_id,action)"
-                  + " values (?,?,?,?,?,?,?,?,?,?)",
+                  + "version_no,previous_total,new_total,approval_id,action,service_share,pricing_snapshot)"
+                  + " values (?,?,?,?,?,?,?,?,?,?,?,?::jsonb)",
               scope.tenantId(),
               id,
               amount,
@@ -1601,7 +1616,9 @@ public class EnrollmentService implements EnrollmentQueries, EnrollmentCommands,
               outstanding,
               newNetAmount,
               approvalId,
-              action);
+              action,
+              pricing.serviceShare(),
+              pricing.snapshot());
           sql.execute(
               "insert into enrollment.charge(tenant_id,enrollment_id,kind,amount,reason)"
                   + " values (?,?,'ADJUSTMENT',?,?)",
@@ -1827,7 +1844,7 @@ public class EnrollmentService implements EnrollmentQueries, EnrollmentCommands,
   private BigDecimal discountAmount(UUID enrollmentId) {
     var value =
         sql.fetchOne(
-                "select (select coalesce(sum(amount),0) from enrollment.discount where enrollment_id=?)"
+                "select (select coalesce(sum(amount-coalesce(service_share,0)),0) from enrollment.discount where enrollment_id=?)"
                     + " + (select coalesce(sum(corrected_discount-previous_discount),0)"
                     + " from enrollment.price_correction where enrollment_id=?) as total",
                 enrollmentId,
@@ -2076,15 +2093,26 @@ public class EnrollmentService implements EnrollmentQueries, EnrollmentCommands,
         amount);
   }
 
+  public BigDecimal remainingServiceFee(UUID id) {
+    var e = require(id);
+    return e.serviceFee()
+        .subtract(e.serviceFeeRefunded())
+        .subtract(serviceFeeReduced(id))
+        .subtract(serviceFeeConsumed(id))
+        .max(BigDecimal.ZERO);
+  }
+
   public Discounts discounts(UUID id) {
     var r =
         sql.fetchOne(
-            "select coalesce(sum(amount) filter(where action='ENROLLMENT_DISCOUNT'),0) manual,coalesce(sum(amount) filter(where action='PROMOTION'),0) standard,coalesce(sum(amount) filter(where action not in ('PROMOTION','ENROLLMENT_DISCOUNT')),0) special from enrollment.discount where enrollment_id=?",
+            "select coalesce(sum(amount) filter(where action='ENROLLMENT_DISCOUNT'),0) manual,coalesce(sum(amount) filter(where action='PROMOTION'),0) standard,coalesce(sum(amount-coalesce(service_share,0)) filter(where action='PROMOTION'),0) tuition_promotion,coalesce(sum(amount) filter(where action not in ('PROMOTION','ENROLLMENT_DISCOUNT')),0)+(select abs(coalesce(sum(corrected_discount-previous_discount),0)) from enrollment.price_correction where enrollment_id=?) special from enrollment.discount where enrollment_id=?",
+            id,
             id);
     return new Discounts(
         r.get("manual", BigDecimal.class),
         r.get("standard", BigDecimal.class),
-        r.get("special", BigDecimal.class));
+        r.get("special", BigDecimal.class),
+        r.get("tuition_promotion", BigDecimal.class));
   }
 
   public UUID couponCampaign(UUID school, String code) {

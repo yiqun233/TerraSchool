@@ -9,7 +9,7 @@ import java.util.UUID;
  * <p>由审批模块实现，优惠模块以 {@code @Lazy} 注入，避免 approval → enrollment 的反向依赖成环。 规则按学校配置：优惠额达到阈值，或命中「指定类型」（券核销
  * / 活动核销）时，核销前必须先生成审批单。
  */
-public interface PromotionApproval {
+public interface PromotionApproval extends DiscountPricing {
   /** 本次核销是否需要审批。 */
   boolean required(
       UUID schoolId,

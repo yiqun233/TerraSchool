@@ -2065,12 +2065,13 @@ export function DiscountModal({
         approvalId: values.approvalId || undefined,
       };
       let response;
+      let error: unknown;
       if (reduction) {
         const payload = (request.current ??= {
           ...base,
           action: values.action,
         });
-        ({ response } = await api.POST(
+        ({ response, error } = await api.POST(
           "/api/enrollment/enrollments/{id}/reductions",
           {
             params: { path: { id: enrollmentId } },
@@ -2086,7 +2087,7 @@ export function DiscountModal({
           ...base,
           requestId: base.requestId,
         });
-        ({ response } = await api.POST(
+        ({ response, error } = await api.POST(
           "/api/enrollment/enrollments/{id}/discounts",
           {
             params: { path: { id: enrollmentId } },
@@ -2098,7 +2099,18 @@ export function DiscountModal({
       if (response.status === 409) {
         request.current = null;
         setUncertain(false);
-        onError("当前状态不允许减免，请检查分配、消费、退款及财务期间。");
+        const code = (error as { code?: string })?.code;
+        onError(
+          code === "DISCOUNT_PRICE_FLOOR"
+            ? "优惠后低于产品或课程成交底线，请核实学校规则。"
+            : code === "APPROVAL_MISMATCH"
+              ? "金额、原因、计价规则或报名内容与审批不一致，请核实后重新申请。"
+              : code === "DISCOUNT_STACKING_NOT_ALLOWED"
+                ? "学校规则不允许此优惠组合。"
+                : code === "APPROVAL_REQUIRED"
+                  ? "请先申请审批并填写已通过的审批单号。"
+                  : "当前状态不允许减免，请检查分配、消费、退款及财务期间。",
+        );
         return;
       }
       if (!response.ok) {
@@ -2158,10 +2170,42 @@ export function DiscountModal({
             disabled={busy || uncertain}
           />
         </Form.Item>
-        <Form.Item label="原因" name="reason">
+        <Form.Item
+          label="原因"
+          name="reason"
+          rules={
+            reduction
+              ? [
+                  {
+                    required: true,
+                    whitespace: true,
+                    message: "请填写与审批申请一致的减款原因",
+                  },
+                ]
+              : []
+          }
+        >
           <Input maxLength={200} disabled={busy || uncertain} />
         </Form.Item>
-        <Form.Item label="已通过的审批单号（如策略要求）" name="approvalId">
+        <Form.Item
+          label={
+            reduction
+              ? "已通过的特殊减款审批单号"
+              : "已通过的审批单号（如策略要求）"
+          }
+          name="approvalId"
+          rules={
+            reduction
+              ? [
+                  {
+                    required: true,
+                    whitespace: true,
+                    message: "特殊减款须逐笔审批",
+                  },
+                ]
+              : []
+          }
+        >
           <Input disabled={busy || uncertain} />
         </Form.Item>
         <Typography.Text type="secondary">

@@ -777,8 +777,8 @@ class PromotionService implements PromotionQueries, PromotionCommands {
                     .get(0, Long.class);
             sql.execute(
                 "insert into enrollment.discount(id,tenant_id,enrollment_id,amount,reason,created_by,"
-                    + "version_no,previous_total,new_total,approval_id,action)"
-                    + " values (?,?,?,?,?,?,?,?,?,null,'PROMOTION')",
+                    + "version_no,previous_total,new_total,approval_id,action,service_share,pricing_snapshot)"
+                    + " values (?,?,?,?,?,?,?,?,?,?,'PROMOTION',?,?::jsonb)",
                 discountId,
                 tenantId,
                 enrollmentId,
@@ -787,7 +787,10 @@ class PromotionService implements PromotionQueries, PromotionCommands {
                 accountId,
                 discountVersion,
                 plan.outstanding(),
-                plan.newNetAmount());
+                plan.newNetAmount(),
+                needsApproval ? command.approvalId() : null,
+                plan.pricing().serviceShare(),
+                plan.pricing().snapshot());
             sql.execute(
                 "insert into enrollment.charge(tenant_id,enrollment_id,kind,amount,reason)"
                     + " values (?,?,'ADJUSTMENT',?,?)",
@@ -998,7 +1001,11 @@ class PromotionService implements PromotionQueries, PromotionCommands {
                 + amount.toPlainString()
                 + (code == null ? "" : "|券:" + code),
             300);
+    var pricing =
+        approvals.priceDiscount(
+            enrollment.get("school_id", UUID.class), enrollmentId, "PROMOTION", appliesTo, amount);
     return new Plan(
+        pricing,
         coupon,
         campaignName,
         campaignId,
@@ -1010,6 +1017,7 @@ class PromotionService implements PromotionQueries, PromotionCommands {
   }
 
   private record Plan(
+      org.teraschool.enrollment.api.DiscountPricing.Quote pricing,
       Record coupon,
       String campaignName,
       UUID campaignId,
@@ -1163,8 +1171,8 @@ class PromotionService implements PromotionQueries, PromotionCommands {
             .get("total", BigDecimal.class);
     var reduced =
         sql.fetchOne(
-                "select coalesce(sum(amount),0) as total from enrollment.discount"
-                    + " where enrollment_id=? and action='SERVICE_FEE_REDUCTION'",
+                "select coalesce(sum(coalesce(service_share,case when action='SERVICE_FEE_REDUCTION' then amount else 0 end)),0) as total from enrollment.discount"
+                    + " where enrollment_id=?",
                 enrollmentId)
             .get("total", BigDecimal.class);
     var fee = enrollment.get("service_fee", BigDecimal.class);

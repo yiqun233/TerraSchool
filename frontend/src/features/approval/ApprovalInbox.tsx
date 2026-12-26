@@ -846,6 +846,8 @@ function RequestEditor({
         const hints: Record<string, string> = {
           APPROVAL_BELOW_CONTROL_FLOOR:
             "匹配的审批层级低于上级要求，请联系流程管理员调整。",
+          DISCOUNT_PRICE_FLOOR: "减款后低于成交底线，当前规则不允许特批。",
+          DISCOUNT_STACKING_NOT_ALLOWED: "当前优惠策略不允许追加特殊减款。",
           APPROVAL_STAGE_NO_APPROVER:
             "未找到可独立办理的审批人，请联系本校流程管理员。",
           SERVICE_FEE_RECOVERY_LIMIT:
@@ -1061,6 +1063,19 @@ export function PolicyEditor({
   const [search, setSearch] = useState("");
   const [form] = Form.useForm();
   const discountMode = Form.useWatch("discountMode", form);
+  const catalog = useQuery({
+    queryKey: ["discount-price-catalog", schoolId],
+    enabled: policy.action === "ENROLLMENT_DISCOUNT",
+    retry: false,
+    queryFn: async ({ signal }) => {
+      const { data } = await api.GET("/api/product/catalog", {
+        params: { query: { schoolId } },
+        signal,
+      });
+      if (!data) throw new Error("无法读取本校产品和课程，仅可配置通用底线。");
+      return data;
+    },
+  });
   const discountRoles = useQuery({
     queryKey: ["discount-roles", schoolId],
     enabled: policy.action === "ENROLLMENT_DISCOUNT",
@@ -1126,6 +1141,22 @@ export function PolicyEditor({
               ? {
                   mode: values.discountMode,
                   allowAfterPromotion: !!values.allowAfterPromotion,
+                  allowSpecialStack: !!values.allowSpecialStack,
+                  priceFloors: (values.priceFloors ?? []).map(
+                    (r: {
+                      scope: string;
+                      targetId?: string;
+                      minimumAmount: number;
+                      minimumRate: number;
+                      allowException?: boolean;
+                    }) => ({
+                      scope: r.scope,
+                      targetId: r.targetId || undefined,
+                      minimumAmount: String(r.minimumAmount),
+                      minimumRate: String(r.minimumRate),
+                      allowException: !!r.allowException,
+                    }),
+                  ),
                   floors: ["RATE", "BOTH"].includes(values.discountMode)
                     ? (values.floors ?? []).map(
                         (f: { roleId: string; minimumRate: number }) => ({
@@ -1210,6 +1241,8 @@ export function PolicyEditor({
             (Number(policy.freeBelow) > 0 ? "AMOUNT" : "ALL"),
           allowAfterPromotion: policy.discountTerms?.allowAfterPromotion,
           floors: policy.discountTerms?.floors ?? [],
+          allowSpecialStack: policy.discountTerms?.allowSpecialStack,
+          priceFloors: policy.discountTerms?.priceFloors ?? [],
           refundHoursLimit: policy.refundHoursLimit,
           refundDailyAmount: policy.refundDailyAmount,
           refundDailyHours: policy.refundDailyHours,
@@ -1256,6 +1289,8 @@ export function PolicyEditor({
                 "CASH_REFUND",
                 "SERVICE_FEE_REFUND",
                 "SERVICE_FEE_REVERSAL",
+                "SERVICE_FEE_REDUCTION",
+                "ENROLLMENT_REDUCTION",
               ].includes(policy.action ?? "") ||
               policy.action === "ENROLLMENT_DEFER" ||
               policy.action === "PROMOTION_REDEMPTION"
@@ -1267,6 +1302,8 @@ export function PolicyEditor({
             "CASH_REFUND",
             "SERVICE_FEE_REFUND",
             "SERVICE_FEE_REVERSAL",
+            "SERVICE_FEE_REDUCTION",
+            "ENROLLMENT_REDUCTION",
           ].includes(policy.action ?? "")
             ? "逐笔审批，不适用免批额度。"
             : policy.action === "REFUND_HOURS"
@@ -1298,6 +1335,111 @@ export function PolicyEditor({
             >
               <Switch />
             </Form.Item>
+            <Form.Item
+              name="allowSpecialStack"
+              valuePropName="checked"
+              label="允许已有优惠后另行申请特殊减款"
+            >
+              <Switch />
+            </Form.Item>
+            <Typography.Title level={5}>成交底线</Typography.Title>
+            <p>
+              按全部优惠后的学费和各课程分摊金额核对，服务费单列。金额和成交比例均须达标。多条规则同时适用时取严，只有所有被突破的规则都允许特批时，才能单独申请特殊减款。
+            </p>
+            {catalog.error && (
+              <Alert type="warning" title={catalog.error.message} />
+            )}
+            <Form.List name="priceFloors">
+              {(fields, { add, remove }) => (
+                <>
+                  {fields.map(({ key, name }) => (
+                    <Card key={key} size="small" style={{ marginBottom: 12 }}>
+                      <Space wrap align="start">
+                        <Form.Item
+                          name={[name, "scope"]}
+                          label="范围"
+                          rules={[{ required: true }]}
+                        >
+                          <Select
+                            style={{ width: 110 }}
+                            options={[
+                              { label: "产品", value: "PRODUCT" },
+                              { label: "课程", value: "COURSE" },
+                            ]}
+                            onChange={() =>
+                              form.setFieldValue(
+                                ["priceFloors", name, "targetId"],
+                                undefined,
+                              )
+                            }
+                          />
+                        </Form.Item>
+                        <Form.Item noStyle shouldUpdate>
+                          {({ getFieldValue }) => (
+                            <Form.Item
+                              name={[name, "targetId"]}
+                              label="适用对象"
+                            >
+                              <Select
+                                allowClear
+                                showSearch={{ optionFilterProp: "label" }}
+                                style={{ width: 220 }}
+                                placeholder="本校全部"
+                                options={(
+                                  (getFieldValue([
+                                    "priceFloors",
+                                    name,
+                                    "scope",
+                                  ]) === "COURSE"
+                                    ? catalog.data?.curricula
+                                    : catalog.data?.products) ?? []
+                                ).map((r) => ({ value: r.id, label: r.name }))}
+                              />
+                            </Form.Item>
+                          )}
+                        </Form.Item>
+                        <Form.Item
+                          name={[name, "minimumAmount"]}
+                          label="最低金额（元）"
+                          rules={[{ required: true }]}
+                        >
+                          <InputNumber min={0} precision={2} />
+                        </Form.Item>
+                        <Form.Item
+                          name={[name, "minimumRate"]}
+                          label="最低成交比例（%）"
+                          rules={[{ required: true }]}
+                        >
+                          <InputNumber min={0} max={100} precision={2} />
+                        </Form.Item>
+                        <Form.Item
+                          name={[name, "allowException"]}
+                          label="允许特批"
+                          valuePropName="checked"
+                        >
+                          <Switch />
+                        </Form.Item>
+                        <Button danger type="link" onClick={() => remove(name)}>
+                          移除底线
+                        </Button>
+                      </Space>
+                    </Card>
+                  ))}
+                  <Button
+                    onClick={() =>
+                      add({
+                        scope: "PRODUCT",
+                        minimumAmount: 0,
+                        minimumRate: 0,
+                        allowException: false,
+                      })
+                    }
+                  >
+                    添加成交底线
+                  </Button>
+                </>
+              )}
+            </Form.List>
             {["RATE", "BOTH"].includes(discountMode) && (
               <>
                 {discountRoles.error && (

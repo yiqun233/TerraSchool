@@ -592,6 +592,138 @@ class SettlementModePricingTest {
   }
 
   @Test
+  void finalProductAndCoursePricesAreCheckedBeforePosting() throws Exception {
+    var e = multiCourse(1);
+    String configure =
+        "update approval.policy set discount_terms=?::jsonb where school_id=? and action='ENROLLMENT_DISCOUNT'";
+    var rules =
+        """
+      {"mode":"AMOUNT","allowAfterPromotion":false,"priceFloors":[
+       {"scope":"PRODUCT","minimumAmount":"1500","minimumRate":"75","allowException":true},
+       {"scope":"COURSE","targetId":"%s","minimumAmount":"160","minimumRate":"80","allowException":false}]}
+      """
+            .formatted(CHINESE);
+    update(configure, rules, SCHOOL);
+    try {
+      assertThatThrownBy(
+              () ->
+                  asActor(
+                      OPS,
+                      () ->
+                          enrollments.applyDiscount(
+                              e.id(),
+                              new ApplyDiscount(
+                                  UUID.randomUUID(), "400.10", "课程越限", e.version(), null))))
+          .hasMessage("DISCOUNT_PRICE_FLOOR");
+      assertThatThrownBy(
+              () ->
+                  asActor(
+                      OPS,
+                      () ->
+                          approvalCommands.request(
+                              new CreateApprovalRequest(
+                                  UUID.randomUUID(),
+                                  e.id(),
+                                  "ENROLLMENT_REDUCTION",
+                                  "550",
+                                  "冲突取严"))))
+          .hasMessage("DISCOUNT_PRICE_FLOOR");
+      var reduced =
+          asActor(
+              OPS,
+              () ->
+                  enrollments.applyDiscount(
+                      e.id(),
+                      new ApplyDiscount(UUID.randomUUID(), "400", "双边界", e.version(), null)));
+      assertThat(reduced.netAmount()).isEqualTo("1600.00");
+      assertThatThrownBy(
+              () ->
+                  asActor(
+                      OPS,
+                      () ->
+                          approvalCommands.request(
+                              new CreateApprovalRequest(
+                                  UUID.randomUUID(),
+                                  e.id(),
+                                  "ENROLLMENT_REDUCTION",
+                                  "1",
+                                  "未授权叠加"))))
+          .hasMessage("DISCOUNT_STACKING_NOT_ALLOWED");
+    } finally {
+      update(configure, null, SCHOOL);
+    }
+  }
+
+  @Test
+  void specialReductionRequiresSpecificApprovalEvenBelowThreshold() throws Exception {
+    var e = multiCourse(1);
+    var configure =
+        "update approval.policy set discount_terms=?::jsonb where school_id=? and action='ENROLLMENT_DISCOUNT'";
+    var rule =
+        """
+      {"mode":"AMOUNT","allowAfterPromotion":false,"priceFloors":[{"scope":"PRODUCT","minimumAmount":"1950","minimumRate":"0","allowException":true}]}
+      """;
+    update(configure, rule, SCHOOL);
+    try {
+      assertThatThrownBy(
+              () ->
+                  asActor(
+                      OPS,
+                      () ->
+                          enrollments.applyReduction(
+                              e.id(),
+                              new ApplyReduction(
+                                  UUID.randomUUID(),
+                                  "ENROLLMENT_REDUCTION",
+                                  "100",
+                                  "专项",
+                                  e.version(),
+                                  null))))
+          .hasMessage("APPROVAL_REQUIRED");
+      var request =
+          asActor(
+              OPS,
+              () ->
+                  approvalCommands.request(
+                      new CreateApprovalRequest(
+                          UUID.randomUUID(), e.id(), "ENROLLMENT_REDUCTION", "100", "专项")));
+      assertThat(request.reason()).contains("突破成交底线");
+      var approved =
+          asActor(
+              APPROVER,
+              () ->
+                  approvalCommands.decide(
+                      request.id(), new DecideApproval(request.version(), "APPROVED", "同意")));
+      assertThatThrownBy(
+              () ->
+                  asActor(
+                      OPS,
+                      () ->
+                          enrollments.applyReduction(
+                              e.id(),
+                              new ApplyReduction(
+                                  UUID.randomUUID(),
+                                  "ENROLLMENT_REDUCTION",
+                                  "100",
+                                  "换原因",
+                                  e.version(),
+                                  approved.id()))))
+          .hasMessage("APPROVAL_MISMATCH");
+      var command =
+          new ApplyReduction(
+              UUID.randomUUID(), "ENROLLMENT_REDUCTION", "100", "专项", e.version(), approved.id());
+      update(configure, rule.replace("1950", "1960"), SCHOOL);
+      assertThatThrownBy(() -> asActor(OPS, () -> enrollments.applyReduction(e.id(), command)))
+          .hasMessage("APPROVAL_MISMATCH");
+      update(configure, rule, SCHOOL);
+      assertThat(asActor(OPS, () -> enrollments.applyReduction(e.id(), command)).netAmount())
+          .isEqualTo("1900.00");
+    } finally {
+      update(configure, null, SCHOOL);
+    }
+  }
+
+  @Test
   void approvedEnrollmentReductionIsVersionedAndRequestIdempotent() throws Exception {
     var enrollment = multiCourse(1);
     update(
@@ -675,24 +807,19 @@ class SettlementModePricingTest {
                           approved.id())));
       assertThat(reduced.netAmount()).isEqualTo("1900.00");
 
-      var overLimitRequest =
-          asActor(
-              OPS,
+      assertThatThrownBy(
               () ->
-                  approvalCommands.request(
-                      new CreateApprovalRequest(
-                          UUID.randomUUID(),
-                          enrollment.id(),
-                          "SERVICE_FEE_REDUCTION",
-                          "0.01",
-                          "验证服务费余额上限")));
-      var overLimitApproved =
-          asActor(
-              APPROVER,
-              () ->
-                  approvalCommands.decide(
-                      overLimitRequest.id(),
-                      new DecideApproval(overLimitRequest.version(), "APPROVED", "同意")));
+                  asActor(
+                      OPS,
+                      () ->
+                          approvalCommands.request(
+                              new CreateApprovalRequest(
+                                  UUID.randomUUID(),
+                                  enrollment.id(),
+                                  "SERVICE_FEE_REDUCTION",
+                                  "0.01",
+                                  "验证服务费余额上限"))))
+          .hasMessage("SERVICE_FEE_REDUCTION_EXCEEDS_REMAINING");
       assertThatThrownBy(
               () ->
                   asActor(
@@ -704,10 +831,9 @@ class SettlementModePricingTest {
                                   UUID.randomUUID(),
                                   "SERVICE_FEE_REDUCTION",
                                   "0.01",
-                                  "超额验证",
+                                  "验证服务费余额上限",
                                   reduced.version(),
-                                  overLimitApproved.id()))))
-          .isInstanceOf(EnrollmentConflict.class)
+                                  approved.id()))))
           .hasMessage("SERVICE_FEE_REDUCTION_EXCEEDS_REMAINING");
     } finally {
       update(

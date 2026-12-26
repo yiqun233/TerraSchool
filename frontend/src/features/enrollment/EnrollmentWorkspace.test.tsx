@@ -430,8 +430,11 @@ it("批准减款可选择服务费类别并提交金额、版本和审批单", a
   await user.click(screen.getByRole("combobox", { name: "减款类别" }));
   await user.click(await screen.findByText("服务费减款"));
   await user.type(screen.getByRole("spinbutton"), "50");
+  await user.click(screen.getByRole("button", { name: "确认减款" }));
+  expect(post).not.toHaveBeenCalled();
+  await user.type(screen.getByLabelText("原因"), "审核减款");
   await user.type(
-    screen.getByLabelText("已通过的审批单号（如策略要求）"),
+    screen.getByLabelText("已通过的特殊减款审批单号"),
     "approval-1",
   );
   await user.click(screen.getByRole("button", { name: "确认减款" }));

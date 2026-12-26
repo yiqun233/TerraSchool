@@ -42,6 +42,7 @@ class PriceCorrectionService implements PriceCorrections {
   private final CurrentActor actors;
   private final SchoolAccess schools;
   private final PeriodGate periods;
+  private final org.teraschool.enrollment.api.DiscountApproval approvals;
   private final DifferenceLedger differences;
 
   PriceCorrectionService(
@@ -50,7 +51,10 @@ class PriceCorrectionService implements PriceCorrections {
       CurrentActor actors,
       SchoolAccess schools,
       PeriodGate periods,
-      DifferenceLedger differences) {
+      DifferenceLedger differences,
+      @org.springframework.context.annotation.Lazy
+          org.teraschool.enrollment.api.DiscountApproval approvals) {
+    this.approvals = approvals;
     this.sql = sql;
     this.tx = tx;
     this.actors = actors;
@@ -93,7 +97,8 @@ class PriceCorrectionService implements PriceCorrections {
                     "select c.id,c.curriculum_id,c.amount,cu.name as curriculum_name"
                         + " from enrollment.enrollment_course c"
                         + " join product.curriculum cu on cu.id=c.curriculum_id"
-                        + " where c.id=? and c.enrollment_id=? for update",
+                        + " where (c.id=? or c.curriculum_id=?) and c.enrollment_id=? for update",
+                    command.courseId(),
                     command.courseId(),
                     enrollmentId);
             if (course == null) throw new EnrollmentConflict("ENROLLMENT_COURSE_NOT_FOUND");
@@ -112,23 +117,37 @@ class PriceCorrectionService implements PriceCorrections {
                     command.courseId().toString(),
                     correctedAmount.toPlainString(),
                     correctedDiscount.toPlainString(),
-                    reason);
+                    command.approvalId() == null ? reason : reason + "|" + command.approvalId());
             var prior = previousRequest(actor, command.requestId(), digest);
             if (prior != null) return view(prior);
             var amountDelta = correctedAmount.subtract(previousAmount);
             var discountDelta = correctedDiscount.subtract(previousDiscount);
             var difference = amountDelta.subtract(discountDelta);
+            boolean reviewed =
+                discountDelta.signum() != 0
+                    || amountDelta.signum() < 0
+                    || previousDiscount.signum() > 0 && amountDelta.signum() != 0;
+            if (reviewed)
+              approvals.consumeCorrection(
+                  schoolId,
+                  enrollmentId,
+                  command.approvalId(),
+                  course.get("curriculum_id", UUID.class),
+                  previousAmount,
+                  correctedAmount,
+                  correctedDiscount,
+                  reason);
             var id = UUID.randomUUID();
             sql.execute(
                 "insert into enrollment.price_correction"
                     + "(id,tenant_id,school_id,enrollment_id,course_id,previous_amount,corrected_amount,"
                     + "previous_discount,corrected_discount,difference_amount,difference_period,reason,"
-                    + "corrected_by,request_id,fingerprint) values (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
+                    + "corrected_by,request_id,fingerprint,approval_id) values (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
                 id,
                 actor.tenantId(),
                 schoolId,
                 enrollmentId,
-                command.courseId(),
+                course.get("id", UUID.class),
                 previousAmount,
                 correctedAmount,
                 previousDiscount,
@@ -138,11 +157,12 @@ class PriceCorrectionService implements PriceCorrections {
                 reason,
                 actor.accountId(),
                 command.requestId().toString(),
-                digest);
+                digest,
+                reviewed ? command.approvalId() : null);
             sql.execute(
                 "update enrollment.enrollment_course set amount=?,version=version+1 where id=?",
                 correctedAmount,
-                command.courseId());
+                course.get("id", UUID.class));
             if (amountDelta.signum() != 0)
               sql.execute(
                   "update enrollment.enrollment set price=price+?,version=version+1 where id=?",
@@ -151,6 +171,9 @@ class PriceCorrectionService implements PriceCorrections {
             else
               sql.execute(
                   "update enrollment.enrollment set version=version+1 where id=?", enrollmentId);
+            if (reviewed)
+              approvals.priceDiscount(
+                  schoolId, enrollmentId, "PRICE_CORRECTION", "TUITION", BigDecimal.ZERO);
             if (difference.signum() != 0)
               sql.execute(
                   "insert into enrollment.charge(id,tenant_id,enrollment_id,kind,amount,reason)"
@@ -179,7 +202,7 @@ class PriceCorrectionService implements PriceCorrections {
                 id,
                 schoolId,
                 "course="
-                    + command.courseId()
+                    + course.get("id", UUID.class)
                     + ",amount="
                     + previousAmount.toPlainString()
                     + "->"
@@ -260,9 +283,12 @@ class PriceCorrectionService implements PriceCorrections {
   private BigDecimal discountAmount(UUID enrollmentId) {
     var value =
         sql.fetchOne(
-                "select coalesce(sum(amount),0) from enrollment.discount where enrollment_id=?",
+                "select (select coalesce(sum(amount-coalesce(service_share,0)),0) from enrollment.discount where enrollment_id=?)"
+                    + " + (select coalesce(sum(corrected_discount-previous_discount),0)"
+                    + " from enrollment.price_correction where enrollment_id=?) as total",
+                enrollmentId,
                 enrollmentId)
-            .get(0, BigDecimal.class);
+            .get("total", java.math.BigDecimal.class);
     return value == null
         ? BigDecimal.ZERO.setScale(2)
         : value.setScale(2, RoundingMode.UNNECESSARY);

@@ -12,6 +12,8 @@ import java.util.UUID;
  * 是已退课时累计；{@code courses} 是课程明细，供结算模式 2–5 计价与封顶。
  */
 public interface EnrollmentAccess {
+  UUID productId(UUID enrollmentId);
+
   record CourseRef(
       UUID curriculumId,
       BigDecimal hours,
@@ -59,7 +61,10 @@ public interface EnrollmentAccess {
    */
   void resolveSettlementMode(UUID enrollmentId, int resolvedMode);
 
-  record Discounts(BigDecimal manual, BigDecimal standard, BigDecimal special) {}
+  record Discounts(
+      BigDecimal manual, BigDecimal standard, BigDecimal special, BigDecimal tuitionPromotion) {}
+
+  BigDecimal remainingServiceFee(UUID id);
 
   void transferCredit(
       UUID source,

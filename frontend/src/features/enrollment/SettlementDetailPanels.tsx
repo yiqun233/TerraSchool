@@ -138,7 +138,19 @@ async function send<T>(
   const payload: unknown = text ? JSON.parse(text) : null;
   if (!response.ok) {
     const problem = (payload ?? {}) as ProblemBody;
-    throw new Error(problem.detail || problem.title || "操作失败");
+    const messages: Record<string, string> = {
+      APPROVAL_REQUIRED: "该纠错需要先申请审批，获批后再提交。",
+      APPROVAL_MISMATCH:
+        "请核对审批编号、课程、金额和纠错原因，变更后须重新申请。",
+      DISCOUNT_PRICE_FLOOR: "纠错后低于产品或课程成交底线，请核对金额。",
+      DISCOUNT_STACKING_NOT_ALLOWED: "当前优惠规则不允许叠加减款。",
+    };
+    throw new Error(
+      messages[problem.code ?? ""] ||
+        problem.detail ||
+        problem.title ||
+        "操作失败",
+    );
   }
   return payload as T;
 }
@@ -373,7 +385,46 @@ export function SettlementDetailPanels({
     }
   }
 
+  async function requestCorrection() {
+    const values = await form.validateFields().catch(() => null);
+    if (!values) return;
+    setSubmitting(true);
+    setError("");
+    try {
+      const before = courses.find(
+        (course) => course.curriculumId === values.courseId,
+      )?.amount;
+      if (before == null) throw new Error("缺少课程原价，请刷新重试");
+      const result = await send<{ id: string }>(
+        "POST",
+        "/api/approval/requests",
+        {
+          requestId: newRequestId(),
+          enrollmentId,
+          action: "ENROLLMENT_REDUCTION",
+          amount: (
+            Number(values.correctedDiscount ?? 0) +
+            Math.max(0, Number(before) - Number(values.correctedAmount))
+          ).toFixed(2),
+          reason: values.reason,
+          correction: {
+            curriculumId: values.courseId,
+            correctedAmount: String(values.correctedAmount),
+            correctedDiscount: String(values.correctedDiscount ?? 0),
+          },
+        },
+        onUnauthorized,
+      );
+      form.setFieldValue("approvalId", result.id);
+    } catch (failure) {
+      setError(failure instanceof Error ? failure.message : "纠错申请失败");
+    } finally {
+      setSubmitting(false);
+    }
+  }
+
   async function submitCorrection(values: {
+    approvalId?: string;
     courseId: string;
     correctedAmount: number;
     correctedDiscount?: number | null;
@@ -388,6 +439,7 @@ export function SettlementDetailPanels({
         {
           requestId: newRequestId(),
           expectedVersion: version ?? 0,
+          approvalId: values.approvalId?.trim() || undefined,
           courseId: values.courseId,
           correctedAmount: String(values.correctedAmount),
           correctedDiscount:
@@ -803,7 +855,7 @@ export function SettlementDetailPanels({
         confirmLoading={submitting}
         okText="提交"
         cancelText="取消"
-        destroyOnClose
+        destroyOnHidden
       >
         {error ? (
           <Alert
@@ -846,8 +898,21 @@ export function SettlementDetailPanels({
               label="纠错原因"
               rules={[{ required: true, message: "请填纠错原因" }]}
             >
-              <Input.TextArea rows={2} maxLength={200} />
+              <Input.TextArea rows={2} maxLength={100} />
             </Form.Item>
+            <Form.Item
+              name="approvalId"
+              label="纠错审批编号"
+              extra="降价、改变整单优惠或已有优惠时改价，须先申请并保存编号。获批后按原内容提交。"
+            >
+              <Input allowClear />
+            </Form.Item>
+            <Button
+              loading={submitting}
+              onClick={() => void requestCorrection()}
+            >
+              申请纠错审批
+            </Button>
           </Form>
         ) : action?.kind === "ADD" ? (
           <Form
