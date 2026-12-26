@@ -427,6 +427,7 @@ class GroupTrainingPaymentTest {
   }
 
   @Autowired ApprovalCommands approvals;
+  @Autowired ApprovalWorkbenchQueries desk;
   @Autowired FundsQueries fundQueries;
   @Autowired FundsCommands funds;
 
@@ -514,6 +515,10 @@ class GroupTrainingPaymentTest {
             .filter(r -> req.id().equals(r.approvalId()))
             .toList();
     assertThat(ready).hasSize(2);
+    var reader = RefundFixture.user(TENANT, SCHOOL, "APPROVAL_AUDIT");
+    Supplier<ApprovalWorkbenchRow> trace =
+        () -> asActor(reader, () -> desk.timeline(req.id()).request());
+    assertThat(trace.get().payments()).hasSize(2);
     for (var r : ready) {
       assertThat(r.groupPaymentId()).isIn(a.id(), b.id());
       var paying =
@@ -528,6 +533,7 @@ class GroupTrainingPaymentTest {
               () ->
                   funds.confirmCashRefundPaid(
                       r.id(), new ConfirmCashRefund(paying.version(), "回执待核", "UNKNOWN")));
+      assertThat(trace.get().paymentStatus()).isEqualTo("UNKNOWN");
       assertThatThrownBy(
               () ->
                   asActor(
@@ -554,6 +560,7 @@ class GroupTrainingPaymentTest {
                           java.time.OffsetDateTime.now())));
       assertThat(paid.status()).isEqualTo("PAID");
     }
+    assertThat(trace.get().paymentStatus()).isEqualTo("PAID");
     var summary = asActor(OPS, () -> groupQueries.groupReturnPreview(room, member, "0"));
     assertThat(summary)
         .extracting(GroupTrainingQueries.GroupReturnSource::paid)

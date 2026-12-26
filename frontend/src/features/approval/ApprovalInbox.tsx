@@ -657,7 +657,10 @@ export function ApprovalInbox({
                 canManage={!!school.canConfigure}
                 canReassign={!!school.canManage}
                 canDecide={!!school.canDecide}
-                canAudit={!!capabilities.data?.canAudit}
+                canAudit={!!school.canAudit}
+                canExport={!!school.canExport}
+                canOpenEnrollment={!!school.canOpenEnrollment}
+                key={school.id}
                 onUnauthorized={onUnauthorized}
               />
             ) : null,

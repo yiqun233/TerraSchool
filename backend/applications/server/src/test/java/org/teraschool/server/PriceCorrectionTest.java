@@ -266,6 +266,7 @@ class PriceCorrectionTest {
                             new PriceCorrections.CorrectEnrollmentPrice(
                                 UUID.randomUUID(), null, line, "1100", "100", "原价与优惠同步更正"))))
         .hasMessageContaining("APPROVAL_REQUIRED");
+    var decider = RefundFixture.user(TENANT, SCHOOL, "APPROVAL_DECIDE");
     var req =
         asActor(
             CORRECTOR,
@@ -291,7 +292,7 @@ class PriceCorrectionTest {
                         null,
                         new CreateApprovalRequest.Correction(CURRICULUM, "1100", "100"))));
     asActor(
-        RefundFixture.user(TENANT, SCHOOL, "APPROVAL_DECIDE"),
+        decider,
         () -> approvals.decide(req.id(), new DecideApproval(req.version(), "APPROVED", "同意")));
     assertThatThrownBy(
             () ->

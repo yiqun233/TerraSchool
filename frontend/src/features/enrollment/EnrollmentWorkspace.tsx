@@ -84,7 +84,12 @@ export function EnrollmentWorkspace({
   const [receivingPrepayment, setReceivingPrepayment] = useState(false);
   const [showAdmissionSettings, setShowAdmissionSettings] = useState(false);
   const [prepaymentReceipt, setPrepaymentReceipt] = useState<string>();
-  const [detailId, setDetailId] = useState<string | null>(null);
+  const [detailId, setDetailId] = useState<string | null>(() => {
+    const query = new URLSearchParams(window.location.search);
+    return schoolId && query.get("schoolId") === schoolId
+      ? query.get("enrollmentId")
+      : null;
+  });
   const [error, setError] = useState("");
   const queryClient = useQueryClient();
 

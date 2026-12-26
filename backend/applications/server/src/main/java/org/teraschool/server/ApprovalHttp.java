@@ -69,8 +69,18 @@ class ApprovalHttp {
       @RequestParam UUID schoolId,
       @RequestParam String action,
       @RequestParam(required = false) String amount,
-      @RequestParam(required = false) UUID departmentId) {
-    return queries.previewPath(schoolId, action, money(amount, "金额"), departmentId);
+      @RequestParam(required = false) UUID departmentId,
+      @RequestParam(required = false) String total,
+      @RequestParam(required = false) String hours,
+      @RequestParam(required = false) String days,
+      @RequestParam(required = false) String rate) {
+    var risk = new java.util.HashMap<String, java.math.BigDecimal>();
+    risk.put("TOTAL", money(total, "累计金额"));
+    risk.put("HOURS", money(hours, "累计课时"));
+    risk.put("DAYS", money(days, "天数"));
+    risk.put("RATE", money(rate, "折后比例"));
+    risk.values().removeIf(java.util.Objects::isNull);
+    return queries.previewPath(schoolId, action, money(amount, "金额"), departmentId, risk);
   }
 
   /** 影响预览：该类型当前在途审批单数、涉及金额与学校清单。 */
@@ -205,6 +215,11 @@ class ApprovalHttp {
   @GetMapping("/api/approval/policy-revisions")
   List<PolicyRevision> revisions(@RequestParam UUID schoolId) {
     return commands.revisions(schoolId);
+  }
+
+  @PostMapping("/api/approval/policy-revisions/{id}/publish")
+  void publishRevision(@PathVariable UUID id) {
+    commands.publishRevision(id);
   }
 
   @PostMapping(value = "/api/approval/policy-revisions/{id}/review", consumes = "application/json")

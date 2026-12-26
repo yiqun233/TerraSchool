@@ -141,7 +141,8 @@ class ApprovalWorkbenchTest {
           "APPROVAL_AUDIT",
           "PROMOTION_READ"
         }) grant(MANAGER, action);
-    for (var action : new String[] {"APPROVAL_READ", "APPROVAL_AUDIT"}) grant(AUDITOR, action);
+    for (var action : new String[] {"APPROVAL_READ", "APPROVAL_AUDIT", "APPROVAL_AUDIT_EXPORT"})
+      grant(AUDITOR, action);
   }
 
   @Test
@@ -497,6 +498,18 @@ class ApprovalWorkbenchTest {
         .contains("REQUESTED", "APPROVED");
     assertThat(events.items().get(0).traceId()).isNotBlank();
 
+    assertThatThrownBy(
+            () ->
+                asActor(
+                    MANAGER,
+                    () ->
+                        workbenchQueries.exportRequests(
+                            new ApprovalWorkbenchFilter(
+                                SCHOOL, "ALL", null, null, null, null, null, 0, 50))))
+        .isInstanceOf(org.springframework.security.access.AccessDeniedException.class);
+    assertThatThrownBy(() -> asActor(MANAGER, () -> workbenchQueries.exportEvents(filter)))
+        .isInstanceOf(org.springframework.security.access.AccessDeniedException.class);
+    assertThat(asActor(MANAGER, () -> workbenchQueries.events(filter)).items()).isNotEmpty();
     var requestCsv =
         asActor(
             AUDITOR,
@@ -504,7 +517,12 @@ class ApprovalWorkbenchTest {
                 workbenchQueries.exportRequests(
                     new ApprovalWorkbenchFilter(
                         SCHOOL, "ALL", "CASH_REFUND", null, null, null, null, 0, 50)));
-    assertThat(requestCsv).contains("审批单号").contains(request.id().toString()).contains("现金退款");
+    assertThat(requestCsv)
+        .contains("付款状态")
+        .contains("READY")
+        .contains("审批单号")
+        .contains(request.id().toString())
+        .contains("现金退款");
     var eventCsv = asActor(AUDITOR, () -> workbenchQueries.exportEvents(filter));
     assertThat(eventCsv).contains("动作").contains("REQUESTED");
     assertThat(auditCount("EXPORTED", SCHOOL)).isGreaterThanOrEqualTo(2);
@@ -739,6 +757,7 @@ class ApprovalWorkbenchTest {
               proposal.pendingChangeId(), new PolicyRevision.Decision(true, "复核活动核销规则"));
           return true;
         });
+    publishReviewed(proposal.pendingChangeId());
   }
 
   private PromotionQueries.PromotionView activePromotion(
@@ -847,6 +866,15 @@ class ApprovalWorkbenchTest {
     return client;
   }
 
+  private void publishReviewed(UUID id) {
+    RefundFixture.as(
+        RefundFixture.user(TENANT, SCHOOL, "APPROVAL_CONFIG_PUBLISH"),
+        () -> {
+          approvalCommands.publishRevision(id);
+          return true;
+        });
+  }
+
   private org.teraschool.approval.api.ApprovalPolicyView publish(UpsertPolicy cmd) {
     var draft = approvalCommands.upsertPolicy(cmd);
     var reviewer = RefundFixture.user(TENANT, SCHOOL, "APPROVAL_CONFIG_REVIEW");
@@ -858,6 +886,7 @@ class ApprovalWorkbenchTest {
               new org.teraschool.approval.api.PolicyRevision.Decision(true, "复核通过"));
           return true;
         });
+    publishReviewed(draft.pendingChangeId());
     return approvalQueries.policies(SCHOOL).stream()
         .filter(x -> cmd.action().equals(x.action()))
         .findFirst()

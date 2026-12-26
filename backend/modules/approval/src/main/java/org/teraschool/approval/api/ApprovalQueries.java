@@ -24,8 +24,17 @@ public interface ApprovalQueries {
    *
    * <p>{@code amount} 为该单金额（可为空，试听申请无金额）；{@code departmentId} 为申请人部门。
    */
+  default ApprovalPathPreview previewPath(
+      UUID schoolId, String action, BigDecimal amount, UUID departmentId) {
+    return previewPath(schoolId, action, amount, departmentId, java.util.Map.of());
+  }
+
   ApprovalPathPreview previewPath(
-      UUID schoolId, String action, BigDecimal amount, UUID departmentId);
+      UUID schoolId,
+      String action,
+      BigDecimal amount,
+      UUID departmentId,
+      java.util.Map<String, BigDecimal> assumptions);
 
   /** 审批类型影响：当前在途审批单数量、涉及金额与所在学校。 */
   ApprovalImpact impact(String action);

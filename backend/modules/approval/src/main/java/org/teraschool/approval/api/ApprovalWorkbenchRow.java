@@ -32,4 +32,7 @@ public record ApprovalWorkbenchRow(
     UUID promotionId,
     String couponCode,
     String currentApprover,
-    boolean unread) {}
+    boolean unread,
+    String executionStatus,
+    java.util.List<RefundLifecycle.Payment> payments,
+    String paymentStatus) {}

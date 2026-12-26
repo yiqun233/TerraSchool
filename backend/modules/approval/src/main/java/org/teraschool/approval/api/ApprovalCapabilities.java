@@ -16,5 +16,12 @@ public record ApprovalCapabilities(
   }
 
   public record ApprovalSchoolOption(
-      UUID id, String name, boolean canManage, boolean canDecide, boolean canConfigure) {}
+      UUID id,
+      String name,
+      boolean canManage,
+      boolean canDecide,
+      boolean canConfigure,
+      boolean canAudit,
+      boolean canExport,
+      boolean canOpenEnrollment) {}
 }

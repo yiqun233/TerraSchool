@@ -1741,6 +1741,25 @@ public class FundsService
   }
 
   @Override
+  public java.util.Map<UUID, java.util.List<Payment>> payments(java.util.List<UUID> approvals) {
+    if (approvals.isEmpty()) return java.util.Map.of();
+    var result = new java.util.HashMap<UUID, java.util.List<Payment>>();
+    for (var r :
+        sql.fetch(
+            "select id,approval_id,status,phase from funds.cash_refund where approval_id=any(?::uuid[]) order by prepared_at,id",
+            (Object) approvals.toArray(UUID[]::new))) {
+      String state = r.get("status", String.class);
+      result
+          .computeIfAbsent(r.get("approval_id", UUID.class), key -> new java.util.ArrayList<>())
+          .add(
+              new Payment(
+                  r.get("id", UUID.class),
+                  "PREPARED".equals(state) ? r.get("phase", String.class) : state));
+    }
+    return result;
+  }
+
+  @Override
   public void reserve(
       UUID approvalId,
       org.teraschool.approval.api.CreateApprovalRequest command,

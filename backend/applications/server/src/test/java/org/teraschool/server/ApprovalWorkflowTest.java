@@ -1007,6 +1007,15 @@ class ApprovalWorkflowTest {
         .isInstanceOf(org.springframework.security.access.AccessDeniedException.class);
   }
 
+  private void publishReviewed(UUID id) {
+    RefundFixture.as(
+        RefundFixture.user(TENANT, SCHOOL, "APPROVAL_CONFIG_PUBLISH"),
+        () -> {
+          approvalCommands.publishRevision(id);
+          return true;
+        });
+  }
+
   private org.teraschool.approval.api.ApprovalPolicyView publish(UpsertPolicy cmd) {
     var draft = approvalCommands.upsertPolicy(cmd);
     var reviewer = RefundFixture.user(TENANT, SCHOOL, "APPROVAL_CONFIG_REVIEW");
@@ -1018,6 +1027,7 @@ class ApprovalWorkflowTest {
               new org.teraschool.approval.api.PolicyRevision.Decision(true, "复核通过"));
           return true;
         });
+    publishReviewed(draft.pendingChangeId());
     return approvalQueries.policies(SCHOOL).stream()
         .filter(x -> cmd.action().equals(x.action()))
         .findFirst()
@@ -1068,6 +1078,35 @@ class ApprovalWorkflowTest {
     assertThatThrownBy(() -> RefundFixture.as(author, approve))
         .hasMessage("APPROVAL_SELF_DECISION");
     RefundFixture.as(reviewer, approve);
+    assertThat(
+            asActor(MANAGER, () -> approvalQueries.policies(SCHOOL)).stream()
+                .filter(p -> p.action().equals("REFUND_HOURS"))
+                .findFirst()
+                .orElse(null))
+        .isEqualTo(current);
+    assertThatThrownBy(
+            () ->
+                RefundFixture.as(
+                    reviewer,
+                    () -> {
+                      approvalCommands.publishRevision(change.pendingChangeId());
+                      return true;
+                    }))
+        .isInstanceOf(org.springframework.security.access.AccessDeniedException.class);
+    update(
+        "delete from identity.account_permission where account_id=? and school_id=? and action='APPROVAL_CONFIG_REVIEW'",
+        reviewer,
+        SCHOOL);
+    assertThatThrownBy(() -> publishReviewed(change.pendingChangeId()))
+        .isInstanceOf(org.springframework.security.access.AccessDeniedException.class);
+    update(
+        "insert into identity.account_permission(tenant_id,account_id,school_id,action,effect) values (?,?,?,'APPROVAL_CONFIG_REVIEW','ALLOW')",
+        TENANT,
+        reviewer,
+        SCHOOL);
+    publishReviewed(change.pendingChangeId());
+    assertThatThrownBy(() -> publishReviewed(change.pendingChangeId()))
+        .hasMessage("VERSION_CONFLICT");
     assertThatThrownBy(() -> RefundFixture.as(reviewer, approve)).hasMessage("VERSION_CONFLICT");
     var enrollment = paidEnrollment(freshStudent());
     assertThatThrownBy(() -> refund(enrollment, "2", null)).hasMessage("APPROVAL_REQUIRED");

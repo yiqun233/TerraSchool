@@ -241,6 +241,33 @@ class ApprovalTypeConfigTest {
   }
 
   @Test
+  void previewUsesDynamicTotalsWithoutChangingPolicy() throws Exception {
+    update(
+        "update approval.policy_stage set condition_operator='TOTAL' where policy_id=? and stage_number=1",
+        POLICY);
+    try {
+      java.util.function.Function<String, ApprovalPathPreview> simulate =
+          total ->
+              asActor(
+                  MANAGER,
+                  () ->
+                      queries.previewPath(
+                          SCHOOL,
+                          "REFUND_HOURS",
+                          new BigDecimal("200"),
+                          null,
+                          java.util.Map.of("TOTAL", new BigDecimal(total))));
+      assertThat(simulate.apply("499.99").stages().getFirst().matched()).isFalse();
+      assertThat(simulate.apply("500").stages().getFirst().matched()).isTrue();
+      assertThatThrownBy(() -> simulate.apply("199")).isInstanceOf(IllegalArgumentException.class);
+    } finally {
+      update(
+          "update approval.policy_stage set condition_operator='GTE' where policy_id=? and stage_number=1",
+          POLICY);
+    }
+  }
+
+  @Test
   void previewExplainsMatchedAndSkippedStagesInOrder() {
     var high = preview(new BigDecimal("600.00"), null);
     assertThat(high.exempt()).isFalse();

@@ -1216,10 +1216,26 @@ public final class PermissionCatalog {
               Scope.SCHOOL,
               Risk.SENSITIVE),
           new Action(
+              "APPROVAL_AUDIT_EXPORT",
+              "审批",
+              "审批审计导出",
+              "配合审计查询权限导出审批单和事件",
+              List.of("审批"),
+              Scope.SCHOOL,
+              Risk.SENSITIVE),
+          new Action(
+              "APPROVAL_CONFIG_PUBLISH",
+              "审批",
+              "审批策略发布",
+              "发布已独立复核的审批策略",
+              List.of("审批"),
+              Scope.SCHOOL,
+              Risk.SENSITIVE),
+          new Action(
               "APPROVAL_AUDIT",
               "审批",
               "审批审计",
-              "跨类型查询全部审批单、节点耗时并导出审批审计",
+              "跨类型查询全部审批单、节点耗时和审计事件",
               List.of("审批"),
               Scope.SCHOOL,
               Risk.SENSITIVE),
@@ -1234,8 +1250,8 @@ public final class PermissionCatalog {
           new Action(
               "APPROVAL_CONFIG_REVIEW",
               "审批",
-              "审批策略复核发布",
-              "审批策略复核发布",
+              "审批策略复核",
+              "审批策略复核",
               List.of("报名与收款"),
               Scope.SCHOOL,
               Risk.SENSITIVE),
@@ -1687,6 +1703,8 @@ public final class PermissionCatalog {
   public static final Set<String> SCHOOL_PROVISION_EXCLUDED =
       Set.of(
           "APPROVAL_CONFIG_REVIEW",
+          "APPROVAL_CONFIG_PUBLISH",
+          "APPROVAL_AUDIT_EXPORT",
           "SERVICE_FEE_BUSINESS_CONFIRM",
           "SERVICE_FEE_FINANCE_APPROVE",
           "SERVICE_FEE_FINANCE_SUPERVISE",

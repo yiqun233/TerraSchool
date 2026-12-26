@@ -711,6 +711,7 @@ export const TENANT_NAV: NavItem[] = [
     visible: (permissions) =>
       granted(permissions, "APPROVAL_CONFIG_READ") ||
       granted(permissions, "APPROVAL_CONFIG_REVIEW") ||
+      granted(permissions, "APPROVAL_CONFIG_PUBLISH") ||
       granted(permissions, "APPROVAL_CONFIG_MANAGE"),
   },
   {

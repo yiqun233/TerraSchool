@@ -129,6 +129,7 @@ final class RefundFixture {
       String amount,
       UUID course,
       String hours) {
+    var decider = user(tenant, school, "APPROVAL_DECIDE");
     var req =
         as(
             applicant,
@@ -151,7 +152,7 @@ final class RefundFixture {
                         course,
                         null)));
     return as(
-            user(tenant, school, "APPROVAL_DECIDE"),
+            decider,
             () -> commands.decide(req.id(), new DecideApproval(req.version(), "APPROVED", "同意")))
         .id();
   }

@@ -10,5 +10,11 @@ public record ApprovalConfigCapabilities(
     schools = List.copyOf(schools);
   }
 
-  public record School(UUID id, String name, boolean canManage, boolean canPreview) {}
+  public record School(
+      UUID id,
+      String name,
+      boolean canManage,
+      boolean canPreview,
+      boolean canReview,
+      boolean canPublish) {}
 }

@@ -5,6 +5,8 @@ import java.util.UUID;
 public interface ApprovalCommands {
   java.util.List<PolicyRevision> revisions(UUID schoolId);
 
+  void publishRevision(UUID id);
+
   void reviewPolicy(UUID id, PolicyRevision.Decision decision);
 
   ApprovalPolicyView upsertPolicy(UpsertPolicy command);

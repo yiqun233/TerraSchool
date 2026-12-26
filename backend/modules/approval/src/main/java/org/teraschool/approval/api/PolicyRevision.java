@@ -16,6 +16,10 @@ public record PolicyRevision(
     String submittedAt,
     String reviewedAt,
     UpsertPromotionApprovalRule proposedPromotion,
-    PromotionApprovalRuleView previousPromotion) {
+    PromotionApprovalRuleView previousPromotion,
+    UUID publisher,
+    String publishedAt,
+    UUID returnedBy,
+    String returnNote) {
   public record Decision(Boolean approve, String note) {}
 }

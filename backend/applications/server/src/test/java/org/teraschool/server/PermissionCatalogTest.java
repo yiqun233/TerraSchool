@@ -57,6 +57,15 @@ class PermissionCatalogTest {
           Map.entry(
               "EMPLOYEE_SUPERVISOR_MAINTAIN", "由 SupervisionService 的私有常量 ACTION 传入，正则扫不到字面量"),
           Map.entry("PAYMENT_EXCEPTION_GRANT", "由 SchoolAdmissionRules 的私有常量 GRANT 传入，正则扫不到字面量"),
+          Map.entry(
+              "SERVICE_FEE_BUSINESS_CONFIRM",
+              "ApprovalService 按冻结节点 required_action 调用 requireActionInTransaction，SettlementModeActualCostTest 验证岗位隔离"),
+          Map.entry(
+              "SERVICE_FEE_FINANCE_APPROVE",
+              "ApprovalService 按冻结节点 required_action 调用 requireActionInTransaction，SettlementModeActualCostTest 验证岗位隔离"),
+          Map.entry(
+              "SERVICE_FEE_FINANCE_SUPERVISE",
+              "ApprovalService 按冻结节点 required_action 调用 requireActionInTransaction，SettlementModeActualCostTest 验证岗位隔离"),
           Map.entry("SERVICE_FEE_REVIEW", "由 EnrollmentSettlementService 的私有常量传入，正则扫不到字面量"),
           Map.entry("EXTRA_CONSUMPTION_MAINTAIN", "由 EnrollmentSettlementService 的私有常量传入，正则扫不到字面量"),
           Map.entry("DIFFERENCE_REVIEW", "由 DifferenceLedgerService 的私有常量 REVIEW 传入，正则扫不到字面量"),

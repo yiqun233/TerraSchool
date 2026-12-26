@@ -37,6 +37,9 @@ interface WorkbenchRow {
   decidedByName?: string | null;
   decisionNote?: string | null;
   usedAt?: string | null;
+  executionStatus?: string;
+  paymentStatus?: string | null;
+  payments?: { refundId: string; status: string }[];
   version: number;
   createdAt?: string | null;
   requestedUntil?: string | null;
@@ -168,6 +171,22 @@ function duration(seconds?: number | null) {
   return `${Math.floor(seconds / 3600)} 小时 ${Math.floor((seconds % 3600) / 60)} 分`;
 }
 
+const payments: Record<string, string> = {
+  PENDING: "等待审批",
+  READY: "待付款",
+  EXECUTING: "付款中",
+  UNKNOWN: "结果未知，请先核实，勿重复付款",
+  FAILED: "付款失败",
+  PAID: "已付",
+  CANCELLED: "已取消",
+  PARTIAL: "部分已付",
+  MIXED: "多笔状态不一致，请核对",
+};
+function execution(row: WorkbenchRow) {
+  if (row.status !== "APPROVED") return "—";
+  if (row.paymentStatus) return payments[row.paymentStatus] ?? "付款状态待核实";
+  return row.executionStatus === "EXECUTED" || row.usedAt ? "已执行" : "待执行";
+}
 function tone(status: string) {
   if (status === "APPROVED") return "ok" as const;
   if (status === "REJECTED") return "danger" as const;
@@ -206,6 +225,8 @@ export function ApprovalWorkbenchPanel({
   canReassign = false,
   canDecide,
   canAudit,
+  canExport = false,
+  canOpenEnrollment = false,
   onUnauthorized,
 }: {
   school: { id: string; name: string };
@@ -213,6 +234,8 @@ export function ApprovalWorkbenchPanel({
   canReassign?: boolean;
   canDecide: boolean;
   canAudit: boolean;
+  canExport?: boolean;
+  canOpenEnrollment?: boolean;
   onUnauthorized: () => void;
 }) {
   const client = useQueryClient();
@@ -250,6 +273,7 @@ export function ApprovalWorkbenchPanel({
 
   const rows = useQuery({
     queryKey: ["approval-workbench", school.id, box, applied, page],
+    refetchInterval: 30000,
     queryFn: ({ signal }) =>
       getJson<WorkbenchPage>(
         `/api/approval/workbench${qs({
@@ -295,6 +319,7 @@ export function ApprovalWorkbenchPanel({
 
   const timeline = useQuery({
     queryKey: ["approval-timeline", selected],
+    refetchInterval: 30000,
     enabled: !!selected,
     queryFn: ({ signal }) =>
       getJson<Timeline>(
@@ -396,7 +421,7 @@ export function ApprovalWorkbenchPanel({
   const data = rows.data?.items ?? [];
 
   return (
-    <Space direction="vertical" size="middle" style={{ width: "100%" }}>
+    <Space orientation="vertical" size="middle" style={{ width: "100%" }}>
       {canReassign && coverage.error && (
         <Alert type="error" title="未能核查审批人员，请刷新后重试" />
       )}
@@ -489,7 +514,7 @@ export function ApprovalWorkbenchPanel({
         >
           重置
         </Button>
-        {canAudit ? (
+        {canAudit && canExport ? (
           <Button onClick={() => void exportRequests()}>导出当前筛选</Button>
         ) : null}
       </Space>
@@ -553,6 +578,21 @@ export function ApprovalWorkbenchPanel({
             ),
           },
           {
+            title: "业务执行 / 付款",
+            render: (_: unknown, row: WorkbenchRow) => (
+              <Typography.Text
+                type={
+                  row.paymentStatus === "UNKNOWN" ||
+                  row.paymentStatus === "FAILED"
+                    ? "danger"
+                    : undefined
+                }
+              >
+                {execution(row)}
+              </Typography.Text>
+            ),
+          },
+          {
             title: "当前审批人",
             dataIndex: "currentApprover",
             render: (value: string | null) => value ?? "—",
@@ -603,9 +643,11 @@ export function ApprovalWorkbenchPanel({
                   setEventPage(0);
                 }}
               />
-              <Button size="small" onClick={() => void exportEvents()}>
-                导出事件
-              </Button>
+              {canExport && (
+                <Button size="small" onClick={() => void exportEvents()}>
+                  导出事件
+                </Button>
+              )}
             </Space>
           }
         >
@@ -656,7 +698,7 @@ export function ApprovalWorkbenchPanel({
       ) : null}
       <Drawer
         title="审批轨迹"
-        width={760}
+        size={760}
         open={!!selected}
         onClose={() => setSelected(undefined)}
       >
@@ -665,7 +707,7 @@ export function ApprovalWorkbenchPanel({
         ) : timeline.isPending ? (
           <Typography.Text type="secondary">正在加载审批轨迹…</Typography.Text>
         ) : timeline.data ? (
-          <Space direction="vertical" size="middle" style={{ width: "100%" }}>
+          <Space orientation="vertical" size="middle" style={{ width: "100%" }}>
             <Descriptions
               size="small"
               column={2}
@@ -686,6 +728,34 @@ export function ApprovalWorkbenchPanel({
                   key: "student",
                   label: "学员",
                   children: timeline.data.request.studentName ?? "—",
+                },
+                {
+                  key: "execution",
+                  label: "业务执行 / 付款",
+                  children: (
+                    <Space orientation="vertical">
+                      {execution(timeline.data.request)}
+                      {timeline.data.request.usedAt && (
+                        <span>审批使用时间 {timeline.data.request.usedAt}</span>
+                      )}
+                      {timeline.data.request.payments?.map((p) => (
+                        <Typography.Text
+                          key={p.refundId}
+                          copyable={{ text: p.refundId }}
+                        >
+                          退款单 {p.refundId} · {payments[p.status] ?? "待核实"}
+                        </Typography.Text>
+                      ))}
+                      {canOpenEnrollment &&
+                        timeline.data.request.enrollmentId && (
+                          <a
+                            href={`/enrollment?schoolId=${school.id}&enrollmentId=${timeline.data.request.enrollmentId}`}
+                          >
+                            查看原报名单
+                          </a>
+                        )}
+                    </Space>
+                  ),
                 },
                 {
                   key: "applicant",
@@ -935,7 +1005,7 @@ function PromotionApprovalRuleCard({
           }
         />
       ) : (
-        <Space direction="vertical" size="small">
+        <Space orientation="vertical" size="small">
           <Space wrap>
             <span>优惠额达到</span>
             <InputNumber

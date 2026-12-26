@@ -29,6 +29,8 @@ import org.teraschool.teaching.api.*;
  */
 @SpringBootTest(webEnvironment = SpringBootTest.WebEnvironment.RANDOM_PORT)
 class SettlementModeActualCostTest {
+  @Autowired org.teraschool.platform.api.TenantTransactions transactions;
+  @Autowired org.jooq.DSLContext database;
   @Autowired org.teraschool.approval.api.ApprovalCommands refundApprovals;
 
   UUID approvedAction(EnrollmentView enrollment, String amount, String action) {
@@ -668,6 +670,7 @@ class SettlementModeActualCostTest {
     var applicant = RefundFixture.user(TENANT, SCHOOL, "REFUND_APPLY");
     var business = RefundFixture.user(TENANT, SCHOOL, "APPROVAL_DECIDE");
     var reviewer = RefundFixture.user(TENANT, SCHOOL, "APPROVAL_DECIDE");
+    var flowManager = RefundFixture.user(TENANT, SCHOOL, "APPROVAL_MANAGE");
     var supervisor = RefundFixture.user(TENANT, SCHOOL, "APPROVAL_DECIDE");
     var ordinary = RefundFixture.user(TENANT, SCHOOL, "APPROVAL_DECIDE");
     var grant =
@@ -696,6 +699,16 @@ class SettlementModeActualCostTest {
             new org.teraschool.approval.api.CreateApprovalRequest.FeeEvidence("对账凭证", "20"));
     assertThatThrownBy(() -> RefundFixture.as(applicant, () -> refundApprovals.request(feeCommand)))
         .hasMessage("APPROVAL_STAGE_NO_APPROVER");
+    assertThat(
+            transactions.execute(
+                TENANT,
+                () ->
+                    database
+                        .fetchOne(
+                            "select count(*) from teaching.notification where school_id=? and recipient_account_id=? and event_key like 'approval:coverage:%'",
+                            SCHOOL, flowManager)
+                        .get(0, Long.class)))
+        .isEqualTo(1L);
     update(grant, TENANT, supervisor, SCHOOL, "SERVICE_FEE_FINANCE_SUPERVISE");
     var pending = RefundFixture.as(applicant, () -> refundApprovals.request(feeCommand));
     assertThat(pending.stageCount()).isEqualTo(3);

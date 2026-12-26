@@ -26,6 +26,15 @@ import tools.jackson.databind.json.JsonMapper;
 /** 退款与首个闭环验收：退课时 → 退到账户 → 现金退出两步，以及 SC01 S0–S7 逐阶段对账。 */
 @SpringBootTest(webEnvironment = SpringBootTest.WebEnvironment.RANDOM_PORT)
 class RefundAndAcceptanceTest {
+  @Autowired ApprovalWorkbenchQueries workbench;
+
+  private void assertPayment(CashRefundView task, String expected) {
+    var reader = RefundFixture.user(TENANT, SCHOOL, "APPROVAL_AUDIT");
+    var row = asActor(reader, () -> workbench.timeline(task.approvalId()).request());
+    assertThat(row.paymentStatus()).isEqualTo(expected);
+    assertThat(row.payments().getFirst().refundId()).isEqualTo(task.id());
+  }
+
   @org.springframework.beans.factory.annotation.Autowired
   org.teraschool.approval.api.ApprovalCommands cashApprovals;
 
@@ -300,8 +309,10 @@ class RefundAndAcceptanceTest {
                 funds.confirmCashRefundPaid(
                     task.id(), new ConfirmCashRefund(executing.version(), "被拒", "FAILED")));
     assertThat(failed.status()).isEqualTo("FAILED");
+    assertPayment(task, "FAILED");
     assertThat(asActor(OPS, () -> fundsQueries.balance(student)).reserved()).isEqualTo("200.00");
     var retry = executePayment(failed, OPS);
+    assertPayment(task, "EXECUTING");
     assertThat(
             asActor(
                     confirmer,
@@ -312,6 +323,7 @@ class RefundAndAcceptanceTest {
                                 retry.version(), "支付成功", null, java.time.OffsetDateTime.now())))
                 .status())
         .isEqualTo("PAID");
+    assertPayment(task, "PAID");
     assertThat(asActor(OPS, () -> fundsQueries.balance(student)).total()).isEqualTo("0.00");
   }
 
@@ -692,6 +704,7 @@ class RefundAndAcceptanceTest {
                     executing.id(),
                     new ConfirmCashRefund(executing.version(), "回单待确认", "UNKNOWN")));
     assertThat(unknown.status()).isEqualTo("UNKNOWN");
+    assertPayment(prepared, "UNKNOWN");
     assertThatThrownBy(() -> pay(unknown, "重复")).hasMessage("REFUND_RESULT_UNKNOWN");
     assertThatThrownBy(
             () ->
@@ -894,10 +907,11 @@ class RefundAndAcceptanceTest {
             null,
             List.of(new CreateApprovalRequest.RefundSource(r.id(), "200")),
             "测试家长");
+    var decider = RefundFixture.user(TENANT, SCHOOL, "APPROVAL_DECIDE");
     var apply = asActor(OPS, () -> cashApprovals.request(cmd));
     assertThat(asActor(OPS, () -> cashApprovals.request(cmd)).id()).isEqualTo(apply.id());
     assertThat(asActor(OPS, () -> fundsQueries.balance(student)).available()).isEqualTo("0.00");
-    var decider = RefundFixture.user(TENANT, SCHOOL, "APPROVAL_DECIDE");
+
     update(
         "insert into identity.account_permission(tenant_id,account_id,school_id,action,effect) values (?,?,?,'REFUND_PAY','ALLOW')",
         TENANT,
