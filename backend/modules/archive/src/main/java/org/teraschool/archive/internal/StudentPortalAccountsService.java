@@ -13,6 +13,7 @@ import org.teraschool.archive.api.StudentConflict;
 import org.teraschool.archive.api.StudentPortalAccounts;
 import org.teraschool.identity.api.CurrentActor;
 import org.teraschool.identity.api.PortalAccountCommands;
+import org.teraschool.identity.api.ResourceScope;
 import org.teraschool.organization.api.SchoolAccess;
 import org.teraschool.platform.api.RequestTrace;
 import org.teraschool.platform.api.TenantTransactions;
@@ -52,12 +53,17 @@ public class StudentPortalAccountsService implements StudentPortalAccounts {
   @Override
   public StudentPortalView portal(UUID studentId) {
     var scope = actors.requireResourceScope("STUDENT");
-    var grant = access.intersect(scope, actors.requireAction("STUDENT_ACCOUNT_MAINTAIN"));
+
     return tx.execute(
         scope.tenantId(),
         () -> {
-          access.requireStudent(scope, grant, studentId);
-          return portalView(scope.tenantId(), studentId);
+          var verified = actors.requireResourceScopeInTransaction("STUDENT");
+          access.requireStudent(
+              verified,
+              access.intersect(
+                  verified, actors.requireActionInTransaction("STUDENT_ACCOUNT_MAINTAIN")),
+              studentId);
+          return portalView(verified, studentId);
         });
   }
 
@@ -272,7 +278,7 @@ public class StudentPortalAccountsService implements StudentPortalAccounts {
             if (previous != null) {
               if (!fingerprint.equals(previous.get("fingerprint", String.class)))
                 throw new StudentConflict("IDEMPOTENCY_MISMATCH");
-              return guardianView(scope.tenantId(), previous.get("id", UUID.class), null);
+              return guardianView(verified, previous.get("id", UUID.class), null);
             }
             PortalAccountCommands.PortalAccount account = null;
             if (login != null)
@@ -301,7 +307,7 @@ public class StudentPortalAccountsService implements StudentPortalAccounts {
                 guardianId,
                 command.schoolId(),
                 account == null ? "portal=none" : "portal=GUARDIAN");
-            return guardianView(scope.tenantId(), guardianId, null);
+            return guardianView(verified, guardianId, null);
           });
     }
   }
@@ -349,7 +355,7 @@ public class StudentPortalAccountsService implements StudentPortalAccounts {
             if (previous != null) {
               if (!fingerprint.equals(previous.get("fingerprint", String.class)))
                 throw new StudentConflict("IDEMPOTENCY_MISMATCH");
-              return guardianView(scope.tenantId(), guardianId, previous.get("id", UUID.class));
+              return guardianView(verified, guardianId, previous.get("id", UUID.class));
             }
             if (sql.fetchOne(
                     "select 1 from archive.guardian_student where tenant_id=? and guardian_id=?"
@@ -383,7 +389,7 @@ public class StudentPortalAccountsService implements StudentPortalAccounts {
                 command.studentId(),
                 student.get("school_id", UUID.class),
                 command.primary() ? "primary=true" : "primary=false");
-            return guardianView(scope.tenantId(), guardianId, bindingId);
+            return guardianView(verified, guardianId, bindingId);
           });
     }
   }
@@ -459,11 +465,12 @@ public class StudentPortalAccountsService implements StudentPortalAccounts {
     }
   }
 
-  private StudentPortalView portalView(UUID tenantId, UUID studentId) {
+  private StudentPortalView portalView(ResourceScope scope, UUID studentId) {
+    var tenantId = scope.tenantId();
     var binding = activeBinding(tenantId, studentId);
     var guardians =
         sql.fetch(
-                "select gs.id as binding_id,gd.id as guardian_id,gd.name,gd.relation,gd.phone,gd.email,"
+                "select gs.id as binding_id,gd.id as guardian_id,gd.school_id,gd.name,gd.relation,gd.phone,gd.email,"
                     + "gs.is_primary,gd.account_id,gd.login,gs.version,gs.bound_at"
                     + " from archive.guardian_student gs"
                     + " join archive.guardian gd on gd.tenant_id=gs.tenant_id and gd.id=gs.guardian_id"
@@ -471,7 +478,7 @@ public class StudentPortalAccountsService implements StudentPortalAccounts {
                     + " order by gs.is_primary desc,gd.name,gd.id",
                 tenantId,
                 studentId)
-            .map(this::guardianLink);
+            .map(row -> guardianLink(scope, row));
     return new StudentPortalView(
         binding == null ? null : accountView(tenantId, binding.get("id", UUID.class)), guardians);
   }
@@ -501,10 +508,11 @@ public class StudentPortalAccountsService implements StudentPortalAccounts {
             : binding.get("unbound_at", java.time.OffsetDateTime.class).toInstant());
   }
 
-  private GuardianLinkView guardianView(UUID tenantId, UUID guardianId, UUID bindingId) {
+  private GuardianLinkView guardianView(ResourceScope scope, UUID guardianId, UUID bindingId) {
+    var tenantId = scope.tenantId();
     var row =
         sql.fetchOne(
-            "select gs.id as binding_id,gd.id as guardian_id,gd.name,gd.relation,gd.phone,gd.email,"
+            "select gs.id as binding_id,gd.id as guardian_id,gd.school_id,gd.name,gd.relation,gd.phone,gd.email,"
                 + "gs.is_primary,gd.account_id,gd.login,gs.version,gs.bound_at"
                 + " from archive.guardian gd"
                 + " left join archive.guardian_student gs on gs.tenant_id=gd.tenant_id"
@@ -516,18 +524,19 @@ public class StudentPortalAccountsService implements StudentPortalAccounts {
             tenantId,
             guardianId);
     if (row == null) throw new StudentConflict("GUARDIAN_NOT_FOUND");
-    return guardianLink(row);
+    return guardianLink(scope, row);
   }
 
-  private GuardianLinkView guardianLink(Record row) {
+  private GuardianLinkView guardianLink(ResourceScope scope, Record row) {
+    var school = row.get("school_id", UUID.class);
     var boundAt = row.get("bound_at", java.time.OffsetDateTime.class);
     return new GuardianLinkView(
         row.get("binding_id", UUID.class),
         row.get("guardian_id", UUID.class),
         row.get("name", String.class),
         row.get("relation", String.class),
-        row.get("phone", String.class),
-        row.get("email", String.class),
+        access.readable(scope, school, "CONTACT_PHONE") ? row.get("phone", String.class) : null,
+        access.readable(scope, school, "STUDENT_EMAIL") ? row.get("email", String.class) : null,
         Boolean.TRUE.equals(row.get("is_primary", Boolean.class)),
         row.get("account_id", UUID.class),
         row.get("login", String.class),

@@ -1,3 +1,4 @@
+import { usePageActions } from "../../app/session";
 import { useEffect, useRef, useState, type RefObject } from "react";
 import {
   Alert,
@@ -165,6 +166,9 @@ function ExportDialog({
   onUnauthorized,
   requestIds,
 }: ExportProps & { requestIds: RefObject<Map<string, string>> }) {
+  const actions = usePageActions();
+  const canDownload =
+    actions === undefined || actions.includes("EXPORT_DOWNLOAD");
   const [open, setOpen] = useState(false);
   const [historyLoaded, setHistoryLoaded] = useState(false);
   const [operation, setOperation] = useState<
@@ -833,7 +837,11 @@ function ExportDialog({
                 刷新任务
               </Button>
             ) : null}
-            {task?.status === "COMPLETED" ? (
+            {task?.status === "COMPLETED" && !canDownload ? (
+              <Typography.Text type="secondary">
+                文件已生成，当前学校未授予导出文件下载权限。
+              </Typography.Text>
+            ) : task?.status === "COMPLETED" ? (
               <Button
                 onClick={() => void download()}
                 loading={operation === "download"}

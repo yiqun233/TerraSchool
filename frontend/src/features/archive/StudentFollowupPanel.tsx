@@ -33,9 +33,11 @@ function today() {
  */
 export function StudentFollowupPanel({
   studentId,
+  canMaintain,
   onUnauthorized,
 }: {
   studentId: string;
+  canMaintain: boolean;
   onUnauthorized: () => void;
 }) {
   const queryClient = useQueryClient();
@@ -154,19 +156,21 @@ export function StudentFollowupPanel({
           },
         ]}
       />
-      <Space style={{ marginTop: 12 }}>
-        <Button
-          type="primary"
-          disabled={busy}
-          onClick={() => {
-            form.resetFields();
-            form.setFieldsValue({ kind: "PHONE", followedOn: today() });
-            setOpen(true);
-          }}
-        >
-          登记回访
-        </Button>
-      </Space>
+      {canMaintain && (
+        <Space style={{ marginTop: 12 }}>
+          <Button
+            type="primary"
+            disabled={busy}
+            onClick={() => {
+              form.resetFields();
+              form.setFieldsValue({ kind: "PHONE", followedOn: today() });
+              setOpen(true);
+            }}
+          >
+            登记回访
+          </Button>
+        </Space>
+      )}
       <Modal
         open={open}
         title="登记学习跟进"

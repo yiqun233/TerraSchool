@@ -146,34 +146,38 @@ public class StudentFollowupService implements StudentFollowups {
     args.add(scope.tenantId());
     args.addAll(schoolsToRead);
     args.add(deadline);
-    args.add(clamp(limit));
+
     return tx.execute(
         scope.tenantId(),
-        () ->
-            sql.fetch(
-                    "select s.id,s.student_no,s.name,s.school_id,f.next_follow_up_on,f.summary"
-                        + " from archive.student_followup f"
-                        + " join archive.student s on s.tenant_id=f.tenant_id and s.id=f.student_id"
-                        + " where f.tenant_id=? and s.status='ACTIVE' and s.merged_into_id is null"
-                        + " and f.school_id in ("
-                        + PortalAccess.marks(schoolsToRead.size())
-                        + ")"
-                        + " and f.next_follow_up_on is not null and f.next_follow_up_on<=?"
-                        + " and f.id=(select f2.id from archive.student_followup f2"
-                        + "   where f2.tenant_id=f.tenant_id and f2.student_id=f.student_id"
-                        + "   and f2.next_follow_up_on is not null"
-                        + "   order by f2.followed_on desc,f2.id desc limit 1)"
-                        + " order by f.next_follow_up_on,s.student_no limit ?",
-                    args.toArray())
-                .map(
-                    row ->
-                        new DueFollowupView(
-                            row.get("id", UUID.class),
-                            row.get("student_no", String.class),
-                            row.get("name", String.class),
-                            row.get("school_id", UUID.class),
-                            row.get("next_follow_up_on", LocalDate.class),
-                            row.get("summary", String.class))));
+        () -> {
+          var visibility = access.visibility(scope, args);
+          args.add(clamp(limit));
+          return sql.fetch(
+                  "select s.id,s.student_no,s.name,s.school_id,f.next_follow_up_on,f.summary"
+                      + " from archive.student_followup f"
+                      + " join archive.student s on s.tenant_id=f.tenant_id and s.id=f.student_id"
+                      + " where f.tenant_id=? and s.status='ACTIVE' and s.merged_into_id is null"
+                      + " and f.school_id in ("
+                      + PortalAccess.marks(schoolsToRead.size())
+                      + ")"
+                      + " and f.next_follow_up_on is not null and f.next_follow_up_on<=?"
+                      + " and f.id=(select f2.id from archive.student_followup f2"
+                      + "   where f2.tenant_id=f.tenant_id and f2.student_id=f.student_id"
+                      + "   and f2.next_follow_up_on is not null"
+                      + "   order by f2.followed_on desc,f2.id desc limit 1)"
+                      + visibility
+                      + " order by f.next_follow_up_on,s.student_no limit ?",
+                  args.toArray())
+              .map(
+                  row ->
+                      new DueFollowupView(
+                          row.get("id", UUID.class),
+                          row.get("student_no", String.class),
+                          row.get("name", String.class),
+                          row.get("school_id", UUID.class),
+                          row.get("next_follow_up_on", LocalDate.class),
+                          row.get("summary", String.class)));
+        });
   }
 
   private StudentFollowupView view(UUID tenantId, UUID id) {

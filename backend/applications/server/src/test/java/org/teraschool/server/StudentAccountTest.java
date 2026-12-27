@@ -114,6 +114,39 @@ class StudentAccountTest {
         SCHOOL);
   }
 
+  @Test
+  void guardianFieldsRequireSeparateGrants() throws Exception {
+    var id = UUID.randomUUID();
+    update(
+        "insert into archive.guardian(id,tenant_id,school_id,name,relation,phone,email,request_id,fingerprint) values(?,?,?,'联系家长','MOTHER','13800000001','demo@example.test',uuidv7(),'seed')",
+        id,
+        TENANT,
+        SCHOOL);
+    update(
+        "insert into archive.guardian_student(tenant_id,guardian_id,student_id,is_primary,bound_by,request_id,fingerprint) values(?,?,?,true,?,uuidv7(),'seed')",
+        TENANT,
+        id,
+        STUDENT_B,
+        ADVISOR);
+    var advisor = login(port, loginName("portal-advisor", TENANT), ADVISOR_PASSWORD);
+    var path = "/api/archive/students/" + STUDENT_B + "/portal";
+    var hidden = get(port, advisor, path);
+    assertThat(hidden.statusCode()).isEqualTo(200);
+    assertThat(hidden.body()).contains("联系家长").doesNotContain("13800000001", "demo@example.test");
+    update(
+        "insert into identity.account_permission(tenant_id,account_id,school_id,action,effect) values(?,?,?,'STUDENT_SENSITIVE_READ','ALLOW')",
+        TENANT,
+        ADVISOR,
+        SCHOOL);
+    try {
+      assertThat(get(port, advisor, path).body()).contains("13800000001", "demo@example.test");
+    } finally {
+      update(
+          "delete from identity.account_permission where account_id=? and action='STUDENT_SENSITIVE_READ'",
+          ADVISOR);
+    }
+  }
+
   String portalPath() {
     return "/api/archive/students/" + STUDENT_A + "/portal";
   }

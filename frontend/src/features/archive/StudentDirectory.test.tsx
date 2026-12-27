@@ -280,6 +280,11 @@ it("无敏感字段权限时隐藏电话列，详情提示当前为脱敏值", a
   expect(await screen.findByText("当前显示脱敏值")).toBeTruthy();
   expect(screen.getByText("138****5678")).toBeTruthy();
   expect(screen.getByText("家长甲")).toBeTruthy();
+  expect(
+    fetchMock.mock.calls.some(([path]) =>
+      /\/(portal|followups)(?:\?|$)/.test(String(path)),
+    ),
+  ).toBe(false);
   vi.spyOn(window, "prompt").mockReturnValue("招生负责人分派");
   csrf.mockResolvedValue({ headerName: "X-CSRF", token: "csrf-token" });
   post.mockResolvedValue({ response: { ok: true, status: 200 } });
@@ -346,6 +351,11 @@ it("预览导出范围、创建持久任务并下载", { timeout: 90_000 }, asyn
   const completed = task;
   const fetchMock = vi.fn(
     async (input: RequestInfo | URL, init?: RequestInit) => {
+      if (String(input).startsWith("/api/session/permissions"))
+        return Response.json({
+          ...permissions,
+          grantedActions: ["EXPORT_DOWNLOAD"],
+        });
       const serviceRecord = serviceRecordResponse(input);
       if (serviceRecord) return serviceRecord;
       const url = String(input);
@@ -455,6 +465,8 @@ it("重新打开学员目录时恢复最近的持久导出任务", async () => {
   const user = userEvent.setup({ pointerEventsCheck: 0 });
   await user.click(await screen.findByRole("button", { name: /^导出/ }));
   expect(await screen.findByText("XLSX · 已完成 · 8 行")).toBeTruthy();
+  expect(screen.getByText(/当前学校未授予导出文件下载权限/)).toBeTruthy();
+  expect(screen.queryByRole("button", { name: /下载 XLSX/ })).toBeNull();
 });
 
 it("新建成功后展示重复提示且不再自动合并", { timeout: 15000 }, async () => {

@@ -23,10 +23,15 @@ BEGIN
     IF r.code='START_ORG_ADMIN' THEN
       INSERT INTO identity.account_permission(tenant_id,account_id,school_id,action,effect)
         SELECT t,a,id,'AUTHORIZATION_MANAGE','ALLOW' FROM organization.unit WHERE tenant_id=t AND kind='SCHOOL';
+      -- 下载单独授权，仅总部允许；分校用于核对生成与下载分权。
+      INSERT INTO identity.account_permission(tenant_id,account_id,school_id,action,effect)
+        VALUES(t,a,h,'EXPORT_DOWNLOAD','ALLOW');
     ELSIF r.code='START_TEACHER' THEN
       UPDATE organization.teacher SET employee_id=(SELECT id FROM organization.employee WHERE account_id=a)
         WHERE school_id=h AND name='张老师';
     ELSIF r.code='START_LEARNING_ADVISOR' THEN
+      INSERT INTO identity.role_team_scope(tenant_id,role_id,school_id,resource_kind,access_level)
+        VALUES(t,role_id_value,h,'STUDENT','READ'),(t,role_id_value,h,'STUDENT','MAINTAIN');
       UPDATE archive.student SET owner_id=a WHERE school_id=h AND student_no IN ('DEMO-0001','DEMO-0002');
     END IF;
   END LOOP;

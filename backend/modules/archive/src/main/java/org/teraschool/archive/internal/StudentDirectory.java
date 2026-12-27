@@ -235,10 +235,10 @@ public class StudentDirectory implements StudentQueries, StudentCommands {
 
   private record Filter(String where, List<Object> args) {}
 
-  private record OwnerScopeFilter(String sql, List<Object> args) {}
+  record OwnerScopeFilter(String sql, List<Object> args) {}
 
   /** 同一授权来源同时满足团队和校区限制；旧的未配置维度与直接授权保持原学校范围。 */
-  private OwnerScopeFilter studentDataScopeFilter(ResourceScope scope, boolean maintenance) {
+  OwnerScopeFilter studentDataScopeFilter(ResourceScope scope, boolean maintenance) {
     if (scope.tenantAdmin()) return new OwnerScopeFilter("", List.of());
     var action = "STUDENT_" + (maintenance ? "MAINTAIN" : "READ");
     var accessLevel = maintenance ? "MAINTAIN" : "READ";
@@ -1672,7 +1672,7 @@ public class StudentDirectory implements StudentQueries, StudentCommands {
     return contacts(List.of(input)).get(0);
   }
 
-  private boolean canReadField(ResourceScope scope, UUID schoolId, String field) {
+  boolean canReadField(ResourceScope scope, UUID schoolId, String field) {
     if (fieldAccess.deniedFields(scope.accountId(), schoolId).contains(field)) return false;
     return scope.sensitiveSchoolIds().contains(schoolId)
         || fieldAccess.readableFields(scope.accountId(), schoolId).contains(field);

@@ -26,7 +26,11 @@ import org.teraschool.platform.api.RequestTrace;
 public class PortalAccess {
   private final DSLContext sql;
 
-  public PortalAccess(DSLContext sql) {
+  private final StudentDirectory directory;
+
+  public PortalAccess(
+      DSLContext sql, @org.springframework.context.annotation.Lazy StudentDirectory directory) {
+    this.directory = directory;
     this.sql = sql;
   }
 
@@ -35,6 +39,17 @@ public class PortalAccess {
     var schools = new HashSet<>(scope.readableSchoolIds());
     schools.retainAll(action.schools());
     return Set.copyOf(schools);
+  }
+
+  String visibility(ResourceScope scope, List<Object> args) {
+    var filter = directory.studentDataScopeFilter(scope, false);
+    args.addAll(filter.args());
+    return filter.sql();
+  }
+
+  boolean readable(ResourceScope scope, UUID school, String field) {
+    return scope.readableSchoolIds().contains(school)
+        && directory.canReadField(scope, school, field);
   }
 
   /** 学员必须存在、未合并且在授权学校内。 */
@@ -46,10 +61,11 @@ public class PortalAccess {
     args.addAll(schools);
     var row =
         sql.fetchOne(
-            "select id,school_id,student_no,name,status from archive.student"
+            "select id,school_id,student_no,name,status from archive.student s"
                 + " where id=? and merged_into_id is null and school_id in ("
                 + marks(schools.size())
-                + ")",
+                + ")"
+                + visibility(scope, args),
             args.toArray());
     if (row == null) throw new AccessDeniedException("学员档案不存在或不可访问");
     return row;

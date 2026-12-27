@@ -1,3 +1,4 @@
+import { usePageActions } from "../../app/session";
 import { EmbeddedServiceRecords } from "../service-records/EmbeddedServiceRecords";
 import { StudentReviewDialog } from "./StudentReviewDialog";
 import { REVIEW_LABEL } from "./reviewLabels";
@@ -1781,6 +1782,7 @@ export function StudentDetail({
     fingerprint: string;
     requestId: string;
   } | null>(null);
+  const actions = usePageActions();
   const detail = useQuery({
     queryKey: ["archive-student", id],
     queryFn: async ({ signal }) => {
@@ -2356,15 +2358,20 @@ export function StudentDetail({
           ) : null}
           {detail.data.mergedIntoStudentId ? null : (
             <>
-              <StudentPortalPanel
-                studentId={id}
-                schoolId={detail.data.schoolId}
-                onUnauthorized={onUnauthorized}
-              />
-              <StudentFollowupPanel
-                studentId={id}
-                onUnauthorized={onUnauthorized}
-              />
+              {actions?.includes("STUDENT_ACCOUNT_MAINTAIN") && (
+                <StudentPortalPanel
+                  studentId={id}
+                  schoolId={detail.data.schoolId}
+                  onUnauthorized={onUnauthorized}
+                />
+              )}
+              {actions?.includes("STUDENT_FOLLOWUP_READ") && (
+                <StudentFollowupPanel
+                  canMaintain={actions.includes("STUDENT_FOLLOWUP_MAINTAIN")}
+                  studentId={id}
+                  onUnauthorized={onUnauthorized}
+                />
+              )}
               <EmbeddedServiceRecords
                 schoolId={detail.data.schoolId}
                 studentId={id}

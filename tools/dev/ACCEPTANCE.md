@@ -34,11 +34,11 @@ python -B -X utf8 tools/dev/acceptance.py stop
 
 | 登录名 | 初始范围及用途 |
 | --- | --- |
-| qa-org-admin | 总部和分校，机构管理模板另加授权管理，检查全部菜单 |
+| qa-org-admin | 总部和分校，机构管理模板另加授权管理，仅总部增加导出文件下载权限，分校验证生成与下载分权 |
 | qa-principal | 自定义校长演示角色，跨校报表与审批 |
 | qa-marketing、qa-consultant、qa-consultant-lead | 总部，市场与招生，课程顾问关联主管 |
 | qa-front-desk、qa-academic | 总部，报名办理与教务 |
-| qa-learning-advisor | 总部，两名合成学员归属该顾问 |
+| qa-learning-advisor | 总部，学员档案读写限定本人名下两名合成学员 |
 | qa-teacher | 总部，关联张老师及现有任教班级 |
 | qa-finance | 总部和分校，财务模板 |
 | qa-hr | 总部，人事与组织 |
