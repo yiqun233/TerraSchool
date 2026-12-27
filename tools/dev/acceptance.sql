@@ -25,7 +25,10 @@ BEGIN
         SELECT t,a,id,'AUTHORIZATION_MANAGE','ALLOW' FROM organization.unit WHERE tenant_id=t AND kind='SCHOOL';
       -- 下载单独授权，仅总部允许；分校用于核对生成与下载分权。
       INSERT INTO identity.account_permission(tenant_id,account_id,school_id,action,effect)
-        VALUES(t,a,h,'EXPORT_DOWNLOAD','ALLOW');
+        VALUES(t,a,h,'EXPORT_DOWNLOAD','ALLOW'),(t,a,h,'CUSTOMER_RECYCLE_POLICY_MANAGE','ALLOW');
+    ELSIF r.code='START_HR' THEN
+      INSERT INTO identity.account_permission(tenant_id,account_id,school_id,action,effect)
+        VALUES(t,a,h,'PERSONNEL_ATTACHMENT_DOWNLOAD','ALLOW');
     ELSIF r.code='START_TEACHER' THEN
       UPDATE organization.teacher SET employee_id=(SELECT id FROM organization.employee WHERE account_id=a)
         WHERE school_id=h AND name='张老师';

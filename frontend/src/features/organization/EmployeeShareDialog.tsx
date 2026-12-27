@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import { useMutation, useQuery } from "@tanstack/react-query";
 import { Alert, Button, Modal, Select, Space, Table, Typography } from "antd";
-import { api } from "../../shared/http";
+import { api, csrf } from "../../shared/http";
 import type { components } from "../../shared/generated/api";
 import { newRequestId } from "../../shared/ids";
 
@@ -82,9 +82,10 @@ export function EmployeeShareDialog({
           expectedVersion: employee.version!,
         })),
       };
+      const token = await csrf();
       const { data, response } = await api.POST(
         "/api/organization/employees/shares/preview",
-        { body },
+        { body, headers: { [token.headerName!]: token.token! } },
       );
       if (!response.ok || !data)
         throw new Error("共享影响预览失败，请刷新员工列表后重试");
@@ -100,9 +101,10 @@ export function EmployeeShareDialog({
   });
   const batchMutation = useMutation({
     mutationFn: async (payload: Payload) => {
+      const token = await csrf();
       const { data, response } = await api.POST(
         "/api/organization/employees/shares/batch",
-        { body: payload },
+        { body: payload, headers: { [token.headerName!]: token.token! } },
       );
       if (response.status === 409) {
         throw new Error("共享状态或待交接记录已变化，请重新检查影响后再操作");

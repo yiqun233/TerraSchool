@@ -6,6 +6,7 @@ import {
   Form,
   Input,
   Modal,
+  Popconfirm,
   Select,
   Space,
   Typography,
@@ -704,13 +705,21 @@ export function AccountEditForm({
         >
           撤销所有登录
         </Button>
-        <Button
-          danger
-          disabled={busy || blocked || !account.active}
-          onClick={() => void perform("revoke")}
+        <Popconfirm
+          title={`确认撤销账号“${account.login}”？`}
+          description="账号将停用并归档，登录名可重新分配。仅需临时限制登录时，请选择停用账号。"
+          okText="确认撤销"
+          cancelText="取消"
+          okButtonProps={{
+            danger: true,
+            disabled: busy || blocked || !account.active,
+          }}
+          onConfirm={() => perform("revoke")}
         >
-          撤销账号
-        </Button>
+          <Button danger disabled={busy || blocked || !account.active}>
+            撤销账号
+          </Button>
+        </Popconfirm>
       </Space>
       <p style={{ color: "var(--ts-muted, #666)", margin: "4px 0 0" }}>
         撤销账号会停用该账号并把登录名归档为 原名#revoked-时间戳，历史记录保留；

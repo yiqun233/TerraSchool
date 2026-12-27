@@ -1067,6 +1067,7 @@ class StudentProfileTest {
   void phoneSearchRequiresPhoneFieldPermissionAndNormalisesSeparators() throws Exception {
     var created = asActor(MAINTAINER, () -> commands.create(command("电话检索学员", null, null)));
     assertThat(asActor(SENSITIVE, () -> queries.list(0, 20, "138-0000-5678")).items())
+        .allSatisfy(item -> assertThat(item.phone()).isEqualTo("138****5678"))
         .extracting(StudentSummary::id)
         .contains(created.profile().id());
     assertThat(asActor(READER, () -> queries.list(0, 20, "138-0000-5678")).items())

@@ -153,8 +153,7 @@ public class StudentDirectory implements StudentQueries, StudentCommands {
                   .map(
                       row -> {
                         var school = row.get("school_id", UUID.class);
-                        return summary(
-                            row, names.get(school), !scope.sensitiveSchoolIds().contains(school));
+                        return summary(row, names.get(school));
                       });
           return new StudentPage(items, page, size, total);
         });
@@ -2018,13 +2017,13 @@ public class StudentDirectory implements StudentQueries, StudentCommands {
     return full ? value : mask.apply(value);
   }
 
-  private StudentSummary summary(Record row, String schoolName, boolean masked) {
+  private StudentSummary summary(Record row, String schoolName) {
     return new StudentSummary(
         row.get("id", UUID.class),
         row.get("student_no", String.class),
         row.get("name", String.class),
         row.get("sex", String.class),
-        masked ? Masking.phone(row.get("phone", String.class)) : row.get("phone", String.class),
+        Masking.phone(row.get("phone", String.class)),
         row.get("school_id", UUID.class),
         schoolName,
         row.get("campus_id", UUID.class),
@@ -2032,7 +2031,7 @@ public class StudentDirectory implements StudentQueries, StudentCommands {
         row.get("status", String.class),
         row.get("version", Long.class),
         row.get("contact_count", Integer.class),
-        masked,
+        true,
         row.get("review_status", String.class),
         row.get("review_version", Long.class));
   }

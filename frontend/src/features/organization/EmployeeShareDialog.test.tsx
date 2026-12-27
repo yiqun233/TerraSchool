@@ -8,6 +8,7 @@ import { EmployeeShareDialog } from "./EmployeeShareDialog";
 const { get, post } = vi.hoisted(() => ({ get: vi.fn(), post: vi.fn() }));
 vi.mock("../../shared/http", () => ({
   api: { GET: get, POST: post },
+  csrf: async () => ({ headerName: "X-CSRF-TOKEN", token: "test-token" }),
 }));
 
 const employee: components["schemas"]["ResourceView"] = {
@@ -182,6 +183,10 @@ it("共享经检查确认后原请求号批量提交并刷新父视图", async (
   await user.click(screen.getByRole("button", { name: "确认添加共享" }));
 
   await waitFor(() => expect(onSaved).toHaveBeenCalledOnce());
+  expect(post.mock.calls.map(([, options]) => options.headers)).toEqual([
+    { "X-CSRF-TOKEN": "test-token" },
+    { "X-CSRF-TOKEN": "test-token" },
+  ]);
   const batch = post.mock.calls.find(([path]) =>
     String(path).endsWith("/batch"),
   );

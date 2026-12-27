@@ -1,4 +1,5 @@
 import { useEffect, useState } from "react";
+import { PrivateValue } from "./PrivateValue";
 import {
   Alert,
   Button,
@@ -212,11 +213,19 @@ export function StudentPortalPanel({
             dataIndex: "relation",
             render: (relation: string) => RELATION_LABELS[relation] ?? relation,
           },
-          { title: "电话", dataIndex: "phone" },
+          {
+            title: "电话",
+            dataIndex: "phone",
+            render: (value?: string) => (
+              <PrivateValue label="家长电话" value={value} />
+            ),
+          },
           {
             title: "邮箱",
             dataIndex: "email",
-            render: (v: string | null) => v ?? "—",
+            render: (value?: string) => (
+              <PrivateValue label="家长邮箱" value={value} />
+            ),
           },
           {
             title: "主联系人",

@@ -1,4 +1,5 @@
 import { useSchoolId } from "../../app/school";
+import { useSession } from "../../app/session";
 import { useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import {
@@ -50,6 +51,7 @@ export function PeriodManager({
   onUnauthorized: () => void;
 }) {
   const [schoolId, setSchoolId, globalSchool] = useSchoolId();
+  const { session } = useSession();
   const [year, setYear] = useState(String(YEAR));
   const [target, setTarget] = useState<{
     period: PeriodView;
@@ -257,7 +259,7 @@ export function PeriodManager({
     <Page>
       <PageHeader
         title="财务期间"
-        description="按自然月锁定资金与消费事实。锁定后该月收款、分配、释放、退课时、现金退款与课次关闭都不可写入；解锁需重新确认。"
+        description="按自然月锁定资金与消费事实。锁定后该月收款、分配、释放、退课时、现金退款与课次关闭都不可写入。解锁须由另一名有解锁权限的人员办理。"
         actions={
           <Space>
             <Button
@@ -385,11 +387,14 @@ export function PeriodManager({
               title: "操作",
               key: "actions",
               render: (_: unknown, period: PeriodView) =>
-                (
-                  period.status === "LOCKED"
-                    ? school?.canUnlock
-                    : school?.canLock
-                ) ? (
+                period.status === "LOCKED" &&
+                period.lockedBy === session.accountId ? (
+                  "本人锁定，请由其他授权人员解锁"
+                ) : (
+                    period.status === "LOCKED"
+                      ? school?.canUnlock
+                      : school?.canLock
+                  ) ? (
                   <Button
                     size="small"
                     danger={period.status !== "LOCKED"}

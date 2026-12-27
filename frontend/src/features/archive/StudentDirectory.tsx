@@ -1,4 +1,5 @@
 import { usePageActions } from "../../app/session";
+import { PrivateValue } from "./PrivateValue";
 import { EmbeddedServiceRecords } from "../service-records/EmbeddedServiceRecords";
 import { StudentReviewDialog } from "./StudentReviewDialog";
 import { REVIEW_LABEL } from "./reviewLabels";
@@ -1120,6 +1121,7 @@ export function StudentDirectory({
       ) : null}
       {detailId ? (
         <StudentDetail
+          key={detailId}
           id={detailId}
           canMaintain={!!capabilities.data.canMaintain}
           canAssign={!!capabilities.data.canAssign}
@@ -2198,25 +2200,41 @@ export function StudentDetail({
               {SEX_LABEL[detail.data.sex ?? ""] ?? "—"}
             </Descriptions.Item>
             <Descriptions.Item label="出生日期">
-              {detail.data.birthday ?? "—"}
+              <PrivateValue
+                label="出生日期"
+                value={detail.data.birthday}
+                masked={maskedFields.includes("STUDENT_BIRTHDAY")}
+              />
               {detail.data.maskedFields?.includes("STUDENT_BIRTHDAY") ? (
                 <Tag>无字段权限</Tag>
               ) : null}
             </Descriptions.Item>
             <Descriptions.Item label="证件号">
-              {detail.data.certCode ?? "—"}
+              <PrivateValue
+                label="证件号"
+                value={detail.data.certCode}
+                masked={maskedFields.includes("STUDENT_CERT")}
+              />
               {detail.data.maskedFields?.includes("STUDENT_CERT") ? (
                 <Tag>无字段权限</Tag>
               ) : null}
             </Descriptions.Item>
             <Descriptions.Item label="电话">
-              {detail.data.phone ?? "—"}
+              <PrivateValue
+                label="学员电话"
+                value={detail.data.phone}
+                masked={maskedFields.includes("STUDENT_PHONE")}
+              />
               {detail.data.maskedFields?.includes("STUDENT_PHONE") ? (
                 <Tag>无字段权限</Tag>
               ) : null}
             </Descriptions.Item>
             <Descriptions.Item label="邮箱">
-              {detail.data.email ?? "—"}
+              <PrivateValue
+                label="学员邮箱"
+                value={detail.data.email}
+                masked={maskedFields.includes("STUDENT_EMAIL")}
+              />
               {detail.data.maskedFields?.includes("STUDENT_EMAIL") ? (
                 <Tag>无字段权限</Tag>
               ) : null}
@@ -2330,7 +2348,17 @@ export function StudentDetail({
                 render: (relation: string) =>
                   RELATION_LABEL[relation] ?? relation,
               },
-              { title: "电话", dataIndex: "phone" },
+              {
+                title: "电话",
+                dataIndex: "phone",
+                render: (value?: string) => (
+                  <PrivateValue
+                    label="联系人电话"
+                    value={value}
+                    masked={maskedFields.includes("CONTACT_PHONE")}
+                  />
+                ),
+              },
               {
                 title: "主要联系人",
                 dataIndex: "primary",

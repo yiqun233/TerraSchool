@@ -29,6 +29,28 @@ function renderWithQuery(ui: React.ReactNode) {
   }
   return render(ui, { wrapper: Wrapper });
 }
+it("撤销账号需要核对登录名，取消时不提交", async () => {
+  const user = userEvent.setup();
+  post.mockResolvedValueOnce({ response: { ok: true } });
+  renderWithQuery(
+    <AccountEditForm
+      account={{ id: "account", login: "qa-user", active: true, version: 4 }}
+      onBusy={vi.fn()}
+      onSaved={vi.fn()}
+    />,
+  );
+  const revoke = screen.getByRole("button", { name: "撤销账号" });
+  await user.click(revoke);
+  await screen.findByText("确认撤销账号“qa-user”？");
+  await user.click(screen.getByRole("button", { name: /取\s*消/ }));
+  expect(post).not.toHaveBeenCalled();
+  await user.click(revoke);
+  await user.click(await screen.findByRole("button", { name: "确认撤销" }));
+  await waitFor(() => expect(post).toHaveBeenCalledTimes(1));
+  expect(post.mock.calls[0][0]).toBe(
+    "/api/authorization/account-lifecycle/{id}/revoke",
+  );
+});
 it("账号创建结果不确定时清空密码并禁止直接重复创建", async () => {
   const user = userEvent.setup();
   post.mockRejectedValue(new Error("network"));

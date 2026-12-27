@@ -46,12 +46,14 @@ export function BusinessAttachmentButton({
   ownerId,
   onUnauthorized,
   buttonLabel,
+  canDownload = true,
   title: titleOverride,
 }: {
   kind: AttachmentKind;
   ownerId: string;
   onUnauthorized?: () => void;
   buttonLabel?: string;
+  canDownload?: boolean;
   title?: string;
 }) {
   const [open, setOpen] = useState(false);
@@ -353,7 +355,7 @@ export function BusinessAttachmentButton({
               title: "操作",
               render: (_: unknown, attachment: Attachment) => (
                 <Space wrap>
-                  {attachment.status !== "REMOVED" ? (
+                  {attachment.status !== "REMOVED" && canDownload ? (
                     <Button
                       size="small"
                       type="link"
@@ -363,6 +365,8 @@ export function BusinessAttachmentButton({
                     >
                       预览 / 下载
                     </Button>
+                  ) : attachment.status !== "REMOVED" ? (
+                    <span>无预览及下载权限</span>
                   ) : null}
                   {attachment.status === "ACTIVE" ? (
                     <>

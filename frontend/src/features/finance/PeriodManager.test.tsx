@@ -10,6 +10,9 @@ const { get, post, csrf } = vi.hoisted(() => ({
   csrf: vi.fn(),
 }));
 vi.mock("../../shared/http", () => ({ api: { GET: get, POST: post }, csrf }));
+vi.mock("../../app/session", () => ({
+  useSession: () => ({ session: { accountId: "current" } }),
+}));
 
 const capabilities = {
   canRead: true,
@@ -45,6 +48,14 @@ it("列出十二个月并按状态标注，锁定月份显示解锁按钮", asyn
             period: "2026-01",
             status: "LOCKED",
             reason: "月末结账",
+            lockedBy: "other",
+            version: 1,
+          },
+          {
+            schoolId: "school-1",
+            period: "2026-03",
+            status: "LOCKED",
+            lockedBy: "current",
             version: 1,
           },
           {
@@ -72,11 +83,12 @@ it("列出十二个月并按状态标注，锁定月份显示解锁按钮", asyn
   });
   renderWithClient(<PeriodManager onUnauthorized={vi.fn()} />);
   expect(await screen.findByText("2026-01")).toBeTruthy();
-  expect(screen.getByText("已锁定")).toBeTruthy();
+  expect(screen.getAllByText("已锁定")).toHaveLength(2);
+  expect(screen.getByText("本人锁定，请由其他授权人员解锁")).toBeTruthy();
   expect(screen.getByText("开放")).toBeTruthy();
   expect(screen.getByRole("button", { name: /解\s*锁/ })).toBeTruthy();
   expect(screen.getByRole("button", { name: /锁\s*定/ })).toBeTruthy();
-  expect(screen.getByText(/已锁定 1 个月/)).toBeTruthy();
+  expect(screen.getByText(/已锁定 2 个月/)).toBeTruthy();
 });
 
 it("对账卡片显示累计平衡式分项和差额", async () => {
