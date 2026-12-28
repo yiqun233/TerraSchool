@@ -986,6 +986,7 @@ export function EnrollmentDetail({
                 receipts.isSuccess &&
                 outstanding.isSuccess && (
                   <AllocateAction
+                    active={detail.data.status === "ACTIVE"}
                     enrollmentId={id}
                     outstanding={outstanding.data ?? null}
                     receipts={available}
@@ -1199,7 +1200,7 @@ export function EnrollmentDetail({
           {readPromotions && (
             <Card
               size="small"
-              title={`已用优惠：${redemptions.isSuccess ? redemptionTotal : "—"}（剩余应收 ${detail.data.netAmount ?? "—"}）`}
+              title={`已用优惠：${redemptions.isSuccess ? redemptionTotal : "—"}（优惠后净应收 ${detail.data.netAmount ?? "—"}）`}
               style={{ marginTop: 16 }}
             >
               <QueryContent
@@ -1321,8 +1322,8 @@ export function EnrollmentDetail({
             setError("");
             setNotice(
               result.couponCode
-                ? `券 ${result.couponCode} 已核销，优惠 ${result.discountAmount}，剩余应收 ${result.netAmount}。`
-                : `活动已核销，优惠 ${result.discountAmount}，剩余应收 ${result.netAmount}。`,
+                ? `券 ${result.couponCode} 已核销，优惠 ${result.discountAmount}，优惠后净应收 ${result.netAmount}。`
+                : `活动已核销，优惠 ${result.discountAmount}，优惠后净应收 ${result.netAmount}。`,
             );
             void detail.refetch();
             if (readFunds) void outstanding.refetch();
@@ -1486,12 +1487,14 @@ export function ClearReceiptModal({
 }
 
 export function AllocateAction({
+  active,
   enrollmentId,
   outstanding,
   receipts,
   onDone,
   onError,
 }: {
+  active: boolean;
   enrollmentId: string;
   outstanding: string | null;
   receipts: Receipt[];
@@ -1502,12 +1505,27 @@ export function AllocateAction({
   const [busy, setBusy] = useState(false);
   const [form] = Form.useForm();
 
+  const [failure, setFailure] = useState("");
+  if (!active) {
+    return (
+      <Typography.Text type="secondary">
+        报名生效后才可分配收款。
+      </Typography.Text>
+    );
+  }
+
+  function fail(message: string) {
+    setFailure(message);
+    onError(message);
+  }
+
   async function save() {
+    setFailure("");
     const values = await form.validateFields();
     setBusy(true);
     try {
       const token = await csrf();
-      const { response } = await api.POST("/api/funds/allocations", {
+      const { response, error } = await api.POST("/api/funds/allocations", {
         headers: { [token.headerName!]: token.token! },
         body: {
           receiptId: values.receiptId,
@@ -1516,17 +1534,22 @@ export function AllocateAction({
         },
       });
       if (response.status === 409) {
-        onError("超出可用收款或报名未收金额，请核对后重试。");
+        fail(
+          (error as { code?: string } | undefined)?.code ===
+            "ENROLLMENT_NOT_ACTIVE"
+            ? "报名尚未生效或状态已变化，请刷新报名详情。"
+            : "超出可用收款或报名未收金额，请核对后重试。",
+        );
         return;
       }
       if (!response.ok) {
-        onError("分配失败，请核对分配权限。");
+        fail("分配失败，请核对分配权限。");
         return;
       }
       setOpen(false);
       onDone();
     } catch {
-      onError("无法获取安全令牌或网络中断，请重试。");
+      fail("分配结果未知，请先刷新核对分配记录，避免重复分配。");
     } finally {
       setBusy(false);
     }
@@ -1544,6 +1567,7 @@ export function AllocateAction({
         mask={{ closable: !busy }}
         footer={null}
       >
+        {failure && <Alert type="error" title={failure} showIcon />}
         <Typography.Text type="secondary">
           未收金额：{outstanding ?? "—"}
         </Typography.Text>

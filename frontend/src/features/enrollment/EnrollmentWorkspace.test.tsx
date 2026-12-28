@@ -299,6 +299,21 @@ it("审核携带读取时的版本", async () => {
   expect(done).toHaveBeenCalled();
 });
 
+it("未生效报名不提供分配入口", () => {
+  renderWithClient(
+    <AllocateAction
+      active={false}
+      enrollmentId="pending"
+      outstanding="3600"
+      receipts={[]}
+      onDone={vi.fn()}
+      onError={vi.fn()}
+    />,
+  );
+  expect(screen.queryByRole("button", { name: "分配收款" })).toBeNull();
+  expect(screen.getByText("报名生效后才可分配收款。")).toBeTruthy();
+});
+
 it(
   "分配被拒时提示不覆盖权威金额，撤销收款携带版本",
   { timeout: 15000 },
@@ -309,6 +324,7 @@ it(
     const user = userEvent.setup({ pointerEventsCheck: 0 });
     renderWithClient(
       <AllocateAction
+        active
         enrollmentId="enrollment-1"
         outstanding="1000.00"
         receipts={[

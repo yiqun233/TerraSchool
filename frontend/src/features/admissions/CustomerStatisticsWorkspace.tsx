@@ -97,7 +97,7 @@ export function CustomerStatisticsWorkspace({
     <Page>
       <PageHeader
         title="客户转化统计"
-        description="按登记日期统计客户资源：登记数、有效咨询数、转学员数与转化率。统计范围与客户列表同口径，含本人与岗位范围，不含已合并客户。"
+        description="按登记日期统计客户资源：登记数、有效咨询数、转学员数与转化率。按当前授权范围汇总，未分配的公海客户可能计入统计，已合并客户不计入。"
       />
       {schools.error ? (
         <Alert

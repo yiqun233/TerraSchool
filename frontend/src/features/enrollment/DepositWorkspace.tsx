@@ -40,22 +40,22 @@ type Enrollment = components["schemas"]["EnrollmentView"];
 const PAGE_SIZE = 20;
 const STATUS_LABEL: Record<string, string> = {
   HOLD: "持有中",
-  APPLIED: "已抵扣",
-  REFUNDED: "已退款",
+  APPLIED: "已关联报名",
+  REFUNDED: "已登记退款",
 };
 const STATUS_OPTIONS = [
   { value: "HOLD", label: "持有中" },
-  { value: "APPLIED", label: "已抵扣" },
-  { value: "REFUNDED", label: "已退款" },
+  { value: "APPLIED", label: "已关联报名" },
+  { value: "REFUNDED", label: "已登记退款" },
 ];
 
 /** 定金专属错误码：共享 problems 未收录的冲突，在页面内本地补充。 */
 const DEPOSIT_PROBLEMS: Record<string, string> = {
   IDEMPOTENCY_MISMATCH: "同一请求身份对应的内容不一致，请刷新后重新填写。",
   VERSION_CONFLICT: "定金单已被更新，请刷新后重试。",
-  DEPOSIT_NOT_HOLD: "只有持有中的定金单可以抵扣或退款。",
+  DEPOSIT_NOT_HOLD: "只有持有中的定金单可以关联报名或登记退款。",
   DEPOSIT_ENROLLMENT_MISMATCH: "所选报名须与定金单同校且属于同一客户学员。",
-  DEPOSIT_ENROLLMENT_VOIDED: "所选报名已作废，不能用于抵扣。",
+  DEPOSIT_ENROLLMENT_VOIDED: "所选报名已作废，不能关联。",
   DEPOSIT_CUSTOMER_NOT_STUDENT: "客户尚未转为学员，请先完成报名建档。",
 };
 
@@ -72,7 +72,7 @@ function today() {
   return isoDate(new Date());
 }
 
-/** 定金单工作台：独立登记、到期提醒（只提示不改状态）、抵扣转报名与退款。 */
+/** 定金单工作台：独立登记、到期提醒（只提示不改状态）、关联报名与退款。 */
 export function DepositWorkspace({
   onUnauthorized,
 }: {
@@ -158,7 +158,7 @@ export function DepositWorkspace({
       <Page>
         <PageHeader
           title="定金单"
-          description="独立登记定金、到期提醒、抵扣转报名与退款。"
+          description="独立登记定金、到期提醒、关联报名与退款。"
         />
         <Panel>
           <StateBlock
@@ -176,7 +176,7 @@ export function DepositWorkspace({
       <Page>
         <PageHeader
           title="定金单"
-          description="独立登记定金、到期提醒、抵扣转报名与退款。"
+          description="独立登记定金、到期提醒、关联报名与退款。"
         />
         <Panel>
           <StateBlock
@@ -279,7 +279,7 @@ export function DepositWorkspace({
               disabled={!canMaintain}
               onClick={() => setDialog({ kind: "apply", row })}
             >
-              抵扣转报名
+              关联报名
             </Button>
             <Button
               size="small"
@@ -288,12 +288,12 @@ export function DepositWorkspace({
               disabled={!canMaintain}
               onClick={() => setDialog({ kind: "refund", row })}
             >
-              退款
+              登记退款
             </Button>
           </Space>
         ) : (
           <Typography.Text type="secondary">
-            {row.status === "APPLIED" ? "已抵扣" : "已退款"}
+            {row.status === "APPLIED" ? "已关联报名" : "已登记退款"}
           </Typography.Text>
         ),
     },
@@ -303,7 +303,7 @@ export function DepositWorkspace({
     <Page>
       <PageHeader
         title="定金单"
-        description="独立登记定金并跟踪到期；到期只提醒不自动作废，抵扣转报名或退款后归档。"
+        description="此处只登记定金去向，不改变学员余额或报名欠款。请在报名收款中核对原收款及分配记录，避免重复收款。"
         actions={
           <Space>
             <Button onClick={reload} loading={deposits.isFetching}>
@@ -697,7 +697,7 @@ function CreateDepositDialog({
           />
         </label>
         <Typography.Text type="secondary">
-          定金单先记为持有中；到期只提醒，不自动作废。抵扣转报名后进入已抵扣。
+          登记后为持有中，到期只提醒。此操作不会生成实收记录，请核对原收款凭据。
         </Typography.Text>
       </Space>
     </Modal>
@@ -740,7 +740,7 @@ function ApplyDepositDialog({
   async function save() {
     if (busy) return;
     if (!enrollmentId) {
-      setError("请选择要抵扣的报名。");
+      setError("请选择要要关联的报名。");
       return;
     }
     setBusy(true);
@@ -762,19 +762,19 @@ function ApplyDepositDialog({
       if (!response.ok) {
         setError(
           response.status >= 500
-            ? "抵扣结果暂时未知；请刷新列表确认定金单状态后再操作。"
+            ? "关联结果暂时未知；请刷新列表确认定金单状态后再操作。"
             : depositError(
                 problem,
                 response.status === 403
                   ? "没有该学校的报名维护权限。"
-                  : "抵扣失败，请核对报名与定金单是否属于同一客户学员。",
+                  : "关联失败，请核对报名与定金单是否属于同一客户学员。",
               ),
         );
         return;
       }
       onApplied();
     } catch {
-      setError("抵扣结果暂时未知；请刷新列表确认定金单状态后再操作。");
+      setError("关联结果暂时未知；请刷新列表确认定金单状态后再操作。");
     } finally {
       setBusy(false);
     }
@@ -782,7 +782,7 @@ function ApplyDepositDialog({
 
   return (
     <Modal
-      title="抵扣转报名"
+      title="关联报名"
       open
       onCancel={onCancel}
       mask={{ closable: !busy }}
@@ -792,7 +792,7 @@ function ApplyDepositDialog({
             取消
           </Button>
           <Button type="primary" loading={busy} onClick={() => void save()}>
-            确认抵扣
+            确认关联
           </Button>
         </Space>
       }
@@ -805,9 +805,9 @@ function ApplyDepositDialog({
           {row.expiresAt ?? "未设置"}
         </Typography.Paragraph>
         <label>
-          抵扣的报名
+          要关联的报名
           <Select
-            aria-label="抵扣报名"
+            aria-label="关联目标报名"
             style={{ width: "100%" }}
             showSearch
             optionFilterProp="label"
@@ -822,7 +822,7 @@ function ApplyDepositDialog({
           />
         </label>
         <Typography.Text type="secondary">
-          报名须与定金单同校，且学员来自该客户转出的学员；已作废报名不能抵扣。
+          仅关联本校该客户转出的学员，报名不可已作废。关联后请在报名详情核对原定金，按规则分配收款。此操作不会抵扣欠款。
         </Typography.Text>
         {enrollments.error ? (
           <Alert type="error" title={enrollments.error.message} showIcon />
@@ -892,7 +892,7 @@ function RefundDepositDialog({
 
   return (
     <Modal
-      title="定金退款"
+      title="登记定金退款"
       open
       onCancel={onCancel}
       mask={{ closable: !busy }}
@@ -907,7 +907,7 @@ function RefundDepositDialog({
             loading={busy}
             onClick={() => void save()}
           >
-            确认退款
+            确认登记退款
           </Button>
         </Space>
       }
@@ -931,7 +931,7 @@ function RefundDepositDialog({
           />
         </label>
         <Typography.Text type="secondary">
-          只有持有中的定金单可以退款；退款会写入报名审计，不删除原单。
+          请先核对实际退款凭据。这里只登记退款结果并写入审计，不会发起付款或变更余额。
         </Typography.Text>
       </Space>
     </Modal>
