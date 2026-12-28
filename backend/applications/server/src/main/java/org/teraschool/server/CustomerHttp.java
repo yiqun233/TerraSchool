@@ -158,6 +158,12 @@ class CustomerHttp {
     return noStore(commands.assignOwner(id, command));
   }
 
+  @PutMapping(value = "/{id}/basics", consumes = "application/json")
+  ResponseEntity<Customer> updateBasics(
+      @PathVariable UUID id, @RequestBody CustomerCommands.BasicsUpdate command) {
+    return noStore(commands.updateBasics(id, command));
+  }
+
   @PutMapping(value = "/{id}/campaign", consumes = "application/json")
   ResponseEntity<Customer> updateCampaign(
       @PathVariable UUID id, @RequestBody CustomerCommands.CustomerCampaignUpdate command) {

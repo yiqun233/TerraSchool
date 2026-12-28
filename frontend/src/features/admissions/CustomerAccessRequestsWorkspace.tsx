@@ -11,7 +11,7 @@ import {
   Tag,
   Typography,
 } from "antd";
-import { useState } from "react";
+import { useState, useEffect } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { api, csrf } from "../../shared/http";
 import type { components } from "../../shared/generated/api";
@@ -56,6 +56,13 @@ export function CustomerAccessRequestsWorkspace({
   } | null>(null);
   const [decisionReason, setDecisionReason] = useState("");
 
+  useEffect(() => {
+    setDecisionTarget(null);
+    setDecisionReason("");
+    setError("");
+    setPage(0);
+  }, [current, kind]);
+
   const list = useQuery({
     queryKey: ["customer-access-requests", current, kind, status, page],
     enabled: !!current,
@@ -79,7 +86,11 @@ export function CustomerAccessRequestsWorkspace({
         onUnauthorized();
         throw new Error("登录已失效");
       }
-      if (!response.ok || !data)
+      if (
+        !response.ok ||
+        !data ||
+        data.items?.some((row) => row.kind?.toLowerCase() !== kind)
+      )
         throw new Error("无法读取申请列表，请核对权限。");
       return data;
     },
@@ -96,7 +107,7 @@ export function CustomerAccessRequestsWorkspace({
     try {
       const token = await csrf();
       const path =
-        decisionTarget.request.kind === "transfer"
+        decisionTarget.request.kind?.toUpperCase() === "TRANSFER"
           ? "/api/admissions/customers/transfer-requests/{id}/decision"
           : "/api/admissions/customers/share-requests/{id}/decision";
       const { response } = await api.POST(path, {
@@ -132,7 +143,7 @@ export function CustomerAccessRequestsWorkspace({
     try {
       const token = await csrf();
       const path =
-        request.kind === "transfer"
+        request.kind?.toUpperCase() === "TRANSFER"
           ? "/api/admissions/customers/transfer-requests/{id}/withdraw"
           : "/api/admissions/customers/share-requests/{id}/withdraw";
       const { response } = await api.POST(path, {
@@ -234,7 +245,7 @@ export function CustomerAccessRequestsWorkspace({
               {
                 title: "目标",
                 render: (_, row) =>
-                  row.kind === "transfer"
+                  row.kind?.toUpperCase() === "TRANSFER"
                     ? (row.targetOwnerName ?? "—")
                     : (row.shareTargets ?? [])
                         .map((target) => target.name)

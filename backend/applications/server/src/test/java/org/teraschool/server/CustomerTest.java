@@ -523,6 +523,51 @@ class CustomerTest {
         .doesNotContain(poolCategoryA.id());
   }
 
+  @Test
+  void ownerEditsRequireVersionAndUniquePhone() {
+    var customer = created(A, input("资料原名", uniquePhone()));
+    var taken = uniquePhone();
+    created(A, input("已有号码", taken));
+    var change =
+        new CustomerCommands.BasicsUpdate(UUID.randomUUID(), customer.version(), "修正姓名", null);
+    assertThatThrownBy(() -> as(B, () -> commands.updateBasics(customer.id(), change)))
+        .isInstanceOf(org.springframework.security.access.AccessDeniedException.class);
+    var updated = as(A, () -> commands.updateBasics(customer.id(), change));
+    assertThat(updated.name()).isEqualTo("修正姓名");
+    assertThat(updated.maskedPhone()).isEqualTo(customer.maskedPhone());
+    assertThat(as(A, () -> commands.updateBasics(customer.id(), change))).isEqualTo(updated);
+    assertThatThrownBy(
+            () ->
+                as(
+                    A,
+                    () ->
+                        commands.updateBasics(
+                            customer.id(),
+                            new CustomerCommands.BasicsUpdate(
+                                UUID.randomUUID(), customer.version(), "旧版本", null))))
+        .isInstanceOf(CustomerConflict.class);
+    assertThatThrownBy(
+            () ->
+                as(
+                    A,
+                    () ->
+                        commands.updateBasics(
+                            customer.id(),
+                            new CustomerCommands.BasicsUpdate(
+                                UUID.randomUUID(), updated.version(), "重复", taken))))
+        .isInstanceOf(CustomerConflict.class);
+    var next = uniquePhone();
+    var changed =
+        as(
+            A,
+            () ->
+                commands.updateBasics(
+                    customer.id(),
+                    new CustomerCommands.BasicsUpdate(
+                        UUID.randomUUID(), updated.version(), updated.name(), next)));
+    assertThat(changed.maskedPhone()).isEqualTo("****" + next.substring(next.length() - 4));
+  }
+
   Customer created(UUID user, CustomerCommands.CustomerCreate command) {
     var result = as(user, () -> commands.create(command));
     assertThat(result.status()).isEqualTo("CREATED");

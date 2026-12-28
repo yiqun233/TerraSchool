@@ -20,7 +20,9 @@ public record Customer(
     long version,
     String effectiveConsultAt,
     UUID campaignId,
-    String campaignName) {
+    String campaignName,
+    boolean ownedByMe,
+    boolean sharedOnly) {
 
   public Customer {
     studentStatus = studentStatus == null ? 0 : studentStatus;

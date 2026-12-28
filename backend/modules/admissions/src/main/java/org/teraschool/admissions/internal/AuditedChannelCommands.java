@@ -161,6 +161,12 @@ class AuditedChannelCommands
   }
 
   @Override
+  public Customer updateBasics(UUID id, BasicsUpdate command) {
+    return invoke(
+        FailureAudit.Action.CUSTOMER_ASSIGN, id, () -> customers.updateBasics(id, command));
+  }
+
+  @Override
   public Customer updateCampaign(UUID id, CustomerCampaignUpdate command) {
     return invoke(
         FailureAudit.Action.CUSTOMER_ASSIGN, id, () -> customers.updateCampaign(id, command));

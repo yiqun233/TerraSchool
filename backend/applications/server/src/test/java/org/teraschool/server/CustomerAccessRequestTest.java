@@ -65,7 +65,8 @@ class CustomerAccessRequestTest {
             "CUSTOMER_PHONE_READ",
             "CUSTOMER_TRANSFER_APPLY",
             "CUSTOMER_SHARE_APPLY")) grant(A, action);
-    for (var action : List.of("CUSTOMER_READ", "CUSTOMER_PHONE_READ")) grant(B, action);
+    for (var action : List.of("CUSTOMER_READ", "CUSTOMER_PHONE_READ", "CUSTOMER_POOL_MANAGE"))
+      grant(B, action);
     for (var action : List.of("CUSTOMER_READ", "CUSTOMER_ACCESS_AUDIT")) grant(LEAD, action);
   }
 
@@ -200,6 +201,15 @@ class CustomerAccessRequestTest {
     assertThat(approved.status()).isEqualTo("APPROVED");
     assertThat(canSee(B, customer.id())).isTrue();
     assertThat(as(A, () -> accessQueries.shares(customer.id()))).hasSize(1);
+    var shared =
+        as(B, () -> queries.list(SCHOOL, 0, 100).items()).stream()
+            .filter(item -> item.id().equals(customer.id()))
+            .findFirst()
+            .orElseThrow();
+    assertThat(shared.sharedOnly()).isTrue();
+    assertThat(shared.ownedByMe()).isFalse();
+    assertThatThrownBy(() -> as(B, () -> customers.releaseToPool(customer.id(), shared.version())))
+        .isInstanceOf(org.springframework.security.access.AccessDeniedException.class);
     assertThat(as(B, () -> followupQueries.list(customer.id(), 0, 20).items())).isEmpty();
     assertThatThrownBy(
             () ->

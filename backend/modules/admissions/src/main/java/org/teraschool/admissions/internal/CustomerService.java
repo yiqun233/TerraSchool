@@ -115,6 +115,13 @@ class CustomerService implements CustomerQueries, CustomerCommands, CustomerDupl
           var poolReadSchools = poolReadable;
           var poolManageSchools = poolManageable;
           var assignmentSchools = assignmentManageable;
+          Set<UUID> shares;
+          try {
+            shares = actors.requireActionInTransaction("CUSTOMER_SHARE_APPLY").schools();
+          } catch (AccessDeniedException denied) {
+            shares = Set.of();
+          }
+          var shareSchools = shares;
           var conversionSchools = studentAssignmentSchools();
           Set<UUID> recycleSchools;
           try {
@@ -147,6 +154,7 @@ class CustomerService implements CustomerQueries, CustomerCommands, CustomerDupl
                               poolReadSchools.contains(id),
                               poolManageSchools.contains(id),
                               assignmentSchools.contains(id),
+                              shareSchools.contains(id),
                               conversionSchools.contains(id)
                                   && verified.maintainableSchoolIds().contains(id)
                                   && schools.require(id).active(),
@@ -809,7 +817,15 @@ class CustomerService implements CustomerQueries, CustomerCommands, CustomerDupl
                   page,
                   null);
           return new CustomerPage(
-              rows.stream().limit(size).map(row -> view(row, showChannel)).toList(),
+              rows.stream()
+                  .limit(size)
+                  .map(
+                      row ->
+                          view(
+                              row,
+                              showChannel,
+                              verified.accountId().equals(row.get("owner_id", UUID.class))))
+                  .toList(),
               page,
               size,
               rows.size() > size);
@@ -876,7 +892,7 @@ class CustomerService implements CustomerQueries, CustomerCommands, CustomerDupl
       CustomerActionScope poolScope) {
     var query =
         new StringBuilder(
-            "select id,school_id,name,normalized_phone,channel_id,"
+            "select id,school_id,owner_id,name,normalized_phone,channel_id,"
                 + sourceColumns("customer")
                 + PROFILE_COLUMNS
                 + ",effective_consult_at,version from admissions.customer customer"
@@ -886,7 +902,7 @@ class CustomerService implements CustomerQueries, CustomerCommands, CustomerDupl
     bindings.add(inPool);
     if (!inPool) {
       // 负责人可见范围与共享只读范围取并集：共享不改变负责人，只让被共享人能看到该客户。
-      var visible = new StringBuilder(" and (");
+      var visible = new StringBuilder();
       var visibleBindings = new ArrayList<Object>();
       if (!ownerIds.isEmpty()) {
         visible.append("owner_id in (");
@@ -894,8 +910,13 @@ class CustomerService implements CustomerQueries, CustomerCommands, CustomerDupl
         visible.append(')');
         visibleBindings.addAll(ownerIds);
         appendCustomerDataScope(visible, visibleBindings, scope, false, "customer");
-        visible.append(" or ");
+      } else {
+        visible.append("false");
       }
+      // 复用列表原有负责人和来源条件，区分独立可见与仅依靠限时共享可见。
+      query.insert("select ".length(), "(" + visible + ") is not true as shared_only,");
+      bindings.addAll(0, visibleBindings);
+      visible.insert(0, " and (").append(" or ");
       visible.append(
           "exists(select 1 from admissions.customer_share share where share.tenant_id=?"
               + " and share.customer_id=customer.id and share.employee_id=? and share.revoked_at is null"
@@ -1759,11 +1780,96 @@ class CustomerService implements CustomerQueries, CustomerCommands, CustomerDupl
                     0,
                     null,
                     command.campaignId(),
-                    campaignName),
+                    campaignName,
+                    true,
+                    false),
                 null,
                 duplicateScope);
           });
     }
+  }
+
+  @Override
+  public Customer updateBasics(UUID id, BasicsUpdate command) {
+    if (id == null
+        || command == null
+        || command.requestId() == null
+        || command.expectedVersion() == null
+        || command.expectedVersion() < 0) throw new IllegalArgumentException("客户资料请求不完整");
+    var newName = name(command.name());
+    var newPhone = command.phone() == null ? null : phone(command.phone());
+    var digest =
+        fingerprint(
+            id.toString(),
+            command.expectedVersion().toString(),
+            newName,
+            Objects.toString(newPhone, ""));
+    var scope = actors.requireResourceScope("CUSTOMER");
+    return tx.execute(
+        scope.tenantId(),
+        () -> {
+          schools.lockTenant(scope.tenantId());
+          var verified = actors.requireResourceScopeInTransaction("CUSTOMER");
+          var row = ownCustomer(verified, id, true);
+          var school = row.get("school_id", UUID.class);
+          if (!scope.accountId().equals(row.get("owner_id", UUID.class))
+              || !schools.require(school).active()
+              || !actors
+                  .requireActionInTransaction("CUSTOMER_PHONE_READ")
+                  .schools()
+                  .contains(school)) throw new AccessDeniedException("仅可维护本人负责的在用学校客户");
+          var previous =
+              sql.fetchOne(
+                  "select fingerprint from admissions.customer_basics_request where tenant_id=? and actor_id=? and request_id=?",
+                  scope.tenantId(),
+                  scope.accountId(),
+                  command.requestId());
+          if (previous != null) {
+            if (!digest.equals(previous.get("fingerprint", String.class)))
+              throw new CustomerConflict("IDEMPOTENCY_MISMATCH");
+            return view(row, canReadChannel(school));
+          }
+          if (!command.expectedVersion().equals(row.get("version", Long.class)))
+            throw new CustomerConflict("VERSION_CONFLICT");
+          var phoneValue = newPhone == null ? row.get("phone", String.class) : newPhone;
+          var normalized =
+              newPhone == null
+                  ? row.get("normalized_phone", String.class)
+                  : DuplicatePhoneNormalizer.normalize(newPhone);
+          if (newPhone != null
+              && !Objects.equals(normalized, row.get("normalized_phone"))
+              && duplicateLookup.scope(scope.tenantId(), school, normalized) != DuplicateScope.NONE)
+            throw new CustomerConflict("DUPLICATE_PHONE");
+          boolean phoneChanged = !Objects.equals(phoneValue, row.get("phone"));
+          boolean nameChanged = !Objects.equals(newName, row.get("name"));
+          if (!phoneChanged && !nameChanged) throw new IllegalArgumentException("客户资料没有变化");
+          if (sql.execute(
+                  "update admissions.customer set name=?,phone=?,normalized_phone=?,version=version+1 where id=? and owner_id=? and version=? and not in_pool and merged_into_id is null",
+                  newName,
+                  phoneValue,
+                  normalized,
+                  id,
+                  scope.accountId(),
+                  command.expectedVersion())
+              != 1) throw new CustomerConflict("VERSION_CONFLICT");
+          sql.execute(
+              "insert into admissions.customer_basics_request(id,tenant_id,actor_id,request_id,customer_id,fingerprint) values (?,?,?,?,?,?)",
+              UUID.randomUUID(),
+              scope.tenantId(),
+              scope.accountId(),
+              command.requestId(),
+              id,
+              digest);
+          auditCustomerEvent(
+              scope.tenantId(),
+              scope.accountId(),
+              school,
+              id,
+              command.requestId(),
+              "BASICS_UPDATED",
+              phoneChanged ? (nameChanged ? "姓名、电话" : "电话") : "姓名");
+          return view(ownCustomer(verified, id, true), canReadChannel(school));
+        });
   }
 
   @Override
@@ -1955,6 +2061,7 @@ class CustomerService implements CustomerQueries, CustomerCommands, CustomerDupl
             throw new AccessDeniedException("客户不存在或无公海管理权限");
           var schoolId = row.get("school_id", UUID.class);
           if (!schools.require(schoolId).active()) throw new AccessDeniedException("学校已停用");
+          checkSharedMutation(actionScope, id);
           if (!customerActionSourceScopeAllows(
               actionScope,
               schoolId,
@@ -2128,6 +2235,7 @@ class CustomerService implements CustomerQueries, CustomerCommands, CustomerDupl
           var schoolId = row.get("school_id", UUID.class);
           if (!verified.schools().contains(schoolId)) throw new AccessDeniedException("无该校客户转派权限");
           if (!schools.require(schoolId).active()) throw new AccessDeniedException("学校已停用");
+          checkSharedMutation(actionScope, id);
           if (!customerActionSourceScopeAllows(
               actionScope,
               schoolId,
@@ -2268,6 +2376,7 @@ class CustomerService implements CustomerQueries, CustomerCommands, CustomerDupl
             var customerId = row.get("id", UUID.class);
             if (!command.schoolId().equals(row.get("school_id", UUID.class)))
               throw new AccessDeniedException("批量转派客户必须属于同一所学校");
+            checkSharedMutation(actionScope, customerId);
             if (!customerActionSourceScopeAllows(
                 actionScope,
                 command.schoolId(),
@@ -2958,16 +3067,26 @@ class CustomerService implements CustomerQueries, CustomerCommands, CustomerDupl
     return row;
   }
 
+  private void checkSharedMutation(CustomerActionScope actor, UUID id) {
+    if (hasShare(actor.tenantId(), actor.accountId(), id)) {
+      ownCustomer(actors.requireResourceScopeInTransaction("CUSTOMER"), id, true);
+    }
+  }
+
   private boolean sharedWith(ResourceScope scope, UUID customerId) {
+    return hasShare(scope.tenantId(), scope.accountId(), customerId);
+  }
+
+  private boolean hasShare(UUID tenant, UUID account, UUID customerId) {
     return sql.fetchExists(
         sql.selectOne()
             .from("admissions.customer_share")
             .where(
                 "tenant_id=? and customer_id=? and employee_id=? and revoked_at is null"
                     + " and (expires_at is null or expires_at>=(now() at time zone 'Asia/Shanghai')::date)",
-                scope.tenantId(),
+                tenant,
                 customerId,
-                scope.accountId()));
+                account));
   }
 
   private boolean customerDataScopeAllows(
@@ -3191,6 +3310,17 @@ class CustomerService implements CustomerQueries, CustomerCommands, CustomerDupl
   }
 
   private Customer view(Record row, boolean showChannel) {
+    return view(
+        row,
+        showChannel,
+        row.field("owner_id") != null
+            && actors
+                .requireIdentityInTransaction()
+                .accountId()
+                .equals(row.get("owner_id", UUID.class)));
+  }
+
+  private Customer view(Record row, boolean showChannel, boolean ownedByMe) {
     var effectiveConsultAt = row.get("effective_consult_at", java.time.OffsetDateTime.class);
     return new Customer(
         row.get("id", UUID.class),
@@ -3213,7 +3343,10 @@ class CustomerService implements CustomerQueries, CustomerCommands, CustomerDupl
         row.get("version", Long.class),
         effectiveConsultAt == null ? null : effectiveConsultAt.toString(),
         row.get("campaign_id", UUID.class),
-        row.get("campaign_name", String.class));
+        row.get("campaign_name", String.class),
+        ownedByMe,
+        row.field("shared_only") != null
+            && Boolean.TRUE.equals(row.get("shared_only", Boolean.class)));
   }
 
   private String requireAvailableSource(UUID schoolId, UUID sourceCategoryId) {

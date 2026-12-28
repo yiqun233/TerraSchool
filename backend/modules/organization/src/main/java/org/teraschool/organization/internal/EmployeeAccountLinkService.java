@@ -42,13 +42,23 @@ public class EmployeeAccountLinkService {
           org.teraschool.organization.api.OrganizationQueries.EmployeeAssignmentOption>
       customerAssignmentOptions(UUID schoolId) {
     if (schoolId == null) throw new IllegalArgumentException("需要学校");
-    var actor = actors.requireAction("CUSTOMER_ASSIGN");
-    if (!actor.schools().contains(schoolId)) throw new AccessDeniedException("无该校客户转派权限");
+    // 同校候选名单可用于共享或转派。实际转派仍独立复核 CUSTOMER_ASSIGN。
+    var action =
+        actors.actionGrants().stream()
+                .anyMatch(
+                    grant ->
+                        grant.action().equals("CUSTOMER_SHARE_APPLY")
+                            && grant.schoolIds().contains(schoolId))
+            ? "CUSTOMER_SHARE_APPLY"
+            : "CUSTOMER_ASSIGN";
+    var actor = actors.requireAction(action);
+    if (!actor.schools().contains(schoolId)) throw new AccessDeniedException("无该校客户共享或转派权限");
     return tx.execute(
         actor.tenantId(),
         () -> {
-          var verified = actors.requireActionInTransaction("CUSTOMER_ASSIGN");
-          if (!verified.schools().contains(schoolId)) throw new AccessDeniedException("无该校客户转派权限");
+          var verified = actors.requireActionInTransaction(action);
+          if (!verified.schools().contains(schoolId))
+            throw new AccessDeniedException("无该校客户共享或转派权限");
           return sql.fetch(
                   "select e.account_id,e.name from organization.employee e"
                       + " join identity.account a on a.id=e.account_id and a.tenant_id=e.tenant_id"

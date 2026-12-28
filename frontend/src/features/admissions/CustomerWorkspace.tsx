@@ -1,3 +1,4 @@
+import { CustomerBasicsDialog } from "./CustomerBasicsDialog";
 import { DuplicateReviews } from "./DuplicateReviews";
 import stylesEntry from "./customerEntry.module.css";
 import { CustomerFilters } from "./CustomerFilters";
@@ -188,6 +189,7 @@ export function CustomerWorkspace({
   const conversionGuard = useRef(false);
   const [mergePrimaryId, setMergePrimaryId] = useState<string>();
   const [mergeHistoryFor, setMergeHistoryFor] = useState<string | null>(null);
+  const [basicsTarget, setBasicsTarget] = useState<Customer | null>(null);
   const [profileTarget, setProfileTarget] = useState<Customer | null>(null);
   const [shareTarget, setShareTarget] = useState<Customer | null>(null);
   const [transferTarget, setTransferTarget] = useState<Customer | null>(null);
@@ -232,6 +234,7 @@ export function CustomerWorkspace({
   });
   const visibleSchools = schools.error ? [] : (schools.data ?? []);
   const current = pending?.schoolId ?? schoolId ?? visibleSchools[0]?.id;
+  useEffect(() => setBasicsTarget(null), [current]);
   const currentSchool = visibleSchools.find((item) => item.id === current);
   const reminderDate = new Date();
   const reminderThroughOn = `${reminderDate.getFullYear()}-${String(reminderDate.getMonth() + 1).padStart(2, "0")}-${String(reminderDate.getDate()).padStart(2, "0")}`;
@@ -454,12 +457,14 @@ export function CustomerWorkspace({
     },
   });
   const currentAccountId = accountId ?? accountKey.split(":")[1] ?? "";
-  const canShare = !!grantedActions?.includes("CUSTOMER_SHARE_APPLY");
+  const canShare =
+    !!currentSchool?.shareApplicable &&
+    !!grantedActions?.includes("CUSTOMER_SHARE_APPLY");
   const canTransfer = !!grantedActions?.includes("CUSTOMER_TRANSFER_APPLY");
 
   const assignees = useQuery({
     queryKey: ["customer-assignees", current],
-    enabled: !!current && !!currentSchool?.assignmentManageable,
+    enabled: !!current && (!!currentSchool?.assignmentManageable || canShare),
     queryFn: async ({ signal }) => {
       const { data, response } = await api.GET(
         "/api/admissions/customers/assignable-employees",
@@ -1671,6 +1676,7 @@ export function CustomerWorkspace({
             rowSelection={
               currentSchool?.assignmentManageable
                 ? {
+                    getCheckboxProps: (row) => ({ disabled: row.sharedOnly }),
                     selectedRowKeys: [...selectedCustomers.keys()],
                     onChange: (_keys, selectedRows) =>
                       setSelectedCustomers(
@@ -1726,7 +1732,12 @@ export function CustomerWorkspace({
                           </Button>
                         </>
                       ) : null}
-                      {currentSchool?.poolManageable ? (
+                      {row.sharedOnly ? (
+                        <Typography.Text type="secondary">
+                          共享只读
+                        </Typography.Text>
+                      ) : null}
+                      {!row.sharedOnly && currentSchool?.poolManageable ? (
                         <Button
                           disabled={busy}
                           onClick={() =>
@@ -1740,7 +1751,8 @@ export function CustomerWorkspace({
                           转入公海
                         </Button>
                       ) : null}
-                      {currentSchool?.assignmentManageable ? (
+                      {!row.sharedOnly &&
+                      currentSchool?.assignmentManageable ? (
                         <Button
                           disabled={busy}
                           onClick={() => {
@@ -1753,7 +1765,9 @@ export function CustomerWorkspace({
                           转派负责人
                         </Button>
                       ) : null}
-                      {currentSchool?.maintainable && canReadCampaigns ? (
+                      {!row.sharedOnly &&
+                      currentSchool?.maintainable &&
+                      canReadCampaigns ? (
                         <Button
                           disabled={busy}
                           onClick={() => {
@@ -1765,7 +1779,18 @@ export function CustomerWorkspace({
                           归属活动
                         </Button>
                       ) : null}
-                      {currentSchool?.maintainable &&
+                      {row.ownedByMe &&
+                      currentSchool?.maintainable &&
+                      currentSchool.phoneReadable ? (
+                        <Button
+                          disabled={busy}
+                          onClick={() => setBasicsTarget(row)}
+                        >
+                          修改资料
+                        </Button>
+                      ) : null}
+                      {!row.sharedOnly &&
+                      currentSchool?.maintainable &&
                       currentSchool.phoneReadable ? (
                         <Button
                           disabled={busy}
@@ -1774,11 +1799,7 @@ export function CustomerWorkspace({
                           签约与在读
                         </Button>
                       ) : null}
-                      {canShare && !currentSchool?.assignmentManageable ? (
-                        <span title="没有客户转派权限，无法读取可共享人员">
-                          共享需转派权限
-                        </span>
-                      ) : canShare ? (
+                      {canShare && row.ownedByMe ? (
                         <Button
                           disabled={busy}
                           onClick={() => setShareTarget(row)}
@@ -1786,7 +1807,7 @@ export function CustomerWorkspace({
                           申请共享
                         </Button>
                       ) : null}
-                      {currentSchool?.maintainable ? (
+                      {!row.sharedOnly && currentSchool?.maintainable ? (
                         <>
                           {currentSchool.phoneReadable && canConvert ? (
                             <Button
@@ -1903,7 +1924,12 @@ export function CustomerWorkspace({
           key={followupTarget}
           customerId={followupTarget}
           accountKey={accountKey}
-          canEdit={canEdit}
+          canEdit={
+            canEdit &&
+            !rows.data?.items?.some(
+              (item) => item.id === followupTarget && item.sharedOnly,
+            )
+          }
           onClose={() => {
             setFollowupTarget(null);
             // 跟进可能改变有效咨询达成时间，关闭后一并刷新客户列表与提醒。
@@ -1950,6 +1976,22 @@ export function CustomerWorkspace({
           }}
         />
       ) : null}
+      {basicsTarget?.id &&
+      basicsTarget.schoolId === current &&
+      currentSchool?.maintainable &&
+      currentSchool.phoneReadable ? (
+        <CustomerBasicsDialog
+          key={basicsTarget.id}
+          customer={basicsTarget}
+          onUnauthorized={onUnauthorized}
+          onClose={() => setBasicsTarget(null)}
+          onSaved={() => {
+            setBasicsTarget(null);
+            setNotice("客户基础资料已保存。");
+            void client.invalidateQueries({ queryKey: ["customers", current] });
+          }}
+        />
+      ) : null}
       {profileTarget && currentSchool?.id ? (
         <CustomerProfileDialog
           key={profileTarget.id}
@@ -1964,7 +2006,7 @@ export function CustomerWorkspace({
           }}
         />
       ) : null}
-      {shareTarget ? (
+      {shareTarget && shareTarget.schoolId === current && canShare ? (
         <ShareRequestDialog
           key={shareTarget.id}
           customerId={shareTarget.id!}
@@ -1976,7 +2018,9 @@ export function CustomerWorkspace({
           onClose={() => setShareTarget(null)}
           onCreated={() => {
             setNotice("共享申请已提交，等待审批。");
-            void client.invalidateQueries({ queryKey: ["customer-requests"] });
+            void client.invalidateQueries({
+              queryKey: ["customer-access-requests"],
+            });
           }}
         />
       ) : null}
@@ -1989,7 +2033,9 @@ export function CustomerWorkspace({
           onClose={() => setTransferTarget(null)}
           onCreated={() => {
             setNotice("公转私申请已提交，等待审批。");
-            void client.invalidateQueries({ queryKey: ["customer-requests"] });
+            void client.invalidateQueries({
+              queryKey: ["customer-access-requests"],
+            });
           }}
         />
       ) : null}
@@ -2211,7 +2257,10 @@ export function CustomerWorkspace({
           onChange={setMergePrimaryId}
           style={{ width: "100%" }}
           options={(rows.data?.items ?? [])
-            .filter((item) => item.id && item.id !== mergeSource?.id)
+            .filter(
+              (item) =>
+                !item.sharedOnly && item.id && item.id !== mergeSource?.id,
+            )
             .map((item) => ({ value: item.id!, label: item.name }))}
         />
       </Modal>

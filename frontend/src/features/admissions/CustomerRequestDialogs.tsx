@@ -120,7 +120,7 @@ export function TransferRequestDialog({
   );
 }
 
-/** 把本人客户限时共享给同事；审批通过后对方可只读查看并添加跟进。 */
+/** 把本人客户限时共享给同事；审批通过后对方只获得查看权限。 */
 export function ShareRequestDialog({
   customerId,
   customerName,
@@ -171,7 +171,7 @@ export function ShareRequestDialog({
           response.status === 409
             ? "该客户已有待审批的共享申请。"
             : response.status === 403
-              ? "只有客户负责人或已被共享的人可以发起共享。"
+              ? "只有客户负责人可以发起共享。"
               : "提交失败，请稍后重试。",
         );
         return;
@@ -234,7 +234,7 @@ export function ShareRequestDialog({
           onChange={(event) => setUntil(event.target.value)}
         />
         <Typography.Text type="secondary">
-          审批通过后对方在有效期内可查看并跟进该客户；负责人或审核人可随时撤销共享。
+          审批通过后对方在有效期内可查看客户和跟进记录，不能代为新增跟进；负责人或审核人可随时撤销共享。
         </Typography.Text>
       </Space>
     </Modal>

@@ -148,6 +148,10 @@ public interface CustomerCommands {
 
   Customer assignOwner(UUID id, CustomerAssign command);
 
+  record BasicsUpdate(UUID requestId, Long expectedVersion, String name, String phone) {}
+
+  Customer updateBasics(UUID id, BasicsUpdate command);
+
   Customer updateCampaign(UUID id, CustomerCampaignUpdate command);
 
   CustomerBatchAssignResult assignOwners(CustomerBatchAssign command);

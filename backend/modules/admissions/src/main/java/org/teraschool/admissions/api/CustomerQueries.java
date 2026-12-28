@@ -12,6 +12,7 @@ public interface CustomerQueries {
       boolean poolReadable,
       boolean poolManageable,
       boolean assignmentManageable,
+      boolean shareApplicable,
       boolean canManageConversionOwner,
       boolean canManageRecyclePolicy,
       boolean canOverrideDuplicate) {}
