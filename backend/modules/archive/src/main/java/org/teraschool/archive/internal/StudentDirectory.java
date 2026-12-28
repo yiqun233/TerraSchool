@@ -403,6 +403,87 @@ public class StudentDirectory implements StudentQueries, StudentCommands {
     }
   }
 
+  @Override
+  public FieldValue studentField(UUID id, FieldRequest request) {
+    if (request == null
+        || request.fieldKey() == null
+        || !("VIEW".equals(request.operation()) || "COPY".equals(request.operation()))
+        || (request.bindingId() != null && request.contactId() != null))
+      throw new IllegalArgumentException("请选择单一字段及操作");
+    try (var trace = RequestTrace.open(RequestTrace.Source.APPLICATION)) {
+      var actor = actors.requireResourceScope("STUDENT");
+      return tx.execute(
+          actor.tenantId(),
+          () -> {
+            var scope = actors.requireResourceScopeInTransaction("STUDENT");
+            var row = requireReadable(scope, id);
+            var school = row.get("school_id", UUID.class);
+            var key = request.fieldKey();
+            if ("COPY".equals(request.operation())
+                && !actors
+                    .requireActionInTransaction("STUDENT_SENSITIVE_COPY")
+                    .schools()
+                    .contains(school)) throw new AccessDeniedException("无此学校的复制权限");
+            if (!canReadField(scope, school, key)) throw new AccessDeniedException("无字段权限");
+            String value;
+            String source;
+            if (request.bindingId() != null) {
+              if (!actors
+                      .requireActionInTransaction("STUDENT_ACCOUNT_MAINTAIN")
+                      .schools()
+                      .contains(school)
+                  || !Set.of("CONTACT_PHONE", "STUDENT_EMAIL").contains(key))
+                throw new AccessDeniedException("不能读取家长联系方式");
+              var guardian =
+                  sql.fetchOne(
+                      "select g.phone,g.email from archive.guardian_student s join archive.guardian g on g.id=s.guardian_id and g.tenant_id=s.tenant_id where s.student_id=? and s.id=? and s.unbound_at is null and g.school_id=? and g.tenant_id=?",
+                      id,
+                      request.bindingId(),
+                      school,
+                      actor.tenantId());
+              if (guardian == null) throw new AccessDeniedException("家长关系已变化");
+              value = guardian.get("CONTACT_PHONE".equals(key) ? "phone" : "email", String.class);
+              source = "GUARDIAN:" + request.bindingId();
+            } else if (request.contactId() != null) {
+              if (!"CONTACT_PHONE".equals(key)) throw new IllegalArgumentException("不支持的联系人字段");
+              value =
+                  sql.fetchOptional(
+                          "select c.phone from archive.student_contact sc join archive.contact c on c.id=sc.contact_id and c.tenant_id=sc.tenant_id where sc.tenant_id=? and sc.student_id=? and sc.contact_id=?",
+                          actor.tenantId(),
+                          id,
+                          request.contactId())
+                      .map(r -> r.get("phone", String.class))
+                      .orElse(null);
+              source = "CONTACT:" + request.contactId();
+            } else {
+              source = "STUDENT";
+              value =
+                  switch (key) {
+                    case "STUDENT_PHONE" -> row.get("phone", String.class);
+                    case "STUDENT_EMAIL" -> row.get("email", String.class);
+                    case "STUDENT_CERT" -> row.get("cert_code", String.class);
+                    case "STUDENT_BIRTHDAY" -> Objects.toString(row.get("birthday"), null);
+                    default -> throw new IllegalArgumentException("不支持的学员字段");
+                  };
+            }
+            if (value == null || value.isBlank()) throw new AccessDeniedException("字段不可用");
+            audit(
+                scope,
+                "STUDENT_SENSITIVE_READ",
+                id,
+                school,
+                request.operation()
+                    + ":"
+                    + source
+                    + ":"
+                    + key
+                    + ":"
+                    + (scope.sensitiveSchoolIds().contains(school) ? "ACTION" : "FIELD"));
+            return new FieldValue(value);
+          });
+    }
+  }
+
   private StudentProfile detailWithTrace(UUID id) {
     if (id == null) throw new IllegalArgumentException("需要学员");
     var scope = actors.requireResourceScope("STUDENT");
@@ -1641,7 +1722,7 @@ public class StudentDirectory implements StudentQueries, StudentCommands {
               phoneReadable || original.phone() == null ? input.phone() : original.phone(),
               phoneReadable || original.phoneAlt() == null ? input.phoneAlt() : original.phoneAlt(),
               emailReadable || original.email() == null ? input.email() : original.email(),
-              input.wechat(),
+              phoneReadable || original.wechat() == null ? input.wechat() : original.wechat(),
               input.primary()));
     }
     return List.copyOf(result);
@@ -1673,6 +1754,11 @@ public class StudentDirectory implements StudentQueries, StudentCommands {
 
   boolean canReadField(ResourceScope scope, UUID schoolId, String field) {
     if (fieldAccess.deniedFields(scope.accountId(), schoolId).contains(field)) return false;
+    if ("CONTACT_PHONE".equals(field)
+        && !displayOptions
+            .effective(scope.tenantId(), scope.accountId(), schoolId)
+            .choice()
+            .guardianPhoneVisible()) return false;
     return scope.sensitiveSchoolIds().contains(schoolId)
         || fieldAccess.readableFields(scope.accountId(), schoolId).contains(field);
   }
@@ -1935,7 +2021,6 @@ public class StudentDirectory implements StudentQueries, StudentCommands {
   private StudentProfile profile(ResourceScope scope, UUID studentId, Record row) {
     var schoolId = row.get("school_id", UUID.class);
     var full = scope.sensitiveSchoolIds().contains(schoolId);
-    if (full) audit(scope, "STUDENT_SENSITIVE_READ", studentId, schoolId, "");
     // 字段级授权：功能动作之外再按字段判断；STUDENT_SENSITIVE_READ 视为拥有全部字段。
     var granted = fieldAccess.readableFields(scope.accountId(), schoolId);
     var denied = fieldAccess.deniedFields(scope.accountId(), schoolId);
@@ -1953,6 +2038,19 @@ public class StudentDirectory implements StudentQueries, StudentCommands {
                 .effective(scope.tenantId(), scope.accountId(), schoolId)
                 .choice()
                 .guardianPhoneVisible();
+    var readable = new java.util.ArrayList<String>();
+    if (phoneOk) readable.add("STUDENT_PHONE");
+    if (certOk) readable.add("STUDENT_CERT");
+    if (birthdayOk) readable.add("STUDENT_BIRTHDAY");
+    if (emailOk) readable.add("STUDENT_EMAIL");
+    if (contactPhoneFull) readable.add("CONTACT_PHONE");
+    if (!readable.isEmpty())
+      audit(
+          scope,
+          "STUDENT_SENSITIVE_READ",
+          studentId,
+          schoolId,
+          (full ? "ACTION:" : "FIELD:") + String.join(",", readable));
     var maskedFields = new java.util.ArrayList<String>();
     if (!phoneOk) maskedFields.add("STUDENT_PHONE");
     if (!certOk) maskedFields.add("STUDENT_CERT");
@@ -1977,7 +2075,7 @@ public class StudentDirectory implements StudentQueries, StudentCommands {
                         masked(
                             contactPhoneFull, Masking::phone, row2.get("phone_alt", String.class)),
                         masked(emailOk, Masking::email, row2.get("email", String.class)),
-                        row2.get("wechat", String.class)));
+                        contactPhoneFull ? row2.get("wechat", String.class) : null));
     var names = schools.names(List.of(schoolId));
     var birthday = row.get("birthday", LocalDate.class);
     return new StudentProfile(

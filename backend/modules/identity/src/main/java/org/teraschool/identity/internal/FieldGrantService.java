@@ -18,8 +18,9 @@ public class FieldGrantService implements FieldAccess {
 
   @Override
   public Set<String> readableFields(UUID accountId, UUID schoolId) {
-    var allowed = new HashSet<>(grants(accountId, schoolId).allowed());
-    allowed.removeAll(grants(accountId, schoolId).denied());
+    var current = grants(accountId, schoolId);
+    var allowed = new HashSet<>(current.allowed());
+    allowed.removeAll(current.denied());
     return Set.copyOf(allowed);
   }
 

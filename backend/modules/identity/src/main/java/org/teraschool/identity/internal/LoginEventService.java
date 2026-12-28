@@ -89,15 +89,13 @@ public class LoginEventService implements LoginEventQueries, LoginEventRecorder 
           () -> {
             sql.execute(
                 "insert into identity.login_event(tenant_id,subject_type,account_id,login,succeeded,"
-                    + "failure_code,ip,user_agent) values (?,?,?,?,?,?,?,?)",
-                account.tenant(),
-                "EMPLOYEE",
-                account.id(),
-                account.login(),
+                    + "failure_code,ip,user_agent) select tenant_id,case when account_kind='STAFF' then 'EMPLOYEE' else account_kind end,id,login,?,?,?,? from identity.account where tenant_id=? and id=?",
                 succeeded,
                 succeeded ? null : failureCode,
                 normalize(ip, 64),
-                normalize(userAgent, 300));
+                normalize(userAgent, 300),
+                account.tenant(),
+                account.id());
             return null;
           });
     } catch (RuntimeException failure) {
@@ -247,7 +245,12 @@ public class LoginEventService implements LoginEventQueries, LoginEventRecorder 
             var occurredAt = row.get("occurred_at", OffsetDateTime.class);
             csv.append(CsvExport.cell(row.get("login", String.class)))
                 .append(',')
-                .append("STUDENT".equals(row.get("subject_type", String.class)) ? "学员" : "员工")
+                .append(
+                    switch (row.get("subject_type", String.class)) {
+                      case "STUDENT" -> "学员";
+                      case "GUARDIAN" -> "家长";
+                      default -> "员工";
+                    })
                 .append(',')
                 .append(succeeded ? "成功" : "失败")
                 .append(',')

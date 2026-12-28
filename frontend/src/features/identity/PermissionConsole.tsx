@@ -355,7 +355,12 @@ function ManageTab({
         保存时服务端会复核委派范围与最后一位覆盖全部学校的管理员。
       </p>
       <Space wrap>
-        <AuthorizationManager onChanged={refresh} />
+        <AuthorizationManager
+          onChanged={refresh}
+          fieldAdminId={
+            permissions?.tenantAdmin ? permissions.accountId : undefined
+          }
+        />
         <RoleAssignmentBatchDialog onChanged={refresh} />
         <RoleTemplateManager onClosed={refresh} />
         <AccountLifecycleManager onClosed={refresh} />

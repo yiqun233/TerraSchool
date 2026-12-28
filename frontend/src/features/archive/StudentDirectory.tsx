@@ -2201,6 +2201,8 @@ export function StudentDetail({
             </Descriptions.Item>
             <Descriptions.Item label="出生日期">
               <PrivateValue
+                studentId={id}
+                fieldKey="STUDENT_BIRTHDAY"
                 label="出生日期"
                 value={detail.data.birthday}
                 masked={maskedFields.includes("STUDENT_BIRTHDAY")}
@@ -2211,6 +2213,8 @@ export function StudentDetail({
             </Descriptions.Item>
             <Descriptions.Item label="证件号">
               <PrivateValue
+                studentId={id}
+                fieldKey="STUDENT_CERT"
                 label="证件号"
                 value={detail.data.certCode}
                 masked={maskedFields.includes("STUDENT_CERT")}
@@ -2221,6 +2225,8 @@ export function StudentDetail({
             </Descriptions.Item>
             <Descriptions.Item label="电话">
               <PrivateValue
+                studentId={id}
+                fieldKey="STUDENT_PHONE"
                 label="学员电话"
                 value={detail.data.phone}
                 masked={maskedFields.includes("STUDENT_PHONE")}
@@ -2231,6 +2237,8 @@ export function StudentDetail({
             </Descriptions.Item>
             <Descriptions.Item label="邮箱">
               <PrivateValue
+                studentId={id}
+                fieldKey="STUDENT_EMAIL"
                 label="学员邮箱"
                 value={detail.data.email}
                 masked={maskedFields.includes("STUDENT_EMAIL")}
@@ -2351,8 +2359,11 @@ export function StudentDetail({
               {
                 title: "电话",
                 dataIndex: "phone",
-                render: (value?: string) => (
+                render: (value: string | undefined, contact) => (
                   <PrivateValue
+                    studentId={id}
+                    fieldKey="CONTACT_PHONE"
+                    contactId={contact.id}
                     label="联系人电话"
                     value={value}
                     masked={maskedFields.includes("CONTACT_PHONE")}

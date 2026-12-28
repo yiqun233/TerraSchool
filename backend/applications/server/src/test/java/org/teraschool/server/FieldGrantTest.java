@@ -110,6 +110,31 @@ class FieldGrantTest {
   }
 
   @Test
+  void fieldReadAndCopyRequireCurrentPermissions() throws Exception {
+    var view = new StudentQueries.FieldRequest("STUDENT_PHONE", null, null, "VIEW");
+    var copy = new StudentQueries.FieldRequest("STUDENT_PHONE", null, null, "COPY");
+    assertThat(asActor(PHONE_ONLY, () -> students.studentField(STUDENT, view)).value())
+        .isEqualTo("13800001111");
+    assertThatThrownBy(() -> asActor(READER, () -> students.studentField(STUDENT, view)))
+        .isInstanceOf(org.springframework.security.access.AccessDeniedException.class);
+    assertThatThrownBy(() -> asActor(PHONE_ONLY, () -> students.studentField(STUDENT, copy)))
+        .isInstanceOf(org.springframework.security.access.AccessDeniedException.class);
+    update(
+        "insert into identity.account_permission(tenant_id,account_id,school_id,action,effect) values(?,?,?,'STUDENT_SENSITIVE_COPY','ALLOW')",
+        TENANT,
+        PHONE_ONLY,
+        SCHOOL);
+    try {
+      assertThat(asActor(PHONE_ONLY, () -> students.studentField(STUDENT, copy)).value())
+          .isEqualTo("13800001111");
+    } finally {
+      update(
+          "delete from identity.account_permission where account_id=? and action='STUDENT_SENSITIVE_COPY'",
+          PHONE_ONLY);
+    }
+  }
+
+  @Test
   void plainReaderSeesNoSensitiveFields() {
     var profile = asActor(READER, () -> students.detail(STUDENT));
     assertThat(profile.phone()).isEqualTo("138****1111");

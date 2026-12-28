@@ -45,6 +45,12 @@ public interface StudentQueries {
 
   StudentProfile detail(UUID id);
 
+  record FieldRequest(String fieldKey, UUID contactId, UUID bindingId, String operation) {}
+
+  record FieldValue(String value) {}
+
+  FieldValue studentField(UUID id, FieldRequest request);
+
   StudentCapabilities capabilities();
 
   java.util.List<org.teraschool.organization.api.OrganizationQueries.EmployeeAssignmentOption>

@@ -216,15 +216,27 @@ export function StudentPortalPanel({
           {
             title: "电话",
             dataIndex: "phone",
-            render: (value?: string) => (
-              <PrivateValue label="家长电话" value={value} />
+            render: (value: string | undefined, guardian: GuardianLinkView) => (
+              <PrivateValue
+                studentId={studentId}
+                bindingId={guardian.bindingId}
+                fieldKey="CONTACT_PHONE"
+                label="家长电话"
+                value={value}
+              />
             ),
           },
           {
             title: "邮箱",
             dataIndex: "email",
-            render: (value?: string) => (
-              <PrivateValue label="家长邮箱" value={value} />
+            render: (value: string | undefined, guardian: GuardianLinkView) => (
+              <PrivateValue
+                studentId={studentId}
+                bindingId={guardian.bindingId}
+                fieldKey="STUDENT_EMAIL"
+                label="家长邮箱"
+                value={value}
+              />
             ),
           },
           {

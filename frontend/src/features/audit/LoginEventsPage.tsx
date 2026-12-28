@@ -3,7 +3,6 @@ import { useSchoolId } from "../../app/school";
 import { useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import {
-  Alert,
   Button,
   Input,
   Segmented,
@@ -37,7 +36,7 @@ interface AuditCapabilities {
 
 interface LoginEventRow {
   id: string;
-  subjectType: "EMPLOYEE" | "STUDENT";
+  subjectType: "EMPLOYEE" | "STUDENT" | "GUARDIAN";
   accountId?: string | null;
   login: string;
   succeeded: boolean;
@@ -54,13 +53,14 @@ interface LoginEventPage {
   size: number;
 }
 
-type Subject = "EMPLOYEE" | "STUDENT";
+type Subject = "EMPLOYEE" | "STUDENT" | "GUARDIAN";
 
 const PAGE_SIZE = 20;
 
 const SUBJECT_OPTIONS = [
   { value: "EMPLOYEE", label: "员工登录" },
   { value: "STUDENT", label: "学员登录" },
+  { value: "GUARDIAN", label: "家长登录" },
 ];
 
 const RESULT_OPTIONS = [
@@ -93,7 +93,7 @@ function timeText(value: string) {
 }
 
 /**
- * 登录日志：员工端与学员端共用一张事实表。
+ * 登录日志：员工、学员和家长共用一张事实表。
  *
  * <p>登录是账号级事实，不归属某个学校；学校筛选只用于校验查看者是否有该校审计权限，
  * 不改变行过滤口径，避免把“全校”误写成“某校”。
@@ -130,7 +130,9 @@ export function LoginEventsPage({
   });
 
   const schools = capabilities.data?.schools ?? [];
-  const studentMode = subject === "STUDENT";
+  const subjectLabel = SUBJECT_OPTIONS.find(
+    (option) => option.value === subject,
+  )!.label;
 
   const invalidRange =
     !range.from || !range.to
@@ -154,14 +156,13 @@ export function LoginEventsPage({
       const query = new URLSearchParams();
       if (schoolId) query.set("schoolId", schoolId);
       if (login) query.set("login", login);
-      if (!studentMode && succeeded) query.set("succeeded", succeeded);
+      query.set("subjectType", subject);
+      if (succeeded) query.set("succeeded", succeeded);
       if (range.from) query.set("from", range.from);
       if (range.to) query.set("to", range.to);
       query.set("page", String(page));
       query.set("size", String(PAGE_SIZE));
-      const path = studentMode
-        ? "/api/audit/student-login-events"
-        : "/api/audit/login-events";
+      const path = "/api/audit/login-events";
       const response = await fetch(path + "?" + query.toString(), {
         credentials: "same-origin",
         signal,
@@ -192,19 +193,14 @@ export function LoginEventsPage({
     const query = new URLSearchParams();
     if (schoolId) query.set("schoolId", schoolId);
     if (login) query.set("login", login);
-    if (!studentMode && succeeded) query.set("succeeded", succeeded);
+    query.set("subjectType", subject);
+    if (succeeded) query.set("succeeded", succeeded);
     if (range.from) query.set("from", range.from);
     if (range.to) query.set("to", range.to);
-    const path = studentMode
-      ? "/api/audit/student-login-events/export"
-      : "/api/audit/login-events/export";
+    const path = "/api/audit/login-events/export";
     void downloadCsv(
       path + "?" + query.toString(),
-      (studentMode ? "学员登录日志-" : "员工登录日志-") +
-        range.from +
-        "-" +
-        range.to +
-        ".csv",
+      subjectLabel + "日志-" + range.from + "-" + range.to + ".csv",
     );
   }
 
@@ -212,7 +208,7 @@ export function LoginEventsPage({
     return (
       <PageState
         title="登录日志"
-        description="员工端与学员端共用同一张登录事件表。"
+        description="员工、学员和家长共用同一张登录事件表。"
         stateTitle="无法读取学校范围"
         stateHint={capabilities.error.message}
         action={
@@ -241,7 +237,8 @@ export function LoginEventsPage({
       title: "主体",
       dataIndex: "subjectType",
       width: 90,
-      render: (value: string) => (value === "STUDENT" ? "学员" : "员工"),
+      render: (value: string) =>
+        value === "STUDENT" ? "学员" : value === "GUARDIAN" ? "家长" : "员工",
     },
     {
       title: "结果",
@@ -278,7 +275,7 @@ export function LoginEventsPage({
     <Page>
       <PageHeader
         title="登录日志"
-        description="按时间倒序记录每次登录尝试的结果、失败原因与来源地址；不记录密码。学员端登录入口尚未开发，学员视图只做承接与查询。"
+        description="按员工、学员或家长查询本机构登录结果。学校选择用于核验审计权限，记录按机构归集。旧记录沿用当时登记的身份。"
         actions={
           <Space>
             <Button
@@ -295,7 +292,7 @@ export function LoginEventsPage({
                 !events.isSuccess ||
                 events.isFetching ||
                 !!invalidRange ||
-                (studentMode && total === 0)
+                total === 0
               }
             >
               导出 CSV
@@ -344,20 +341,18 @@ export function LoginEventsPage({
           }}
           enterButton="查询"
         />
-        {!studentMode ? (
-          <Select
-            aria-label="登录结果"
-            allowClear
-            placeholder="全部结果"
-            style={{ width: 130 }}
-            value={succeeded}
-            options={RESULT_OPTIONS}
-            onChange={(value) => {
-              setSucceeded(value);
-              setPage(0);
-            }}
-          />
-        ) : null}
+        <Select
+          aria-label="登录结果"
+          allowClear
+          placeholder="全部结果"
+          style={{ width: 130 }}
+          value={succeeded}
+          options={RESULT_OPTIONS}
+          onChange={(value) => {
+            setSucceeded(value);
+            setPage(0);
+          }}
+        />
         <Input
           aria-label="开始日期"
           type="date"
@@ -380,14 +375,6 @@ export function LoginEventsPage({
           }}
         />
       </Toolbar>
-      {studentMode ? (
-        <Alert
-          type="info"
-          showIcon
-          title="学员端登录尚未开通"
-          description="学员端登录入口（N02-01）尚未开发，当前没有任何学员登录数据。服务端已预留同一登录事件服务的写入点，学员端上线后无需改表；本页只承接查询，不伪造记录。"
-        />
-      ) : null}
       <QueryContent
         invalid={invalidRange}
         error={events.error}
@@ -429,9 +416,7 @@ export function LoginEventsPage({
             pagination={false}
             scroll={{ x: 1080 }}
             locale={{
-              emptyText: studentMode
-                ? "学员端尚未开通，暂无可查询的学员登录记录"
-                : "该筛选下没有登录记录",
+              emptyText: "该筛选下没有登录记录",
             }}
           />
         </Panel>

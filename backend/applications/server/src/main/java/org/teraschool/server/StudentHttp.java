@@ -24,6 +24,12 @@ class StudentHttp {
     this.formPolicy = formPolicy;
   }
 
+  @PostMapping(value = "/api/archive/students/{id}/field", consumes = "application/json")
+  StudentQueries.FieldValue studentField(
+      @PathVariable UUID id, @RequestBody StudentQueries.FieldRequest request) {
+    return queries.studentField(id, request);
+  }
+
   @GetMapping("/api/archive/capabilities")
   StudentCapabilities capabilities() {
     return queries.capabilities();

@@ -11,8 +11,8 @@ import java.util.UUID;
  * <p>登录是“账号级”事实，事件本身不带学校归属，因此行过滤只有租户边界；传入的学校只用于校验查看者确实持有该学校的审计授权。
  */
 public interface LoginEventQueries {
-  /** 主体类型；学员端尚未开通，目前只有员工端会写入 EMPLOYEE。 */
-  List<String> SUBJECT_TYPES = List.of("EMPLOYEE", "STUDENT");
+  /** 以登录当时的账号身份区分员工、学员和家长。 */
+  List<String> SUBJECT_TYPES = List.of("EMPLOYEE", "STUDENT", "GUARDIAN");
 
   /** 单页上限；导出走 CSV 并受同步行数边界约束。 */
   int MAX_PAGE_SIZE = 200;

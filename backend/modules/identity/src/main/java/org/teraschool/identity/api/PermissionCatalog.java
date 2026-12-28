@@ -233,6 +233,14 @@ public final class PermissionCatalog {
               Scope.SCHOOL,
               Risk.SENSITIVE),
           new Action(
+              "STUDENT_SENSITIVE_COPY",
+              "学员档案",
+              "学员敏感字段复制",
+              "仅允许复制本校已获明文查看权限的单个字段，不含导出和打印",
+              List.of("学员档案"),
+              Scope.SCHOOL,
+              Risk.SENSITIVE),
+          new Action(
               "STUDENT_ASSIGN",
               "学员档案",
               "学员负责人分派",
@@ -1702,6 +1710,7 @@ public final class PermissionCatalog {
   /** 明确不随建校铺开的按学校动作；租户级动作不随学校生效，不在此列。 */
   public static final Set<String> SCHOOL_PROVISION_EXCLUDED =
       Set.of(
+          "STUDENT_SENSITIVE_COPY",
           "APPROVAL_CONFIG_REVIEW",
           "APPROVAL_CONFIG_PUBLISH",
           "APPROVAL_AUDIT_EXPORT",

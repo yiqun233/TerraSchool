@@ -530,13 +530,26 @@ public class StudentPortalAccountsService implements StudentPortalAccounts {
   private GuardianLinkView guardianLink(ResourceScope scope, Record row) {
     var school = row.get("school_id", UUID.class);
     var boundAt = row.get("bound_at", java.time.OffsetDateTime.class);
+    var phone =
+        access.readable(scope, school, "CONTACT_PHONE") ? row.get("phone", String.class) : null;
+    var email =
+        access.readable(scope, school, "STUDENT_EMAIL") ? row.get("email", String.class) : null;
+    if (phone != null || email != null)
+      access.audit(
+          scope,
+          "STUDENT_SENSITIVE_READ",
+          row.get("guardian_id", UUID.class),
+          school,
+          "GUARDIAN:"
+              + (phone != null ? "CONTACT_PHONE" : "")
+              + (email != null ? ",STUDENT_EMAIL" : ""));
     return new GuardianLinkView(
         row.get("binding_id", UUID.class),
         row.get("guardian_id", UUID.class),
         row.get("name", String.class),
         row.get("relation", String.class),
-        access.readable(scope, school, "CONTACT_PHONE") ? row.get("phone", String.class) : null,
-        access.readable(scope, school, "STUDENT_EMAIL") ? row.get("email", String.class) : null,
+        phone,
+        email,
         Boolean.TRUE.equals(row.get("is_primary", Boolean.class)),
         row.get("account_id", UUID.class),
         row.get("login", String.class),

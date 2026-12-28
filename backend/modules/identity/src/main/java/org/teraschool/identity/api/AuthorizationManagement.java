@@ -133,7 +133,17 @@ public interface AuthorizationManagement {
     }
   }
 
-  record Replacement(Long expectedVersion, List<Rule> rules, List<Assignment> assignments) {}
+  record StudentFieldRule(UUID schoolId, String fieldKey, String effect) {}
+
+  record Replacement(
+      Long expectedVersion,
+      List<Rule> rules,
+      List<Assignment> assignments,
+      List<StudentFieldRule> studentFields) {
+    public Replacement(Long expectedVersion, List<Rule> rules, List<Assignment> assignments) {
+      this(expectedVersion, rules, assignments, null);
+    }
+  }
 
   record AccountAuthorization(
       UUID accountId,
@@ -144,7 +154,8 @@ public interface AuthorizationManagement {
       List<Assignment> assignments,
       CurrentPermissions effective,
       List<Option> schoolLabels,
-      List<RoleOption> roleLabels) {}
+      List<RoleOption> roleLabels,
+      List<StudentFieldRule> studentFields) {}
 
   List<Option> accounts(String search);
 

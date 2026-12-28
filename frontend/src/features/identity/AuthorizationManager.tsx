@@ -57,7 +57,21 @@ function roleOptions(...lists: (RoleOption[] | undefined)[]) {
 }
 
 /** 独立管理窗口；选择账号后才加载规则，服务端负责真正的委派和最后管理员判断。 */
-export function AuthorizationManager({ onChanged }: { onChanged: () => void }) {
+const studentFieldOptions = [
+  { value: "STUDENT_PHONE", label: "学员电话" },
+  { value: "CONTACT_PHONE", label: "联系人及家长电话" },
+  { value: "STUDENT_EMAIL", label: "学员及家长邮箱" },
+  { value: "STUDENT_BIRTHDAY", label: "完整生日" },
+  { value: "STUDENT_CERT", label: "证件号" },
+];
+
+export function AuthorizationManager({
+  onChanged,
+  fieldAdminId,
+}: {
+  onChanged: () => void;
+  fieldAdminId?: string;
+}) {
   const [open, setOpen] = useState(false);
   const [accountId, setAccountId] = useState<string>();
   const [accountSearch, setAccountSearch] = useState("");
@@ -182,6 +196,7 @@ export function AuthorizationManager({ onChanged }: { onChanged: () => void }) {
         ) : null}
         {accountId && account.data && !account.isFetching && !account.error ? (
           <AuthorizationForm
+            canEditFields={!!fieldAdminId && fieldAdminId !== accountId}
             key={`${accountId}:${account.data.version}`}
             account={account.data}
             actions={actionOptionGroups(catalog.data ?? [])}
@@ -202,6 +217,7 @@ export function AuthorizationManager({ onChanged }: { onChanged: () => void }) {
 }
 
 export function AuthorizationForm({
+  canEditFields = false,
   account,
   actions,
   schools,
@@ -211,6 +227,7 @@ export function AuthorizationForm({
   onBusy,
   onSaved,
 }: {
+  canEditFields?: boolean;
   account: Account;
   /** 由服务端动作目录生成的分组选项；不在这里再维护一份动作清单。 */
   actions: ReturnType<typeof actionOptionGroups>;
@@ -272,6 +289,9 @@ export function AuthorizationForm({
                 rule.schoolId === functional ? undefined : rule.schoolId,
             })),
             assignments: values.assignments ?? [],
+            ...(canEditFields
+              ? { studentFields: values.studentFields ?? [] }
+              : {}),
           },
         },
       );
@@ -326,6 +346,9 @@ export function AuthorizationForm({
                 rule.schoolId === functional ? undefined : rule.schoolId,
             })),
             assignments: values.assignments ?? [],
+            ...(canEditFields
+              ? { studentFields: values.studentFields ?? [] }
+              : {}),
           },
         },
       );
@@ -379,6 +402,7 @@ export function AuthorizationForm({
           schoolId: rule.schoolId ?? functional,
         })),
         assignments: account.assignments ?? [],
+        studentFields: account.studentFields ?? [],
       }}
       onValuesChange={() => {
         setDraftRevision((revision) => revision + 1);
@@ -495,6 +519,73 @@ export function AuthorizationForm({
           </>
         )}
       </Form.List>
+      <Typography.Title level={5}>学员档案字段例外</Typography.Title>
+      <p>
+        只对所选学校内可访问的学员生效。显式拒绝优先，移除例外后恢复原权限。不会授予学校范围或导出、打印权限。
+      </p>
+      {!canEditFields && <p>仅机构管理员可修改其他账号的字段例外。</p>}
+      <Form.List name="studentFields">
+        {(fields, { add, remove }) => (
+          <>
+            {fields.map((field) => (
+              <Space wrap key={field.key} align="start">
+                <Form.Item
+                  name={[field.name, "schoolId"]}
+                  rules={[{ required: true, message: "请选择学校" }]}
+                >
+                  <Select
+                    aria-label="字段学校"
+                    placeholder="选择学校"
+                    style={{ width: 220 }}
+                    options={schools}
+                    disabled={!canEditFields}
+                    showSearch={{
+                      filterOption: false,
+                      onSearch: onSchoolSearch,
+                    }}
+                  />
+                </Form.Item>
+                <Form.Item
+                  name={[field.name, "fieldKey"]}
+                  rules={[{ required: true, message: "请选择字段" }]}
+                >
+                  <Select
+                    aria-label="档案字段"
+                    placeholder="选择字段"
+                    style={{ width: 180 }}
+                    options={studentFieldOptions}
+                    disabled={!canEditFields}
+                  />
+                </Form.Item>
+                <Form.Item
+                  name={[field.name, "effect"]}
+                  rules={[{ required: true, message: "请选择效果" }]}
+                >
+                  <Select
+                    aria-label="字段效果"
+                    style={{ width: 108 }}
+                    options={effects}
+                    disabled={!canEditFields}
+                  />
+                </Form.Item>
+                {canEditFields && (
+                  <Button onClick={() => remove(field.name)}>
+                    移除字段例外
+                  </Button>
+                )}
+              </Space>
+            ))}
+            {canEditFields && (
+              <Button
+                disabled={fields.length >= 200}
+                onClick={() => add({ effect: "DENY" })}
+              >
+                添加字段例外
+              </Button>
+            )}
+          </>
+        )}
+      </Form.List>
       <Typography.Title level={5}>学校角色分配</Typography.Title>
       <Form.List name="assignments">
         {(fields, { add, remove }) => (
@@ -548,6 +639,30 @@ export function AuthorizationForm({
           </>
         )}
       </Form.List>
+      {preview && canEditFields && (
+        <Alert
+          type="warning"
+          showIcon
+          title="保存后的字段例外"
+          description={
+            (
+              form.getFieldValue(
+                "studentFields",
+              ) as Replacement["studentFields"]
+            )
+              ?.map((rule) =>
+                [
+                  schools.find((x) => x.value === rule.schoolId)?.label ??
+                    rule.schoolId,
+                  studentFieldOptions.find((x) => x.value === rule.fieldKey)
+                    ?.label,
+                  rule.effect === "DENY" ? "拒绝" : "允许",
+                ].join(" · "),
+              )
+              .join("，") || "无例外，沿用原有动作及学校范围。"
+          }
+        />
+      )}
       {preview ? (
         <section aria-label="保存后权限预览" style={{ marginTop: 24 }}>
           <Typography.Title level={5}>保存后有效权限与来源</Typography.Title>

@@ -339,7 +339,18 @@ public class AccountAuthorizations implements AuthorizationEligibility {
                         r.get("action", String.class),
                         r.get("school_id", UUID.class),
                         r.get("effect", String.class)));
+    var fields =
+        sql.fetch(
+                "select school_id,field_key,effect from identity.field_grant where account_id=? order by school_id,field_key",
+                id)
+            .map(
+                r ->
+                    new StudentFieldRule(
+                        r.get("school_id", UUID.class),
+                        r.get("field_key", String.class),
+                        r.get("effect", String.class)));
     var schoolIds = new HashSet<UUID>();
+    fields.stream().map(StudentFieldRule::schoolId).forEach(schoolIds::add);
     rules.stream().map(Rule::schoolId).filter(Objects::nonNull).forEach(schoolIds::add);
     assignments.stream().map(Assignment::schoolId).forEach(schoolIds::add);
     var roleIds =
@@ -384,14 +395,17 @@ public class AccountAuthorizations implements AuthorizationEligibility {
             row.get("password_change_required", Boolean.class),
             active && tenantAdmin ? tenantSchoolIds(tenant) : Set.of()),
         schoolLabels,
-        roleLabels);
+        roleLabels,
+        fields);
   }
 
   void boundary(CurrentPermissions actor, AccountAuthorization target) {
     var scope = actor.manageableSchoolIds();
     var p = target.effective();
     // 同时检查原始配置和最终权限：即使DENY暂时遮住外校ALLOW，也不交给局部管理员改动。
-    if (target.rules().stream().anyMatch(r -> r.schoolId() != null && !scope.contains(r.schoolId()))
+    if (target.studentFields().stream().anyMatch(f -> !scope.contains(f.schoolId()))
+        || target.rules().stream()
+            .anyMatch(r -> r.schoolId() != null && !scope.contains(r.schoolId()))
         || target.assignments().stream().anyMatch(r -> !scope.contains(r.schoolId()))
         || !scope.containsAll(p.readableSchoolIds())
         || !scope.containsAll(p.maintainableSchoolIds())
@@ -453,6 +467,29 @@ public class AccountAuthorizations implements AuthorizationEligibility {
   private Map<UUID, RoleDefinition> validateReplacement(
       CurrentPermissions actor, AccountAuthorization before, Replacement input) {
     validate(input);
+    if (input.studentFields() != null) {
+      if (input.studentFields().size() > 200) throw new IllegalArgumentException("字段规则过多");
+      var keys = new HashSet<String>();
+      for (var field : input.studentFields()) {
+        if (field == null
+            || field.schoolId() == null
+            || !Set.of(
+                    "STUDENT_PHONE",
+                    "STUDENT_EMAIL",
+                    "STUDENT_BIRTHDAY",
+                    "STUDENT_CERT",
+                    "CONTACT_PHONE")
+                .contains(Objects.toString(field.fieldKey(), ""))
+            || !Set.of("ALLOW", "DENY").contains(Objects.toString(field.effect(), ""))
+            || !keys.add(field.schoolId() + ":" + field.fieldKey()))
+          throw new IllegalArgumentException("字段授权无效或重复");
+        if (!actor.manageableSchoolIds().contains(field.schoolId()))
+          throw new AccessDeniedException("字段超出学校范围");
+      }
+      if (!new HashSet<>(input.studentFields()).equals(new HashSet<>(before.studentFields()))
+          && (actor.accountId().equals(before.accountId()) || !actor.tenantAdmin()))
+        throw new AccessDeniedException("仅机构管理员可变更其他账号的字段例外");
+    }
     if (before.version() != input.expectedVersion())
       throw new AuthorizationConflict("AUTHORIZATION_VERSION_CONFLICT");
     // 防止老客户端在全量保存时把临时增权静默变为永久授权。
@@ -665,7 +702,13 @@ public class AccountAuthorizations implements AuthorizationEligibility {
   JSONB auditRules(AccountAuthorization value) {
     return JSONB.valueOf(
         json.writeValueAsString(
-            Map.of("rules", value.rules(), "assignments", value.assignments())));
+            Map.of(
+                "rules",
+                value.rules(),
+                "assignments",
+                value.assignments(),
+                "studentFields",
+                value.studentFields())));
   }
 
   boolean hasFullAdministrator() {
@@ -733,6 +776,22 @@ public class AccountAuthorizations implements AuthorizationEligibility {
           for (var m : input.assignments())
             assignmentInsert.bind(actor.tenantId(), id, m.roleId(), m.schoolId());
           if (!input.assignments().isEmpty()) assignmentInsert.execute();
+          if (input.studentFields() != null
+              && !new HashSet<>(input.studentFields())
+                  .equals(new HashSet<>(before.studentFields()))) {
+            sql.execute(
+                "delete from identity.field_grant where tenant_id=? and account_id=?",
+                actor.tenantId(),
+                id);
+            for (var field : input.studentFields())
+              sql.execute(
+                  "insert into identity.field_grant(tenant_id,account_id,school_id,field_key,effect) values(?,?,?,?,?)",
+                  actor.tenantId(),
+                  id,
+                  field.schoolId(),
+                  field.fieldKey(),
+                  field.effect());
+          }
           if (sql.execute(
                   "update identity.account set authorization_version=authorization_version+1 where id=? and authorization_version=?",
                   id,

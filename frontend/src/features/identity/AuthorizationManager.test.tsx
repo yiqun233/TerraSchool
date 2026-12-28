@@ -223,3 +223,33 @@ it("把支援截止时间按本地时区转换并连同授权原因提交预览"
     reason: "校区代班",
   });
 });
+
+it("字段例外参与预览，移除例外后重新核对才能保存", async () => {
+  const user = userEvent.setup();
+  const rule = {
+    schoolId: "school-a",
+    fieldKey: "CONTACT_PHONE",
+    effect: "DENY",
+  };
+  post.mockResolvedValueOnce(successfulPreview());
+  const { props, rerender } = editor();
+  expect(screen.queryByText("添加字段例外")).toBeNull();
+  rerender(
+    <AuthorizationForm
+      key="fields"
+      {...props}
+      canEditFields
+      schools={[{ value: "school-a", label: "甲校" }]}
+      account={{ ...account, studentFields: [rule] }}
+    />,
+  );
+  await user.click(screen.getByRole("button", { name: "预览保存后权限" }));
+  await screen.findByText("保存后的字段例外");
+  expect(post.mock.calls[0][1].body.studentFields).toEqual([rule]);
+  await user.click(screen.getByText("移除字段例外"));
+  expect(screen.queryByText("保存后的字段例外")).toBeNull();
+  expect(
+    (screen.getByText("保存整套授权").closest("button") as HTMLButtonElement)
+      .disabled,
+  ).toBe(true);
+});

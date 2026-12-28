@@ -93,6 +93,41 @@ class AuthorizationManagementTest {
   }
 
   @Test
+  void fieldRulesRequireIndependentAdminAndPreserveLegacyWrites() throws Exception {
+    var field = new StudentFieldRule(a, "CONTACT_PHONE", "DENY");
+    var cmd = new Replacement(0L, List.of(), List.of(), List.of(field));
+    assertThatThrownBy(() -> service.replace(target, cmd))
+        .isInstanceOf(AccessDeniedException.class);
+    update("update identity.account set tenant_admin=true where id=?", root);
+    assertThatThrownBy(() -> service.preview(root, cmd)).isInstanceOf(AccessDeniedException.class);
+    assertThatThrownBy(
+            () ->
+                service.replace(
+                    target, new Replacement(0L, List.of(), List.of(), List.of(field, field))))
+        .isInstanceOf(IllegalArgumentException.class);
+    assertThatThrownBy(
+            () ->
+                service.replace(
+                    target,
+                    new Replacement(
+                        0L,
+                        List.of(),
+                        List.of(),
+                        List.of(new StudentFieldRule(foreignSchool, "CONTACT_PHONE", "ALLOW")))))
+        .isInstanceOf(AccessDeniedException.class);
+    service.preview(target, cmd);
+    assertThat(service.replace(target, cmd).studentFields()).containsExactly(field);
+    assertThatThrownBy(() -> service.replace(target, cmd))
+        .isInstanceOf(AuthorizationConflict.class);
+    assertThat(service.replace(target, set(1)).studentFields()).containsExactly(field);
+    assertThat(
+            service
+                .replace(target, new Replacement(2L, List.of(), List.of(), List.of()))
+                .studentFields())
+        .isEmpty();
+  }
+
+  @Test
   void campusOptionsOnlyExposeManagedSchools() throws Exception {
     var campusA = UUID.randomUUID();
     var campusB = UUID.randomUUID();

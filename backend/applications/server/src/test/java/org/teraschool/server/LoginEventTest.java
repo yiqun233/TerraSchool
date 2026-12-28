@@ -431,6 +431,26 @@ class LoginEventTest {
   }
 
   @Test
+  @Order(100)
+  void portalLoginsKeepActualSubjectOnFailureAndSuccess() throws Exception {
+    for (var kind : List.of("STUDENT", "GUARDIAN")) {
+      var id = UUID.randomUUID();
+      var name = loginName(id);
+      update(
+          "insert into identity.account(id,tenant_id,login,password_hash,account_kind) select ?,tenant_id,?,password_hash,? from identity.account where id=?",
+          id,
+          name,
+          kind,
+          EMP1);
+      assertThat(login(client(), name, "incorrect").statusCode()).isEqualTo(401);
+      assertThat(login(client(), name, EMP1_PASSWORD).statusCode()).isEqualTo(204);
+      assertThat(rows("select subject_type from identity.login_event where account_id=?", id))
+          .hasSize(2)
+          .allSatisfy(r -> assertThat(r.get("subject_type")).isEqualTo(kind));
+    }
+  }
+
+  @Test
   void tenantCodeScopesLoginAndLock() throws Exception {
     var code =
         rows("select code from identity.tenant where id=?", TENANT)
