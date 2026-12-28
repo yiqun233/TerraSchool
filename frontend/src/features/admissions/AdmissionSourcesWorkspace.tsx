@@ -676,7 +676,7 @@ export function AdmissionSourcesWorkspace({
             )
           }
           headEnd={
-            canEditSchool ? (
+            canEditSchool && categories.length > 0 ? (
               <Button
                 type="primary"
                 loading={busy}
@@ -770,7 +770,9 @@ export function AdmissionSourcesWorkspace({
             dataSource={tree.error ? [] : orderedCategories}
             pagination={false}
             locale={{
-              emptyText: "还没有来源分类。可先新增来源，再配置本校可用项。",
+              emptyText: canManageCatalog
+                ? "还没有来源分类。可先新增来源，再配置本校可用项。"
+                : "暂无来源分类，请联系有租户分类维护权限的管理员新增。",
             }}
             columns={[
               {

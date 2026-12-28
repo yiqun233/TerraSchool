@@ -233,6 +233,8 @@ it("局部学校范围可以管理本校选项但不能维护租户级分类", a
   setup();
   expect(await screen.findByText(/租户级分类仅可由拥有全部学校/)).toBeTruthy();
   expect(screen.queryByRole("button", { name: "新增分类" })).toBeNull();
+  expect(screen.queryByRole("button", { name: "保存本校可用项" })).toBeNull();
+  expect(screen.getByText(/请联系有租户分类维护权限的管理员新增/)).toBeTruthy();
 });
 
 it("移动分类前预览受影响客户数并将确认数量提交给服务端", async () => {

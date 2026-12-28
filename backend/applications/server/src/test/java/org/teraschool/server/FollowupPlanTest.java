@@ -154,6 +154,7 @@ class FollowupPlanTest {
     assertThat(all.items())
         .extracting(CustomerFollowupQueries.FollowupPlanItem::customerId)
         .containsExactly(overdue.id(), dueToday.id(), upcoming.id());
+    assertThat(all.items()).allSatisfy(item -> assertThat(item.phone()).matches("[*]{4}[0-9]{4}"));
     assertThat(all.items().get(0).overdue()).isTrue();
     assertThat(all.items().get(0).nextFollowupAt()).isEqualTo(offsetInstant(previous, 9));
 

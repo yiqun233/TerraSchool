@@ -3186,7 +3186,7 @@ class CustomerService implements CustomerQueries, CustomerCommands, CustomerDupl
     return value;
   }
 
-  private static String masked(String value) {
+  static String masked(String value) {
     return "****" + value.substring(Math.max(0, value.length() - 4));
   }
 

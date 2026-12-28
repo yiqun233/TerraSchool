@@ -323,7 +323,7 @@ class CustomerFollowupService implements CustomerFollowupQueries {
     return new FollowupPlanItem(
         row.get("id", UUID.class),
         row.get("name", String.class),
-        row.get("phone", String.class),
+        CustomerService.masked(row.get("phone", String.class)),
         row.get("owner_id", UUID.class),
         row.get("owner_name", String.class),
         next == null ? null : next.toInstant().toString(),

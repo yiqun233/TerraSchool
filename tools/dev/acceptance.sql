@@ -40,6 +40,17 @@ BEGIN
   END LOOP;
   UPDATE organization.employee SET manager_id=(SELECT id FROM organization.employee WHERE school_id=h AND name='验收课程顾问主管')
     WHERE school_id=h AND name='验收课程顾问';
+  -- 直属关系用于审批，客户看板只读范围须另行显式配置。
+  INSERT INTO identity.role_team_scope(tenant_id,role_id,school_id,resource_kind,access_level)
+    SELECT t,id,h,'CUSTOMER','READ' FROM identity.permission_role WHERE tenant_id=t AND code='START_CONSULTANT_LEAD';
+  INSERT INTO identity.role_team_member(tenant_id,role_id,school_id,resource_kind,access_level,member_account_id)
+    SELECT r.tenant_id,r.id,e.school_id,'CUSTOMER','READ',e.account_id
+    FROM identity.permission_role r
+    JOIN organization.employee e ON e.tenant_id=r.tenant_id
+    JOIN identity.account member ON member.id=e.account_id AND member.tenant_id=r.tenant_id
+    JOIN organization.employee lead_emp ON lead_emp.id=e.manager_id AND lead_emp.school_id=e.school_id
+    JOIN identity.account leader ON leader.id=lead_emp.account_id AND leader.tenant_id=r.tenant_id
+    WHERE r.code='START_CONSULTANT_LEAD' AND member.login='qa-consultant' AND leader.login='qa-consultant-lead' AND r.tenant_id=t AND e.school_id=h;
   SELECT id INTO STRICT student_id_value FROM archive.student WHERE tenant_id=t AND student_no='DEMO-0001';
   INSERT INTO identity.account(tenant_id,login,password_hash,account_kind)
     VALUES(t,'qa-student','{bcrypt}'||crypt(@@qa-student@@,gen_salt('bf',12)),'STUDENT') RETURNING id INTO a;
