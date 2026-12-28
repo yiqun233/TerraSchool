@@ -1,3 +1,4 @@
+import { TrialCustomerField } from "./TrialCustomerField";
 import { useSchoolId } from "../../app/school";
 import { useState } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
@@ -25,7 +26,6 @@ import { CustomerSchoolSelect, useCustomerSchools } from "./customerSchools";
 
 type Course = components["schemas"]["TrialCourse"];
 type Booking = components["schemas"]["TrialBooking"];
-type Customer = components["schemas"]["Customer"];
 type Sellable = components["schemas"]["SellablePrice"];
 type Campus = components["schemas"]["CampusOption"];
 
@@ -117,18 +117,7 @@ export function TrialWorkspace({
         "无法读取试听预约",
       ),
   });
-  const customers = useQuery({
-    queryKey: ["trial-customers", current],
-    enabled: canMaintain && tab === "bookings" && !!current,
-    queryFn: async ({ signal }) =>
-      checked(
-        await api.GET("/api/admissions/customers", {
-          params: { query: { schoolId: current!, page: 0, size: 100 } },
-          signal,
-        }),
-        "无法读取客户列表",
-      ),
-  });
+
   const campuses = useQuery({
     queryKey: ["trial-campuses", current],
     enabled: canMaintain && !!converting && !!current,
@@ -223,15 +212,10 @@ export function TrialWorkspace({
         title="试听体验课"
         description="维护本校试听课程，代客户预约试听并登记到课、缺席或取消；到课后可一键转为正式报名，预约单会标记为已转报名。"
       />
-      {error || bookings.error || courses.error || customers.error ? (
+      {error || bookings.error || courses.error ? (
         <Alert
           type="error"
-          title={
-            error ||
-            bookings.error?.message ||
-            courses.error?.message ||
-            customers.error?.message
-          }
+          title={error || bookings.error?.message || courses.error?.message}
           showIcon
           style={{ marginBottom: 12 }}
         />
@@ -528,11 +512,11 @@ export function TrialWorkspace({
           onUnauthorized={onUnauthorized}
         />
       ) : null}
-      {bookingOpen && current ? (
+      {bookingOpen && current && canMaintain ? (
         <BookingForm
+          key={current}
           schoolId={current}
           courses={activeCourses}
-          customers={customers.data?.items ?? []}
           onClose={() => setBookingOpen(false)}
           onDone={() => {
             setBookingOpen(false);
@@ -792,14 +776,12 @@ function CourseEditForm({
 function BookingForm({
   schoolId,
   courses,
-  customers,
   onClose,
   onDone,
   onUnauthorized,
 }: {
   schoolId: string;
   courses: Course[];
-  customers: Customer[];
   onClose: () => void;
   onDone: () => void;
   onUnauthorized: () => void;
@@ -861,22 +843,11 @@ function BookingForm({
           )
         }
       >
-        <Form.Item
-          label="客户"
-          name="customerId"
-          rules={[{ required: true, message: "请选择客户" }]}
-        >
-          <Select
-            showSearch
-            optionFilterProp="label"
-            placeholder="选择本校客户"
-            disabled={busy}
-            options={customers.map((customer) => ({
-              value: customer.id!,
-              label: (customer.name ?? "") + " " + (customer.maskedPhone ?? ""),
-            }))}
-          />
-        </Form.Item>
+        <TrialCustomerField
+          schoolId={schoolId}
+          busy={busy}
+          onUnauthorized={onUnauthorized}
+        />
         <Form.Item
           label="试听课程"
           name="trialCourseId"
@@ -1005,7 +976,7 @@ function ConvertForm({
         form={form}
         layout="vertical"
         initialValues={{
-          studentName: booking.customerName,
+          studentName: "",
           sex: "UNKNOWN",
           customerContactRelation: "GUARDIAN",
           enrolledOn: isoDay(new Date()),
@@ -1079,7 +1050,11 @@ function ConvertForm({
             { required: true, whitespace: true, message: "请输入学员姓名" },
           ]}
         >
-          <Input maxLength={50} disabled={busy} />
+          <Input
+            placeholder="请填写实际就读人姓名"
+            maxLength={50}
+            disabled={busy}
+          />
         </Form.Item>
         <Form.Item label="英文名" name="studentNameEnglish">
           <Input maxLength={80} disabled={busy} />

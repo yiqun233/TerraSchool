@@ -76,6 +76,9 @@ it("客户转学员时明确填写学员姓名和联系人关系，并提交幂�
     await screen.findByRole("button", { name: "创建学员并关联" }),
   );
   await screen.findByText(/已关联学员档案：student-1/);
+  await user.click(await screen.findByRole("button", { name: /完\s*成/ }));
+  await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+  expect(post).toHaveBeenCalledTimes(1);
   expect(post).toHaveBeenCalledWith(
     "/api/admissions/customers/{id}/convert-to-student",
     expect.objectContaining({

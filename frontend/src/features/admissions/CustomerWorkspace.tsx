@@ -398,6 +398,8 @@ export function CustomerWorkspace({
       return data ?? null;
     },
   });
+  const linkedStudentId =
+    conversionResult?.conversion?.studentId ?? conversionLink.data?.studentId;
   const canReadChannels = !!grantedActions?.includes("CHANNEL_READ");
   const channels = useQuery({
     queryKey: ["customer-channel-options", current, channelPage],
@@ -2160,15 +2162,16 @@ export function CustomerWorkspace({
         title="客户转学员"
         open={!!conversionTarget}
         confirmLoading={conversionBusy}
-        okText={conversionResult ? "完成" : "创建学员并关联"}
+        okText={linkedStudentId ? "完成" : "创建学员并关联"}
         okButtonProps={{
           disabled:
-            !!conversionLink.data?.studentId ||
-            !!conversionResult?.conversion?.studentId,
+            !linkedStudentId &&
+            (conversionLink.isFetching || conversionLink.isError),
         }}
         onOk={() => {
-          if (conversionResult?.conversion?.studentId) {
+          if (linkedStudentId) {
             setConversionTarget(null);
+            setConversionResult(null);
             return;
           }
           void convertCustomerToStudent();
@@ -2192,13 +2195,11 @@ export function CustomerWorkspace({
             style={{ marginBottom: 12 }}
           />
         ) : null}
-        {conversionResult?.conversion?.studentId ||
-        conversionLink.data?.studentId ? (
+        {linkedStudentId ? (
           <>
             <Typography.Paragraph>
               已关联学员档案：
-              {conversionResult?.conversion?.studentId ??
-                conversionLink.data?.studentId}
+              {linkedStudentId}
             </Typography.Paragraph>
             {(conversionResult?.creation?.possibleDuplicates?.length ?? 0) >
             0 ? (

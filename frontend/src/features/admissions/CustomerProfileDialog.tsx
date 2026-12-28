@@ -1,3 +1,4 @@
+import { toLocalInput } from "./customerTime";
 import { Alert, Button, Input, Modal, Select, Space, Typography } from "antd";
 import { useEffect, useState } from "react";
 import { api, csrf } from "../../shared/http";
@@ -132,7 +133,7 @@ export function CustomerProfileDialog({
           style={{ marginBottom: 12 }}
         />
       ) : null}
-      <Space direction="vertical" style={{ width: "100%" }} size="middle">
+      <Space orientation="vertical" style={{ width: "100%" }} size="middle">
         <div>
           <Typography.Text type="secondary">客户类型</Typography.Text>
           <Select
@@ -142,6 +143,7 @@ export function CustomerProfileDialog({
             loading={loading}
             value={typeCode}
             placeholder="未设置"
+            notFoundContent="请在统一字典中配置客户类型"
             options={(profile?.types ?? []).map((item) => ({
               value: item.code!,
               label: item.label!,
@@ -176,6 +178,7 @@ export function CustomerProfileDialog({
               loading={loading}
               value={noSignReason}
               placeholder="必须选择"
+              notFoundContent="请在统一字典中配置未签约原因"
               options={(profile?.noSignReasons ?? []).map((item) => ({
                 value: item.code!,
                 label: item.label!,
@@ -199,7 +202,7 @@ export function CustomerProfileDialog({
         </div>
         {profile?.changedAt ? (
           <Typography.Text type="secondary">
-            上次变更：{profile.changedAt.slice(0, 16).replace("T", " ")}
+            上次变更：{toLocalInput(profile.changedAt).replace("T", " ")}
             {profile.changedByName ? ` · ${profile.changedByName}` : ""}
           </Typography.Text>
         ) : null}

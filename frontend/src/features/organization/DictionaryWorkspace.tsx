@@ -35,6 +35,8 @@ type CreateItem = components["schemas"]["CreateItem"];
 type Scope = "SCHOOL" | "TENANT";
 
 const dictionaryCatalog = [
+  { code: "CUSTOMER_TYPE", label: "客户类型" },
+  { code: "CUSTOMER_NO_SIGN_REASON", label: "未签约原因" },
   { code: "CUSTOMER_STATUS", label: "客户状态" },
   { code: "ATTENDANCE_REASON", label: "缺勤与请假原因" },
   { code: "ENROLLMENT_REASON", label: "报名与退班原因" },

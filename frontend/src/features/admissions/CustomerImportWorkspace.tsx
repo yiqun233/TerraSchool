@@ -10,7 +10,8 @@ import {
   Tag,
   Typography,
 } from "antd";
-import { useState } from "react";
+import { parseCustomerCsv } from "./CustomerImportCsv";
+import { useRef, useState } from "react";
 import { api, csrf, saveBlob } from "../../shared/http";
 import type { components } from "../../shared/generated/api";
 import { Page, PageHeader, Panel, StatStrip } from "../../shared/ui/Page";
@@ -21,32 +22,6 @@ import { useSession } from "../../app/session";
 type ImportRow = components["schemas"]["ImportRow"];
 type Preview = components["schemas"]["ImportPreview"];
 type Batch = components["schemas"]["ImportBatchView"];
-
-/**
- * 解析两列或三列 CSV：姓名,电话[,备注]。
- *
- * 导入归属统一落到当前操作人，再按客户资源转派处理跨人分配；
- * 这样不必把「员工档案 id」暴露给前端，也避免按姓名猜负责人。
- */
-function parseCsv(text: string): ImportRow[] {
-  const lines = text
-    .replace(/^\uFEFF/, "")
-    .split(/\r?\n/)
-    .map((line) => line.trim())
-    .filter(Boolean);
-  if (lines.length === 0) return [];
-  const header = lines[0]!.split(",").map((cell) => cell.trim());
-  const hasHeader = header.some((cell) => /姓名|name/i.test(cell));
-  const body = hasHeader ? lines.slice(1) : lines;
-  return body.slice(0, 500).map((line) => {
-    const cells = line.split(",").map((cell) => cell.trim());
-    return {
-      name: cells[0],
-      phone: cells[1],
-      note: cells[2] || undefined,
-    };
-  });
-}
 
 /** 失败行导出走浏览器本地文件，不涉及服务端数据范围。 */
 function csvCell(value: unknown) {
@@ -60,13 +35,37 @@ export function CustomerImportWorkspace({
 }: {
   onUnauthorized: () => void;
 }) {
+  const schools = useCustomerSchools(onUnauthorized);
+  const selection = useSchoolId();
+  const current = selection[0] ?? schools.schools[0]?.id;
+  return (
+    <SchoolImport
+      key={current}
+      current={current}
+      schools={schools}
+      selection={selection}
+      onUnauthorized={onUnauthorized}
+    />
+  );
+}
+
+function SchoolImport({
+  current,
+  schools,
+  selection,
+  onUnauthorized,
+}: {
+  current: string | undefined;
+  schools: ReturnType<typeof useCustomerSchools>;
+  selection: ReturnType<typeof useSchoolId>;
+  onUnauthorized: () => void;
+}) {
+  const [, setSchoolId, globalSchool] = selection;
   const { permissions } = useSession();
   const canOverrideDuplicate = !!permissions?.grantedActions?.includes(
     "CUSTOMER_DUPLICATE_OVERRIDE",
   );
-  const schools = useCustomerSchools(onUnauthorized);
-  const [schoolId, setSchoolId, globalSchool] = useSchoolId();
-  const current = schoolId ?? schools.schools[0]?.id;
+  const loadVersion = useRef(0);
   const [rows, setRows] = useState<ImportRow[]>([]);
   const [fileName, setFileName] = useState("");
   const [remark, setRemark] = useState("");
@@ -78,20 +77,27 @@ export function CustomerImportWorkspace({
   const [busy, setBusy] = useState(false);
   const [requestId, setRequestId] = useState(() => newRequestId());
 
-  function loadFile(file: File) {
+  async function loadFile(file: File) {
+    const version = ++loadVersion.current;
     setError("");
+    setRows([]);
     setBatch(null);
     setPreview(null);
+    setAllowDuplicate(false);
+    setDuplicateReason("");
+    setRemark("");
     setFileName(file.name);
-    void file
-      .text()
-      .then((text) => {
-        const parsed = parseCsv(text);
-        if (parsed.length === 0)
-          setError("文件里没有可导入的行；请使用「姓名,电话」两列。");
-        setRows(parsed);
-      })
-      .catch(() => setError("文件读取失败，请另存为 UTF-8 CSV 后重试。"));
+    try {
+      const text = await file.text();
+      if (version === loadVersion.current) setRows(parseCustomerCsv(text));
+    } catch (error) {
+      if (version === loadVersion.current)
+        setError(
+          error instanceof Error
+            ? error.message
+            : "文件读取失败，请另存为 UTF-8 CSV 后重试。",
+        );
+    }
   }
 
   async function runPreview() {
@@ -125,7 +131,7 @@ export function CustomerImportWorkspace({
   }
 
   async function commit() {
-    if (!current || rows.length === 0) return;
+    if (!current || !preview || busy || rows.length === 0) return;
     if (allowDuplicate && !duplicateReason.trim()) {
       setError("申请重复登记时必须填写例外原因。");
       return;
@@ -223,7 +229,7 @@ export function CustomerImportWorkspace({
             />
           ) : undefined
         }
-        description="上传两列或三列 CSV（姓名,电话[,备注]），先预览逐行结论再提交。重复手机号默认只跳过不覆盖；导入归属为当前操作人，需要分给他人时再用客户转派。单次最多 500 行。"
+        description="上传两列或三列 CSV（姓名,电话[,备注]），单次最多 500 行，先预览再确认。第三列备注只用于识别重复提交，不写入客户档案。重复号码默认跳过，新增客户归当前操作人，可再转派。"
       />
       {error ? (
         <Alert
@@ -249,10 +255,12 @@ export function CustomerImportWorkspace({
           <input
             aria-label="选择客户 CSV 文件"
             type="file"
+            disabled={busy}
             accept=".csv,text/csv"
             onChange={(event) => {
               const file = event.target.files?.[0];
-              if (file) loadFile(file);
+              event.target.value = "";
+              if (file) void loadFile(file);
             }}
           />
           <Button
@@ -401,7 +409,20 @@ export function CustomerImportWorkspace({
               { title: "行号", dataIndex: "rowNo" },
               { title: "姓名", dataIndex: "name" },
               { title: "电话", dataIndex: "phone" },
-              { title: "结论", dataIndex: "outcome" },
+              {
+                title: "结论",
+                dataIndex: "outcome",
+                render: (value: string, row) =>
+                  value === "CREATED"
+                    ? "已创建"
+                    : value === "INVALID"
+                      ? "无效"
+                      : value === "DUPLICATE"
+                        ? row.errorCode === "DUPLICATE_PENDING"
+                          ? "待审批"
+                          : "重复未建档"
+                        : value,
+              },
               { title: "说明", dataIndex: "message" },
             ]}
           />

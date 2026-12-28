@@ -1,3 +1,4 @@
+import { TrialCustomerField } from "./TrialCustomerField";
 import { useSchoolId } from "../../app/school";
 import { useState } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
@@ -23,7 +24,6 @@ import { CustomerSchoolSelect, useCustomerSchools } from "./customerSchools";
 
 type TrialRequest = components["schemas"]["TrialRequest"];
 type Course = components["schemas"]["TrialCourse"];
-type Customer = components["schemas"]["Customer"];
 
 const statusLabels: Record<string, string> = {
   PENDING: "待审批",
@@ -93,18 +93,6 @@ export function TrialRequestWorkspace({
           signal,
         }),
         "无法读取试听课程",
-      ),
-  });
-  const customers = useQuery({
-    queryKey: ["trial-customers", current],
-    enabled: canMaintain && open && !!current,
-    queryFn: async ({ signal }) =>
-      checked(
-        await api.GET("/api/admissions/customers", {
-          params: { query: { schoolId: current!, page: 0, size: 100 } },
-          signal,
-        }),
-        "无法读取客户列表",
       ),
   });
 
@@ -297,11 +285,11 @@ export function TrialRequestWorkspace({
           />
         </Panel>
       )}
-      {open && current ? (
+      {open && current && canMaintain ? (
         <RequestForm
+          key={current}
           schoolId={current}
           courses={activeCourses}
-          customers={customers.data?.items ?? []}
           onClose={() => setOpen(false)}
           onDone={() => {
             setOpen(false);
@@ -338,14 +326,12 @@ export function TrialRequestWorkspace({
 function RequestForm({
   schoolId,
   courses,
-  customers,
   onClose,
   onDone,
   onUnauthorized,
 }: {
   schoolId: string;
   courses: Course[];
-  customers: Customer[];
   onClose: () => void;
   onDone: () => void;
   onUnauthorized: () => void;
@@ -409,22 +395,11 @@ function RequestForm({
         layout="vertical"
         onFinish={(values) => void save(values as Parameters<typeof save>[0])}
       >
-        <Form.Item
-          label="客户"
-          name="customerId"
-          rules={[{ required: true, message: "请选择客户" }]}
-        >
-          <Select
-            showSearch
-            optionFilterProp="label"
-            placeholder="选择本校客户"
-            disabled={busy}
-            options={customers.map((customer) => ({
-              value: customer.id!,
-              label: (customer.name ?? "") + " " + (customer.maskedPhone ?? ""),
-            }))}
-          />
-        </Form.Item>
+        <TrialCustomerField
+          schoolId={schoolId}
+          busy={busy}
+          onUnauthorized={onUnauthorized}
+        />
         <Form.Item label="意向课程" name="trialCourseId">
           <Select
             allowClear

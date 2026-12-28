@@ -539,7 +539,11 @@ export function AdmissionSourcesWorkspace({
         return;
       }
       if (!response.ok || !data) {
-        setNotice("无法计算历史客户归因影响，请刷新分类树后重试。");
+        setNotice(
+          response.status === 403
+            ? "无权调整该来源下的全部客户，请核对各校渠道和客户维护范围。"
+            : "无法计算历史客户归因影响，请刷新分类树后重试。",
+        );
         return;
       }
       setReassignmentImpact(data);
@@ -589,9 +593,11 @@ export function AdmissionSourcesWorkspace({
       }
       if (!response.ok || !data) {
         setNotice(
-          response.status === 409
-            ? "分类、客户数量或学校可用项已变化，未执行调整。请刷新并重新检查影响。"
-            : "归属调整未确认；请使用同一分类组合重试，系统会按请求身份避免重复修改。",
+          response.status === 403
+            ? "无权调整该来源下的全部客户，请核对各校渠道和客户维护范围。"
+            : response.status === 409
+              ? "分类、客户数量或学校可用项已变化，未执行调整。请刷新并重新检查影响。"
+              : "归属调整未确认；请使用同一分类组合重试，系统会按请求身份避免重复修改。",
         );
         setReassignmentImpact(undefined);
         await tree.refetch();
