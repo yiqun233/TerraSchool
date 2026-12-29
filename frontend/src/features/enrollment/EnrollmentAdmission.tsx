@@ -55,7 +55,9 @@ export function EnrollmentAdmission({
   id,
   onUnauthorized,
   showCards = true,
+  allowed = () => false,
 }: {
+  allowed?: (action: string) => boolean;
   showCards?: boolean;
   id: string;
   onUnauthorized: () => void;
@@ -199,7 +201,8 @@ export function EnrollmentAdmission({
               {
                 title: "签署日期",
                 dataIndex: "signedOn",
-                render: (date?: string) => date || "待签",
+                render: (date: string | undefined, row: Contract) =>
+                  date || (row.convertedContractId ? "—" : "待签"),
               },
               {
                 title: "已打印",
@@ -239,7 +242,12 @@ export function EnrollmentAdmission({
                     ) : null}
                     {row.generated &&
                     contracts.isSuccess &&
-                    contracts.data?.canWrite ? (
+                    contracts.data?.canWrite &&
+                    allowed(
+                      ((row as ContractRow).printCount ?? 0) > 0
+                        ? "CONTRACT_REPRINT"
+                        : "CONTRACT_PRINT",
+                    ) ? (
                       <Button size="small" onClick={() => setPrintTarget(row)}>
                         打印登记
                       </Button>
@@ -321,6 +329,8 @@ export function EnrollmentAdmission({
         ) : null}
         {printTarget ? (
           <ContractPrintForm
+            canBatch={allowed("CONTRACT_BATCH_PRINT")}
+            canReprint={allowed("CONTRACT_REPRINT")}
             contract={printTarget}
             onClose={() => setPrintTarget(undefined)}
             onUnauthorized={onUnauthorized}
@@ -760,12 +770,16 @@ function ExceptionForm({
  * 以便正式交付与套打都有可查的留痕。
  */
 function ContractPrintForm({
+  canBatch,
+  canReprint,
   contract,
   onClose,
   onDone,
   onUnauthorized,
 }: {
-  contract: Contract;
+  canBatch: boolean;
+  canReprint: boolean;
+  contract: ContractRow;
   onClose: () => void;
   onDone: () => void;
   onUnauthorized: () => void;
@@ -774,6 +788,7 @@ function ContractPrintForm({
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const [prints, setPrints] = useState<ContractPrintRow[]>([]);
+  const reprint = (contract.printCount ?? 0) > 0 || prints.length > 0;
   const [loading, setLoading] = useState(true);
   const request = useRef(newRequestId());
 
@@ -833,7 +848,7 @@ function ContractPrintForm({
       const saved = (await response.json()) as ContractPrintRow;
       setPrints((current) => [saved, ...current]);
       request.current = newRequestId();
-      form.setFieldsValue({ copies: 1, purpose: "正式交付" });
+      form.setFieldsValue({ copies: 1, purpose: "" });
       onDone();
     } catch (failure) {
       setError(errorMessage(failure, onUnauthorized));
@@ -849,6 +864,7 @@ function ContractPrintForm({
       onCancel={onClose}
       onOk={() => form.submit()}
       okText="登记打印"
+      okButtonProps={{ disabled: loading || (reprint && !canReprint) }}
       cancelText="关闭"
       confirmLoading={busy}
       closable={!busy}
@@ -863,7 +879,7 @@ function ContractPrintForm({
         disabled={busy}
         scrollToFirstError
         layout="vertical"
-        initialValues={{ copies: 1, purpose: "正式交付" }}
+        initialValues={{ copies: 1, purpose: reprint ? "" : "正式交付" }}
         onFinish={(input) => void save(input)}
       >
         <Form.Item
@@ -879,13 +895,27 @@ function ContractPrintForm({
             },
           ]}
         >
-          <InputNumber min={1} max={20} precision={0} style={{ width: 160 }} />
+          <InputNumber
+            disabled={!canBatch}
+            min={1}
+            max={canBatch ? 20 : 1}
+            precision={0}
+            style={{ width: 160 }}
+          />
         </Form.Item>
         <Form.Item
           name="purpose"
           label="打印用途"
           extra="补打须填写具体原因，多份打印需另行授权。"
-          rules={[{ required: true, message: "请填写打印用途" }]}
+          rules={[
+            { required: true, whitespace: true, message: "请填写打印用途" },
+            {
+              validator: (_, value) =>
+                reprint && value?.trim() === "正式交付"
+                  ? Promise.reject(new Error("请填写具体补打原因"))
+                  : Promise.resolve(),
+            },
+          ]}
         >
           <Input
             maxLength={200}

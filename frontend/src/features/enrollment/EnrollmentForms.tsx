@@ -994,6 +994,7 @@ export function EnrollmentDetail({
             </Space>
           )}
           <EnrollmentAdmission
+            allowed={allowed}
             showCards={allowed("ATTENDANCE_CARD_READ")}
             id={id}
             onUnauthorized={onUnauthorized}
@@ -1574,8 +1575,10 @@ export function AllocateAction({
   }
 
   async function save() {
+    if (busy) return;
     setFailure("");
-    const values = await form.validateFields();
+    const values = await form.validateFields().catch(() => null);
+    if (!values) return;
     setBusy(true);
     try {
       const token = await csrf();
@@ -1600,6 +1603,7 @@ export function AllocateAction({
         fail("分配失败，请核对分配权限。");
         return;
       }
+      form.resetFields();
       setOpen(false);
       onDone();
     } catch {
@@ -1617,7 +1621,12 @@ export function AllocateAction({
       <Modal
         title="分配收款到本报名"
         open={open}
-        onCancel={() => setOpen(false)}
+        onCancel={() => {
+          if (busy) return;
+          setFailure("");
+          form.resetFields();
+          setOpen(false);
+        }}
         mask={{ closable: !busy }}
         footer={null}
       >

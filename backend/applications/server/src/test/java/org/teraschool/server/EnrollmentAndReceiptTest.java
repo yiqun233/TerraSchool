@@ -1084,6 +1084,10 @@ class EnrollmentAndReceiptTest {
             CLERK,
             () -> fundsCommands.voidReceipt(receipt.id(), new FundsVersion(receipt.version())));
     assertThat(voided.status()).isEqualTo("VOIDED");
+    assertThat(voided.availableAmount()).isEqualTo("0.00");
+    var history = asActor(READER, () -> fundsQueries.receipts(student)).getFirst();
+    assertThat(history.amount()).isEqualTo(receipt.amount());
+    assertThat(history.availableAmount()).isEqualTo("0.00");
     assertThat(asActor(READER, () -> fundsQueries.balance(student)).total()).isEqualTo("0.00");
     assertThat(asActor(READER, () -> fundsQueries.outstanding(enrollment.id())))
         .isEqualTo("1000.00");

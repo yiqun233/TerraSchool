@@ -138,9 +138,7 @@ it("预合同转正式后列表刷新为已转正式", async () => {
   expect(
     await screen.findByText("已转为正式合同 HT-20260210-0001"),
   ).toBeTruthy();
-  await waitFor(() =>
-    expect(screen.getAllByText("已转正式").length).toBeGreaterThan(0),
-  );
+  await waitFor(() => expect(screen.getAllByText("已转正式")).toHaveLength(1));
 });
 
 it("筛选把合同类型与状态带给查询", async () => {

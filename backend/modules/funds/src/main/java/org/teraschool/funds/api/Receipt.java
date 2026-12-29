@@ -2,7 +2,7 @@ package org.teraschool.funds.api;
 
 import java.util.UUID;
 
-/** 已确认的收款；金额为十进制字符串，{@code allocatedAmount} 是仍被分配占用的部分。 */
+/** 收款记录（含作废历史）；金额为十进制字符串，{@code allocatedAmount} 是仍被分配占用的部分。 */
 public record Receipt(
     UUID id,
     UUID schoolId,
@@ -24,4 +24,9 @@ public record Receipt(
     String bankAccountLabel,
     String bankReference,
     String valueDate,
-    String clearedOn) {}
+    String clearedOn) {
+  public Receipt {
+    // 作废保留原收款金额供追溯，不能再用于分配。
+    if ("VOIDED".equals(status)) availableAmount = "0.00";
+  }
+}

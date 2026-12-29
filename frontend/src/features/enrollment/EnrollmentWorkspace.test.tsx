@@ -346,6 +346,10 @@ it(
       />,
     );
     await user.click(screen.getByRole("button", { name: /分配收款/ }));
+    await user.click(screen.getByRole("button", { name: /确认分配/ }));
+    expect(await screen.findByText("请选择收款")).toBeTruthy();
+    expect(screen.getByText("请输入金额")).toBeTruthy();
+    expect(onError).not.toHaveBeenCalled();
     await user.click(screen.getByRole("combobox", { name: "收款记录" }));
     await user.click(await screen.findByText(/可用 500.00 元/));
     const amount = screen.getByRole("spinbutton", { name: "分配金额（元）" });

@@ -1,7 +1,7 @@
 import { useSchoolId } from "../../app/school";
 import { useState } from "react";
 import { useQuery } from "@tanstack/react-query";
-import { Alert, Button, Input, Select, Space, Table } from "antd";
+import { Alert, Button, Input, Select, Table } from "antd";
 import type { ColumnsType } from "antd/es/table";
 import { api, csrf } from "../../shared/http";
 import type { components } from "../../shared/generated/api";
@@ -158,14 +158,7 @@ export function ContractArchive({
     {
       title: "类型",
       dataIndex: "kind",
-      render: (value?: string, row?: ArchiveItem) => (
-        <Space size={4}>
-          <span>{KIND_LABEL[value ?? ""] ?? value ?? "—"}</span>
-          {value === "PRE" && row?.convertedContractId ? (
-            <StatusTag tone="ok">已转正式</StatusTag>
-          ) : null}
-        </Space>
-      ),
+      render: (value?: string) => KIND_LABEL[value ?? ""] ?? value ?? "—",
     },
     {
       title: "状态",
@@ -196,7 +189,8 @@ export function ContractArchive({
     {
       title: "签署日期",
       dataIndex: "signedOn",
-      render: (value?: string) => value ?? "待签",
+      render: (value: string | undefined, row: ArchiveItem) =>
+        value ?? (row.convertedContractId ? "—" : "待签"),
     },
     {
       title: "打印次数",

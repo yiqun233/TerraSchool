@@ -468,6 +468,13 @@ export function ReceiptCreator({
         />
       )}
       {error ? <Alert title={error} type="error" /> : null}
+      {enrollmentId && (
+        <Alert
+          type="info"
+          showIcon
+          title="确认收款后，款项先计入学员账户。请由有分配权限的人员将款项分配到本报名，未收金额才会减少。"
+        />
+      )}
       <Form
         form={form}
         disabled={busy}
