@@ -1,3 +1,4 @@
+import { toLocalInput } from "../../shared/businessTime";
 import { useState } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import {
@@ -11,7 +12,7 @@ import {
   Typography,
 } from "antd";
 import type { ColumnsType } from "antd/es/table";
-import { api } from "../../shared/http";
+import { api, csrf, SessionExpired } from "../../shared/http";
 import { businessError } from "../shared/commercial";
 import { newRequestId } from "../../shared/ids";
 import { LoadingBlock } from "../../shared/ui/Page";
@@ -94,9 +95,12 @@ export function PreassignmentPanel({
     }
     setBusy(true);
     try {
+      const token = await csrf();
+      const headers = { [token.headerName!]: token.token! };
       const { response, error: problem } = await api.POST(
         "/api/teaching/preassignments",
         {
+          headers,
           body: {
             requestId: newRequestId(),
             enrollmentId,
@@ -115,6 +119,7 @@ export function PreassignmentPanel({
       setNote("");
       after();
     } catch (failure) {
+      if (failure instanceof SessionExpired) return onUnauthorized();
       setError(failure instanceof Error ? failure.message : "预进班登记未完成");
     } finally {
       setBusy(false);
@@ -124,13 +129,17 @@ export function PreassignmentPanel({
   const act = async (row: PreassignmentView, action: "cancel" | "confirm") => {
     setBusy(true);
     try {
+      const token = await csrf();
+      const headers = { [token.headerName!]: token.token! };
       const { response, error: problem } =
         action === "cancel"
           ? await api.POST("/api/teaching/preassignments/{id}/cancel", {
+              headers,
               params: { path: { id: row.id! } },
               body: { requestId: newRequestId(), expectedVersion: row.version },
             })
           : await api.POST("/api/teaching/preassignments/{id}/confirm", {
+              headers,
               params: { path: { id: row.id! } },
               body: { requestId: newRequestId(), expectedVersion: row.version },
             });
@@ -147,6 +156,7 @@ export function PreassignmentPanel({
         );
       after();
     } catch (failure) {
+      if (failure instanceof SessionExpired) return onUnauthorized();
       setError(failure instanceof Error ? failure.message : "预进班操作未完成");
     } finally {
       setBusy(false);
@@ -177,7 +187,11 @@ export function PreassignmentPanel({
       dataIndex: "note",
       render: (value?: string) => value || "—",
     },
-    { title: "登记时间", dataIndex: "createdAt" },
+    {
+      title: "登记时间",
+      dataIndex: "createdAt",
+      render: (value: string) => toLocalInput(value).replace("T", " "),
+    },
     {
       title: "操作",
       render: (_: unknown, row) =>
@@ -204,7 +218,7 @@ export function PreassignmentPanel({
   ];
 
   return (
-    <Space direction="vertical" size={12} style={{ width: "100%" }}>
+    <Space orientation="vertical" size={12} style={{ width: "100%" }}>
       {canMaintain ? (
         <Space.Compact style={{ width: "100%" }}>
           <Select

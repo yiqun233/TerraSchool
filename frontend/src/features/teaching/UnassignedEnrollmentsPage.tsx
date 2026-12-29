@@ -184,7 +184,7 @@ export function UnassignedEnrollmentsPage({
       render: (_: unknown, row) =>
         (row.suggestedClasses ?? []).length === 0 ? (
           <Typography.Text type="secondary">
-            暂无同课程未结班班级
+            暂无匹配的新班或已开班班级
           </Typography.Text>
         ) : (
           <Space size={4} wrap>
@@ -330,7 +330,7 @@ export function UnassignedEnrollmentsPage({
         type="info"
         showIcon
         title="判定口径"
-        description="只统计已生效报名；没有任何一条在班关系即视为未进班。建议班级按同课程、同校区、未结班、剩余容量倒序取前 3 个。"
+        description="按报名业务日期统计已生效且有课程、无在班关系的报名，纯服务费不计入。建议班级按同课程、同校区、新班或已开班、剩余容量倒序取前 3 个。"
         style={{ marginTop: 16 }}
       />
     </Page>

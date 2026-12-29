@@ -1,3 +1,4 @@
+import { useState } from "react";
 import { priceLabel } from "../product/priceLabel";
 import { useQuery } from "@tanstack/react-query";
 import { Alert, Button, Input, Select, Space } from "antd";
@@ -33,6 +34,8 @@ export function BatchFields({
   onDate,
   onRows,
 }: Props) {
+  const [studentCampus, setStudentCampus] = useState<string>();
+  const effectiveCampus = campus || (student ? studentCampus : undefined);
   const actions = usePageActions();
   const readClasses = !!actions?.includes("TEACHING_READ");
   const classes = useQuery({
@@ -48,12 +51,12 @@ export function BatchFields({
     },
   });
   const prices = useQuery({
-    queryKey: ["batch-prices", schoolId, campus, date],
+    queryKey: ["batch-prices", schoolId, effectiveCampus, date],
     enabled: !!date,
     queryFn: async ({ signal }) => {
       const { data, response } = await api.GET("/api/product/sellable", {
         params: {
-          query: { schoolId, on: date, campusId: campus || undefined },
+          query: { schoolId, on: date, campusId: effectiveCampus },
         },
         signal,
       });
@@ -100,7 +103,11 @@ export function BatchFields({
             schoolId={schoolId}
             disabled={busy}
             value={student || undefined}
-            onChange={(id) => onStudent(id ?? "")}
+            onChange={(id, nextCampus) => {
+              if (!campus && effectiveCampus !== nextCampus) clearPrices();
+              setStudentCampus(nextCampus);
+              onStudent(id ?? "");
+            }}
           />
         </div>
         <label>
@@ -184,11 +191,16 @@ export function BatchFields({
                   style={{ width: "100%" }}
                   disabled={busy}
                   value={r.classId || undefined}
-                  placeholder="按名称选择班级"
-                  options={classes.data?.map((x) => ({
-                    label: x.name,
-                    value: x.id,
-                  }))}
+                  placeholder="选择新班或已开班班级"
+                  notFoundContent="没有可报名班级，请先完成班级审核"
+                  options={classes.data
+                    ?.filter(
+                      (x) => x.status === "ACTIVE" || x.status === "STARTED",
+                    )
+                    .map((x) => ({
+                      label: x.name,
+                      value: x.id,
+                    }))}
                   onChange={(classId) => patch({ classId })}
                 />
               ) : (
@@ -212,10 +224,12 @@ export function BatchFields({
                 value={r.priceVersionId || undefined}
                 loading={prices.isFetching}
                 placeholder="选择本校可售产品"
-                options={prices.data?.map((x) => ({
-                  value: x.priceVersionId,
-                  label: `${x.productName} · ${priceLabel(x)}`,
-                }))}
+                options={prices.data
+                  ?.filter((x) => Number(x.hours) > 0)
+                  .map((x) => ({
+                    value: x.priceVersionId,
+                    label: `${x.productName} · ${priceLabel(x)}`,
+                  }))}
                 onChange={(priceVersionId) => patch({ priceVersionId })}
               />
             </div>

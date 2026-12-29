@@ -19,9 +19,16 @@ export function EnrollmentSnapshot({
         </Descriptions.Item>
         <Descriptions.Item label="产品">{record.productName}</Descriptions.Item>
         <Descriptions.Item label="课程">
-          {record.curriculumName}
+          {Number(record.hours) === 0 && Number(record.serviceFee) > 0
+            ? "仅服务费"
+            : record.curriculumName}
         </Descriptions.Item>
         <Descriptions.Item label="冻结价格">{record.price}</Descriptions.Item>
+        {Number(record.serviceFee) > 0 && (
+          <Descriptions.Item label="服务费">
+            {record.serviceFee}
+          </Descriptions.Item>
+        )}
         <Descriptions.Item label="冻结课时">{record.hours}</Descriptions.Item>
         <Descriptions.Item label="有效截止日">
           {record.validUntil ?? "未设置截止日"}

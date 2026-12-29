@@ -1,3 +1,5 @@
+import { businessError } from "../shared/commercial";
+import { toLocalInput } from "../../shared/businessTime";
 import { classBatchMode } from "../../shared/classBatchAccess";
 import { BatchFields } from "./BatchFields";
 import { EnrollmentSnapshot } from "./EnrollmentForms";
@@ -8,6 +10,7 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import {
   Alert,
   Button,
+  Input,
   InputNumber,
   Popconfirm,
   Select,
@@ -101,7 +104,12 @@ async function postJson(path: string, body: unknown) {
       code?: string;
       detail?: string;
     } | null;
-    throw new Error(problem?.detail || problem?.code || "操作失败，请重试");
+    throw new Error(
+      businessError(
+        problem,
+        problem?.detail || "按班办理失败，请核对班级、价格与收款金额。",
+      ),
+    );
   }
   return response.json();
 }
@@ -121,7 +129,7 @@ export function ClassBatchWorkspace({
   const [campusId, setCampusId] = useState("");
   const [consultantId, setConsultantId] = useState("");
   const [enrolledOn, setEnrolledOn] = useState(
-    new Date().toISOString().slice(0, 10),
+    toLocalInput(new Date().toISOString()).slice(0, 10),
   );
   const [rows, setRows] = useState<BatchItemRow[]>([
     { classId: "", priceVersionId: "" },
@@ -130,6 +138,7 @@ export function ClassBatchWorkspace({
   const [page, setPage] = useState(0);
   const [created, setCreated] = useState<BatchView>();
   const [collecting, setCollecting] = useState<BatchView>();
+  const [receivedOn, setReceivedOn] = useState("");
   const [amounts, setAmounts] = useState<Record<string, string>>({});
   const [detailId, setDetailId] = useState<string>();
   const actions = usePageActions();
@@ -194,7 +203,7 @@ export function ClassBatchWorkspace({
           courses: [],
         }));
       if (!current) throw new Error("请选择学校");
-      if (!studentId.trim()) throw new Error("请填写学员编号");
+      if (!studentId.trim()) throw new Error("请检索并选择报名学员");
       if (!enrolledOn) throw new Error("请选择报名日期");
       if (items.length !== rows.length)
         throw new Error("请补齐每行的班级和价格，或删除多余行。");
@@ -235,16 +244,18 @@ export function ClassBatchWorkspace({
 
   const collect = useMutation({
     mutationFn: async (batch: BatchView) => {
-      const items = batch.items.map((item) => ({
-        enrollmentId: item.enrollmentId,
-        amount: amounts[item.enrollmentId] || item.amount || "0",
-        method: "CASH",
-        occurredOn: batch.enrolledOn,
-        purpose: "TUITION",
-        bankAccountId: null,
-        bankReference: null,
-        valueDate: null,
-      }));
+      const items = batch.items
+        .filter((item) => Number(amounts[item.enrollmentId]) > 0)
+        .map((item) => ({
+          enrollmentId: item.enrollmentId,
+          amount: amounts[item.enrollmentId],
+          method: "CASH",
+          occurredOn: receivedOn,
+          purpose: "TUITION",
+          bankAccountId: null,
+          bankReference: null,
+          valueDate: null,
+        }));
       const requestId = requestFor(batch.id, items);
       const result = (await postJson(
         `/api/enrollment/class-batches/${batch.id}/collections`,
@@ -292,11 +303,10 @@ export function ClassBatchWorkspace({
         setMessage("批次与当前学校不一致，已停止办理");
         return;
       }
+      setReceivedOn(toLocalInput(new Date().toISOString()).slice(0, 10));
       setCollecting(view);
       setAmounts(
-        Object.fromEntries(
-          view.items.map((item) => [item.enrollmentId, item.amount ?? "0"]),
-        ),
+        Object.fromEntries(view.items.map((item) => [item.enrollmentId, "0"])),
       );
     } catch {
       setMessage("批次明细加载失败，请重试");
@@ -397,6 +407,24 @@ export function ClassBatchWorkspace({
             size={16}
             style={{ width: "100%", padding: 16 }}
           >
+            {canCollect && (
+              <Space wrap>
+                <label>
+                  实收日期{" "}
+                  <Input
+                    type="date"
+                    aria-label="实收日期"
+                    value={receivedOn}
+                    disabled={collect.isPending}
+                    onChange={(e) => setReceivedOn(e.target.value)}
+                  />
+                </label>
+                <Typography.Text type="secondary">
+                  请输入本次实际收款金额，填 0
+                  的班级不收款。报名金额为原价，请在报名详情核对未收金额。
+                </Typography.Text>
+              </Space>
+            )}
             {(collecting?.items ?? []).map((item) => (
               <Space key={item.enrollmentId} wrap>
                 <Typography.Text style={{ width: 260 }}>
@@ -407,7 +435,7 @@ export function ClassBatchWorkspace({
                   disabled={!canCollect || collect.isPending}
                   min={0}
                   precision={2}
-                  value={Number(amounts[item.enrollmentId] ?? item.amount ?? 0)}
+                  value={Number(amounts[item.enrollmentId] ?? 0)}
                   onChange={(value) =>
                     setAmounts({
                       ...amounts,
@@ -437,7 +465,7 @@ export function ClassBatchWorkspace({
                 description={[
                   schoolName,
                   collecting.studentName,
-                  collecting.enrolledOn,
+                  "实收日 " + receivedOn,
                   "¥" + total,
                 ].join(" · ")}
                 onConfirm={() => collect.mutate(collecting)}
@@ -446,7 +474,7 @@ export function ClassBatchWorkspace({
               >
                 <Button
                   type="primary"
-                  disabled={!Number(total) || collect.isPending}
+                  disabled={!receivedOn || !Number(total) || collect.isPending}
                   loading={collect.isPending}
                 >
                   确认收款
@@ -476,7 +504,11 @@ export function ClassBatchWorkspace({
       dataIndex: "totalAmount",
       render: (v?: string) => v || "—",
     },
-    { title: "创建时间", dataIndex: "createdAt" },
+    {
+      title: "创建时间",
+      dataIndex: "createdAt",
+      render: (v: string) => toLocalInput(v).replace("T", " "),
+    },
     {
       title: "操作",
       render: (_: unknown, row) => (

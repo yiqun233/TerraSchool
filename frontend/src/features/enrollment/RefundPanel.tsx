@@ -308,17 +308,24 @@ export function RefundPanel({
             </Descriptions.Item>
           </>
         )}
-        <Descriptions.Item label="可退上限（课时费）">
-          {refundableCap === null ? "—" : refundableCap.toFixed(2)}
-        </Descriptions.Item>
-        <Descriptions.Item label="已消费金额">
-          {canReconcile
-            ? (reconciliation.data?.consumedAmount ?? "—")
-            : "无教务查看权限"}
-        </Descriptions.Item>
-        <Descriptions.Item label="剩余课时">
-          {canReconcile ? (reconciliation.data?.remainingHours ?? "—") : "—"}
-        </Descriptions.Item>
+        {courses.length > 0 && (
+          <>
+            {" "}
+            <Descriptions.Item label="可退上限（课时费）">
+              {refundableCap === null ? "—" : refundableCap.toFixed(2)}
+            </Descriptions.Item>
+            <Descriptions.Item label="已消费金额">
+              {canReconcile
+                ? (reconciliation.data?.consumedAmount ?? "—")
+                : "无教务查看权限"}
+            </Descriptions.Item>
+            <Descriptions.Item label="剩余课时">
+              {canReconcile
+                ? (reconciliation.data?.remainingHours ?? "—")
+                : "—"}
+            </Descriptions.Item>
+          </>
+        )}
       </Descriptions>
       <Typography.Paragraph type="secondary" style={{ marginTop: 8 }}>
         退课、退回账户和确认付款分别按业务发生月份记账。冲正另须核对原单月份和操作日是否开放。
@@ -330,9 +337,11 @@ export function RefundPanel({
         {canApplyRefund && (
           <>
             {" "}
-            <Button onClick={() => setCancelling(true)}>
-              退课时并退回账户
-            </Button>
+            {courses.length > 0 && (
+              <Button onClick={() => setCancelling(true)}>
+                退课时并退回账户
+              </Button>
+            )}
             {fees.data?.length ? (
               <Button
                 disabled={

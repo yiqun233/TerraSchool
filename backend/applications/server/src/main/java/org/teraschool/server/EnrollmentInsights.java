@@ -208,6 +208,22 @@ class EnrollmentInsights {
     return csv.toString();
   }
 
+  // 日期控件传业务日，已有 API 客户端也可传带偏移量的精确时刻。
+  private static String traceBoundary(String raw, boolean end) {
+    if (raw == null || raw.isBlank()) return null;
+    var value = raw.strip();
+    try {
+      if (value.length() != 10) return java.time.OffsetDateTime.parse(value).toString();
+      var day = java.time.LocalDate.parse(value);
+      var zone = java.time.ZoneId.of("Asia/Shanghai");
+      var boundary =
+          end ? day.plusDays(1).atStartOfDay(zone).minusNanos(1000) : day.atStartOfDay(zone);
+      return boundary.toOffsetDateTime().toString();
+    } catch (java.time.DateTimeException invalid) {
+      throw new IllegalArgumentException("报名轨迹日期格式错误", invalid);
+    }
+  }
+
   EnrollmentTrace trace(UUID enrollmentId, String from, String to) {
     var actor = actors.requireAction(ACTION);
     return tx.execute(
@@ -215,7 +231,7 @@ class EnrollmentInsights {
         () -> {
           var enrollment = enrollments.require(enrollmentId);
           requireSchool(actor, enrollment.schoolId());
-          var events = events(enrollmentId, from, to);
+          var events = events(enrollmentId, traceBoundary(from, false), traceBoundary(to, true));
           var row =
               sql.fetchOne(
                   "select e.enrollment_no,s.name as student_name from enrollment.enrollment e"
@@ -252,7 +268,12 @@ class EnrollmentInsights {
         () -> {
           var enrollment = enrollments.require(enrollmentId);
           recordExport(
-              actor, enrollment.schoolId(), "ENROLLMENT_TRACE", trace.events().size(), from, to);
+              actor,
+              enrollment.schoolId(),
+              "ENROLLMENT_TRACE",
+              trace.events().size(),
+              traceBoundary(from, false),
+              traceBoundary(to, true));
           return null;
         });
     return csv.toString();
@@ -306,10 +327,15 @@ class EnrollmentInsights {
                             : "金额 " + money(row.get("amount", BigDecimal.class)))));
     result.addAll(
         sql.fetch(
-                "select t.happened_at,t.action,t.changed_fields,a.login from audit.teaching_event t"
+                "select t.happened_at,t.action,case when p.id is not null then c.name"
+                    + " else t.changed_fields end as changed_fields,a.login from audit.teaching_event t"
                     + " left join identity.account a on a.tenant_id=t.tenant_id and a.id=t.actor_id"
-                    + " where t.resource_id=?"
-                    + window,
+                    + " left join teaching.class_preassignment p on p.tenant_id=t.tenant_id"
+                    + " and p.id=t.resource_id and t.action in ('PREASSIGNED','PREASSIGNMENT_CONFIRMED','PREASSIGNMENT_CANCELED')"
+                    + " left join teaching.class c on c.tenant_id=p.tenant_id and c.id=p.class_id"
+                    + " where (t.resource_id=? or p.enrollment_id=?)"
+                    + window("t.happened_at"),
+                enrollmentId,
                 enrollmentId,
                 from,
                 from,
@@ -449,6 +475,7 @@ class EnrollmentInsights {
   private static String enrollmentLabels(String action) {
     if (action == null) return "报名事件";
     return switch (action) {
+      case "ENROLLMENT_CORRECTED" -> "报名更正";
       case "ENROLLMENT_CREATED" -> "报名创建";
       case "ENROLLMENT_APPROVED" -> "报名审核";
       case "ENROLLMENT_UNAPPROVED" -> "反审核";
@@ -461,6 +488,7 @@ class EnrollmentInsights {
   private static String fundsLabels(String action) {
     if (action == null) return "资金事件";
     return switch (action) {
+      case "RECEIPT_REVIEWED" -> "收款审核";
       case "RECEIPT_CONFIRMED" -> "收款确认";
       case "RECEIPT_VOIDED" -> "收款作废";
       case "ALLOCATION_CREATED" -> "收款分配";
@@ -473,6 +501,9 @@ class EnrollmentInsights {
   private static String teachingLabels(String action) {
     if (action == null) return "教务事件";
     return switch (action) {
+      case "PREASSIGNED" -> "登记预进班";
+      case "PREASSIGNMENT_CANCELED" -> "撤销预进班";
+      case "PREASSIGNMENT_CONFIRMED" -> "确认入班";
       case "ENROLLMENT_CLASS_TRANSFERRED" -> "转班";
       case "ENROLLMENT_CLASS_ASSIGNED" -> "进班";
       case "ENROLLMENT_CLASS_WITHDRAWN" -> "退班";

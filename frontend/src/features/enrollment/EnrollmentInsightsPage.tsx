@@ -1,3 +1,4 @@
+import { toLocalInput } from "../../shared/businessTime";
 import { financeAmount } from "../finance/financeDisplay";
 import { useSchoolId } from "../../app/school";
 import { useState } from "react";
@@ -530,7 +531,13 @@ export function EnrollmentInsightsPage({
                 pagination={false}
                 size="small"
                 columns={[
-                  { title: "时间", dataIndex: "happenedAt", width: 180 },
+                  {
+                    title: "时间",
+                    dataIndex: "happenedAt",
+                    width: 180,
+                    render: (value: string) =>
+                      toLocalInput(value).replace("T", " "),
+                  },
                   {
                     title: "分类",
                     dataIndex: "category",

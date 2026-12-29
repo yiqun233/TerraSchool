@@ -124,6 +124,11 @@ const problems: Record<string, string> = {
     "该报名已有资金或课次事实，只能更正备注、顾问与校区；日期与课时请走更正申请链。",
   ENROLLMENT_NO_CHANGE: "没有检测到任何变更，请修改后再提交。",
   ENROLLMENT_COURSE_NOT_FOUND: "该课程不在报名明细中，请刷新后重选。",
+  CLASS_BATCH_CURRICULUM_MISMATCH:
+    "所选产品的主课程与班级不一致，请重新选择产品。",
+  CLASS_BATCH_SCHOOL_MISMATCH: "班级和学员必须属于当前学校。",
+  CLASS_BATCH_ITEM_MISMATCH: "收款明细重复或不属于当前批次，请刷新批次后重试。",
+  CLASS_BATCH_DUPLICATE_CLASS: "同一班级不能重复报名。",
   CLASS_NOT_FOUND: "找不到该班级，请刷新班级列表后重选。",
   CLASS_MEMBERSHIP_NOT_ACTIVE: "该学员不在这个班，或成员关系已结束。",
   WITHDRAWAL_ALREADY_OPEN: "该报名已有待处理的退班申请，请先处理。",

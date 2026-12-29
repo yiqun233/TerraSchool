@@ -995,7 +995,9 @@ export function EnrollmentDetail({
           )}
           <EnrollmentAdmission
             allowed={allowed}
-            showCards={allowed("ATTENDANCE_CARD_READ")}
+            showCards={
+              allowed("ATTENDANCE_CARD_READ") && !!detail.data.courses?.length
+            }
             id={id}
             onUnauthorized={onUnauthorized}
           />
@@ -1191,7 +1193,9 @@ export function EnrollmentDetail({
             )}
           </Card>
 
-          {permissions?.grantedActions?.includes("TEACHING_READ") ? (
+          {allowed("TEACHING_READ") &&
+          detail.data.status === "ACTIVE" &&
+          !!detail.data.courses?.length ? (
             <Card size="small" title="预进班" style={{ marginTop: 16 }}>
               <PreassignmentPanel
                 enrollmentId={id}
@@ -1206,7 +1210,9 @@ export function EnrollmentDetail({
           <Card size="small" title="退款与现金退出" style={{ marginTop: 16 }}>
             <RefundPanel
               canReadFunds={readFunds}
-              canReconcile={allowed("TEACHING_READ")}
+              canReconcile={
+                allowed("TEACHING_READ") && !!detail.data.courses?.length
+              }
               canOverride={allowed("REFUND_OVERRIDE")}
               canApplyRefund={allowed("REFUND_APPLY")}
               reversalAllowed={allowed}

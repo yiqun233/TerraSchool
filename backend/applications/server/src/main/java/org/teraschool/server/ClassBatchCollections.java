@@ -1,11 +1,14 @@
 package org.teraschool.server;
 
 import java.util.ArrayList;
+import java.util.HashSet;
 import java.util.List;
 import java.util.UUID;
 import org.springframework.security.access.AccessDeniedException;
 import org.springframework.stereotype.Service;
+import org.teraschool.enrollment.api.ClassEnrollmentBatches;
 import org.teraschool.enrollment.api.EnrollmentAccess;
+import org.teraschool.enrollment.api.EnrollmentConflict;
 import org.teraschool.funds.api.AllocateReceipt;
 import org.teraschool.funds.api.CreateReceipt;
 import org.teraschool.funds.api.FundsCommands;
@@ -42,6 +45,7 @@ class ClassBatchCollections {
   private final CurrentActor actors;
   private final TenantTransactions tx;
   private final EnrollmentAccess enrollments;
+  private final ClassEnrollmentBatches batches;
   private final FundsCommands funds;
   private final FundsQueries fundsQueries;
 
@@ -49,11 +53,13 @@ class ClassBatchCollections {
       CurrentActor actors,
       TenantTransactions tx,
       EnrollmentAccess enrollments,
+      ClassEnrollmentBatches batches,
       FundsCommands funds,
       FundsQueries fundsQueries) {
     this.actors = actors;
     this.tx = tx;
     this.enrollments = enrollments;
+    this.batches = batches;
     this.funds = funds;
     this.fundsQueries = fundsQueries;
   }
@@ -66,10 +72,14 @@ class ClassBatchCollections {
     return tx.execute(
         actor.tenantId(),
         () -> {
+          var remaining = new HashSet<UUID>();
+          for (var entry : batches.detail(batchId).items()) remaining.add(entry.enrollmentId());
           var results = new ArrayList<CollectResult>();
           for (var item : command.items()) {
             if (item == null || item.enrollmentId() == null)
               throw new IllegalArgumentException("逐班收款每项都需要报名");
+            if (!remaining.remove(item.enrollmentId()))
+              throw new EnrollmentConflict("CLASS_BATCH_ITEM_MISMATCH");
             var enrollment = enrollments.require(item.enrollmentId());
             if (!actor.schools().contains(enrollment.schoolId()))
               throw new AccessDeniedException("无该学校的收款权限");

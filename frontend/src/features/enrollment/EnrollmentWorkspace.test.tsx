@@ -1,3 +1,5 @@
+import { EnrollmentSnapshot } from "./EnrollmentSnapshot";
+import { PreassignmentPanel } from "../teaching/PreassignmentPanel";
 import { expect, it, vi } from "vitest";
 import { render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
@@ -540,3 +542,56 @@ it("单产品报名切换检索词清除旧学员，网络中断后原样重试�
   });
   expect(post.mock.calls[1][1].body).toEqual(post.mock.calls[0][1].body);
 });
+
+it("仅服务费报名不展示产品所属课程为实际报名课程", () => {
+  renderWithClient(
+    <EnrollmentSnapshot
+      record={{
+        ...enrollment,
+        hours: "0.00",
+        price: "0.00",
+        serviceFee: "120.00",
+        netAmount: "120.00",
+        courses: [],
+      }}
+    />,
+  );
+  expect(screen.getByText("仅服务费")).toBeTruthy();
+  expect(screen.getByText("服务费")).toBeTruthy();
+  expect(screen.queryByText("少儿英语")).toBeNull();
+});
+it("预进班登记、撤销、确认均携带会话安全令牌", async () => {
+  const user = userEvent.setup({ pointerEventsCheck: 0 });
+  csrf.mockResolvedValue({ headerName: "X-CSRF-TOKEN", token: "test" });
+  get.mockImplementation(async (path: string) => ({
+    response: { ok: true },
+    data:
+      path === "/api/teaching/classes"
+        ? [{ id: "c", name: "英语新班", status: "ACTIVE" }]
+        : {
+            items: [
+              { id: "p", className: "英语旧班", status: "PENDING", version: 0 },
+            ],
+          },
+  }));
+  post.mockClear();
+  post.mockResolvedValue({ response: { ok: true } });
+  renderWithClient(
+    <PreassignmentPanel
+      enrollmentId="e"
+      schoolId="s"
+      canMaintain
+      onUnauthorized={vi.fn()}
+    />,
+  );
+  await user.click(
+    await screen.findByRole("combobox", { name: "预进班目标班级" }),
+  );
+  await user.click(await screen.findByText("英语新班"));
+  for (const name of ["登记预进班", /撤\s*销/, "确认入班"]) {
+    await user.click(await screen.findByRole("button", { name }));
+  }
+  await waitFor(() => expect(post).toHaveBeenCalledTimes(3));
+  for (const [, options] of post.mock.calls)
+    expect(options.headers).toEqual({ "X-CSRF-TOKEN": "test" });
+}, 30000);

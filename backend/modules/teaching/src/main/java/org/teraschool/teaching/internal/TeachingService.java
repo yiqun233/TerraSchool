@@ -950,7 +950,7 @@ public class TeachingService implements TeachingQueries, TeachingCommands, Consu
           var base =
               new StringBuilder(
                   "with base as (select e.id,e.enrollment_no,e.student_id,s.name as student_name,"
-                      + "e.created_at::date as enrollment_date,e.one_on_one,"
+                      + "e.campus_id,e.enrolled_on as enrollment_date,e.one_on_one,"
                       + "coalesce((select sum(ch.amount) from enrollment.charge ch where ch.enrollment_id=e.id),0) as due,"
                       + "coalesce((select sum(a.amount) from funds.allocation a"
                       + " join funds.receipt r on r.id=a.receipt_id and r.tenant_id=a.tenant_id"
@@ -958,7 +958,8 @@ public class TeachingService implements TeachingQueries, TeachingCommands, Consu
                       + " from enrollment.enrollment e"
                       + " join archive.student s on s.id=e.student_id and s.tenant_id=e.tenant_id"
                       + " where e.tenant_id=? and e.school_id=? and e.status='ACTIVE'"
-                      + " and e.created_at::date between ? and ?"
+                      + " and e.enrolled_on between ? and ?"
+                      + " and exists (select 1 from enrollment.enrollment_course course where course.enrollment_id=e.id)"
                       + " and not exists (select 1 from teaching.enrollment_class ec"
                       + " where ec.enrollment_id=e.id and ec.active)) select * from base where 1=1");
           args.add(teaching.tenantId());
@@ -969,14 +970,14 @@ public class TeachingService implements TeachingQueries, TeachingCommands, Consu
             base.append(
                 switch (payment) {
                   case "PAID" -> " and received >= due";
-                  case "UNPAID" -> " and received = 0";
+                  case "UNPAID" -> " and received = 0 and due > 0";
                   default -> " and received > 0 and received < due";
                 });
           }
           if (classHint != null && !classHint.isBlank()) {
             base.append(
                 " and exists (select 1 from teaching.class hint"
-                    + " where hint.school_id=? and hint.status not in ('CLOSED','CANCELLED')"
+                    + " where hint.school_id=? and hint.status in ('ACTIVE','STARTED') and hint.campus_id is not distinct from base.campus_id"
                     + " and hint.name ilike ? and exists (select 1 from enrollment.enrollment_course hc"
                     + " where hc.enrollment_id=base.id and hc.curriculum_id=hint.curriculum_id))");
             args.add(schoolId);
@@ -986,7 +987,7 @@ public class TeachingService implements TeachingQueries, TeachingCommands, Consu
               sql.fetchOne(
                   "select count(*) as total,"
                       + " count(*) filter (where received >= due) as paid,"
-                      + " count(*) filter (where received = 0) as unpaid from ("
+                      + " count(*) filter (where received = 0 and due > 0) as unpaid from ("
                       + base
                       + ") summary",
                   args.toArray());
@@ -1015,7 +1016,7 @@ public class TeachingService implements TeachingQueries, TeachingCommands, Consu
                                         + " case when c.capacity is null then null else c.capacity -"
                                         + " (select count(*) from teaching.enrollment_class m where m.class_id=c.id and m.active) end as remaining"
                                         + " from teaching.class c"
-                                        + " where c.tenant_id=? and c.school_id=? and c.status not in ('CLOSED','CANCELLED')"
+                                        + " where c.tenant_id=? and c.school_id=? and c.status in ('ACTIVE','STARTED')"
                                         + " and c.campus_id is not distinct from ?::uuid"
                                         + " and exists (select 1 from enrollment.enrollment_course ec"
                                         + " where ec.enrollment_id=? and ec.curriculum_id=c.curriculum_id)"

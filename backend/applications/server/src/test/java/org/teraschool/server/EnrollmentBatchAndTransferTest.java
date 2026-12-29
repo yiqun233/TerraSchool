@@ -312,6 +312,26 @@ class EnrollmentBatchAndTransferTest {
     var openEnrollment = batch.items().get(0).enrollmentId();
     var accepted = batch.items().get(1).enrollmentId();
     update("update enrollment.enrollment set status='ACTIVE' where id=?", accepted);
+    var validLine =
+        new ClassBatchCollections.CollectItem(
+            accepted, "10", "CASH", "2026-03-01", null, null, null, null);
+    var unrelated =
+        new ClassBatchCollections.CollectItem(
+            UUID.randomUUID(), "10", "CASH", "2026-03-01", null, null, null, null);
+    for (var invalid : List.of(List.of(unrelated), List.of(validLine, validLine))) {
+      assertThatThrownBy(
+              () ->
+                  asActor(
+                      CLERK,
+                      () ->
+                          collections.collect(
+                              batch.id(),
+                              new ClassBatchCollections.CollectClassBatch(
+                                  UUID.randomUUID(), invalid))))
+          .isInstanceOf(EnrollmentConflict.class)
+          .hasMessageContaining("CLASS_BATCH_ITEM_MISMATCH");
+    }
+    assertThat(asActor(CLERK, () -> funds.allocations(accepted))).isEmpty();
     var collectRequest = UUID.randomUUID();
     var collected =
         asActor(

@@ -31,6 +31,7 @@ class ClassMergeAndPreassignmentTest {
 
   @Autowired TeachingCommands commands;
   @Autowired TeachingQueries queries;
+  @Autowired EnrollmentInsights insights;
   @Autowired org.jooq.DSLContext sql;
 
   @DynamicPropertySource
@@ -344,6 +345,9 @@ class ClassMergeAndPreassignmentTest {
                 commands.confirmPreassignment(
                     again.id(), new ConfirmPreassignment(UUID.randomUUID(), again.version())));
     assertThat(confirmed.status()).isEqualTo("CONFIRMED");
+    assertThat(asActor(OPERATOR, () -> insights.trace(enrollment, "", "")).events())
+        .extracting("action")
+        .contains("PREASSIGNED", "PREASSIGNMENT_CANCELED", "PREASSIGNMENT_CONFIRMED");
     assertThat(
             adminValue(
                 "select active from teaching.enrollment_class where enrollment_id=? and class_id=?",
@@ -416,5 +420,23 @@ class ClassMergeAndPreassignmentTest {
         asActor(OPERATOR, () -> queries.unassignedEnrollments(SCHOOL, "", "", "PAID", hint, 0, 20));
     assertThat(onlyPaid.items()).hasSize(1);
     assertThat(onlyPaid.items().getFirst().enrollmentId()).isEqualTo(paid);
+
+    update("update enrollment.enrollment set enrolled_on=date '2020-01-06' where id=?", unpaid);
+    var corrected =
+        asActor(
+            OPERATOR,
+            () ->
+                queries.unassignedEnrollments(
+                    SCHOOL, "2020-01-06", "2020-01-06", null, hint, 0, 20));
+    assertThat(corrected.items()).extracting(row -> row.enrollmentId()).containsExactly(unpaid);
+    update("update teaching.class set status='DRAFT' where id=?", candidate.id());
+    var draft =
+        asActor(
+            OPERATOR,
+            () ->
+                queries.unassignedEnrollments(
+                    SCHOOL, "2020-01-06", "2020-01-06", null, null, 0, 20));
+    assertThat(draft.items().getFirst().suggestedClasses())
+        .noneMatch(item -> item.classId().equals(candidate.id()));
   }
 }

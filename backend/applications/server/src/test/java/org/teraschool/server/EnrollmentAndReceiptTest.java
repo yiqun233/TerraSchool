@@ -1765,13 +1765,13 @@ class EnrollmentAndReceiptTest {
     var enrollment = approvedEnrollment(studentId);
     var receipt = receipt(studentId, "200");
     allocate(receipt.id(), enrollment.id(), "200");
-    var trace = asActor(CLERK, () -> insights.trace(enrollment.id(), null, null));
+    var trace = asActor(CLERK, () -> insights.trace(enrollment.id(), "", ""));
     assertThat(trace.events())
         .extracting("action")
         .contains("ENROLLMENT_CREATED", "RECEIPT_CONFIRMED", "ALLOCATION_CREATED");
     assertThat(trace.events()).extracting("category").contains("报名", "资金");
     assertThat(trace.events().get(0).happenedAt()).isNotBlank();
-    var csv = asActor(CLERK, () -> insights.traceCsv(enrollment.id(), null, null));
+    var csv = asActor(CLERK, () -> insights.traceCsv(enrollment.id(), "", ""));
     assertThat(csv).startsWith("时间,分类,动作,说明,明细,操作人\n").contains("报名创建");
     var exported =
         tx.execute(
@@ -1782,6 +1782,10 @@ class EnrollmentAndReceiptTest {
                         + " where domain='ENROLLMENT_TRACE' and actor_id=?",
                     CLERK));
     assertThat(exported.get("total", Long.class)).isEqualTo(1L);
+    var day = java.time.LocalDate.now(java.time.ZoneId.of("Asia/Shanghai")).toString();
+    assertThat(asActor(CLERK, () -> insights.trace(enrollment.id(), day, day)).events())
+        .extracting("action")
+        .contains("ENROLLMENT_CREATED");
     assertThat(
             asActor(CLERK, () -> insights.trace(enrollment.id(), "2099-01-01T00:00:00Z", null))
                 .events())
