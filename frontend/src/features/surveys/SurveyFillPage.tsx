@@ -49,7 +49,7 @@ export function SurveyFillPage({
   onUnauthorized: onUnauthorizedProp,
 }: { onUnauthorized?: () => void } = {}) {
   const { publishId = "" } = useParams();
-  const { permissions, onUnauthorized: sessionUnauthorized } = useSession();
+  const { onUnauthorized: sessionUnauthorized } = useSession();
   const onUnauthorized = onUnauthorizedProp ?? sessionUnauthorized;
   const { message } = AntApp.useApp();
   const [answers, setAnswers] = useState<Record<string, AnswerDraft>>({});
@@ -131,9 +131,7 @@ export function SurveyFillPage({
         title={form.surveyName}
         description={`${form.schoolName} · ${scopeText(form)}`}
         stateTitle="你已经提交过这份问卷"
-        stateHint={`本问卷每个账号只能提交一份，提交时间在 ${formatTime(
-          form.opensAt,
-        )} 之后。如需修改答案，请联系发放问卷的老师。`}
+        stateHint="每个账号只能提交一份答卷。如需修改，请联系发放问卷的老师。"
       />
     );
 
@@ -371,9 +369,7 @@ export function SurveyFillPage({
           （上海时间）。
           {form.anonymous
             ? "本次为匿名填写，不记录你的身份，但同一登录账号只能提交一份。"
-            : `本次为实名填写，提交后记录你的账号（${
-                permissions?.accountId ?? "当前账号"
-              }）。`}
+            : "本次为实名填写，提交后将记录当前登录账号。"}
         </p>
       </Panel>
       <Panel

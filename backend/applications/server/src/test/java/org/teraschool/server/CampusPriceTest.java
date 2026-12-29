@@ -23,6 +23,7 @@ class CampusPriceTest {
       OTHER_CAMPUS = UUID.randomUUID(),
       MAINTAINER = UUID.randomUUID(),
       PUBLISHER = UUID.randomUUID(),
+      SCOPED = UUID.randomUUID(),
       READER = UUID.randomUUID();
   static final String PASSWORD = UUID.randomUUID().toString();
 
@@ -57,7 +58,7 @@ class CampusPriceTest {
     var encoder =
         org.springframework.security.crypto.factory.PasswordEncoderFactories
             .createDelegatingPasswordEncoder();
-    for (var account : List.of(MAINTAINER, PUBLISHER, READER))
+    for (var account : List.of(MAINTAINER, PUBLISHER, READER, SCOPED))
       update(
           "insert into identity.account(id,tenant_id,login,password_hash) values (?,?,?,?)",
           account,
@@ -188,6 +189,15 @@ class CampusPriceTest {
     assertThat(snapshot.campusPriceApplied()).isTrue();
     assertThat(snapshot.campusName()).isEqualTo("城东校区");
     assertThat(snapshot.price()).isEqualTo("1600.00");
+    var offered =
+        asActor(READER, () -> productQueries.sellable(SCHOOL, "2026-02-01", CAMPUS)).stream()
+            .filter(item -> item.priceVersionId().equals(draft.id()))
+            .findFirst()
+            .orElseThrow();
+    assertThat(offered.price()).isEqualTo(snapshot.price());
+    assertThat(offered.hours()).isEqualTo(snapshot.hours());
+    assertThat(offered.serviceFee()).isEqualTo(snapshot.serviceFee());
+    assertThat(offered.courses()).isEqualTo(snapshot.courses());
     assertThat(snapshot.courses())
         .extracting(PriceCourse::amount)
         .containsExactly("400.00", "1200.00");
@@ -195,6 +205,37 @@ class CampusPriceTest {
         asActor(READER, () -> tx.execute(TENANT, () -> prices.require(draft.id(), OTHER_CAMPUS)));
     assertThat(base.campusPriceApplied()).isFalse();
     assertThat(base.price()).isEqualTo("2000.00");
+
+    var role = UUID.randomUUID();
+    update(
+        "insert into identity.permission_role(id,tenant_id,code,name) values (?,?,'CAMPUS_READ','校区价只读')",
+        role,
+        TENANT);
+    update(
+        "insert into identity.account_role(tenant_id,account_id,role_id,school_id) values (?,?,?,?)",
+        TENANT,
+        SCOPED,
+        role,
+        SCHOOL);
+    update(
+        "insert into identity.role_action(tenant_id,role_id,action,effect) values (?,?,'PRODUCT_READ','ALLOW')",
+        TENANT,
+        role);
+    update(
+        "insert into identity.role_curriculum_scope(tenant_id,role_id,school_id,access_level,scope_mode) values (?,?,?,'READ','SELECTED')",
+        TENANT,
+        role,
+        SCHOOL);
+    for (var course : List.of(main, second))
+      update(
+          "insert into identity.role_curriculum_member(tenant_id,role_id,school_id,access_level,curriculum_id) values (?,?,?,'READ',?)",
+          TENANT,
+          role,
+          SCHOOL,
+          course);
+    assertThat(asActor(SCOPED, () -> productQueries.priceVersions(product.id()))).hasSize(1);
+    assertThat(asActor(SCOPED, () -> productQueries.sellable(SCHOOL, "2026-02-01", CAMPUS)))
+        .contains(offered);
   }
 
   @Test

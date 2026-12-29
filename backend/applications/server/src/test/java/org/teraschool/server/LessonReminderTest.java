@@ -56,6 +56,7 @@ class LessonReminderTest {
   @Autowired LessonReminders reminders;
   @Autowired LessonReminderOperations operations;
   @Autowired TeachingCommands teaching;
+  @Autowired org.teraschool.teaching.api.TeachingQueries queries;
   @Autowired EnrollmentCommands enrollments;
 
   @DynamicPropertySource
@@ -423,6 +424,25 @@ class LessonReminderTest {
     var again = asActor(OPS, () -> operations.run(SCHOOL, UUID.randomUUID()));
     assertThat(again.reminders()).isZero();
     assertThat(again.notifications()).isZero();
+    var inbox = asActor(GUARDIAN_ACCOUNT, () -> queries.notifications(null, false));
+    assertThat(inbox).hasSize(1);
+    var message = inbox.getFirst();
+    assertThat(message.studentId()).isEqualTo(enrolled.studentId());
+    update(
+        "update archive.guardian_student set unbound_at=now(),unbound_by=? where guardian_id=? and student_id=?",
+        OPS,
+        guardianId,
+        enrolled.studentId());
+    assertThat(asActor(GUARDIAN_ACCOUNT, () -> queries.notifications(null, false))).isEmpty();
+    assertThatThrownBy(
+            () ->
+                asActor(
+                    GUARDIAN_ACCOUNT,
+                    () -> {
+                      teaching.markNotificationRead(message.id());
+                      return null;
+                    }))
+        .hasMessage("NOTIFICATION_NOT_FOUND");
     assertThat(notifications(due.id())).isEqualTo(2);
     assertThat(adminLong("select count(*) from teaching.lesson_reminder where tenant_id=?", TENANT))
         .isEqualTo(2);

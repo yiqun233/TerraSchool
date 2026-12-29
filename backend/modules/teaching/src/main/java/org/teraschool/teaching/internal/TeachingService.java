@@ -4439,6 +4439,22 @@ public class TeachingService implements TeachingQueries, TeachingCommands, Consu
         });
   }
 
+  // 上课提醒只在原学员绑定仍有效时可读。列表与按编号已读共用约束。
+  private static final String NOTICE_SOURCE =
+      " from teaching.notification n left join teaching.lesson_reminder lr"
+          + " on n.kind='LESSON_REMINDER' and lr.tenant_id=n.tenant_id and lr.school_id=n.school_id"
+          + " and lr.event_key=n.event_key and lr.recipient_account_id=n.recipient_account_id"
+          + " where (n.kind<>'LESSON_REMINDER' or exists (select 1 from archive.student st"
+          + " where st.tenant_id=n.tenant_id and st.id=lr.student_id and st.school_id=n.school_id"
+          + " and st.status='ACTIVE' and st.merged_into_id is null and ("
+          + " (lr.target_kind='STUDENT' and exists (select 1 from archive.student_account sa"
+          + " where sa.tenant_id=n.tenant_id and sa.student_id=st.id and sa.status='ACTIVE'"
+          + " and sa.account_id=n.recipient_account_id))"
+          + " or (lr.target_kind='GUARDIAN' and exists (select 1 from archive.guardian g"
+          + " join archive.guardian_student gs on gs.tenant_id=g.tenant_id and gs.guardian_id=g.id"
+          + " where g.tenant_id=n.tenant_id and g.id=lr.guardian_id and g.account_id=n.recipient_account_id"
+          + " and g.status='ACTIVE' and gs.student_id=st.id and gs.unbound_at is null)))))";
+
   @Override
   public List<NotificationView> notifications(UUID schoolId, boolean unreadOnly) {
     var session = actors.sessionContext();
@@ -4472,12 +4488,13 @@ public class TeachingService implements TeachingQueries, TeachingCommands, Consu
           }
           var rows =
               sql.fetch(
-                  "select id,kind,title,body,created_at,read_at,business_url,todo_status"
-                      + " from teaching.notification where (?::uuid is null or school_id=?)"
-                      + " and (recipient_account_id=? or (recipient_account_id is null"
-                      + " and school_id=any(cast(? as uuid[]))))"
-                      + (unreadOnly ? " and read_at is null" : "")
-                      + " order by created_at desc,id desc limit 100",
+                  "select n.id,n.kind,n.title,n.body,n.created_at,n.read_at,n.business_url,n.todo_status,lr.student_id"
+                      + NOTICE_SOURCE
+                      + " and (?::uuid is null or n.school_id=?)"
+                      + " and (n.recipient_account_id=? or (n.recipient_account_id is null"
+                      + " and n.school_id=any(cast(? as uuid[]))))"
+                      + (unreadOnly ? " and n.read_at is null" : "")
+                      + " order by n.created_at desc,n.id desc limit 100",
                   schoolId,
                   schoolId,
                   actor.accountId(),
@@ -4493,7 +4510,8 @@ public class TeachingService implements TeachingQueries, TeachingCommands, Consu
                           String.valueOf(r.get("created_at", java.time.OffsetDateTime.class)),
                           r.get("read_at", java.time.OffsetDateTime.class) != null,
                           r.get("business_url", String.class),
-                          r.get("todo_status", String.class)))
+                          r.get("todo_status", String.class),
+                          r.get("student_id", UUID.class)))
               .toList();
         });
   }
@@ -4508,8 +4526,7 @@ public class TeachingService implements TeachingQueries, TeachingCommands, Consu
           var actor = actors.requireIdentityInTransaction();
           var notice =
               sql.fetchOne(
-                  "select school_id,recipient_account_id from teaching.notification where id=?",
-                  id);
+                  "select n.school_id,n.recipient_account_id" + NOTICE_SOURCE + " and n.id=?", id);
           if (notice == null) throw new TeachingConflict("NOTIFICATION_NOT_FOUND");
           var recipient = notice.get("recipient_account_id", UUID.class);
           if (recipient == null) {

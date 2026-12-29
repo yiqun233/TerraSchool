@@ -1,3 +1,4 @@
+import { usePortalStudent } from "./usePortalStudent";
 import { useEffect, useMemo, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import type { ColumnsType } from "antd/es/table";
@@ -14,7 +15,6 @@ import {
 import {
   type PortalLesson,
   lessonStatusLabel,
-  portalStudents,
   portalTimetable,
 } from "./portalClient";
 
@@ -32,17 +32,14 @@ export function PortalTimetable({
   const today = useMemo(() => new Date(), []);
   const [from, setFrom] = useState(isoDate(addDays(today, -7)));
   const [to, setTo] = useState(isoDate(addDays(today, 30)));
-  const [studentId, setStudentId] = useState<string>();
-
-  const students = useQuery({
-    queryKey: ["portal-students"],
-    queryFn: portalStudents,
-  });
+  const { students, studentId, setStudentId } = usePortalStudent();
   const rangeValid = from <= to;
   const lessons = useQuery({
     queryKey: ["portal-timetable", studentId ?? "", from, to],
     queryFn: () => portalTimetable({ studentId, from, to }),
-    enabled: rangeValid,
+    enabled: rangeValid && !students.isPending,
+    staleTime: 0,
+    gcTime: 0,
   });
 
   // 会话失效统一交回壳层：页面不自己弹登录框，避免两处抢路由。

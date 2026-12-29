@@ -1,3 +1,4 @@
+import { priceLabel } from "./priceLabel";
 import { QueryContent } from "../../shared/ui/Page";
 import { useSchoolId } from "../../app/school";
 import { useEffect, useRef, useState } from "react";
@@ -384,13 +385,10 @@ export function ProductCatalogWorkspace({
                 render: (mode: number) => MODE_LABEL[mode] ?? mode,
               },
               {
-                title: "当前价格",
+                title: "已发布价格",
                 render: (_: unknown, product: CourseProduct) =>
                   product.publishedPrice
-                    ? product.publishedPrice.price === "0.00" &&
-                      product.publishedPrice.hours === "0.00"
-                      ? `仅服务费 ${product.publishedPrice.serviceFee} 元`
-                      : `${product.publishedPrice.price} 元 / ${product.publishedPrice.hours} 课时`
+                    ? priceLabel(product.publishedPrice)
                     : "未发布",
               },
               {
@@ -398,9 +396,9 @@ export function ProductCatalogWorkspace({
                 dataIndex: "active",
                 render: (active: boolean) =>
                   active ? (
-                    <StatusTag tone="ok">在售</StatusTag>
+                    <StatusTag tone="ok">启用</StatusTag>
                   ) : (
-                    <StatusTag tone="neutral">停售</StatusTag>
+                    <StatusTag tone="neutral">停用</StatusTag>
                   ),
               },
               {
@@ -436,6 +434,7 @@ export function ProductCatalogWorkspace({
             <CampusPricePanel
               schoolId={current}
               products={(catalog.data?.products ?? []).map((item) => ({
+                curricula: item.curricula,
                 id: item.id!,
                 name: item.name!,
               }))}
@@ -1254,9 +1253,7 @@ export function PriceHistory({
             {
               title: "价格/课时",
               render: (_: unknown, version: PriceVersion) =>
-                version.price === "0.00" && version.hours === "0.00"
-                  ? `仅服务费 ${version.serviceFee} 元`
-                  : `${version.price} 元 / ${version.hours} 课时`,
+                priceLabel(version),
             },
             {
               title: "有效期",
@@ -1459,13 +1456,15 @@ function CurriculaEditor({
 
   async function save() {
     if (product.version === undefined) return;
-    const items = rows
-      .filter((row) => row.curriculumId)
-      .map((row) => ({
-        curriculumId: row.curriculumId!,
-        hours: (row.hours || 0).toFixed(2),
-        amount: row.amount?.trim() || undefined,
-      }));
+    if (rows.some((row) => !row.curriculumId)) {
+      setError("请选择每行课程，或移除未填写的行。");
+      return;
+    }
+    const items = rows.map((row) => ({
+      curriculumId: row.curriculumId!,
+      hours: (row.hours || 0).toFixed(2),
+      amount: row.amount?.trim() || undefined,
+    }));
     if (items.length === 0) {
       setError("至少选择一门课程");
       return;
@@ -1594,7 +1593,7 @@ function CurriculaEditor({
             添加课程
           </Button>
           <Typography.Text type="secondary">
-            合计 {total.toFixed(2)} 课时；须等于已发布价格版本的课时
+            合计 {total.toFixed(2)} 课时；发布价格时须与购买课时一致
           </Typography.Text>
         </Space>
       </div>

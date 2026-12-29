@@ -24,6 +24,10 @@ class PriceCoursePlans {
   }
 
   Map<UUID, List<PriceCourse>> byVersion(Collection<UUID> versions) {
+    return byVersion(versions, null);
+  }
+
+  Map<UUID, List<PriceCourse>> byVersion(Collection<UUID> versions, UUID campusId) {
     var result = new HashMap<UUID, List<PriceCourse>>();
     if (versions.isEmpty()) return result;
     var version = DSL.field("price_version_id", UUID.class);
@@ -33,8 +37,13 @@ class PriceCoursePlans {
     var amount = DSL.field("amount", BigDecimal.class);
     for (var row :
         sql.select(version, course, name, hours, amount)
-            .from("product.price_course")
+            .from(
+                campusId == null ? "product.price_course" : "product.price_campus_course_snapshot")
             .where(version.in(versions))
+            .and(
+                campusId == null
+                    ? DSL.noCondition()
+                    : DSL.field("campus_id", UUID.class).eq(campusId))
             .orderBy(version, DSL.field("position"))
             .fetch()) {
       result

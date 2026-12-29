@@ -1,3 +1,4 @@
+import { toLocalInput } from "../../shared/businessTime";
 import { QueryContent } from "../../shared/ui/Page";
 import { useSchoolId } from "../../app/school";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
@@ -148,7 +149,7 @@ export function InterviewPanel({
       topic: row.topic,
       content: row.content,
       nextFollowUpAt: row.nextFollowUpAt
-        ? row.nextFollowUpAt.slice(0, 16)
+        ? toLocalInput(row.nextFollowUpAt)
         : undefined,
     });
     setMessage("");
@@ -156,7 +157,8 @@ export function InterviewPanel({
   }
 
   async function save() {
-    const values = await form.validateFields();
+    const values = await form.validateFields().catch(() => undefined);
+    if (!values) return;
     if (!schoolId) {
       setMessage("请先选择学校");
       return;
@@ -222,7 +224,7 @@ export function InterviewPanel({
       topic: row.topic,
       content: row.content,
       nextFollowUpAt: row.nextFollowUpAt
-        ? row.nextFollowUpAt.slice(0, 16)
+        ? toLocalInput(row.nextFollowUpAt)
         : undefined,
     });
     setMessage("");
@@ -230,7 +232,8 @@ export function InterviewPanel({
 
   async function saveRevision() {
     if (!revisal) return;
-    const values = await reviseForm.validateFields();
+    const values = await reviseForm.validateFields().catch(() => undefined);
+    if (!values) return;
     setBusy(true);
     setMessage("");
     try {

@@ -24,7 +24,7 @@ export function EnrollmentSnapshot({
         <Descriptions.Item label="冻结价格">{record.price}</Descriptions.Item>
         <Descriptions.Item label="冻结课时">{record.hours}</Descriptions.Item>
         <Descriptions.Item label="有效截止日">
-          {record.validUntil ?? "未配置（历史报名）"}
+          {record.validUntil ?? "未设置截止日"}
         </Descriptions.Item>
         <Descriptions.Item label="净应收">{record.netAmount}</Descriptions.Item>
         <Descriptions.Item label="未收金额">{unpaid ?? "—"}</Descriptions.Item>

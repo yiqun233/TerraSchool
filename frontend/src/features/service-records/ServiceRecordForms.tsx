@@ -1,3 +1,4 @@
+import { toLocalInput } from "../../shared/businessTime";
 import { useQuery } from "@tanstack/react-query";
 import { Alert, Select, Space, Typography } from "antd";
 import { useEffect, useMemo, useState } from "react";
@@ -22,12 +23,12 @@ export interface PanelProps {
 }
 
 export function today() {
-  return new Date().toISOString().slice(0, 10);
+  return toLocalInput(new Date().toISOString()).slice(0, 10);
 }
 
 export function dateTimeText(value: string | null | undefined) {
   if (!value) return "—";
-  return value.replace("T", " ").slice(0, 16);
+  return toLocalInput(value).replace("T", " ") || "—";
 }
 
 export function errorText(error: unknown) {

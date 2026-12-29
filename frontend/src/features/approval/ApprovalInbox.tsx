@@ -41,6 +41,7 @@ const ACTION_LABEL: Record<string, string> = {
   ENROLLMENT_TRANSFER: "转班",
   ENROLLMENT_WITHDRAWAL: "退班",
   ENROLLMENT_DEFER: "延期",
+  ENROLLMENT_SUSPEND: "停课",
   ENROLLMENT_REDUCTION: "报名减款",
   SERVICE_FEE_REDUCTION: "服务费减款",
   PROMOTION_REDEMPTION: "优惠核销",
@@ -362,6 +363,23 @@ export function ApprovalInbox({
                           </Button>
                         ) : null}
                         {!(policies.data ?? []).some(
+                          (policy) => policy.action === "ENROLLMENT_SUSPEND",
+                        ) ? (
+                          <Button
+                            size="small"
+                            onClick={() =>
+                              setEditing({
+                                action: "ENROLLMENT_SUSPEND",
+                                freeBelow: "0.00",
+                                active: true,
+                                version: 0,
+                              } as ApprovalPolicyView)
+                            }
+                          >
+                            配置停课审批
+                          </Button>
+                        ) : null}
+                        {!(policies.data ?? []).some(
                           (policy) => policy.action === "PROMOTION_REDEMPTION",
                         ) ? (
                           <Button
@@ -405,7 +423,10 @@ export function ApprovalInbox({
                             "CASH_REFUND",
                           ].includes(policy.action ?? "")
                             ? "逐笔审批"
-                            : policy.action === "ENROLLMENT_DEFER"
+                            : [
+                                  "ENROLLMENT_DEFER",
+                                  "ENROLLMENT_SUSPEND",
+                                ].includes(policy.action ?? "")
                               ? "不适用"
                               : policy.action === "PROMOTION_REDEMPTION"
                                 ? "不适用（见优惠审批规则）"
@@ -493,9 +514,22 @@ export function ApprovalInbox({
                       },
                       { title: "金额", dataIndex: "amount" },
                       {
-                        title: "新有效截止日",
+                        title: "延期截止日 / 停课区间",
                         dataIndex: "requestedUntil",
-                        render: (value: string | null) => value ?? "—",
+                        render: (
+                          value: string | null,
+                          row: ApprovalRequestView,
+                        ) =>
+                          row.action === "ENROLLMENT_SUSPEND" ? (
+                            <div>
+                              {row.requestedFrom} 至 {value}（复课日）
+                              <div style={{ overflowWrap: "anywhere" }}>
+                                审批编号 {row.id}
+                              </div>
+                            </div>
+                          ) : (
+                            (value ?? "—")
+                          ),
                       },
                       {
                         title: "原因与核实依据",
@@ -1273,7 +1307,9 @@ export function PolicyEditor({
       >
         <Form.Item
           label={
-            policy.action === "ENROLLMENT_DEFER"
+            ["ENROLLMENT_DEFER", "ENROLLMENT_SUSPEND"].includes(
+              policy.action ?? "",
+            )
               ? "金额免批额度（不适用）"
               : policy.action === "PROMOTION_REDEMPTION"
                 ? "金额免批额度（见优惠审批规则）"
@@ -1295,7 +1331,9 @@ export function PolicyEditor({
                 "SERVICE_FEE_REDUCTION",
                 "ENROLLMENT_REDUCTION",
               ].includes(policy.action ?? "") ||
-              policy.action === "ENROLLMENT_DEFER" ||
+              ["ENROLLMENT_DEFER", "ENROLLMENT_SUSPEND"].includes(
+                policy.action ?? "",
+              ) ||
               policy.action === "PROMOTION_REDEMPTION"
             }
           />
@@ -1311,8 +1349,10 @@ export function PolicyEditor({
             ? "逐笔审批，不适用免批额度。"
             : policy.action === "REFUND_HOURS"
               ? "仅普通部分退课可免批。以下三项须同时配置，任一额度越界即需审批，全部留空则逐笔审批。"
-              : policy.action === "ENROLLMENT_DEFER"
-                ? "延期不按金额免批，执行时始终要求匹配且未消耗的已批准申请。"
+              : ["ENROLLMENT_DEFER", "ENROLLMENT_SUSPEND"].includes(
+                    policy.action ?? "",
+                  )
+                ? "延期和停课不按金额免批，执行时始终要求匹配且未消耗的已批准申请。"
                 : policy.action === "PROMOTION_REDEMPTION"
                   ? "优惠核销按“优惠审批规则”的金额阈值与指定类型决定是否审批，本页只配置审批节点与审批人。"
                   : policy.action === "ENROLLMENT_DISCOUNT"

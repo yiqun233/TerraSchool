@@ -11,4 +11,5 @@ public record NotificationView(
     String createdAt,
     boolean read,
     String businessUrl,
-    String todoStatus) {}
+    String todoStatus,
+    UUID studentId) {}

@@ -1,6 +1,7 @@
+import { usePortalStudent } from "./usePortalStudent";
 import { useEffect, useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { Button, Checkbox, Empty, Space, Tag, Typography } from "antd";
+import { Select, Button, Checkbox, Empty, Space, Tag, Typography } from "antd";
 import { SessionExpired } from "../../shared/http";
 import {
   LoadingBlock,
@@ -27,8 +28,11 @@ export function PortalNotifications({
 }) {
   const [unreadOnly, setUnreadOnly] = useState(false);
   const queryClient = useQueryClient();
+  const { students, studentId, setStudentId } = usePortalStudent();
   const notifications = useQuery({
-    queryKey: ["portal-notifications", unreadOnly],
+    queryKey: ["portal-notifications", unreadOnly, studentId],
+    staleTime: 0,
+    gcTime: 0,
     queryFn: () => portalNotifications(unreadOnly),
   });
   const markRead = useMutation({
@@ -37,7 +41,12 @@ export function PortalNotifications({
       queryClient.invalidateQueries({ queryKey: ["portal-notifications"] }),
   });
 
+  const roster = students.data ?? [];
+  const messages = (notifications.data ?? []).filter(
+    (item) => !studentId || item.studentId === studentId,
+  );
   const unauthorized =
+    students.error instanceof SessionExpired ||
     notifications.error instanceof SessionExpired ||
     markRead.error instanceof SessionExpired;
   useEffect(() => {
@@ -50,18 +59,34 @@ export function PortalNotifications({
         title="我的消息"
         description="调课、回访与报名相关的通知都发到这里；标记已读只影响你自己的列表。"
         actions={
-          <Checkbox
-            checked={unreadOnly}
-            onChange={(event) => setUnreadOnly(event.target.checked)}
-          >
-            只看未读
-          </Checkbox>
+          <Space wrap>
+            {roster.length > 1 && (
+              <Select
+                allowClear
+                placeholder="全部学员"
+                aria-label="选择学员"
+                style={{ minWidth: 160 }}
+                value={studentId}
+                onChange={setStudentId}
+                options={roster.map((s) => ({
+                  value: s.id,
+                  label: s.name + "（" + s.studentNo + "）",
+                }))}
+              />
+            )}
+            <Checkbox
+              checked={unreadOnly}
+              onChange={(event) => setUnreadOnly(event.target.checked)}
+            >
+              只看未读
+            </Checkbox>
+          </Space>
         }
       />
       <Panel head={<span>{unreadOnly ? "未读消息" : "全部消息"}</span>}>
-        {notifications.isPending ? (
+        {students.isPending || notifications.isPending ? (
           <LoadingBlock>正在加载消息…</LoadingBlock>
-        ) : notifications.isError ? (
+        ) : students.isError || notifications.isError ? (
           <StateBlock
             title="消息没有加载出来"
             hint={
@@ -70,13 +95,13 @@ export function PortalNotifications({
                 : "请稍后重试。"
             }
           />
-        ) : (notifications.data ?? []).length === 0 ? (
+        ) : messages.length === 0 ? (
           <Empty
             description={unreadOnly ? "没有未读消息。" : "还没有收到消息。"}
           />
         ) : (
           <ul style={{ listStyle: "none", margin: 0, padding: 0 }}>
-            {(notifications.data ?? []).map((item) => (
+            {messages.map((item) => (
               <li
                 key={item.id}
                 style={{
@@ -91,6 +116,11 @@ export function PortalNotifications({
                 >
                   <Space size={8} wrap>
                     <Typography.Text strong={!item.read}>
+                      {roster.length > 1 && item.studentId && (
+                        <Tag>
+                          {roster.find((s) => s.id === item.studentId)?.name}
+                        </Tag>
+                      )}
                       {item.title}
                     </Typography.Text>
                     {item.read ? (

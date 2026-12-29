@@ -1,3 +1,4 @@
+import { priceLabel } from "../product/priceLabel";
 import { usePageActions } from "../../app/session";
 import { useSchoolId } from "../../app/school";
 import { useState } from "react";
@@ -351,10 +352,7 @@ export function EnrollmentWorkspace({
               { title: "产品", dataIndex: "productName" },
               {
                 title: "冻结价格/课时",
-                render: (_: unknown, row: EnrollmentView) =>
-                  row.price === "0.00" && row.hours === "0.00"
-                    ? `仅服务费 ${row.serviceFee} 元`
-                    : `${row.price} 元 / ${row.hours} 课时`,
+                render: (_: unknown, row: EnrollmentView) => priceLabel(row),
               },
               {
                 title: "净应收",

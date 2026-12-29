@@ -1,4 +1,5 @@
-import { CampusPricePanel } from "./ProductSettingsPanels";
+import { priceLabel } from "./priceLabel";
+import { CampusPricePanel, GoodsPanel } from "./ProductSettingsPanels";
 import { expect, it, vi } from "vitest";
 import { render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
@@ -167,9 +168,12 @@ it("无发布权限时只显示提示，不提供发布按钮", async () => {
 
 it("校区差异价读取失败时禁止保存，重试成功后才允许修改草稿", async () => {
   let failed = true;
+  let payload: unknown;
+  csrf.mockResolvedValue({ headerName: "X-CSRF-TOKEN", token: "test" });
   vi.stubGlobal(
     "fetch",
-    vi.fn(async (path: string) => {
+    vi.fn(async (path: string, init?: RequestInit) => {
+      if (init?.method === "POST") payload = JSON.parse(String(init.body));
       if (path.endsWith("/campus-prices"))
         return failed
           ? Response.json({ detail: "读取差异价失败" }, { status: 500 })
@@ -198,4 +202,45 @@ it("校区差异价读取失败时禁止保存，重试成功后才允许修改�
     .click(screen.getByText(/重\s*试/));
   await screen.findByText("东校区");
   await waitFor(() => expect(save?.disabled).toBe(false));
+  const user = userEvent.setup({ pointerEventsCheck: 0 });
+  await user.type(screen.getByPlaceholderText("1000.00"), "920");
+  await user.click(save!);
+  await waitFor(() =>
+    expect(payload).toMatchObject({
+      campuses: [{ campusId: "campus", price: "920" }],
+    }),
+  );
+});
+
+it("创建商品不提交仅编辑可用的上架字段", async () => {
+  const user = userEvent.setup({ pointerEventsCheck: 0 });
+  csrf.mockResolvedValue({ headerName: "X-CSRF-TOKEN", token: "test" });
+  const send = vi.fn<(path: string, init: RequestInit) => Promise<Response>>(
+    async () => new Response("[]"),
+  );
+  vi.stubGlobal("fetch", send);
+  renderWithClient(
+    <GoodsPanel schoolId="school-1" canMaintain onUnauthorized={vi.fn()} />,
+  );
+  await user.click(await screen.findByRole("button", { name: "新建商品" }));
+  await user.type(screen.getByLabelText("编码"), "G45");
+  await user.type(screen.getByLabelText("名称"), "教材");
+  await user.type(screen.getByLabelText("单价（元）"), "50");
+  await user.click(screen.getByRole("button", { name: /保\s*存/ }));
+  await waitFor(() => {
+    const req = send.mock.calls.find(([, init]) => init.method === "POST");
+    expect(req?.[0]).toBe("/api/product/goods");
+    const body = JSON.parse(String(req?.[1].body));
+    expect(body).toMatchObject({ code: "G45", schoolId: "school-1" });
+    expect(body).not.toHaveProperty("active");
+  });
+}, 15000);
+
+it("价格显示区分另收服务费和纯服务费", () => {
+  expect(
+    priceLabel({ price: "1200.00", hours: "12.00", serviceFee: "60.00" }),
+  ).toBe("1200.00 元 / 12.00 课时，另收服务费 60.00 元");
+  expect(
+    priceLabel({ price: "0.00", hours: "0.00", serviceFee: "60.00" }),
+  ).toBe("仅服务费 60.00 元");
 });

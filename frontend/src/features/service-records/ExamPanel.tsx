@@ -1,3 +1,4 @@
+import { toLocalInput } from "../../shared/businessTime";
 import { QueryContent } from "../../shared/ui/Page";
 import { useSchoolId } from "../../app/school";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
@@ -127,7 +128,7 @@ export function ExamPanel({
       subject: row.subject,
       fullScore: row.fullScore,
       passScore: row.passScore,
-      examAt: row.examAt ? row.examAt.slice(0, 16) : "",
+      examAt: row.examAt ? toLocalInput(row.examAt) : "",
       classIds: row.classIds,
       studentIds: undefined,
     });
@@ -136,7 +137,8 @@ export function ExamPanel({
   }
 
   async function save() {
-    const values = await form.validateFields();
+    const values = await form.validateFields().catch(() => undefined);
+    if (!values) return;
     if (!schoolId) {
       setMessage("请先选择学校");
       return;
@@ -213,7 +215,8 @@ export function ExamPanel({
 
   async function saveResult() {
     if (!detailId || !resultTarget) return;
-    const values = await resultForm.validateFields();
+    const values = await resultForm.validateFields().catch(() => undefined);
+    if (!values) return;
     if (values.status === "RECORDED" && values.score === undefined) {
       setMessage("录入成绩必须填写得分");
       return;
@@ -297,6 +300,13 @@ export function ExamPanel({
     },
   ];
 
+  const [reportId, setReportId] = useState<string>();
+  const report =
+    detail.data?.exam.resultsPublishedAt &&
+    !detail.isError &&
+    detail.data.exam.id === detailId
+      ? detail.data.participants.find((row) => row.studentId === reportId)
+      : undefined;
   const participantColumns: ColumnsType<ExamParticipantView> = [
     { title: "学号", dataIndex: "studentNo", width: 110 },
     { title: "姓名", dataIndex: "studentName", width: 120 },
@@ -331,6 +341,24 @@ export function ExamPanel({
       render: (value) => value ?? "—",
     },
     { title: "评语", dataIndex: "comment", ellipsis: true },
+    ...(detail.data?.exam.resultsPublishedAt
+      ? [
+          {
+            title: "成绩单",
+            key: "report",
+            width: 100,
+            render: (_: unknown, row: ExamParticipantView) => (
+              <Button
+                type="link"
+                size="small"
+                onClick={() => setReportId(row.studentId)}
+              >
+                查看成绩单
+              </Button>
+            ),
+          },
+        ]
+      : []),
     ...(canMaintain && detail.data?.exam.resultsPublishedAt == null
       ? [
           {
@@ -495,10 +523,52 @@ export function ExamPanel({
         </Form>
       </Modal>
 
+      {report && detail.data && (
+        <Modal
+          title="个人成绩单"
+          open
+          onCancel={() => setReportId(undefined)}
+          footer={<Button onClick={() => setReportId(undefined)}>关闭</Button>}
+        >
+          <Typography.Title level={4}>{detail.data.exam.name}</Typography.Title>
+          <Descriptions bordered size="small" column={1}>
+            <Descriptions.Item label="学员">
+              {report.studentName}（{report.studentNo}）
+            </Descriptions.Item>
+            <Descriptions.Item label="班级">
+              {report.className ?? "—"}
+            </Descriptions.Item>
+            <Descriptions.Item label="科目">
+              {detail.data.exam.subject}
+            </Descriptions.Item>
+            <Descriptions.Item label="考试时间">
+              {dateTimeText(detail.data.exam.examAt)}
+            </Descriptions.Item>
+            <Descriptions.Item label="成绩">
+              {report.score == null
+                ? PARTICIPANT_STATUS_LABELS[report.status]
+                : report.score + " / " + detail.data.exam.fullScore}
+            </Descriptions.Item>
+            <Descriptions.Item label="及格线">
+              {detail.data.exam.passScore}
+            </Descriptions.Item>
+            <Descriptions.Item label="评语">
+              <span
+                style={{ whiteSpace: "pre-wrap", overflowWrap: "anywhere" }}
+              >
+                {report.comment || "—"}
+              </span>
+            </Descriptions.Item>
+          </Descriptions>
+        </Modal>
+      )}
       <Drawer
         title={detail.data?.exam.name ?? "考试详情"}
         open={!!detailId}
-        onClose={() => setDetailId(undefined)}
+        onClose={() => {
+          setReportId(undefined);
+          setDetailId(undefined);
+        }}
         width={960}
         destroyOnHidden
         extra={

@@ -2,6 +2,7 @@ import { QueryContent } from "../../shared/ui/Page";
 import { useRef, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { Alert, Button, Form, Input, Modal, Select, Table } from "antd";
+import { api, csrf } from "../../shared/http";
 import { newRequestId } from "../../shared/ids";
 import { errorMessage } from "../shared/commercial";
 import { StatusTag } from "../../shared/ui/Page";
@@ -71,6 +72,58 @@ export function EnrollmentSuspensionDialog({
   });
   const rows = suspensions.data ?? [];
 
+  const approvalKeys = useRef(new Map<string, string>());
+  const [submitted, setSubmitted] = useState<Record<string, string>>({});
+  async function submitApproval(row: SuspensionView) {
+    if (
+      busy ||
+      !row.id ||
+      !enrollment.id ||
+      !row.suspendFrom ||
+      !row.plannedResumeOn
+    )
+      return;
+    const id = row.id;
+    const requestId = approvalKeys.current.get(id) ?? newRequestId();
+    approvalKeys.current.set(id, requestId);
+    setBusy(true);
+    setError("");
+    setNotice("");
+    try {
+      const token = await csrf();
+      const { data, response } = await api.POST("/api/approval/requests", {
+        headers: { [token.headerName!]: token.token! },
+        body: {
+          requestId,
+          enrollmentId: enrollment.id,
+          action: "ENROLLMENT_SUSPEND",
+          amount: "0.00",
+          requestedFrom: row.suspendFrom,
+          requestedUntil: row.plannedResumeOn,
+          reason: (row.reason || "停课申请").slice(0, 200),
+        },
+      });
+      if (response.status === 401) {
+        onUnauthorized();
+        return;
+      }
+      if (!response.ok || !data?.id) {
+        setError(
+          "未能确认停课审批。请在审批中心核对已有申请、学校停课策略与办理权限。",
+        );
+        return;
+      }
+      setSubmitted((prev) => ({ ...prev, [id]: data.id! }));
+      setNotice("停课审批已提交，审批通过后请使用该编号应用停课。");
+    } catch {
+      setError(
+        "提交结果未知，请先查审批中心。保留本窗口重试会沿用原请求编号。",
+      );
+    } finally {
+      setBusy(false);
+    }
+  }
+
   async function submit(values: RequestValues) {
     if (!enrollment.id || busy) return;
     setBusy(true);
@@ -91,7 +144,7 @@ export function EnrollmentSuspensionDialog({
         reason: values.reason.trim(),
       });
       setNotice(
-        `已登记停课申请：${view.suspendFrom ?? "—"} 至 ${view.plannedResumeOn ?? "—"}，预计顺延 ${view.extensionDays ?? 0} 天；审批通过后点“应用停课”生效。`,
+        `已登记停课申请：${view.suspendFrom ?? "—"} 至 ${view.plannedResumeOn ?? "—"}，预计顺延 ${view.extensionDays ?? 0} 天；请在记录中提交审批，获批后点“应用停课”生效。`,
       );
       form.resetFields();
       await suspensions.refetch();
@@ -219,7 +272,22 @@ export function EnrollmentSuspensionDialog({
               render: (_: unknown, row: SuspensionView) =>
                 row.status === "PENDING" ? (
                   <span className="ts-actions">
-                    <Button size="small" onClick={() => setApplying(row)}>
+                    {submitted[row.id!] ? (
+                      <span>审批编号 {submitted[row.id!]}</span>
+                    ) : (
+                      <Button
+                        size="small"
+                        disabled={busy}
+                        onClick={() => void submitApproval(row)}
+                      >
+                        提交审批
+                      </Button>
+                    )}
+                    <Button
+                      size="small"
+                      disabled={busy}
+                      onClick={() => setApplying(row)}
+                    >
                       应用停课
                     </Button>
                     <Button size="small" onClick={() => setCanceling(row)}>

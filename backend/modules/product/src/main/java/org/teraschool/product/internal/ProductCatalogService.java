@@ -225,7 +225,7 @@ public class ProductCatalogService implements ProductQueries, ProductCommands {
           versionArgs.add(MAX_ROWS);
           return sql.fetch(
                   "select id,product_id,version_no,price,hours,service_fee,settlement_mode,study_days,"
-                      + "effective_from,effective_to,status,version,service_fee_plan from product.price_version"
+                      + "effective_from,effective_to,status,version,service_fee_plan from product.price_version pv"
                       + " where product_id=?"
                       + curriculumPriceVersionPredicate(projectScope)
                       + " order by version_no desc limit ?",
@@ -251,6 +251,7 @@ public class ProductCatalogService implements ProductQueries, ProductCommands {
           var projectScope =
               actors.requireCurriculumScopeInTransaction(schoolId, "PRODUCT_READ", false);
           var baseArguments = new ArrayList<Object>();
+          baseArguments.add(campusId);
           baseArguments.add(schoolId);
           baseArguments.add(date);
           baseArguments.add(date);
@@ -259,9 +260,11 @@ public class ProductCatalogService implements ProductQueries, ProductCommands {
           var rows =
               sql.fetch(
                   "select p.id as product_id,p.name as product_name,p.school_id,c.id as curriculum_id,"
-                      + "c.name as curriculum_name,pv.id as price_version_id,pv.price,pv.hours,"
-                      + "pv.service_fee,pv.settlement_mode,pv.study_days,pv.effective_from,"
+                      + "c.name as curriculum_name,pv.id as price_version_id,cp.campus_id,"
+                      + "coalesce(cp.price,pv.price) as price,coalesce(cp.hours,pv.hours) as hours,"
+                      + "coalesce(cp.service_fee,pv.service_fee) as service_fee,pv.settlement_mode,pv.study_days,pv.effective_from,"
                       + "pv.effective_to from product.price_version pv"
+                      + " left join product.price_campus_snapshot cp on cp.price_version_id=pv.id and cp.campus_id=?"
                       + " join product.product p on p.id=pv.product_id"
                       + " join product.curriculum c on c.id=p.curriculum_id"
                       + " where p.school_id=? and p.active and c.active and pv.status='PUBLISHED'"
@@ -272,6 +275,15 @@ public class ProductCatalogService implements ProductQueries, ProductCommands {
                   curriculumSellableArguments(baseArguments, projectScope));
           var plans =
               coursePlans.byVersion(rows.map(row -> row.get("price_version_id", UUID.class)));
+          if (campusId != null) {
+            var overrides =
+                rows.stream()
+                    .filter(row -> row.get("campus_id") != null)
+                    .map(row -> row.get("price_version_id", UUID.class))
+                    .toList();
+            var frozen = coursePlans.byVersion(overrides, campusId);
+            for (var id : overrides) plans.put(id, frozen.getOrDefault(id, List.of()));
+          }
           return rows.map(
               row -> {
                 var courses =
@@ -1193,6 +1205,9 @@ public class ProductCatalogService implements ProductQueries, ProductCommands {
         + ")) and not exists (select 1 from product.price_course frozen"
         + " where frozen.price_version_id=pv.id and frozen.curriculum_id not in ("
         + marks
+        + ")) and not exists (select 1 from product.price_campus_course_snapshot cc"
+        + " where cc.price_version_id=pv.id and cc.campus_id=cp.campus_id and cc.curriculum_id not in ("
+        + marks
         + "))";
   }
 
@@ -1220,6 +1235,7 @@ public class ProductCatalogService implements ProductQueries, ProductCommands {
     args.removeLast();
     if (!scope.unrestricted() && !scope.ids().isEmpty()) {
       var ids = scope.ids().stream().sorted().toList();
+      args.addAll(ids);
       args.addAll(ids);
       args.addAll(ids);
       args.addAll(ids);

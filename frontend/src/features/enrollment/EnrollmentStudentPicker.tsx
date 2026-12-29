@@ -10,7 +10,7 @@ export function EnrollmentStudentPicker({
 }: {
   schoolId: string;
   value?: string;
-  onChange: (id?: string) => void;
+  onChange: (id?: string, campusId?: string) => void;
   disabled: boolean;
 }) {
   const [text, setText] = useState("");
@@ -62,7 +62,12 @@ export function EnrollmentStudentPicker({
         aria-label="选择学员"
         style={{ width: "100%", marginTop: 8 }}
         value={value}
-        onChange={onChange}
+        onChange={(id) =>
+          onChange(
+            id,
+            students.data?.find((student) => student.id === id)?.campusId,
+          )
+        }
         loading={students.isFetching}
         disabled={disabled}
         options={

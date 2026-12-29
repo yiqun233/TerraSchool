@@ -29,6 +29,7 @@ export interface PortalLesson {
 }
 
 export interface PortalNotification {
+  studentId?: string | null;
   id: string;
   kind: string;
   title: string;

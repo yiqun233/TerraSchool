@@ -87,6 +87,7 @@ export function RefundPanel({
   canExecuteRefund = false,
   canCancelRefund = false,
   canReconcile = true,
+  enrollmentActive = false,
   canMaintainGoods = false,
   canRefundGoods = false,
   canReviewGoods = false,
@@ -112,6 +113,7 @@ export function RefundPanel({
   canExecuteRefund?: boolean;
   canCancelRefund?: boolean;
   canReconcile?: boolean;
+  enrollmentActive?: boolean;
   canMaintainGoods?: boolean;
   canRefundGoods?: boolean;
   canReviewGoods?: boolean;
@@ -609,6 +611,7 @@ export function RefundPanel({
         schoolId={schoolId}
         courses={courses}
         version={version}
+        enrollmentActive={enrollmentActive}
         canMaintainGoods={canMaintainGoods}
         canRefundGoods={canRefundGoods}
         canReviewGoods={canReviewGoods}

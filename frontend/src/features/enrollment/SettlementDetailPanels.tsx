@@ -139,6 +139,8 @@ async function send<T>(
   if (!response.ok) {
     const problem = (payload ?? {}) as ProblemBody;
     const messages: Record<string, string> = {
+      ENROLLMENT_NOT_ACTIVE: "报名尚未生效或状态已变化，请刷新报名详情。",
+      GOODS_INACTIVE: "商品已下架，请刷新目录并重新选择。",
       APPROVAL_REQUIRED: "该纠错需要先申请审批，获批后再提交。",
       APPROVAL_MISMATCH:
         "请核对审批编号、课程、金额和纠错原因，变更后须重新申请。",
@@ -185,6 +187,7 @@ export function SettlementDetailPanels({
   courses = [],
   version,
   canMaintainGoods = false,
+  enrollmentActive = false,
   canRefundGoods = false,
   canReviewGoods = false,
   canCorrectPrice = false,
@@ -205,6 +208,7 @@ export function SettlementDetailPanels({
   /** 报名当前版本号，改价纠错以此防并发覆盖。 */
   version?: number;
   canMaintainGoods?: boolean;
+  enrollmentActive?: boolean;
   canRefundGoods?: boolean;
   canReviewGoods?: boolean;
   canCorrectPrice?: boolean;
@@ -242,7 +246,7 @@ export function SettlementDetailPanels({
         "/api/product/goods?schoolId=" + (schoolId ?? ""),
         onUnauthorized,
       ),
-    enabled: !!schoolId && canMaintainGoods,
+    enabled: !!schoolId && canMaintainGoods && enrollmentActive,
     retry: false,
   });
   const goods = useQuery({
@@ -502,7 +506,10 @@ export function SettlementDetailPanels({
           title={() => (
             <Space>
               <span>报名商品明细</span>
-              {canMaintainGoods && schoolId ? (
+              {canMaintainGoods && schoolId && !enrollmentActive ? (
+                <span>报名生效后才可添加商品。</span>
+              ) : null}
+              {canMaintainGoods && schoolId && enrollmentActive ? (
                 <Button
                   size="small"
                   type="link"

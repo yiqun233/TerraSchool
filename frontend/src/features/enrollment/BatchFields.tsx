@@ -1,3 +1,4 @@
+import { priceLabel } from "../product/priceLabel";
 import { useQuery } from "@tanstack/react-query";
 import { Alert, Button, Input, Select, Space } from "antd";
 import { api } from "../../shared/http";
@@ -213,7 +214,7 @@ export function BatchFields({
                 placeholder="选择本校可售产品"
                 options={prices.data?.map((x) => ({
                   value: x.priceVersionId,
-                  label: `${x.productName} · ${x.price} 元 / ${x.hours} 课时`,
+                  label: `${x.productName} · ${priceLabel(x)}`,
                 }))}
                 onChange={(priceVersionId) => patch({ priceVersionId })}
               />

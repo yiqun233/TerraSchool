@@ -166,6 +166,8 @@ const MESSAGES: Record<string, string> = {
   EXAM_RESULTS_ALREADY_PUBLISHED: "成绩已发布，不能再修改。",
   EXAM_PARTICIPANT_REQUIRED: "该学员不在本次考试名单内。",
   RENEWAL_ALREADY_CONVERTED: "该续费意愿已转招生回访。",
+  CUSTOMER_LINK_MISSING:
+    "该学员尚未关联招生客户，请先核对客户与学员的关联后再转回访。",
   VERSION_CONFLICT: "记录已被他人改动，请刷新后重试。",
 };
 

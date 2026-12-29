@@ -1,3 +1,4 @@
+import { toLocalInput } from "../../shared/businessTime";
 import { useSchoolId } from "../../app/school";
 import { useState } from "react";
 import { useQuery } from "@tanstack/react-query";
@@ -444,7 +445,7 @@ export function AdvisorWorkbenchPage({
     {
       title: "时间",
       dataIndex: "createdAt",
-      render: (value: string) => value.replace("T", " ").slice(0, 16),
+      render: (value: string) => toLocalInput(value).replace("T", " "),
     },
     {
       title: "操作",

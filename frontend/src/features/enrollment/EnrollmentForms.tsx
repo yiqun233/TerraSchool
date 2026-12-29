@@ -1,3 +1,5 @@
+import { toLocalInput } from "../../shared/businessTime";
+import { priceLabel } from "../product/priceLabel";
 import { useRef, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import {
@@ -189,6 +191,10 @@ export function EnrollmentBatchCreator({
   const [error, setError] = useState("");
 
   const [studentId, setStudentId] = useState<string>();
+  const [studentCampus, setStudentCampus] = useState<string>();
+  const [saleDate, setSaleDate] = useState(() =>
+    toLocalInput(new Date().toISOString()).slice(0, 10),
+  );
   const [priceVersionIds, setPriceVersionIds] = useState<string[]>([]);
   const [form] = Form.useForm();
   const requestRef = useRef<{
@@ -197,11 +203,12 @@ export function EnrollmentBatchCreator({
   } | null>(null);
 
   const sellable = useQuery({
-    queryKey: ["sellable", schoolId],
+    queryKey: ["sellable", schoolId, studentCampus ?? "", saleDate],
+    enabled: /^\d{4}-\d{2}-\d{2}$/.test(saleDate),
     queryFn: async ({ signal }) => {
-      const on = new Date().toISOString().slice(0, 10);
+      const on = saleDate;
       const { data, response } = await api.GET("/api/product/sellable", {
-        params: { query: { schoolId, on } },
+        params: { query: { schoolId, on, campusId: studentCampus } },
         signal,
       });
       if (!response.ok || !data) throw new Error("无法读取可售价格");
@@ -302,7 +309,12 @@ export function EnrollmentBatchCreator({
       <EnrollmentStudentPicker
         schoolId={schoolId}
         value={studentId}
-        onChange={(value) => {
+        onChange={(value, campus) => {
+          if (studentCampus !== campus) {
+            setPriceVersionIds([]);
+            form.resetFields(["priceVersionIds"]);
+          }
+          setStudentCampus(campus);
           setStudentId(value);
           resetRequest();
         }}
@@ -312,7 +324,7 @@ export function EnrollmentBatchCreator({
         form={form}
         layout="vertical"
         style={{ marginTop: 12 }}
-        initialValues={{ enrolledOn: new Date().toISOString().slice(0, 10) }}
+        initialValues={{ enrolledOn: saleDate }}
         onValuesChange={resetRequest}
       >
         <Form.Item
@@ -320,7 +332,17 @@ export function EnrollmentBatchCreator({
           name="enrolledOn"
           rules={[{ required: true, message: "请输入报名日期" }]}
         >
-          <Input placeholder="YYYY-MM-DD" disabled={busy || uncertain} />
+          <Input
+            placeholder="YYYY-MM-DD"
+            disabled={busy || uncertain}
+            onChange={(e) => {
+              if (e.target.value !== saleDate) {
+                setSaleDate(e.target.value);
+                setPriceVersionIds([]);
+                form.resetFields(["priceVersionIds"]);
+              }
+            }}
+          />
         </Form.Item>
         <Form.Item
           label="可售产品（至少两个）"
@@ -346,7 +368,7 @@ export function EnrollmentBatchCreator({
             }}
             options={(sellable.data ?? []).map((item) => ({
               value: item.priceVersionId,
-              label: `${item.productName}：${item.price} 元 / ${item.hours} 课时`,
+              label: `${item.productName}：${priceLabel(item)}`,
             }))}
             placeholder="选择不同产品的已发布价格"
             disabled={busy || uncertain}
@@ -392,6 +414,10 @@ export function EnrollmentCreator({
   const [error, setError] = useState("");
 
   const [studentId, setStudentId] = useState<string>();
+  const [studentCampus, setStudentCampus] = useState<string>();
+  const [saleDate, setSaleDate] = useState(() =>
+    toLocalInput(new Date().toISOString()).slice(0, 10),
+  );
   const [priceVersionId, setPriceVersionId] = useState<string>();
   const [campusId, setCampusId] = useState<string>();
   const [consultantId, setConsultantId] = useState<string>();
@@ -401,11 +427,14 @@ export function EnrollmentCreator({
   const [form] = Form.useForm();
 
   const sellable = useQuery({
-    queryKey: ["sellable", schoolId, campusId ?? ""],
+    queryKey: ["sellable", schoolId, campusId ?? studentCampus ?? "", saleDate],
+    enabled: /^\d{4}-\d{2}-\d{2}$/.test(saleDate),
     queryFn: async ({ signal }) => {
-      const on = new Date().toISOString().slice(0, 10);
+      const on = saleDate;
       const { data, response } = await api.GET("/api/product/sellable", {
-        params: { query: { schoolId, on, campusId: campusId ?? undefined } },
+        params: {
+          query: { schoolId, on, campusId: campusId ?? studentCampus },
+        },
         signal,
       });
       if (!response.ok || !data) throw new Error("无法读取可售价格");
@@ -572,7 +601,15 @@ export function EnrollmentCreator({
       <EnrollmentStudentPicker
         schoolId={schoolId}
         value={studentId}
-        onChange={setStudentId}
+        onChange={(value, campus) => {
+          if (!campusId && campus !== studentCampus) {
+            setPriceVersionId(undefined);
+            form.resetFields(["priceVersionId"]);
+            setLines([]);
+          }
+          setStudentId(value);
+          setStudentCampus(campus);
+        }}
         disabled={busy}
       />
       <Form
@@ -592,7 +629,7 @@ export function EnrollmentCreator({
             onChange={pickPrice}
             options={(sellable.data ?? []).map((item) => ({
               value: item.priceVersionId,
-              label: `${item.productName}：${item.price} 元 / ${item.hours} 课时`,
+              label: `${item.productName}：${priceLabel(item)}`,
             }))}
             disabled={busy}
             loading={sellable.isFetching}
@@ -745,9 +782,20 @@ export function EnrollmentCreator({
           label="报名日期"
           name="enrolledOn"
           rules={[{ required: true, message: "请输入报名日期" }]}
-          initialValue={new Date().toISOString().slice(0, 10)}
+          initialValue={saleDate}
         >
-          <Input maxLength={10} disabled={busy} />
+          <Input
+            maxLength={10}
+            disabled={busy}
+            onChange={(e) => {
+              if (e.target.value !== saleDate) {
+                setSaleDate(e.target.value);
+                setPriceVersionId(undefined);
+                form.resetFields(["priceVersionId"]);
+                setLines([]);
+              }
+            }}
+          />
         </Form.Item>
         <Button
           type="primary"
@@ -1172,6 +1220,7 @@ export function EnrollmentDetail({
               receipts={readFunds && receipts.isSuccess ? receipts.data : []}
               netAmount={detail.data.netAmount}
               version={detail.data.version}
+              enrollmentActive={detail.data.status === "ACTIVE"}
               canMaintainGoods={
                 allowed("ENROLLMENT_MAINTAIN") && allowed("PRODUCT_READ")
               }
@@ -1225,7 +1274,12 @@ export function EnrollmentDetail({
                     { title: "优惠基数", dataIndex: "baseAmount" },
                     { title: "优惠金额", dataIndex: "discountAmount" },
                     { title: "原因", dataIndex: "reason" },
-                    { title: "时间", dataIndex: "createdAt" },
+                    {
+                      title: "时间",
+                      dataIndex: "createdAt",
+                      render: (v: string) =>
+                        toLocalInput(v).replace("T", " ") || "—",
+                    },
                   ]}
                   locale={{ emptyText: "还没有使用优惠活动或券" }}
                 />

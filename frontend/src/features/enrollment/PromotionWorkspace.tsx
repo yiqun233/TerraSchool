@@ -1,3 +1,4 @@
+import { toLocalInput } from "../../shared/businessTime";
 import { useSchoolId } from "../../app/school";
 import { useState } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
@@ -493,11 +494,16 @@ function CouponPanel({
                 render: (value: string | null | undefined) =>
                   value ?? "不限客户",
               },
-              { title: "发放时间", dataIndex: "issuedAt" },
+              {
+                title: "发放时间",
+                dataIndex: "issuedAt",
+                render: (v: string) => toLocalInput(v).replace("T", " ") || "—",
+              },
               {
                 title: "核销时间",
                 dataIndex: "redeemedAt",
-                render: (value: string | null | undefined) => value ?? "—",
+                render: (value: string | null | undefined) =>
+                  toLocalInput(value).replace("T", " ") || "—",
               },
             ]}
           />

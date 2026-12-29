@@ -80,7 +80,22 @@ type PriceVersionView = {
   status: string;
   version: number;
 };
-type ProductOption = { id: string; name: string };
+type ProductOption = {
+  id: string;
+  name: string;
+  curricula?: {
+    curriculumId?: string;
+    curriculumName?: string;
+    hours?: string;
+    amount?: string | null;
+  }[];
+};
+type CampusEdit = {
+  price: string;
+  hours: string;
+  serviceFee: string;
+  courses?: CampusPrice["courses"];
+};
 
 /**
  * 本域新增端点尚未进入 openapi 生成契约，直接用 fetch + CSRF 头调用。
@@ -633,7 +648,6 @@ function GoodsEditor({
             : {
                 kind: "MATERIAL",
                 refundable: true,
-                active: true,
                 refundNote: "",
                 memo: "",
               }
@@ -678,9 +692,13 @@ function GoodsEditor({
         <Form.Item name="refundNote" label="可退规则说明">
           <Input maxLength={200} />
         </Form.Item>
-        <Form.Item name="active" label="上架" valuePropName="checked">
-          <Switch />
-        </Form.Item>
+        {goods ? (
+          <Form.Item name="active" label="上架" valuePropName="checked">
+            <Switch />
+          </Form.Item>
+        ) : (
+          <Alert type="info" title="新建商品默认上架，保存后可编辑下架。" />
+        )}
         <Form.Item name="memo" label="说明">
           <Input.TextArea rows={2} maxLength={200} />
         </Form.Item>
@@ -708,9 +726,7 @@ export function CampusPricePanel({
   const queryClient = useQueryClient();
   const [productId, setProductId] = useState<string>();
   const [versionId, setVersionId] = useState<string>();
-  const [edits, setEdits] = useState<
-    Record<string, { price: string; hours: string; serviceFee: string }>
-  >({});
+  const [edits, setEdits] = useState<Record<string, CampusEdit>>({});
   const [error, setError] = useState("");
   const [notice, setNotice] = useState("");
   const [saving, setSaving] = useState(false);
@@ -748,13 +764,11 @@ export function CampusPricePanel({
   });
 
   useEffect(() => {
-    const next: Record<
-      string,
-      { price: string; hours: string; serviceFee: string }
-    > = {};
+    const next: Record<string, CampusEdit> = {};
     for (const row of prices.data ?? []) {
       next[row.campusId] = {
         price: row.price,
+        courses: row.courses,
         hours: row.hours,
         serviceFee: row.serviceFee ?? "",
       };
@@ -770,6 +784,7 @@ export function CampusPricePanel({
     setEdits((prev) => ({
       ...prev,
       [campusId]: {
+        courses: prev[campusId]?.courses,
         price: prev[campusId]?.price ?? "",
         hours: prev[campusId]?.hours ?? "",
         serviceFee: prev[campusId]?.serviceFee ?? "",
@@ -778,17 +793,50 @@ export function CampusPricePanel({
     }));
   }
 
+  function linesFor(campusId: string) {
+    const saved = edits[campusId]?.courses;
+    if (saved?.length) return saved;
+    const items =
+      products.find((item) => item.id === currentProduct)?.curricula ?? [];
+    return items.length > 1
+      ? items.map((item) => ({
+          curriculumId: item.curriculumId!,
+          curriculumName: item.curriculumName ?? "",
+          hours: item.hours ?? "",
+          amount: item.amount ?? "",
+        }))
+      : [];
+  }
+
   async function save() {
     if (!editable || !version) return;
     const overrides = Object.entries(edits)
-      .filter(([, value]) => value.price.trim() !== "")
+      .filter(
+        ([, value]) =>
+          value.price.trim() || value.hours.trim() || value.serviceFee.trim(),
+      )
       .map(([campusId, value]) => ({
         campusId,
         price: value.price.trim(),
         hours: value.hours.trim() || undefined,
         serviceFee: value.serviceFee.trim() || undefined,
-        courses: [],
+        courses:
+          linesFor(campusId).length > 1
+            ? linesFor(campusId).map(({ curriculumId, hours, amount }) => ({
+                curriculumId,
+                hours,
+                amount,
+              }))
+            : [],
       }));
+    if (
+      overrides.some((row) =>
+        row.courses.some((line) => !line.amount.trim() || !line.hours.trim()),
+      )
+    ) {
+      setError("多课程校区价须填写各门课程的课时与金额。");
+      return;
+    }
     setSaving(true);
     setError("");
     setNotice("");
@@ -799,7 +847,7 @@ export function CampusPricePanel({
         {
           requestId: newRequestId(),
           expectedVersion: version.version,
-          campusPrices: overrides,
+          campuses: overrides,
         },
       );
       setNotice("已保存本版本校区差异价。");
@@ -876,7 +924,7 @@ export function CampusPricePanel({
           placeholder="选择价格版本"
           options={(versions.data ?? []).map((item) => ({
             value: item.id,
-            label: `第 ${item.versionNo} 版 · ${item.status === "DRAFT" ? "草稿" : item.status === "PUBLISHED" ? "已发布" : item.status}`,
+            label: `第 ${item.versionNo} 版 · ${item.status === "DRAFT" ? "草稿" : item.status === "PUBLISHED" ? "已发布" : item.status === "RETIRED" ? "已停用" : item.status}`,
           }))}
           onChange={(value) => {
             setNotice("");
@@ -955,10 +1003,55 @@ export function CampusPricePanel({
               ),
             },
             {
+              title: "多课程明细（课时、金额合计须与校区一致）",
+              width: 310,
+              render: (_: unknown, campus: CampusOption) => {
+                const edit = edits[campus.id];
+                if (!(edit?.price || edit?.hours || edit?.serviceFee))
+                  return "—";
+                const lines = linesFor(campus.id);
+                if (lines.length < 2) return "—";
+                return lines.map((line, i) => (
+                  <Space key={line.curriculumId}>
+                    {line.curriculumName}
+                    {(["hours", "amount"] as const).map((field) => {
+                      const label = field === "hours" ? "课时" : "金额";
+                      return (
+                        <Input
+                          key={field}
+                          style={{ width: 90 }}
+                          disabled={!editable}
+                          aria-label={campus.name + line.curriculumName + label}
+                          placeholder={label}
+                          value={line[field]}
+                          onChange={(event) => {
+                            const value = event.target.value;
+                            setEdits((prev) => ({
+                              ...prev,
+                              [campus.id]: {
+                                ...prev[campus.id],
+                                courses: lines.map((item, index) =>
+                                  index === i
+                                    ? { ...item, [field]: value }
+                                    : item,
+                                ),
+                              },
+                            }));
+                          }}
+                        />
+                      );
+                    })}
+                  </Space>
+                ));
+              },
+            },
+            {
               title: "取值",
               width: 100,
               render: (_: unknown, campus: CampusOption) =>
-                edits[campus.id]?.price ? (
+                edits[campus.id]?.price ||
+                edits[campus.id]?.hours ||
+                edits[campus.id]?.serviceFee ? (
                   <Tag color="blue">已覆盖</Tag>
                 ) : (
                   <Tag>基准价</Tag>

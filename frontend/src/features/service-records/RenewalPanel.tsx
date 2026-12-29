@@ -130,7 +130,8 @@ export function RenewalPanel({
   }
 
   async function save() {
-    const values = await form.validateFields();
+    const values = await form.validateFields().catch(() => undefined);
+    if (!values) return;
     if (!schoolId) {
       setMessage("请先选择学校");
       return;
@@ -179,7 +180,8 @@ export function RenewalPanel({
 
   async function saveHandoff() {
     if (!handoffTarget) return;
-    const values = await handoffForm.validateFields();
+    const values = await handoffForm.validateFields().catch(() => undefined);
+    if (!values) return;
     if (
       values.contactOutcome === "CONTACTED" &&
       values.durationSeconds == null
@@ -444,6 +446,7 @@ export function RenewalPanel({
           将在招生模块为该学员建立客户回访记录；同一请求重放返回同一条记录。
         </Typography.Paragraph>
         <Form form={handoffForm} layout="vertical">
+          <PanelError message={message} onClose={() => setMessage("")} />
           <Form.Item
             name="contactOutcome"
             label="回访结果"

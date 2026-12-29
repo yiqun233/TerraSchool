@@ -24,6 +24,8 @@ import {
 
 /** 核销失败时后端给的冲突码，翻成可执行的中文提示。 */
 const CONFLICT_REASON: Record<string, string> = {
+  APPROVAL_POLICY_NOT_CONFIGURED:
+    "该校尚未配置优惠审批规则，请联系管理员配置后再核销。",
   COUPON_NOT_FOUND: "没有找到这个券码。",
   COUPON_ALREADY_REDEEMED: "这张券已经核销过了，不能重复使用。",
   COUPON_VOID: "这张券已作废。",
