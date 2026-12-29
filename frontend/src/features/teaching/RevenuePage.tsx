@@ -334,7 +334,7 @@ export function RevenuePage({
               />
             )}
             <Typography.Paragraph type="secondary" style={{ marginTop: 8 }}>
-              模式 1/2/4 的消费不区分课程，课程列显示“按总课时”。
+              消费记录有课程名称时显示该名称，未记录课程名称时显示“按总课时”。
             </Typography.Paragraph>
           </Panel>
         ) : null}

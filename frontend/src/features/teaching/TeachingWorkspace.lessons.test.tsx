@@ -3,6 +3,7 @@ import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import {
+  LessonCreator,
   AttendanceModal,
   CloseLessonButton,
   PublishLessonButton,
@@ -509,4 +510,35 @@ it("考勤确认带入顾问已保存的部分出勤，关闭课次单独提交�
     (call) => call[0] === "/api/teaching/lessons/{id}/close",
   );
   expect(closeCall![1].body).toEqual({ expectedVersion: 4 });
+});
+
+it("新建课次按时段选择资源并提交教师和教室身份", async () => {
+  vi.clearAllMocks();
+  csrf.mockResolvedValue({ headerName: "X-CSRF-TOKEN", token: "test" });
+  get.mockImplementation(async (path: string) => ({
+    response: { ok: true },
+    data: path.endsWith("teacher-options")
+      ? [{ id: "t1", name: "教师甲", available: true }]
+      : [{ id: "r1", name: "教室甲", available: true }],
+  }));
+  post.mockResolvedValue({ response: { ok: true } });
+  const user = userEvent.setup({ pointerEventsCheck: 0 });
+  renderWithClient(
+    <LessonCreator classId="class-1" onCancel={vi.fn()} onCreated={vi.fn()} />,
+  );
+  fillText(screen.getByLabelText("上课日期"), "2026-12-30");
+  fillText(screen.getByLabelText("开始时间"), "16:00");
+  fillText(screen.getByLabelText("结束时间"), "17:30");
+  await waitFor(() => expect(get).toHaveBeenCalledTimes(2));
+  for (const label of ["教师", "教室"]) {
+    await user.click(screen.getByLabelText(label));
+    await user.click(await screen.findByText(label + "甲"));
+  }
+  await user.click(screen.getByRole("button", { name: "保存草稿" }));
+  await waitFor(() => expect(post).toHaveBeenCalledTimes(1));
+  expect(post.mock.calls[0][1].body).toMatchObject({
+    classId: "class-1",
+    teacherId: "t1",
+    roomId: "r1",
+  });
 });

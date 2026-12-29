@@ -1,4 +1,5 @@
 import { useRef, useState } from "react";
+import { STATUS_LABEL } from "../enrollment/enrollmentShared";
 import { useQuery } from "@tanstack/react-query";
 import {
   Alert,
@@ -1312,6 +1313,40 @@ export function LessonCreator({
   const [error, setError] = useState("");
   const [form] = Form.useForm();
 
+  const day = Form.useWatch("lessonDate", form) as string | undefined;
+  const startsAt = Form.useWatch("startsAt", form) as string | undefined;
+  const endsAt = Form.useWatch("endsAt", form) as string | undefined;
+  const time = /^([01]\d|2[0-3]):[0-5]\d$/;
+  const valid = !!(
+    day &&
+    /^\d{4}-\d{2}-\d{2}$/.test(day) &&
+    startsAt &&
+    endsAt &&
+    time.test(startsAt) &&
+    time.test(endsAt) &&
+    startsAt < endsAt
+  );
+  const resources = useQuery({
+    queryKey: ["lesson-resources", classId, day, startsAt, endsAt],
+    enabled: valid,
+    retry: false,
+    queryFn: async ({ signal }) => {
+      const params = {
+        path: { id: classId },
+        query: { day: day!, startsAt: startsAt!, endsAt: endsAt! },
+      };
+      const [teachers, rooms] = await Promise.all([
+        api.GET("/api/teaching/classes/{id}/teacher-options", {
+          params,
+          signal,
+        }),
+        api.GET("/api/teaching/classes/{id}/room-options", { params, signal }),
+      ]);
+      if (!teachers.data || !rooms.data) throw new Error("读取排课资源失败");
+      return { teachers: teachers.data, rooms: rooms.data };
+    },
+  });
+
   async function save() {
     const values = await form.validateFields();
     setBusy(true);
@@ -1328,8 +1363,8 @@ export function LessonCreator({
             lessonDate: values.lessonDate,
             startsAt: values.startsAt,
             endsAt: values.endsAt,
-            teacherName: values.teacherName || undefined,
-            roomName: values.roomName || undefined,
+            teacherId: values.teacherId,
+            roomId: values.roomId,
             topic: values.topic || undefined,
             hours: values.hours == null ? undefined : String(values.hours),
           },
@@ -1358,7 +1393,16 @@ export function LessonCreator({
       footer={null}
     >
       {error ? <Alert title={error} type="error" /> : null}
-      <Form form={form} layout="vertical">
+      <Form
+        form={form}
+        layout="vertical"
+        onValuesChange={(changed) => {
+          if (
+            ["lessonDate", "startsAt", "endsAt"].some((key) => key in changed)
+          )
+            form.setFieldsValue({ teacherId: undefined, roomId: undefined });
+        }}
+      >
         <Form.Item
           label="上课日期"
           name="lessonDate"
@@ -1380,11 +1424,52 @@ export function LessonCreator({
         >
           <Input placeholder="10:00" maxLength={5} disabled={busy} />
         </Form.Item>
-        <Form.Item label="教师" name="teacherName">
-          <Input maxLength={50} disabled={busy} />
+        {resources.isError && (
+          <Alert
+            type="warning"
+            title="教师和教室加载失败，请核对日期、时间和权限，或稍后重试。"
+          />
+        )}
+        <Form.Item
+          label="教师"
+          name="teacherId"
+          extra="留空表示未排教师，课次不会出现在教师本人课表。"
+        >
+          <Select
+            allowClear
+            showSearch
+            optionFilterProp="label"
+            disabled={busy || !valid}
+            loading={resources.isFetching}
+            placeholder={valid ? "选择授课教师" : "请先填写日期和起止时间"}
+            options={resources.data?.teachers.map((item) => ({
+              value: item.id,
+              disabled: !item.available,
+              label: [item.name, item.reason].filter(Boolean).join(" · "),
+            }))}
+          />
         </Form.Item>
-        <Form.Item label="教室" name="roomName">
-          <Input maxLength={50} disabled={busy} />
+        <Form.Item label="教室" name="roomId">
+          <Select
+            allowClear
+            showSearch
+            optionFilterProp="label"
+            disabled={busy || !valid}
+            loading={resources.isFetching}
+            placeholder={valid ? "选择教室" : "请先填写日期和起止时间"}
+            options={resources.data?.rooms.map((item) => ({
+              value: item.id,
+              disabled: !item.available,
+              label: [
+                item.name,
+                item.campusName,
+                item.capacity && item.capacity + " 座",
+                item.reason,
+              ]
+                .filter(Boolean)
+                .join(" · "),
+            }))}
+          />
         </Form.Item>
         <Form.Item label="课题" name="topic">
           <Input maxLength={100} disabled={busy} />
@@ -1449,10 +1534,19 @@ export function ReconciliationDrawer({
         <>
           <Descriptions column={2} size="small" bordered>
             <Descriptions.Item label="报名状态">
-              {reconciliation.data.status}
+              {STATUS_LABEL[reconciliation.data.status ?? ""] ??
+                reconciliation.data.status ??
+                "—"}
             </Descriptions.Item>
             <Descriptions.Item label="结算模式">
-              {reconciliation.data.settlementMode}
+              {[
+                "自动",
+                "平均价格",
+                "课程匹配",
+                "完全匹配",
+                "平均价格·退课时后实际费用",
+                "完全匹配·退课时后实际费用",
+              ][Number(reconciliation.data.settlementMode ?? -1)] ?? "—"}
             </Descriptions.Item>
             <Descriptions.Item label="购买课时">
               {reconciliation.data.hours}

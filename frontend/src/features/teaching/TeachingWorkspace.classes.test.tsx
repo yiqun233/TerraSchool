@@ -308,6 +308,8 @@ it("班级列表展示在班人数与状态", async () => {
     .setup({ pointerEventsCheck: 0 })
     .click(await screen.findByRole("button", { name: "查看班级工作台" }));
   expect(await screen.findByText("班级名册")).toBeTruthy();
+  expect(screen.getAllByText("在班").length).toBeGreaterThanOrEqual(2);
+  expect(screen.queryByText("ACTIVE")).toBeNull();
   expect(await screen.findByText("学员甲")).toBeTruthy();
   expect(get).toHaveBeenCalledWith(
     "/api/teaching/me/classes/{id}",

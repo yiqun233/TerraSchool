@@ -1010,7 +1010,10 @@ export function TeachingWorkspace({
             {
               key: "status",
               label: "班级状态",
-              children: teacherClassWorkbench.data?.classInfo?.status,
+              children:
+                CLASS_STATUS[
+                  teacherClassWorkbench.data?.classInfo?.status ?? ""
+                ]?.label ?? "—",
             },
             {
               key: "group",
@@ -1032,7 +1035,12 @@ export function TeachingWorkspace({
           columns={[
             { title: "学员", dataIndex: "studentName" },
             { title: "入班日期", dataIndex: "joinedOn" },
-            { title: "状态", dataIndex: "status" },
+            {
+              title: "状态",
+              dataIndex: "status",
+              render: (status: string) =>
+                status === "ACTIVE" ? "在班" : status,
+            },
           ]}
         />
         <Typography.Title level={5}>本人授课课次</Typography.Title>
