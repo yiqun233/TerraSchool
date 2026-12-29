@@ -1301,6 +1301,7 @@ function ReceiptTemplateForm({
         }}
       />
       <Form
+        name="receiptTemplate"
         key={selected.unitId + ":" + selected.revision}
         form={form}
         layout="vertical"

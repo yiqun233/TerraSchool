@@ -66,8 +66,8 @@ function today() {
   return `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, "0")}-${String(now.getDate()).padStart(2, "0")}`;
 }
 
-async function problemText(response: Response, fallback: string) {
-  const problem = (await response.json().catch(() => null)) as {
+function problemText(error: unknown, fallback: string) {
+  const problem = error as {
     code?: string;
     detail?: string;
   } | null;
@@ -482,7 +482,7 @@ function InvoiceDialog({
             body: { requestId, ...fields },
           });
       if (!result.response.ok) {
-        setError(await problemText(result.response, "保存发票失败"));
+        setError(problemText(result.error, "保存发票失败"));
         return;
       }
       onSaved();
@@ -719,7 +719,7 @@ function VoidDialog({
         },
       });
       if (!result.response.ok) {
-        setError(await problemText(result.response, "作废发票失败"));
+        setError(problemText(result.error, "作废发票失败"));
         return;
       }
       onSaved();
@@ -794,7 +794,7 @@ function RedFlushDialog({
         },
       });
       if (!result.response.ok) {
-        setError(await problemText(result.response, "红冲发票失败"));
+        setError(problemText(result.error, "红冲发票失败"));
         return;
       }
       onSaved();

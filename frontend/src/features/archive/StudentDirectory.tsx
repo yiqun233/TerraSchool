@@ -2297,7 +2297,7 @@ export function StudentDetail({
                 合并重复档案
               </Button>
               <Typography.Text type="secondary">
-                仅同校同负责人且无报名、资金或客户来源事实的源档可合并；不搬迁联系人和历史。
+                仅同校同负责人且无报名、资金或客户来源事实的源档可合并；联系人关联随合并转入主档，撤销时恢复。
               </Typography.Text>
             </Space>
           ) : null}
@@ -2683,7 +2683,8 @@ function StudentMergeModal({
   onUnauthorized: () => void;
 }) {
   const [keyword, setKeyword] = useState("");
-  const [primaryId, setPrimaryId] = useState<string>();
+  const [primary, setPrimary] = useState<StudentSummary>();
+  const primaryId = primary?.id;
   const [reason, setReason] = useState("");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
@@ -2693,6 +2694,8 @@ function StudentMergeModal({
   const candidates = useQuery({
     queryKey: [
       "archive-student-merge-candidates",
+      source.id,
+      source.ownerAccountId,
       source.schoolId,
       keyword.trim(),
     ],
@@ -2728,7 +2731,6 @@ function StudentMergeModal({
 
   async function merge() {
     if (!primaryId || !reason.trim() || busy) return;
-    const primary = candidates.data?.find((item) => item.id === primaryId);
     if (!primary || primary.version == null || source.version == null) {
       setError("请重新检索主档并确认版本信息。");
       return;
@@ -2792,7 +2794,7 @@ function StudentMergeModal({
         <Alert title={candidates.error.message} type="error" showIcon />
       ) : null}
       <Typography.Paragraph type="secondary">
-        合并只建立可撤销的档案关系，不搬迁资料；有报名、资金或客户来源事实的源档暂不允许合并。
+        合并将联系人关联转入主档，撤销时恢复；有报名、资金或客户来源事实的源档暂不允许合并。
       </Typography.Paragraph>
       <Form layout="vertical">
         <Form.Item label="主档（姓名、学员号或电话检索）" required>
@@ -2803,7 +2805,11 @@ function StudentMergeModal({
             searchValue={keyword}
             onSearch={setKeyword}
             value={primaryId}
-            onChange={setPrimaryId}
+            onChange={(id) => {
+              // 选择后搜索词会清空，提交时仍须使用选中时的版本。
+              setPrimary(candidates.data?.find((item) => item.id === id));
+              setError("");
+            }}
             loading={candidates.isFetching}
             placeholder="输入至少 2 个字符，检索同校同负责人的有效档案"
             options={(candidates.data ?? []).map((item: StudentSummary) => ({

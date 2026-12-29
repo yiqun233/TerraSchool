@@ -302,6 +302,7 @@ export function AttendanceCardTemplateWorkspace({
       {currentId ? (
         <>
           <Form
+            name="attendanceCardTemplate"
             key={currentId + ":" + (selected?.revision ?? 0)}
             form={form}
             layout="vertical"

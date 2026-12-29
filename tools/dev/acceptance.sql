@@ -10,6 +10,12 @@ BEGIN
   SELECT tenant_id,id INTO STRICT t,admin_id FROM identity.account WHERE login='local-admin';
   SELECT id INTO STRICT h FROM organization.unit WHERE tenant_id=t AND name='演示学校（总部）';
   UPDATE identity.tenant SET name='独立验收机构' WHERE id=t;
+  -- 听课证默认按校区计数，学校和校区均须有编码。
+  UPDATE organization.unit SET code=CASE name
+    WHEN '演示学校（总部）' THEN 'HQ' WHEN '演示学校（分校）' THEN 'BR'
+    WHEN '总部校区' THEN 'HQ01' WHEN '分校校区' THEN 'BR01' END
+    WHERE tenant_id=t AND code IS NULL AND kind IN ('SCHOOL','CAMPUS')
+      AND name IN ('演示学校（总部）','演示学校（分校）','总部校区','分校校区');
   FOR r IN SELECT * FROM qa_roles LOOP
     INSERT INTO identity.account(tenant_id,login,password_hash,tenant_admin)
       VALUES(t,r.login,'{bcrypt}'||crypt(r.secret,gen_salt('bf',12)),r.code='START_ORG_ADMIN') RETURNING id INTO a;

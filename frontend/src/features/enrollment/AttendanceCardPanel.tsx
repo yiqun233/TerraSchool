@@ -204,7 +204,10 @@ export function AttendanceCardPanel({
       <Space wrap>
         {context.data?.canWrite ? (
           <Button
-            onClick={() => setGenerateOpen(true)}
+            onClick={() => {
+              setError("");
+              setGenerateOpen(true);
+            }}
             disabled={!context.data.enrollmentActive || templates.length === 0}
           >
             生成听课证
@@ -279,7 +282,13 @@ export function AttendanceCardPanel({
                   下载
                 </Button>
                 {context.data?.canVoid && row.status === "ISSUED" ? (
-                  <Button size="small" onClick={() => setVoiding(row)}>
+                  <Button
+                    size="small"
+                    onClick={() => {
+                      setError("");
+                      setVoiding(row);
+                    }}
+                  >
                     作废
                   </Button>
                 ) : null}
@@ -290,6 +299,7 @@ export function AttendanceCardPanel({
       />
       {generateOpen ? (
         <GenerateDialog
+          error={error}
           templates={templates}
           busy={busy}
           onCancel={() => setGenerateOpen(false)}
@@ -298,6 +308,7 @@ export function AttendanceCardPanel({
       ) : null}
       {voiding ? (
         <VoidDialog
+          error={error}
           card={voiding}
           busy={busy}
           onCancel={() => setVoiding(undefined)}
@@ -309,12 +320,14 @@ export function AttendanceCardPanel({
 }
 
 function GenerateDialog({
+  error,
   templates,
   busy,
   onCancel,
   onOk,
 }: {
   templates: CardTemplate[];
+  error: string;
   busy: boolean;
   onCancel: () => void;
   onOk: (templateId?: string) => void;
@@ -329,8 +342,9 @@ function GenerateDialog({
       onCancel={onCancel}
       onOk={() => onOk(templateId)}
     >
+      {error && <Alert type="error" title={error} />}
       <Typography.Paragraph type="secondary">
-        不指定模板时优先用校区默认模板，其次用学校默认模板。同一报名已有有效证时直接返回原证，不重复占号。
+        按校区出号前，请在组织目录维护学校和校区编码。不指定模板时优先用校区默认模板，其次用学校默认模板。同一报名已有有效证时直接返回原证，不重复占号。
       </Typography.Paragraph>
       <Select
         allowClear
@@ -354,12 +368,14 @@ function GenerateDialog({
 }
 
 function VoidDialog({
+  error,
   card,
   busy,
   onCancel,
   onOk,
 }: {
   card: AttendanceCard;
+  error: string;
   busy: boolean;
   onCancel: () => void;
   onOk: (reason: string) => void;
@@ -374,6 +390,7 @@ function VoidDialog({
       onCancel={onCancel}
       onOk={() => form.submit()}
     >
+      {error && <Alert type="error" title={error} />}
       <Typography.Paragraph type="secondary">
         作废保留编号与留痕，证面会标注“已作废”；作废后可重新生成新证。
       </Typography.Paragraph>
