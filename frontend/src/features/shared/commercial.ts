@@ -71,6 +71,11 @@ const problems: Record<string, string> = {
   LESSON_ALREADY_HAS_ATTENDANCE: "课次已有考勤记录，请先核对考勤。",
   LESSON_NOT_PUBLISHED: "课次当前不处于已发布状态，请刷新后操作。",
   GROUP_LEARNER_USE_ATTENDANCE: "班课单个学员请假请通过考勤处理。",
+  MAKEUP_REQUIRES_ABSENCE:
+    "原课次已无可安排的补课名额，请核对已排补课和换课记录。",
+  MAKEUP_DATE_MUST_FOLLOW_SOURCE: "补课日期必须晚于原课日期。",
+  TEACHER_CLASH: "教师在该时段已有课次，请调整时间。",
+  ROOM_CLASH: "教室在该时段已有课次，请调整时间。",
   MAKEUP_USE_ORIGINAL_LESSON: "请从原课次重新安排补课。",
   LESSON_HOURS_EXCEED_REMAINING:
     "学员剩余课时不足，请核对课时对账后再确认扣课。",

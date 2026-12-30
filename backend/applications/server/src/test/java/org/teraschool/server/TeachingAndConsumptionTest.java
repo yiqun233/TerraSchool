@@ -906,6 +906,17 @@ class TeachingAndConsumptionTest {
     assertThat(makeup.hours()).isEqualTo(closed.hours());
     assertThat(makeup.makeupSourceLessonId()).isEqualTo(closed.id());
     assertThat(makeup.makeupEnrollmentIds()).containsExactly(member);
+    assertThatThrownBy(
+            () ->
+                asActor(
+                    TEACHER,
+                    () ->
+                        commands.createMakeupLesson(
+                            closed.id(),
+                            new CreateMakeupLesson(
+                                UUID.randomUUID(), "2026-02-06", "11:00", "12:00", "重复补课"))))
+        .isInstanceOf(TeachingConflict.class)
+        .hasMessage("MAKEUP_REQUIRES_ABSENCE");
     assertThat(asActor(TEACHER, () -> commands.createMakeupLesson(closed.id(), command)))
         .isEqualTo(makeup);
     assertThatThrownBy(
@@ -923,6 +934,18 @@ class TeachingAndConsumptionTest {
         asActor(
             TEACHER,
             () -> commands.publishLesson(makeup.id(), new LessonVersion(makeup.version())));
+    assertThatThrownBy(
+            () ->
+                asActor(
+                    TEACHER,
+                    () ->
+                        commands.saveAttendance(
+                            publishedMakeup.id(),
+                            new SaveAttendance(
+                                UUID.randomUUID(),
+                                List.of(new AttendanceInput(otherEnrollment, "PRESENT"))))))
+        .isInstanceOf(TeachingConflict.class)
+        .hasMessage("MAKEUP_ATTENDANCE_NOT_ELIGIBLE");
     assertThatThrownBy(
             () ->
                 asActor(

@@ -2447,7 +2447,12 @@ export function TeachingWorkspace({
           onUnauthorized={onUnauthorized}
           onChanged={() => {
             setGuestMakeupFor(null);
-            void lessons.refetch();
+            void queryClient.invalidateQueries({
+              queryKey: ["teaching-lessons"],
+            });
+            void queryClient.invalidateQueries({
+              queryKey: ["lesson-swaps", current],
+            });
             void queryClient.invalidateQueries({
               queryKey: ["teaching-notifications", current],
             });

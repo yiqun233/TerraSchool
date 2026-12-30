@@ -98,6 +98,16 @@ it("补课考勤默认只将原缺勤学员标记为出勤", () => {
   );
   const eligible = screen.getByLabelText("出勤-学员甲");
   const ineligible = screen.getByLabelText("出勤-学员乙");
+  for (const status of ["PRESENT", "LATE", "PARTIAL"]) {
+    expect(
+      ineligible.querySelector<HTMLInputElement>(`input[value="${status}"]`)
+        ?.disabled,
+    ).toBe(true);
+    expect(
+      eligible.querySelector<HTMLInputElement>(`input[value="${status}"]`)
+        ?.disabled,
+    ).toBe(false);
+  }
   expect(
     (eligible.querySelector('input[value="PRESENT"]') as HTMLInputElement)
       .checked,

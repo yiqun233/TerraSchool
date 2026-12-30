@@ -405,6 +405,7 @@ export function MakeupLessonModal({
   onDone: () => void;
   onError: (message: string) => void;
 }) {
+  const [conflict, setConflict] = useState("");
   const nextDate = new Date(`${lesson.lessonDate}T00:00:00`);
   nextDate.setDate(nextDate.getDate() + 1);
   const [lessonDate, setLessonDate] = useState(
@@ -428,6 +429,7 @@ export function MakeupLessonModal({
     ]);
     if (!requestRef.current || requestRef.current.fingerprint !== fingerprint)
       requestRef.current = { fingerprint, requestId: newRequestId() };
+    setConflict("");
     setBusy(true);
     try {
       const token = await csrf();
@@ -447,11 +449,25 @@ export function MakeupLessonModal({
       );
       if (response.status === 409) {
         const code = (problem as { code?: string } | undefined)?.code;
-        if (code === "SCHOOL_CLOSED" || code === "CLASS_REST_DAY_CONFLICT") {
-          onError(businessError(problem, "请选择其他补课日期。"));
+        if (
+          code !== "MAKEUP_REQUIRES_ABSENCE" &&
+          code !== "CLASS_NOT_ACTIVE" &&
+          code !== "LESSON_NOT_CLOSED"
+        ) {
+          setConflict(
+            businessError(
+              problem,
+              "补课时段或资源冲突，请核对日期、教师及教室后重试。",
+            ),
+          );
           return;
         }
-        onError("原课次、班级或资源状态已变化，请刷新后核对补课结果。");
+        onError(
+          businessError(
+            problem,
+            "原课次或班级状态已变化，请刷新后核对补课结果。",
+          ),
+        );
         onDone();
         return;
       }
@@ -477,8 +493,9 @@ export function MakeupLessonModal({
       onOk={() => void submit()}
       onCancel={onCancel}
     >
+      {conflict && <Alert type="error" title={conflict} />}
       <Typography.Paragraph type="secondary">
-        仅已关闭且登记了缺勤/请假的课次可安排。新课次沿用班级、教师、教室和课时；后续正常发布、登记全班考勤并按实际出勤固化消费。
+        仅限原课仍有补课资格的学员。新课次沿用班级、教师、教室和课时；后续正常发布、登记全班考勤并按实际出勤固化消费。
       </Typography.Paragraph>
       <Space orientation="vertical" style={{ width: "100%" }}>
         <label>
@@ -746,6 +763,9 @@ export function AttendanceModal({
             key: "status",
             render: (_: unknown, member: ClassMemberView) => {
               const id = member.enrollmentId!;
+              const ineligible =
+                !!lesson.makeupSourceLessonId &&
+                !(lesson.makeupEnrollmentIds ?? []).includes(id);
               return (
                 <Space orientation="vertical" size={4}>
                   <Radio.Group
@@ -770,9 +790,13 @@ export function AttendanceModal({
                       }
                     }}
                     options={[
-                      { value: "PRESENT", label: "出勤" },
-                      { value: "LATE", label: "迟到" },
-                      { value: "PARTIAL", label: "部分缺勤" },
+                      { value: "PRESENT", label: "出勤", disabled: ineligible },
+                      { value: "LATE", label: "迟到", disabled: ineligible },
+                      {
+                        value: "PARTIAL",
+                        label: "部分缺勤",
+                        disabled: ineligible,
+                      },
                       { value: "ABSENT", label: "缺勤" },
                       { value: "LEAVE", label: "请假" },
                     ]}

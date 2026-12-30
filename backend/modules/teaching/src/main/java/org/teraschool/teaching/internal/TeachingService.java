@@ -6842,12 +6842,16 @@ public class TeachingService implements TeachingQueries, TeachingCommands, Consu
           for (var entry : provided.entrySet()) {
             requireNotSuspended(entry.getKey(), row.get("lesson_date", LocalDate.class));
             var source = sources.forEnrollment(entry.getKey());
-            if (billableAttendance(entry.getValue()))
+            if (billableAttendance(entry.getValue())) {
+              if (source != null
+                  && !lookups.makeupEligible(source.id(), id).contains(entry.getKey()))
+                throw new TeachingConflict("MAKEUP_ATTENDANCE_NOT_ELIGIBLE");
               admission.requireLessonPayment(
                   source == null ? row.get("class_id", UUID.class) : source.classId(),
                   entry.getKey(),
                   row.get("lesson_date", LocalDate.class),
                   null);
+            }
             sql.execute(
                 "insert into teaching.attendance(tenant_id,lesson_id,enrollment_id,status,attended_minutes,reason_code,reason_label_snapshot,source,recorded_by)"
                     + " values (?,?,?,?,?,?,?,?,?) on conflict (lesson_id,enrollment_id)"

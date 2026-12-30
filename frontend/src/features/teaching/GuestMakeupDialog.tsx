@@ -101,7 +101,10 @@ export function GuestMakeupDialog({
     <Modal
       open
       title="换课"
-      onCancel={onClose}
+      onCancel={result ? onChanged : onClose}
+      cancelButtonProps={{ disabled: busy, hidden: !!result }}
+      closable={!busy}
+      keyboard={!busy}
       okText={result ? "完成" : "确认换课"}
       onOk={() => {
         if (result) {
@@ -126,7 +129,11 @@ export function GuestMakeupDialog({
           <Alert
             type="success"
             title={`换课已安排：课时差 ${hoursText} 小时，${amountText}${result.overCapacity ? "（超额换入）" : ""}`}
-            description="差额已登记为待复核台账，财务审批通过后才进入补收或退差；本次不自动调整课时结算。"
+            description={
+              amount === 0
+                ? "本次无金额差额，未生成差额台账或审批。"
+                : "差额已登记为待复核台账，财务审批通过后才进入补收或退差。"
+            }
           />
         ) : null}
         {options.isLoading ? (
@@ -185,7 +192,7 @@ export function GuestMakeupDialog({
         />
         <Input.TextArea
           aria-label="换课原因"
-          placeholder="填写换课原因（超额换入必填，将写入审计）"
+          placeholder="填写换课原因（必填，最多 200 字）"
           maxLength={200}
           value={reason}
           disabled={busy || !!result}

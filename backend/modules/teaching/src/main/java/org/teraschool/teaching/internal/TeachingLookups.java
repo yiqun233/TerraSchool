@@ -192,12 +192,15 @@ class TeachingLookups {
                 + " where m.source_lesson_id=? and (cast(? as uuid) is null or l.id<>?)"
                 + " and (m.enrollment_id is null or m.enrollment_id=eligible.enrollment_id)"
                 + " and ((l.status in ('CONFIRMED','CLOSED') and a.status in ('PRESENT','LATE','PARTIAL'))"
-                + " or (l.status='PUBLISHED' and m.enrollment_id is not null))) order by eligible.enrollment_id",
+                + " or (l.status='PUBLISHED' and m.enrollment_id is not null)"
+                // 新安排需排除已排的整班补课。核对现有课次时保留旧数据的资格，以先实到者为准。
+                + " or (cast(? as uuid) is null and m.enrollment_id is null and l.status in ('DRAFT','PUBLISHED')))) order by eligible.enrollment_id",
             source,
             source,
             source,
             source,
             source,
+            currentMakeup,
             currentMakeup,
             currentMakeup)
         .getValues("enrollment_id", UUID.class);
