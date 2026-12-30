@@ -2173,7 +2173,7 @@ export function TeachingWorkspace({
           onChange={setMemberEnrollmentId}
           options={availableEnrollments.map((item: EnrollmentView) => ({
             value: item.id!,
-            label: `${item.studentName ?? "未命名学员"} · ${item.productName ?? "产品未命名"} · ${item.curriculumName ?? "课程未命名"}`,
+            label: `${item.enrollmentNo ? item.enrollmentNo + " · " : ""}${item.studentName ?? "未命名学员"} · ${item.productName ?? "产品未命名"} · ${item.curriculumName ?? "课程未命名"}`,
           }))}
           style={{ width: "100%" }}
           notFoundContent={

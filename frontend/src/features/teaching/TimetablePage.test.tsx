@@ -3,13 +3,15 @@ import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { expect, it, vi } from "vitest";
+import { BatchAttendanceDialog } from "./BatchAttendanceDialog";
+import { BatchLessonDialog } from "./BatchLessonDialog";
 import { TimetablePage } from "./TimetablePage";
 
 import { teachingRangeError } from "./roomBookingClient";
 const { get, post } = vi.hoisted(() => ({ get: vi.fn(), post: vi.fn() }));
 vi.mock("../../shared/http", () => ({
   api: { GET: get, POST: post },
-  csrf: vi.fn(),
+  csrfHeaders: async () => ({ "X-CSRF-TOKEN": "test" }),
 }));
 
 it("筛选多人班后从计划首周打开，只查询计划内的日期", async () => {
@@ -28,6 +30,12 @@ it("筛选多人班后从计划首周打开，只查询计划内的日期", asyn
       return {
         response,
         data: [
+          {
+            id: "class-0",
+            name: "A班",
+            status: "ACTIVE",
+            classType: "NORMAL",
+          },
           {
             id: "class-1",
             name: "周末试排班",
@@ -80,6 +88,20 @@ it("筛选多人班后从计划首周打开，只查询计划内的日期", asyn
       .map(([, params]) => params.params.query.day);
     expect(selectedDayQueries.sort()).toEqual(["2026-12-02", "2026-12-03"]);
   });
+  await user.click(screen.getByRole("button", { name: "批量操作" }));
+  await waitFor(() =>
+    expect(get).toHaveBeenCalledWith(
+      "/api/teaching/lessons",
+      expect.objectContaining({ params: { query: { classId: "class-1" } } }),
+    ),
+  );
+  expect(
+    get.mock.calls.some(
+      ([path, opts]) =>
+        path === "/api/teaching/lessons" &&
+        opts.params.query.classId === "class-0",
+    ),
+  ).toBe(false);
 });
 
 it("冲突检测和教室预订只接受完整的 1 至 62 天范围", () => {
@@ -151,4 +173,91 @@ it("教师改派确认后使用所选周的日期", async () => {
       }),
     ),
   );
+}, 30000);
+
+it("多班批量添加不代选班级，提交使用防伪令牌并明确跳过停课日", async () => {
+  vi.clearAllMocks();
+  get.mockResolvedValue({ response: { ok: true }, data: [] });
+  post.mockResolvedValue({
+    response: { ok: true },
+    data: { created: 1, skipped: [] },
+  });
+  const user = userEvent.setup({ pointerEventsCheck: 0 });
+  render(
+    <QueryClientProvider client={new QueryClient()}>
+      <App>
+        <BatchLessonDialog
+          classes={[
+            { id: "c1", name: "候选甲", status: "ACTIVE" },
+            { id: "c2", name: "候选乙", status: "ACTIVE" },
+          ]}
+          onClose={vi.fn()}
+          onCreated={vi.fn()}
+          onUnauthorized={vi.fn()}
+        />
+      </App>
+    </QueryClientProvider>,
+  );
+  await user.click(screen.getByRole("button", { name: "生成课次" }));
+  expect(post).not.toHaveBeenCalled();
+  await user.click(screen.getAllByRole("combobox")[0]);
+  await user.click(await screen.findByText(/候选乙/));
+  await user.click(screen.getByRole("button", { name: "生成课次" }));
+  await waitFor(() =>
+    expect(post).toHaveBeenCalledWith(
+      "/api/teaching/lessons/batch",
+      expect.objectContaining({
+        headers: { "X-CSRF-TOKEN": "test" },
+        body: expect.objectContaining({
+          classId: "c2",
+          includeHolidays: false,
+        }),
+      }),
+    ),
+  );
+}, 30000);
+
+it("批量录入只写变更，不覆盖已有的部分出勤或迟到来源", async () => {
+  vi.clearAllMocks();
+  get.mockImplementation(async (path: string) => ({
+    response: { ok: true },
+    data: path.endsWith("/members")
+      ? ["甲", "乙", "丙"].map((id) => ({
+          enrollmentId: id,
+          studentName: id,
+          status: "ACTIVE",
+        }))
+      : path.endsWith("/lessons")
+        ? [{ id: "l1", lessonDate: "2026-12-29", status: "PUBLISHED" }]
+        : path.endsWith("/attendance")
+          ? [
+              { enrollmentId: "甲", status: "PARTIAL", attendedMinutes: 30 },
+              { enrollmentId: "乙", status: "LATE" },
+            ]
+          : [],
+  }));
+  post.mockResolvedValue({ response: { ok: true }, data: {} });
+  const user = userEvent.setup({ pointerEventsCheck: 0 });
+  render(
+    <QueryClientProvider client={new QueryClient()}>
+      <App>
+        <BatchAttendanceDialog
+          open
+          classes={[{ id: "c1", name: "测试班" }]}
+          weekStart="2026-12-28"
+          weekEnd="2027-01-03"
+          onClose={vi.fn()}
+          onDone={vi.fn()}
+          onUnauthorized={vi.fn()}
+        />
+      </App>
+    </QueryClientProvider>,
+  );
+  await screen.findByText("部分出勤");
+  await user.click(screen.getByRole("button", { name: /未.*录/ }));
+  await user.click(screen.getByRole("button", { name: "保存考勤" }));
+  await waitFor(() => expect(post).toHaveBeenCalledTimes(1));
+  expect(post.mock.calls[0][1].body.records).toEqual([
+    { enrollmentId: "丙", status: "PRESENT", source: "ADMIN" },
+  ]);
 }, 30000);

@@ -1,3 +1,4 @@
+import { newRequestId } from "../../shared/ids";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import {
   Alert,
@@ -13,7 +14,7 @@ import {
   Typography,
 } from "antd";
 import { useEffect, useState } from "react";
-import { api, csrf } from "../../shared/http";
+import { api, csrfHeaders } from "../../shared/http";
 import type { components } from "../../shared/generated/api";
 import { LessonExceptionEffects } from "./LessonExceptionDialogs";
 
@@ -107,15 +108,26 @@ export function ClassLessonBatchDialog({
 
   useEffect(() => {
     if (!open) {
+      setClassId(undefined);
       setSelected([]);
       setAttendancePreview(undefined);
       return;
     }
-    setClassId((current) => current ?? classes[0]?.id);
+    setClassId((current) =>
+      classes.some((item) => item.id === current)
+        ? current
+        : classes.length === 1
+          ? classes[0].id
+          : undefined,
+    );
+  }, [open, classes]);
+
+  useEffect(() => {
+    if (!open) return;
     setShiftFrom(weekStart);
     setShiftTo(weekEnd);
     setCopyWeek(weekStart);
-  }, [open, classes, weekStart, weekEnd]);
+  }, [open, weekStart, weekEnd]);
 
   const lessons = useQuery({
     queryKey: ["teaching", "lessons", classId],
@@ -148,12 +160,11 @@ export function ClassLessonBatchDialog({
 
   const previewAttendance = useMutation({
     mutationFn: async () => {
-      const token = await csrf();
       const result = await api.POST(
         "/api/teaching/lessons/confirm-batch/preview",
         {
-          body: { requestId: crypto.randomUUID(), lessonIds: selected },
-          headers: { [token.headerName!]: token.token! },
+          headers: await csrfHeaders(),
+          body: { requestId: newRequestId(), lessonIds: selected },
         },
       );
       if (result.response.status === 401) {
@@ -176,11 +187,10 @@ export function ClassLessonBatchDialog({
             ? "/api/teaching/lessons/confirm-batch"
             : "/api/teaching/lessons/close-batch";
       const checkedLessons = attendancePreview?.lessons ?? [];
-      const token = await csrf();
       const result = await api.POST(path, {
-        headers: { [token.headerName!]: token.token! },
+        headers: await csrfHeaders(),
         body: {
-          requestId: crypto.randomUUID(),
+          requestId: newRequestId(),
           lessonIds:
             kind === "confirm"
               ? checkedLessons.map((item) => item.lessonId!)
@@ -225,9 +235,10 @@ export function ClassLessonBatchDialog({
       const result = await api.POST(
         "/api/teaching/classes/{id}/lessons/shift",
         {
+          headers: await csrfHeaders(),
           params: { path: { id: classId } },
           body: {
-            requestId: crypto.randomUUID(),
+            requestId: newRequestId(),
             fromDate: shiftFrom,
             toDate: shiftTo,
             minutes: shiftMinutes,
@@ -263,8 +274,9 @@ export function ClassLessonBatchDialog({
       const result = await api.POST(
         "/api/teaching/classes/{id}/lessons/copy-week",
         {
+          headers: await csrfHeaders(),
           params: { path: { id: classId } },
-          body: { requestId: crypto.randomUUID(), sourceWeekStart: copyWeek },
+          body: { requestId: newRequestId(), sourceWeekStart: copyWeek },
         },
       );
       if (result.response.status === 401) {
@@ -338,6 +350,7 @@ export function ClassLessonBatchDialog({
           <Typography.Text>班级</Typography.Text>
           <Select
             style={{ width: 260 }}
+            placeholder="请选择班级"
             value={classId}
             onChange={(value) => {
               setClassId(value);

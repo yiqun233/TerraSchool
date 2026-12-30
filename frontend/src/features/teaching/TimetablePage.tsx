@@ -1,3 +1,4 @@
+import { newRequestId } from "../../shared/ids";
 import { TeacherReassignBar } from "./TeacherReassignBar";
 import { useSchoolId } from "../../app/school";
 import { useEffect, useMemo, useState } from "react";
@@ -19,7 +20,7 @@ import {
   Tag,
   Typography,
 } from "antd";
-import { api } from "../../shared/http";
+import { api, csrfHeaders } from "../../shared/http";
 import {
   LoadingBlock,
   Page,
@@ -32,6 +33,7 @@ import {
 import type { components } from "../../shared/generated/api";
 import { businessError } from "../shared/commercial";
 import { LESSON_STATUS } from "./TeachingPanels";
+import { CLASS_STATUS } from "./TeachingPanels";
 import { isSchedulableClassStatus } from "./teachingTypes";
 import { storedClashNotes } from "./clashNotes";
 import { BatchAttendanceDialog } from "./BatchAttendanceDialog";
@@ -478,6 +480,7 @@ function LessonResourceDialog({
         const { response, error: failed } = await api.POST(
           "/api/teaching/lessons/{id}/publish",
           {
+            headers: await csrfHeaders(),
             params: { path: { id: lesson.id! } },
             body: {
               expectedVersion: lesson.version,
@@ -502,9 +505,10 @@ function LessonResourceDialog({
           const { response, error: failed } = await api.POST(
             "/api/teaching/lessons/{id}/reschedule",
             {
+              headers: await csrfHeaders(),
               params: { path: { id: lesson.id! } },
               body: {
-                requestId: crypto.randomUUID(),
+                requestId: newRequestId(),
                 expectedVersion: version,
                 lessonDate: editDate,
                 startsAt: editStartsAt,
@@ -523,9 +527,10 @@ function LessonResourceDialog({
           const { response, error: failed } = await api.POST(
             "/api/teaching/lessons/{id}/memo",
             {
+              headers: await csrfHeaders(),
               params: { path: { id: lesson.id! } },
               body: {
-                requestId: crypto.randomUUID(),
+                requestId: newRequestId(),
                 expectedVersion: version,
                 memo: memo ?? "",
               },
@@ -541,9 +546,10 @@ function LessonResourceDialog({
         const { response, error: failed } = await api.POST(
           "/api/teaching/lessons/{id}/resources",
           {
+            headers: await csrfHeaders(),
             params: { path: { id: lesson.id! } },
             body: {
-              requestId: crypto.randomUUID(),
+              requestId: newRequestId(),
               expectedVersion: version,
               curriculumId: effectiveCurriculum,
               teacherId: teacherId ?? lesson.teacherId,
@@ -574,6 +580,7 @@ function LessonResourceDialog({
       const { response, error: failed } = await api.DELETE(
         "/api/teaching/lessons/{id}",
         {
+          headers: await csrfHeaders(),
           params: {
             path: { id: lesson.id! },
             query: { expectedVersion: lesson.version ?? 0 },
@@ -606,6 +613,7 @@ function LessonResourceDialog({
         response,
         error: failed,
       } = await api.POST("/api/teaching/lessons/{id}/swap-schemes", {
+        headers: await csrfHeaders(),
         params: { path: { id: lesson.id } },
         body: { startDate: slot.lessonDate, endDate: endText },
       });
@@ -645,6 +653,7 @@ function LessonResourceDialog({
       const { response, error: failed } = await api.POST(
         "/api/teaching/lessons/{id}/attendance",
         {
+          headers: await csrfHeaders(),
           params: { path: { id: lesson.id } },
           body: {
             expectedVersion: lesson.version,
@@ -685,9 +694,10 @@ function LessonResourceDialog({
       const { response, error: failed } = await api.POST(
         "/api/teaching/lessons/{id}/swap-schemes/execute",
         {
+          headers: await csrfHeaders(),
           params: { path: { id: lesson.id } },
           body: {
-            requestId: crypto.randomUUID(),
+            requestId: newRequestId(),
             reason: schemeReason.trim(),
             moves: plan.moves ?? [],
           },
@@ -1590,6 +1600,15 @@ export function TimetablePage({
     rowSpanByClass.set(row.cls.id!, (rowSpanByClass.get(row.cls.id!) ?? 0) + 1);
 
   const classCount = displayedClasses.length;
+  // 学校、班级或周次变化时清空弹窗内选中的课次和考勤预览。
+  const operationScope = JSON.stringify([
+    current,
+    selectedClass?.id,
+    isoDate(days[0]),
+  ]);
+  const schedulableClasses = displayedClasses.filter((item) =>
+    isSchedulableClassStatus(item.status),
+  );
   const classWithLessons = new Set(slots.map((slot) => slot.className)).size;
   const missingTeacher = slots.filter((slot) => !slot.teacherName).length;
   const missingRoom = slots.filter((slot) => !slot.roomName).length;
@@ -1690,9 +1709,10 @@ export function TimetablePage({
         const { response, error: failed } = await api.POST(
           "/api/teaching/lessons/{id}/reschedule",
           {
+            headers: await csrfHeaders(),
             params: { path: { id: sourceId } },
             body: {
-              requestId: crypto.randomUUID(),
+              requestId: newRequestId(),
               expectedVersion: sourceVersion,
               lessonDate: isoDate(day),
               startsAt: cell.startsAt!,
@@ -1718,9 +1738,10 @@ export function TimetablePage({
         const { response, error: failed } = await api.POST(
           "/api/teaching/lessons/{id}/swap",
           {
+            headers: await csrfHeaders(),
             params: { path: { id: sourceId } },
             body: {
-              requestId: crypto.randomUUID(),
+              requestId: newRequestId(),
               otherLessonId: target.lessonId,
               expectedVersion: sourceVersion,
               expectedOtherVersion: targetVersion,
@@ -1795,7 +1816,7 @@ export function TimetablePage({
                 : ""}
             </div>
             <Tag style={{ marginTop: 4 }}>
-              {isSchedulableClassStatus(row.cls.status) ? "在读" : "已结班"}
+              {CLASS_STATUS[row.cls.status ?? ""]?.label ?? "未知状态"}
             </Tag>
           </div>
         ) : null,
@@ -2001,7 +2022,10 @@ export function TimetablePage({
             <Button onClick={refresh} loading={loading}>
               刷新
             </Button>
-            <Button onClick={() => setBatchOpen(true)} disabled={!classCount}>
+            <Button
+              onClick={() => setBatchOpen(true)}
+              disabled={!schedulableClasses.length}
+            >
               添加课次
             </Button>
             <Button onClick={() => setBulkOpen(true)} disabled={!classCount}>
@@ -2323,9 +2347,8 @@ export function TimetablePage({
 
       {batchOpen ? (
         <BatchLessonDialog
-          classes={classRows.filter((item) =>
-            isSchedulableClassStatus(item.status),
-          )}
+          key={operationScope}
+          classes={schedulableClasses}
           onClose={() => setBatchOpen(false)}
           onUnauthorized={onUnauthorized}
           onCreated={refresh}
@@ -2333,9 +2356,10 @@ export function TimetablePage({
       ) : null}
 
       <BatchAttendanceDialog
+        key={"BatchAttendanceDialog" + operationScope}
         open={attendanceOpen}
         schoolId={current ?? ""}
-        classes={classRows
+        classes={displayedClasses
           .filter((item) => item.id && item.name)
           .map((item) => ({
             id: item.id as string,
@@ -2349,8 +2373,9 @@ export function TimetablePage({
       />
 
       <ClassLessonBatchDialog
+        key={"ClassLessonBatchDialog" + operationScope}
         open={bulkOpen}
-        classes={classRows
+        classes={displayedClasses
           .filter((item) => item.id && item.name)
           .map((item) => ({
             id: item.id as string,

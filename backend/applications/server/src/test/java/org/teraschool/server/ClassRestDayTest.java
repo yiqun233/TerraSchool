@@ -357,6 +357,25 @@ class ClassRestDayTest {
               assertThat(conflict.warning()).isTrue();
               assertThat(conflict.message()).contains("休息");
             });
+    assertThat(
+            as(
+                OPS,
+                () ->
+                    teachingQueries.schoolConflicts(
+                        SCHOOL,
+                        lessonDay.toString(),
+                        lessonDay.toString(),
+                        "CLASS_REST_DAY_CONFLICT",
+                        classId,
+                        null,
+                        null,
+                        null)))
+        .singleElement()
+        .satisfies(
+            item -> {
+              assertThat(item.lessonId()).isEqualTo(lesson.id());
+              assertThat(item.severity()).isEqualTo("WARN");
+            });
     assertThat(lessonExists(lesson.id())).isTrue();
   }
 

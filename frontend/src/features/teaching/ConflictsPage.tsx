@@ -4,7 +4,7 @@ import { useSchoolId } from "../../app/school";
 import { useMemo, useState } from "react";
 import type { ColumnsType } from "antd/es/table";
 import { useQuery } from "@tanstack/react-query";
-import { Button, Select, Space, Table, Tag, Typography } from "antd";
+import { Alert, Button, Select, Space, Table, Tag, Typography } from "antd";
 import { api } from "../../shared/http";
 import {
   LoadingBlock,
@@ -30,6 +30,7 @@ const TYPES = [
   { value: "ROOM_CLASH", label: "教室冲突" },
   { value: "STUDENT_CLASH", label: "学员冲突" },
   { value: "SCHOOL_CLOSED", label: "学校停课" },
+  { value: "CLASS_REST_DAY_CONFLICT", label: "班级休息日" },
   { value: "TEACHER_UNAVAILABLE", label: "教师不可用" },
   { value: "ROOM_UNAVAILABLE", label: "教室不可用" },
   { value: "TRAVEL_TOO_SHORT", label: "跨校通勤不足" },
@@ -38,6 +39,58 @@ const TYPES = [
 const TYPE_LABEL: Record<string, string> = Object.fromEntries(
   TYPES.filter((item) => item.value).map((item) => [item.value, item.label]),
 );
+
+function LessonReasons({
+  row,
+  onUnauthorized,
+}: {
+  row: Conflict;
+  onUnauthorized: () => void;
+}) {
+  const details = useQuery({
+    queryKey: ["lesson-conflicts", row.lessonId],
+    enabled: !!row.lessonId,
+    retry: false,
+    queryFn: async ({ signal }) => {
+      const { data, response } = await api.GET(
+        "/api/teaching/lessons/{id}/conflicts",
+        { params: { path: { id: row.lessonId! } }, signal },
+      );
+      if (response.status === 401) onUnauthorized();
+      if (!response.ok || !data) throw new Error("无法读取课次冲突原因");
+      return data;
+    },
+  });
+  if (details.isFetching) return <LoadingBlock>正在核对课次冲突…</LoadingBlock>;
+  if (details.isError)
+    return (
+      <Alert
+        type="error"
+        title="无法读取课次冲突原因"
+        action={<Button onClick={() => void details.refetch()}>重试</Button>}
+      />
+    );
+  if (!details.data?.length)
+    return <Typography.Text>当前课次已无冲突，请刷新列表。</Typography.Text>;
+  return (
+    <Space orientation="vertical">
+      {details.data.map((item, index) => (
+        <Alert
+          key={index}
+          type={item.warning ? "warning" : "error"}
+          title={(item.warning ? "提示：" : "阻断：") + item.message}
+          description={[
+            item.otherClassName,
+            item.otherLessonDate,
+            item.otherStartsAt,
+          ]
+            .filter(Boolean)
+            .join(" ")}
+        />
+      ))}
+    </Space>
+  );
+}
 
 function isoDate(date: Date) {
   return `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, "0")}-${String(date.getDate()).padStart(2, "0")}`;
@@ -260,7 +313,7 @@ export function ConflictsPage({
     <Page>
       <PageHeader
         title="冲突中心"
-        description="全校课次冲突：同班、教师、教室、学员、停课与资源不可用一次算完；跨校教师通勤不足只提示（黄色），不阻断排课。"
+        description="全校课次冲突：同班、教师、教室、学员、停课与资源不可用一次算完；已排课次遇班级休息日或跨校通勤不足时显示黄色提示。"
       />
       <Toolbar>
         <Space wrap>
@@ -394,6 +447,23 @@ export function ConflictsPage({
               `${row.lessonId}-${row.otherLessonId ?? ""}-${row.type}`
             }
             size="small"
+            expandable={{
+              expandedRowRender: (row) => (
+                <LessonReasons row={row} onUnauthorized={onUnauthorized} />
+              ),
+              rowExpandable: (row) => !!row.lessonId,
+              columnWidth: 100,
+              expandIcon: ({ expanded, onExpand, record }) => (
+                <Button
+                  type="link"
+                  size="small"
+                  disabled={!record.lessonId}
+                  onClick={(event) => onExpand(record, event)}
+                >
+                  {expanded ? "收起" : "查看原因"}
+                </Button>
+              ),
+            }}
             columns={columns}
             dataSource={rows}
             scroll={{ x: 960 }}

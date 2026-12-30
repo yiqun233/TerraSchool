@@ -1,3 +1,4 @@
+import { newRequestId } from "../../shared/ids";
 import { useMutation, useQuery } from "@tanstack/react-query";
 import {
   App as AntApp,
@@ -10,7 +11,7 @@ import {
   Typography,
 } from "antd";
 import { useEffect, useMemo, useState } from "react";
-import { api } from "../../shared/http";
+import { api, csrfHeaders } from "../../shared/http";
 import type { components } from "../../shared/generated/api";
 import { useSchoolDictionaryLabels } from "../shared/schoolDictionaryLabels";
 
@@ -73,12 +74,27 @@ export function BatchAttendanceDialog({
     [],
   );
   const [classId, setClassId] = useState<string>();
+  const [initial, setInitial] = useState<{
+    marks: Record<string, Status>;
+    reasons: Record<string, string>;
+    partial: Set<string>;
+  }>();
+  const [loadFailed, setLoadFailed] = useState(false);
   const [marks, setMarks] = useState<Record<string, Status>>({});
   const [reasonCodes, setReasonCodes] = useState<Record<string, string>>({});
 
   useEffect(() => {
-    if (!open) return;
-    setClassId((current) => current ?? classes[0]?.id);
+    if (!open) {
+      setClassId(undefined);
+      return;
+    }
+    setClassId((current) =>
+      classes.some((item) => item.id === current)
+        ? current
+        : classes.length === 1
+          ? classes[0].id
+          : undefined,
+    );
   }, [open, classes]);
 
   const members = useQuery({
@@ -131,9 +147,12 @@ export function BatchAttendanceDialog({
 
   // 打开班级后把已有考勤读进来；没录过的格子保持未录。
   useEffect(() => {
+    setInitial(undefined);
+    setLoadFailed(false);
     if (!open || !classId || !weekLessons.length) return;
     let cancelled = false;
     void (async () => {
+      const partial = new Set<string>();
       const next: Record<string, Status> = {};
       const nextReasons: Record<string, string> = {};
       for (const lesson of weekLessons) {
@@ -145,7 +164,11 @@ export function BatchAttendanceDialog({
           onUnauthorized();
           return;
         }
-        for (const record of result.data ?? []) {
+        if (!result.response.ok || !result.data)
+          throw new Error("考勤读取失败");
+        for (const record of result.data) {
+          if (record.enrollmentId && record.status === "PARTIAL")
+            partial.add(cellKey(lesson.id, record.enrollmentId));
           const status = record.status as Status | undefined;
           if (record.enrollmentId && status && CYCLE.includes(status)) {
             const key = cellKey(lesson.id, record.enrollmentId);
@@ -155,10 +178,13 @@ export function BatchAttendanceDialog({
         }
       }
       if (!cancelled) {
+        setInitial({ marks: next, reasons: nextReasons, partial });
         setMarks(next);
         setReasonCodes(nextReasons);
       }
-    })();
+    })().catch(() => {
+      if (!cancelled) setLoadFailed(true);
+    });
     return () => {
       cancelled = true;
     };
@@ -180,7 +206,14 @@ export function BatchAttendanceDialog({
             enrollmentId: member.enrollmentId as string,
             status: marks[cellKey(lessonId, member.enrollmentId as string)],
           }))
-          .filter((item) => Boolean(item.status))
+          .filter((item) => {
+            const key = cellKey(lessonId, item.enrollmentId);
+            return (
+              item.status &&
+              (initial?.marks[key] !== item.status ||
+                initial?.reasons[key] !== reasonCodes[key])
+            );
+          })
           .map((item) => {
             const key = cellKey(lessonId, item.enrollmentId);
             const status = item.status as Status;
@@ -198,8 +231,9 @@ export function BatchAttendanceDialog({
         const result = await api.POST(
           "/api/teaching/lessons/{id}/attendance-draft",
           {
+            headers: await csrfHeaders(),
             params: { path: { id: lesson.id } },
-            body: { requestId: crypto.randomUUID(), records },
+            body: { requestId: newRequestId(), records },
           },
         );
         if (result.response.status === 401) {
@@ -214,6 +248,7 @@ export function BatchAttendanceDialog({
           saved += 1;
         }
       }
+      if (!saved && !failed.length) throw new Error("没有需要保存的考勤变更");
       return { saved, failed };
     },
     onSuccess: ({ saved, failed }) => {
@@ -252,7 +287,9 @@ export function BatchAttendanceDialog({
         if (!lessonId || !enrollmentId) return "—";
         const key = cellKey(lessonId, enrollmentId);
         const status = marks[key];
-        const locked = lesson.status !== "PUBLISHED";
+        if (initial?.partial.has(key)) return <Tag>部分出勤</Tag>;
+        const locked =
+          lesson.status !== "PUBLISHED" || !initial || save.isPending;
         return (
           <Space orientation="vertical" size={4}>
             <Button
@@ -262,7 +299,9 @@ export function BatchAttendanceDialog({
               title={locked ? "只有已发布课次能录考勤" : "点击切换状态"}
               onClick={() => {
                 if (locked) return;
-                const next = nextStatus(status);
+                const next =
+                  nextStatus(status) ??
+                  (initial?.marks[key] ? "PRESENT" : undefined);
                 setMarks((current) => {
                   const copy = { ...current };
                   if (next) copy[key] = next;
@@ -328,7 +367,7 @@ export function BatchAttendanceDialog({
             type="primary"
             loading={save.isPending}
             onClick={() => save.mutate()}
-            disabled={!classId}
+            disabled={!classId || !initial || !editable.length}
           >
             保存考勤
           </Button>
@@ -340,6 +379,8 @@ export function BatchAttendanceDialog({
           <Typography.Text>班级</Typography.Text>
           <Select
             style={{ width: 260 }}
+            placeholder="请选择班级"
+            disabled={save.isPending}
             value={classId}
             onChange={(value) => {
               setClassId(value);
@@ -356,13 +397,21 @@ export function BatchAttendanceDialog({
           </Typography.Text>
         </Space>
         <Typography.Paragraph type="secondary" style={{ marginBottom: 0 }}>
-          点格子循环切换：出勤 → 缺勤 → 请假 →
-          未录。只保存已发布课次；保存只落考勤，不确认课次。
+          点格子切换出勤、迟到、缺勤和请假。只保存已发布课次中修改过的记录，不确认课次。部分出勤请在单课考勤中处理。
         </Typography.Paragraph>
+        {loadFailed || lessons.isError || members.isError ? (
+          <Typography.Text type="danger">
+            考勤读取失败，请关闭后重新打开。
+          </Typography.Text>
+        ) : null}
         <Table<ClassMemberView>
           rowKey="enrollmentId"
           size="small"
-          loading={members.isFetching || lessons.isFetching}
+          loading={
+            members.isFetching ||
+            lessons.isFetching ||
+            (!!weekLessons.length && !initial && !loadFailed)
+          }
           dataSource={members.data ?? []}
           pagination={false}
           scroll={{ x: "max-content", y: 420 }}

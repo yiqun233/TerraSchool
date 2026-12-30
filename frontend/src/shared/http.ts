@@ -9,6 +9,11 @@ export async function csrf() {
   return data;
 }
 export class SessionExpired extends Error {}
+export async function csrfHeaders() {
+  const token = await csrf();
+  return { [token.headerName!]: token.token! };
+}
+
 export async function login(values: {
   username: string;
   password: string;

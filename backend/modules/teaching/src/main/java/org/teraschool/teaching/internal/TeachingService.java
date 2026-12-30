@@ -4056,10 +4056,10 @@ public class TeachingService implements TeachingQueries, TeachingCommands, Consu
             singleFilterArgs.add(campusId);
           }
           var pairArgs = TeachingCurriculumScope.baseArguments(schoolId, begin, end);
-          pairArgs.addAll(pairFilterArgs);
           var pairPredicate =
               TeachingCurriculumScope.classPredicate(curriculumScope, "ac", pairArgs)
                   + TeachingCurriculumScope.classPredicate(curriculumScope, "bc", pairArgs);
+          pairArgs.addAll(pairFilterArgs);
           for (var row :
               sql.fetch(
                   "select a.id aid,a.class_id aclass,a.teacher_id ateacher,a.room_id aroom,"
@@ -4090,10 +4090,10 @@ public class TeachingService implements TeachingQueries, TeachingCommands, Consu
               addPairConflict(out, seen, "ROOM_CLASH", "该教室在同一时段已被占用", row);
           } // 学员跨班重叠
           var studentPairArgs = TeachingCurriculumScope.baseArguments(schoolId, begin, end);
-          studentPairArgs.addAll(pairFilterArgs);
           var studentPairPredicate =
               TeachingCurriculumScope.classPredicate(curriculumScope, "ac", studentPairArgs)
                   + TeachingCurriculumScope.classPredicate(curriculumScope, "bc", studentPairArgs);
+          studentPairArgs.addAll(pairFilterArgs);
           for (var row :
               sql.fetch(
                   "select a.id aid,a.class_id aclass,a.room_id aroom,a.teacher_name atname,a.room_name arname,"
@@ -4124,10 +4124,10 @@ public class TeachingService implements TeachingQueries, TeachingCommands, Consu
                 row);
           } // 跨校共享教师的通勤时间不足：不阻断保存，单列为提示
           var travelPairArgs = TeachingCurriculumScope.baseArguments(schoolId, begin, end);
-          travelPairArgs.addAll(pairFilterArgs);
           var travelPredicate =
               TeachingCurriculumScope.classPredicate(curriculumScope, "ac", travelPairArgs)
                   + TeachingCurriculumScope.classPredicate(curriculumScope, "bc", travelPairArgs);
+          travelPairArgs.addAll(pairFilterArgs);
           for (var row :
               sql.fetch(
                   "select a.id aid,a.class_id aclass,a.room_id aroom,a.teacher_name atname,a.room_name arname,"
@@ -4166,31 +4166,38 @@ public class TeachingService implements TeachingQueries, TeachingCommands, Consu
                 row);
           } // 停课日
           var closureArgs = TeachingCurriculumScope.baseArguments(schoolId, begin, end);
-          closureArgs.addAll(singleFilterArgs);
           var closurePredicate =
               TeachingCurriculumScope.classPredicate(curriculumScope, "c", closureArgs);
+          closureArgs.addAll(singleFilterArgs);
           for (var row :
               sql.fetch(
                   "select l.id aid,l.class_id aclass,l.room_id aroom,l.teacher_name atname,l.room_name arname,"
-                      + " l.lesson_date adate,l.starts_at astart,l.ends_at aend,c.name aname,sc.reason"
+                      + " l.lesson_date adate,l.starts_at astart,l.ends_at aend,c.name aname,sc.reason,sc.closed_on"
                       + " from teaching.occupied_lesson l"
                       + " join teaching.class c on c.id=l.class_id"
-                      + " join teaching.school_closure sc"
+                      + " left join teaching.school_closure sc"
                       + "   on sc.school_id=c.school_id and sc.closed_on=l.lesson_date and sc.active"
+                      + " left join teaching.class_rest_day rd"
+                      + "   on rd.class_id=l.class_id and rd.rest_date=l.lesson_date"
                       + " where c.school_id=? and l.lesson_date between ? and ?"
                       + " and l.status in ('DRAFT','PUBLISHED')"
+                      + " and (sc.closed_on is not null or rd.id is not null)"
                       + closurePredicate
                       + singleFilter
                       + " order by l.lesson_date,l.starts_at,l.id limit 2000",
                   closureArgs.toArray())) {
             rememberConflictRoom(conflictRoomIds, row);
-            addSingleConflict(
-                out, seen, "SCHOOL_CLOSED", "该日期学校已停课：" + row.get("reason", String.class), row);
+            if (row.get("closed_on", LocalDate.class) != null) {
+              addSingleConflict(
+                  out, seen, "SCHOOL_CLOSED", "该日期学校已停课：" + row.get("reason", String.class), row);
+            } else {
+              addSingleConflict(out, seen, "CLASS_REST_DAY_CONFLICT", "该日期班级休息，已排课次保留，请核对安排", row);
+            }
           } // 教师/教室被设为不可用
           var unavailableArgs = TeachingCurriculumScope.baseArguments(schoolId, begin, end);
-          unavailableArgs.addAll(singleFilterArgs);
           var unavailablePredicate =
               TeachingCurriculumScope.classPredicate(curriculumScope, "c", unavailableArgs);
+          unavailableArgs.addAll(singleFilterArgs);
           for (var row :
               sql.fetch(
                   "select l.id aid,l.class_id aclass,l.room_id aroom,l.teacher_name atname,l.room_name arname,"
@@ -4735,7 +4742,9 @@ public class TeachingService implements TeachingQueries, TeachingCommands, Consu
 
   /** 冲突严重度：只有跨校通勤不足是提示（不阻断保存），其余都是阻断型冲突。 */
   private static String conflictSeverity(String type) {
-    return "TRAVEL_TOO_SHORT".equals(type) ? "WARN" : "ERROR";
+    return "TRAVEL_TOO_SHORT".equals(type) || "CLASS_REST_DAY_CONFLICT".equals(type)
+        ? "WARN"
+        : "ERROR";
   }
 
   /** 冲突中心按“类型 + 课次对”去重；两节课的先后不影响去重键。 */

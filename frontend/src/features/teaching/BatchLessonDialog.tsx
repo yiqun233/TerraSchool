@@ -1,3 +1,4 @@
+import { newRequestId } from "../../shared/ids";
 import { useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import {
@@ -10,9 +11,8 @@ import {
   Space,
   Typography,
 } from "antd";
-import { api } from "../../shared/http";
+import { api, csrfHeaders } from "../../shared/http";
 import type { components } from "../../shared/generated/api";
-import { isSchedulableClassStatus } from "./teachingTypes";
 
 type ClassRow = components["schemas"]["ClassView"];
 type ClassCurriculum = components["schemas"]["ClassCurriculumView"];
@@ -34,7 +34,7 @@ function addDays(date: Date, days: number) {
 function failure(error: unknown, fallback: string) {
   if (error && typeof error === "object") {
     const value = error as { title?: string; code?: string; detail?: string };
-    return value.detail || value.title || value.code || fallback;
+    return value.detail || fallback;
   }
   return fallback;
 }
@@ -57,8 +57,7 @@ export function BatchLessonDialog({
   onCreated: () => void;
 }) {
   const [classId, setClassId] = useState<string | undefined>(
-    classes.find((item) => isSchedulableClassStatus(item.status))?.id ??
-      classes[0]?.id,
+    classes.length === 1 ? classes[0].id : undefined,
   );
   const [startText, setStartText] = useState(isoDate(new Date()));
   const [endText, setEndText] = useState(isoDate(addDays(new Date(), 13)));
@@ -105,7 +104,8 @@ export function BatchLessonDialog({
       endsAt,
       effectiveCurriculum,
     ],
-    enabled: !!classId && !!startText && !!startsAt && !!endsAt,
+    enabled:
+      !!classId && !!startText && !!startsAt && !!endsAt && startsAt < endsAt,
     queryFn: async ({ signal }): Promise<TeacherOption[]> => {
       const { data, response } = await api.GET(
         "/api/teaching/classes/{id}/teacher-options",
@@ -133,7 +133,8 @@ export function BatchLessonDialog({
 
   const rooms = useQuery({
     queryKey: ["batch-rooms", classId, startText, startsAt, endsAt],
-    enabled: !!classId && !!startText && !!startsAt && !!endsAt,
+    enabled:
+      !!classId && !!startText && !!startsAt && !!endsAt && startsAt < endsAt,
     queryFn: async ({ signal }): Promise<RoomOption[]> => {
       const { data, response } = await api.GET(
         "/api/teaching/classes/{id}/room-options",
@@ -159,6 +160,17 @@ export function BatchLessonDialog({
       setError("请先选择班级");
       return;
     }
+    if (
+      !startText ||
+      !endText ||
+      endText < startText ||
+      !startsAt ||
+      !endsAt ||
+      startsAt >= endsAt
+    ) {
+      setError("请填写有效日期范围，结束时间须晚于开始时间。");
+      return;
+    }
     if (!weekdays.length) {
       setError("请至少选择一个星期几");
       return;
@@ -172,12 +184,14 @@ export function BatchLessonDialog({
         response,
         error: failed,
       } = await api.POST("/api/teaching/lessons/batch", {
+        headers: await csrfHeaders(),
         body: {
-          requestId: crypto.randomUUID(),
+          requestId: newRequestId(),
           classId,
           startText,
           endText,
           weekdays,
+          includeHolidays: false,
           startsAt,
           endsAt,
           curriculumId: effectiveCurriculum,
@@ -256,10 +270,15 @@ export function BatchLessonDialog({
           <Typography.Text type="secondary">班级</Typography.Text>
           <Select
             style={{ width: "100%" }}
+            placeholder="请选择班级"
             value={classId}
             onChange={(value) => {
               setClassId(value);
               setCurriculumId(undefined);
+              setTeacherId(undefined);
+              setRoomId(undefined);
+              setResult(undefined);
+              setError(undefined);
             }}
             options={classes.map((item) => ({
               value: item.id!,
