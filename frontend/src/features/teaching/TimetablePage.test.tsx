@@ -169,6 +169,7 @@ it("教师改派确认后使用所选周的日期", async () => {
     expect(post).toHaveBeenCalledWith(
       "/api/teaching/teachers/{teacherId}/lessons/reassign",
       expect.objectContaining({
+        headers: { "X-CSRF-TOKEN": "test" },
         body: expect.objectContaining({ from, to, newTeacherId: "b" }),
       }),
     ),

@@ -225,6 +225,11 @@ export function TeachingWorkspace({
   const [section, setSection] = useState("classes");
   const overviewOpen = section === "overview";
   const [resourcePage, setResourcePage] = useState(1);
+  const [resourceFilter, setResourceFilter] = useState({
+    teacher: "",
+    room: "",
+  });
+  const filteringResources = !!(resourceFilter.teacher || resourceFilter.room);
   const [consumptionPage, setConsumptionPage] = useState(1);
   const cancelRequests = useRef(
     new Map<string, { reason: string; version: number; requestId: string }>(),
@@ -416,31 +421,43 @@ export function TeachingWorkspace({
       "teaching-resource-daily-schedule",
       current,
       resourceDay,
-      resourcePage,
+      filteringResources ? "day" : resourcePage,
     ],
     enabled:
       section === "resources" && !!current && !!capabilities.data?.canRead,
     queryFn: async ({ signal }): Promise<DailyResourceSchedule> => {
-      const { data, response } = await api.GET(
-        "/api/teaching/reports/resource-daily-schedule",
-        {
-          params: {
-            query: {
-              schoolId: current!,
-              day: resourceDay,
-              page: resourcePage - 1,
-              pageSize: 100,
+      const readPage = async (page: number) => {
+        const { data, response } = await api.GET(
+          "/api/teaching/reports/resource-daily-schedule",
+          {
+            params: {
+              query: {
+                schoolId: current!,
+                day: resourceDay,
+                page,
+                pageSize: filteringResources ? 200 : 100,
+              },
             },
+            signal,
           },
-          signal,
-        },
-      );
-      if (response.status === 401) {
-        onUnauthorized();
-        throw new Error("登录已失效，请重新登录");
+        );
+        if (response.status === 401) {
+          onUnauthorized();
+          throw new Error("登录已失效，请重新登录");
+        }
+        if (!response.ok || !data) throw new Error("无法读取资源日程");
+        return data;
+      };
+      if (!filteringResources) return readPage(resourcePage - 1);
+      // 日报接口按页返回，筛选时按学校与日期缓存全天课次，避免遗漏后续页。
+      const first = await readPage(0);
+      const lessons = [...(first.lessons ?? [])];
+      const pages = Math.ceil((first.total ?? 0) / 200);
+      for (let page = 1; page < pages; page++) {
+        const next = await readPage(page);
+        lessons.push(...(next.lessons ?? []));
       }
-      if (!response.ok || !data) throw new Error("无法读取资源日程");
-      return data;
+      return { ...first, lessons };
     },
   });
   const actions = usePageActions();
@@ -1922,6 +1939,11 @@ export function TeachingWorkspace({
       {section === "mine" && teacherPanels}
       {section === "resources" && (
         <ResourceDailyPanel
+          filter={resourceFilter}
+          onFilter={(value) => {
+            setResourceFilter(value);
+            setResourcePage(1);
+          }}
           day={resourceDay}
           onDayChange={(value) => {
             setResourceDay(value);

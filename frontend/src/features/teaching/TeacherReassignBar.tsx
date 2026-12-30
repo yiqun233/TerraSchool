@@ -9,7 +9,8 @@ import {
   Space,
   Typography,
 } from "antd";
-import { api } from "../../shared/http";
+import { businessError } from "../shared/commercial";
+import { api, csrfHeaders } from "../../shared/http";
 /** 教师模式批量改派：把某教师一周内的课次整体交给另一位教师。 */
 export function TeacherReassignBar({
   schoolId,
@@ -59,6 +60,7 @@ export function TeacherReassignBar({
       const { data, response } = await api.POST(
         "/api/teaching/teachers/{teacherId}/lessons/reassign",
         {
+          headers: await csrfHeaders(),
           params: { path: { teacherId: source } },
           body: {
             requestId: crypto.randomUUID(),
@@ -69,18 +71,17 @@ export function TeacherReassignBar({
         },
       );
       if (!response.ok || !data) throw new Error("改派失败");
-      // warnings 是本次新增的改派警告字段，契约生成器尚未收录。
-      const outcome = data as {
-        done?: number;
-        skipped?: unknown[];
-        warnings?: { lessonId: string; code: string; message: string }[];
-        warningCount?: number;
-      };
-      const warned = outcome.warnings ?? [];
-      message.success(
-        `成功 ${outcome.done ?? 0} 节，跳过 ${(outcome.skipped ?? []).length} 节，警告 ${warned.length} 节（通勤不足已留空教师）`,
-      );
-      for (const warning of warned) message.warning(warning.message);
+      const skipped = data.skipped ?? [];
+      const warned = data.warnings ?? [];
+      const summary = `成功 ${data.done ?? 0} 节，跳过 ${skipped.length} 节，警告 ${warned.length} 节`;
+      if (skipped.length || warned.length) {
+        const reasons = new Set(
+          skipped.map((item) => businessError(item, "课次不满足改派条件。")),
+        );
+        for (const warning of warned)
+          if (warning.message) reasons.add(warning.message);
+        message.warning([summary, ...reasons].join(" "), 8);
+      } else message.success(summary);
       onDone();
     } catch (error) {
       message.error((error as Error).message);

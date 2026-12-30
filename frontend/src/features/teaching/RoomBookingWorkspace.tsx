@@ -428,7 +428,9 @@ export function RoomBookingWorkspace({
         </Space>
       </Toolbar>
       <FilterErrors queries={{ 教室: rooms }} />
-      {formError ? <Alert title={formError} type="warning" showIcon /> : null}
+      {!creating && formError ? (
+        <Alert title={formError} type="warning" showIcon />
+      ) : null}
       {notice ? <Alert title={notice} type="success" showIcon /> : null}
       <Alert
         type="info"
@@ -512,6 +514,7 @@ export function RoomBookingWorkspace({
           </Space>
         }
       >
+        {formError && <Alert title={formError} type="warning" showIcon />}
         {attempt ? (
           <Alert
             type="warning"

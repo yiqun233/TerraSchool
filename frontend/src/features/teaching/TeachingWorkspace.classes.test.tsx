@@ -301,6 +301,19 @@ it("班级列表展示在班人数与状态", async () => {
   expect(screen.getAllByText("1").length).toBeGreaterThanOrEqual(2);
   fireEvent.click(screen.getByRole("tab", { name: "资源日程" }));
   expect(await screen.findByText("资源日报课")).toBeTruthy();
+  fillText(screen.getByLabelText("按教师姓名筛选"), "教师甲");
+  await waitFor(() =>
+    expect(get).toHaveBeenCalledWith(
+      "/api/teaching/reports/resource-daily-schedule",
+      expect.objectContaining({
+        params: { query: expect.objectContaining({ pageSize: 200, page: 0 }) },
+      }),
+    ),
+  );
+  fillText(screen.getByLabelText("按教室名称筛选"), "教室乙");
+  expect(await screen.findByText("没有匹配的课次")).toBeTruthy();
+  fillText(screen.getByLabelText("按教室名称筛选"), "未分配");
+  expect(await screen.findByText("资源日报课")).toBeTruthy();
   expect(screen.getByText("未分配教师 0，未分配教室 1")).toBeTruthy();
   fireEvent.click(screen.getByRole("tab", { name: "本人课表" }));
   expect(await screen.findByText("教师本人课表与班级工作台")).toBeTruthy();

@@ -794,10 +794,18 @@ class SchedulingSettingsService implements SchedulingSettingsOperations {
                 + " from teaching.occupied_lesson where lesson_date between ? and ?",
             from,
             to);
+    // 行政预订与课次、资源不可用分别存储，撤销后即释放时段。
     var blockRows =
         sql.fetch(
             "select teacher_id,room_id,block_date,starts_at,ends_at from teaching.resource_block"
-                + " where block_date between ? and ? and revoked_at is null",
+                + " where school_id=? and block_date between ? and ? and revoked_at is null"
+                + " union all select null,room_id,book_date,starts_at,ends_at from teaching.room_booking"
+                + " where ? and school_id=? and book_date between ? and ? and status='ACTIVE'",
+            schoolId,
+            from,
+            to,
+            !teacherMode,
+            schoolId,
             from,
             to);
     var busy = new HashMap<UUID, Map<LocalDate, List<int[]>>>();

@@ -26,6 +26,8 @@ import { useSchoolDictionaryLabels } from "../shared/schoolDictionaryLabels";
 
 /** 资源日程日报：某一天的课次、教师与教室分配情况。 */
 export function ResourceDailyPanel({
+  filter,
+  onFilter,
   day,
   onDayChange,
   data,
@@ -35,6 +37,8 @@ export function ResourceDailyPanel({
   page,
   onPageChange,
 }: {
+  filter: { teacher: string; room: string };
+  onFilter: (value: { teacher: string; room: string }) => void;
   day: string;
   onDayChange: (value: string) => void;
   data: DailyResourceSchedule | undefined;
@@ -44,6 +48,12 @@ export function ResourceDailyPanel({
   page: number;
   onPageChange: (page: number) => void;
 }) {
+  const filtering = !!(filter.teacher || filter.room);
+  const rows = (data?.lessons ?? []).filter(
+    (row) =>
+      (row.teacherName ?? "未分配").includes(filter.teacher) &&
+      (row.roomName ?? "未分配").includes(filter.room),
+  );
   return (
     <Card title="资源日程日报" size="small" style={{ marginBottom: 12 }}>
       <Space wrap style={{ marginBottom: 12 }}>
@@ -53,6 +63,22 @@ export function ResourceDailyPanel({
           value={day}
           onChange={(event) => onDayChange(event.target.value)}
           style={{ width: 170 }}
+        />
+        <Input
+          aria-label="按教师姓名筛选"
+          placeholder="教师姓名"
+          allowClear
+          value={filter.teacher}
+          style={{ width: 145 }}
+          onChange={(e) => onFilter({ ...filter, teacher: e.target.value })}
+        />
+        <Input
+          aria-label="按教室名称筛选"
+          placeholder="教室名称"
+          allowClear
+          value={filter.room}
+          style={{ width: 145 }}
+          onChange={(e) => onFilter({ ...filter, room: e.target.value })}
         />
         <Button onClick={onRefresh} loading={fetching}>
           刷新资源日程
@@ -68,11 +94,11 @@ export function ResourceDailyPanel({
         scroll={{ x: 720 }}
         size="small"
         loading={fetching}
-        dataSource={data?.lessons ?? []}
+        dataSource={rows}
         pagination={{
           current: page,
           pageSize: 100,
-          total: data?.total ?? 0,
+          total: filtering ? rows.length : (data?.total ?? 0),
           onChange: onPageChange,
           showSizeChanger: false,
         }}
@@ -102,7 +128,9 @@ export function ResourceDailyPanel({
             render: (status: string) => LESSON_STATUS[status] ?? status,
           },
         ]}
-        locale={{ emptyText: "该日没有已排课次" }}
+        locale={{
+          emptyText: filtering ? "没有匹配的课次" : "该日没有已排课次",
+        }}
       />
     </Card>
   );

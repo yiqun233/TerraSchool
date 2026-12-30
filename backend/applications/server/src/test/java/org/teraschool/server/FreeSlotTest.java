@@ -234,6 +234,27 @@ class FreeSlotTest {
         new FreeSlotQuery(
             CAMPUS, day.toString(), day.toString(), null, "08:00", "14:00", 150, null);
     assertThat(as(OPS, () -> settings.freeSlots("ROOM", tooLong))).isEmpty();
+
+    var booking = UUID.randomUUID();
+    update(
+        "insert into teaching.room_booking(id,tenant_id,school_id,room_id,book_date,starts_at,ends_at,purpose,reserved_by,created_by,request_id,fingerprint)"
+            + " values (?,?,?,?,?,'12:00','13:00','会议','教务',?,?,?)",
+        booking,
+        TENANT,
+        SCHOOL,
+        R_OK,
+        day,
+        OPS,
+        UUID.randomUUID(),
+        "a".repeat(64));
+    assertThat(as(OPS, () -> settings.freeSlots("ROOM", query)).get(0).slots())
+        .extracting(FreeSlot::start, FreeSlot::end)
+        .containsExactly(tuple("10:00", "11:00"), tuple("13:00", "14:00"));
+    update(
+        "update teaching.room_booking set status='CANCELED', canceled_by=?, canceled_at=current_timestamp where id=?",
+        OPS,
+        booking);
+    assertThat(as(OPS, () -> settings.freeSlots("ROOM", query)).get(0).slots()).isEqualTo(slots);
   }
 
   @Test

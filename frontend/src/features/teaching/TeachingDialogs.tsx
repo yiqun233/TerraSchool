@@ -173,6 +173,7 @@ export function RescheduleLessonModal({
   onDone: () => void;
   onError: (message: string) => void;
 }) {
+  const [conflict, setConflict] = useState("");
   const [busy, setBusy] = useState(false);
   const [lessonDate, setLessonDate] = useState(lesson.lessonDate ?? "");
   const [startsAt, setStartsAt] = useState((lesson.startsAt ?? "").slice(0, 5));
@@ -192,6 +193,7 @@ export function RescheduleLessonModal({
     ]);
     if (!requestRef.current || requestRef.current.fingerprint !== fingerprint)
       requestRef.current = { fingerprint, requestId: newRequestId() };
+    setConflict("");
     setBusy(true);
     try {
       const token = await csrf();
@@ -212,8 +214,21 @@ export function RescheduleLessonModal({
       );
       if (response.status === 409) {
         const code = (problem as { code?: string } | undefined)?.code;
-        if (code === "SCHOOL_CLOSED" || code === "CLASS_REST_DAY_CONFLICT") {
-          onError(businessError(problem, "请选择其他上课日期。"));
+        if (
+          code &&
+          [
+            "SCHOOL_CLOSED",
+            "CLASS_REST_DAY_CONFLICT",
+            "TEACHER_UNAVAILABLE",
+            "TEACHER_CLASH",
+            "ROOM_CLASH",
+            "ROOM_BOOKED",
+            "ROOM_UNAVAILABLE",
+            "TEACHER_MIN_GAP",
+            "STUDENT_CLASH",
+          ].includes(code)
+        ) {
+          setConflict(businessError(problem, "请选择其他上课时段。"));
           return;
         }
         onError("课次或资源状态已变化，请刷新后核对调课结果。");
@@ -242,6 +257,7 @@ export function RescheduleLessonModal({
       onOk={() => void submit()}
       onCancel={onCancel}
     >
+      {conflict && <Alert type="error" title={conflict} />}
       <Typography.Paragraph type="secondary">
         仅支持尚未登记考勤或消费的课次；原时间与新时间会留存审计记录。
       </Typography.Paragraph>
