@@ -5374,7 +5374,7 @@ public class TeachingService implements TeachingQueries, TeachingCommands, Consu
           "OTHER", "LESSON_OUTSIDE_CLASS_PLAN", slotConflictLabel("LESSON_OUTSIDE_CLASS_PLAN"));
     if (targetFinish.isAfter(spaceFinish)) return new SlotVerdict("OTHER", null, "课次时长超过该时段");
     if (overlaps(facts.own().get(date), begin, targetFinish, 0))
-      return new SlotVerdict("CLASS_OCCUPIED", null, "本班该时段已有课次");
+      return new SlotVerdict("CLASS_OCCUPIED", "CLASS_OCCUPIED", "本班该时段已有课次");
     if (overlaps(facts.teacherBusy().get(date), begin, targetFinish, facts.gap()))
       return new SlotVerdict("TEACHER_CLASH", "TEACHER_CLASH", "该教师同一时段已有课");
     var roomIssue =
@@ -7233,7 +7233,7 @@ public class TeachingService implements TeachingQueries, TeachingCommands, Consu
                       + "clash_flags=?,version=version+1,exception_rule_id=?"
                       + " where id=? and version=? and status='DRAFT'",
                   to,
-                  slot.clashFlags(),
+                  publicationFlags(row, slot),
                   exceptions.ruleForPublication(schoolId, row.get("class_id", UUID.class)),
                   id,
                   command.expectedVersion());
@@ -7414,6 +7414,20 @@ public class TeachingService implements TeachingQueries, TeachingCommands, Consu
     if (!curriculumReadScope(schoolId).allows(row.get("curriculum_id", UUID.class)))
       throw new AccessDeniedException("课次不存在或不可访问");
     return row;
+  }
+
+  // 排课时通勤冲突已解除教师绑定，发布复查无法从空教师还原原因。其他冲突按最新检查结果展示。
+  private String publicationFlags(Record row, SlotPlan slot) {
+    var previous = row.get("clash_flags", String.class);
+    if (row.get("teacher_id") == null
+        && row.get("teacher_name") == null
+        && previous != null
+        && java.util.Arrays.asList(previous.split(";")).contains("TEACHER_DISTANCE_CLASH")) {
+      return slot.clashFlags() == null
+          ? "TEACHER_DISTANCE_CLASH"
+          : slot.clashFlags() + ";TEACHER_DISTANCE_CLASH";
+    }
+    return slot.clashFlags();
   }
 
   private Record requireLessonForUpdate(UUID id) {

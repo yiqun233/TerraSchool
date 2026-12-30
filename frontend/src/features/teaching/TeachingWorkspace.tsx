@@ -1341,8 +1341,13 @@ export function TeachingWorkspace({
                   {
                     title: "类型",
                     dataIndex: "groupTraining",
-                    render: (groupTraining: boolean) =>
-                      groupTraining ? (
+                    render: (
+                      groupTraining: boolean,
+                      row: components["schemas"]["ClassView"],
+                    ) =>
+                      row.classType === "ONE_ON_ONE" ? (
+                        <Tag color="purple">一对一</Tag>
+                      ) : groupTraining ? (
                         <Tag color="blue">团培</Tag>
                       ) : (
                         <Tag>普通</Tag>
@@ -2265,7 +2270,12 @@ export function TeachingWorkspace({
           onClose={() => setMergeFor(null)}
           onMerged={() => {
             void classes.refetch();
-            void lessons.refetch();
+            void queryClient.invalidateQueries({
+              queryKey: ["teaching-lessons"],
+            });
+            void queryClient.invalidateQueries({
+              queryKey: ["teaching-members"],
+            });
           }}
           onUnauthorized={onUnauthorized}
         />
@@ -2366,7 +2376,9 @@ export function TeachingWorkspace({
           onClose={() => setBatchScheduling(false)}
           onScheduled={() => {
             void classes.refetch();
-            void lessons.refetch();
+            void queryClient.invalidateQueries({
+              queryKey: ["teaching-lessons"],
+            });
           }}
           onUnauthorized={() => void onUnauthorized()}
         />

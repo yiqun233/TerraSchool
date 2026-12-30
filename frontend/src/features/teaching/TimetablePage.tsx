@@ -179,6 +179,7 @@ function SlotChip({
   return (
     <button
       type="button"
+      data-lesson-id={slot.lessonId}
       draggable={Boolean(onDragStart)}
       onDragStart={(event) => {
         if (!onDragStart) return;
@@ -1631,7 +1632,7 @@ export function TimetablePage({
   }
 
   /** 拖拽时按“目标日期 + 目标时段起分钟”从可行候选里取格子结论。 */
-  function moveCell(row: TimetableRow, day: Date) {
+  function moveCell(row: TimetableRow, day: Date, target?: Slot) {
     if (
       !drag ||
       !moveOptions.length ||
@@ -1639,7 +1640,8 @@ export function TimetablePage({
       !row.space
     )
       return undefined;
-    const startsAt = clock(row.space.beginMinute);
+    const startsAt =
+      target?.startsAt?.slice(0, 5) ?? clock(row.space.beginMinute);
     return moveOptions.find(
       (item) => item.date === isoDate(day) && item.startsAt === startsAt,
     );
@@ -1693,9 +1695,8 @@ export function TimetablePage({
     return found.version ?? 0;
   }
 
-  async function dropOn(row: TimetableRow, day: Date) {
+  async function dropOn(row: TimetableRow, day: Date, cell: MoveOption) {
     if (!drag || dragBusy) return;
-    const cell = moveCell(row, day);
     const sourceId = drag.slot.lessonId;
     if (!cell || !sourceId) return;
     if (!cell.available && cell.reason !== "CLASS_OCCUPIED") {
@@ -1729,7 +1730,7 @@ export function TimetablePage({
         void message.success("课次已移动");
       } else {
         const target = cellSlots(row.cls, day, row.space).find(
-          (item) => item.startsAt === cell.startsAt,
+          (item) => item.startsAt?.slice(0, 5) === cell.startsAt?.slice(0, 5),
         );
         if (!target?.lessonId) throw new Error("目标格子里没有可交换的课次");
         if (target.status !== "PUBLISHED")
@@ -1847,19 +1848,40 @@ export function TimetablePage({
       render: (_: unknown, row: TimetableRow) => {
         const list = cellSlots(row.cls, day, row.space);
         const cell = moveCell(row, day);
-        const droppable =
-          !!cell && (!!cell.available || cell.reason === "CLASS_OCCUPIED");
+        // 同一时段可能显示多节课，拖到卡片上按该课实际时间交换，空白处才按时段起点移动。
+        const dropCandidate = (element: EventTarget) => {
+          const id =
+            element instanceof Element
+              ? element
+                  .closest("[data-lesson-id]")
+                  ?.getAttribute("data-lesson-id")
+              : null;
+          const slot = id
+            ? list.find((item) => item.lessonId === id)
+            : undefined;
+          const option = moveCell(row, day, slot);
+          if (
+            slot &&
+            (slot.lessonId === drag?.slot.lessonId ||
+              slot.status !== "PUBLISHED" ||
+              option?.reason !== "CLASS_OCCUPIED")
+          )
+            return;
+          if (option?.available || option?.reason === "CLASS_OCCUPIED")
+            return option;
+        };
         return (
           <div
             onDragOver={(event) => {
-              if (!droppable) return;
+              if (!dropCandidate(event.target)) return;
               event.preventDefault();
               event.dataTransfer.dropEffect = "move";
             }}
             onDrop={(event) => {
-              if (!droppable) return;
+              const option = dropCandidate(event.target);
+              if (!option) return;
               event.preventDefault();
-              void dropOn(row, day);
+              void dropOn(row, day, option);
             }}
             style={{
               minHeight: 36,

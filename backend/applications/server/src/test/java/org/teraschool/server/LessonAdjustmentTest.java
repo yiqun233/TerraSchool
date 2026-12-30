@@ -267,11 +267,18 @@ class LessonAdjustmentTest {
     var lessonId = newLesson(classId, day, "09:00", "10:00", TEACHER, ROOM);
     var other = newClass(SCHOOL, CURRICULUM, CAMPUS_A, BASE.minusDays(7), BASE.plusDays(30));
     newLesson(other, day, "14:00", "15:00", TEACHER, ROOM2);
+    newLesson(classId, day, "16:00", "17:00", TEACHER, ROOM);
     var options =
         asActor(
             OPS,
             () -> teachingQueries.lessonMoveOptions(lessonId, day.toString(), day.toString(), 30));
-    assertThat(options).isNotEmpty();
+    var occupied =
+        options.stream()
+            .filter(option -> "16:00".equals(option.startsAt()))
+            .findFirst()
+            .orElseThrow();
+    assertThat(occupied.available()).isFalse();
+    assertThat(occupied.reason()).isEqualTo("CLASS_OCCUPIED");
     var clash =
         options.stream()
             .filter(option -> "14:00".equals(option.startsAt()))
@@ -421,6 +428,20 @@ class LessonAdjustmentTest {
                             null)))
         .isInstanceOf(IllegalArgumentException.class)
         .hasMessageContaining("62");
+  }
+
+  @Test
+  void publishingKeepsTravelWarningForDetachedTeacher() throws Exception {
+    var day = BASE.plusDays(12);
+    var away = newClass(SCHOOL, CURRICULUM, CAMPUS_B, BASE, BASE.plusDays(30));
+    publish(newLesson(away, day, "08:00", "09:00", TEACHER, ROOM_C));
+    var mine = newClass(SCHOOL, CURRICULUM, CAMPUS_A, BASE, BASE.plusDays(30));
+    var lesson = newLesson(mine, day, "09:00", "10:00", TEACHER, ROOM);
+    publish(lesson);
+    var stored =
+        rows("select teacher_id,clash_flags from teaching.lesson where id=?", lesson).get(0);
+    assertThat(stored.get("teacher_id")).isNull();
+    assertThat((String) stored.get("clash_flags")).contains("TEACHER_DISTANCE_CLASH");
   }
 
   @Test

@@ -12,7 +12,7 @@ import {
   Typography,
 } from "antd";
 import type { ColumnsType } from "antd/es/table";
-import { api } from "../../shared/http";
+import { api, csrfHeaders } from "../../shared/http";
 import { LoadingBlock, StateBlock } from "../../shared/ui/Page";
 import { businessError } from "../shared/commercial";
 import { newRequestId } from "../../shared/ids";
@@ -98,6 +98,7 @@ export function ClassMergeDialog({
         error: problem,
       } = await api.POST("/api/teaching/classes/{id}/merge", {
         params: { path: { id: sourceClass.id! } },
+        headers: await csrfHeaders(),
         body: { requestId: requestId.current, targetClassId: targetId },
       });
       if (response.status === 401) {
@@ -177,7 +178,7 @@ export function ClassMergeDialog({
         </div>
         {!targetId ? (
           <Typography.Text type="secondary">
-            只列出该校同课程范围外仍可合并的进行中班级；合并前请先看预览。
+            请选择同校目标班，合并前请核对名额、学员和未来课次。
           </Typography.Text>
         ) : null}
         {preview.isPending && targetId ? (

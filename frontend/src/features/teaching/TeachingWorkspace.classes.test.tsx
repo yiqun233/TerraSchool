@@ -193,8 +193,9 @@ it("班级列表展示在班人数与状态", async () => {
             curriculumName: "少儿英语",
             name: "少儿英语A班",
             status: "ACTIVE",
-            memberCount: 2,
-            capacity: 12,
+            classType: "ONE_ON_ONE",
+            memberCount: 1,
+            capacity: 1,
             version: 0,
           },
         ],
@@ -296,8 +297,8 @@ it("班级列表展示在班人数与状态", async () => {
   expect(await screen.findByText("没有匹配的班级或课程")).toBeTruthy();
   fireEvent.change(search, { target: { value: "少儿英语" } });
   expect(await screen.findByText("少儿英语A班")).toBeTruthy();
-  expect(screen.getByText("2")).toBeTruthy();
-  expect(screen.getByText("12")).toBeTruthy();
+  expect(screen.getByText("一对一")).toBeTruthy();
+  expect(screen.getAllByText("1").length).toBeGreaterThanOrEqual(2);
   fireEvent.click(screen.getByRole("tab", { name: "资源日程" }));
   expect(await screen.findByText("资源日报课")).toBeTruthy();
   expect(screen.getByText("未分配教师 0，未分配教室 1")).toBeTruthy();
