@@ -46,6 +46,12 @@ class TeachingHttp {
     return queries.capabilities();
   }
 
+  @GetMapping("/api/teaching/me/achievements")
+  List<TeachingQueries.TeacherAchievementRow> myAchievements(
+      @RequestParam String from, @RequestParam String to) {
+    return queries.myAchievements(from, to);
+  }
+
   @GetMapping("/api/teaching/me/workbench")
   TeachingQueries.TeacherWorkbench myWorkbench(@RequestParam String from, @RequestParam String to) {
     return queries.myWorkbench(from, to);
@@ -180,8 +186,10 @@ class TeachingHttp {
   TeachingQueries.TeacherDailySchedule teacherDailySchedule(
       @RequestParam UUID schoolId,
       @RequestParam String date,
-      @RequestParam(required = false) UUID teacherId) {
-    return queries.teacherDailySchedule(schoolId, date, teacherId);
+      @RequestParam(required = false) UUID teacherId,
+      @RequestParam(defaultValue = "false") boolean includeActivity,
+      @RequestParam(defaultValue = "false") boolean includeLeave) {
+    return queries.teacherDailySchedule(schoolId, date, teacherId, includeActivity, includeLeave);
   }
 
   /** 教师每日安排 CSV：UTF-8 BOM，用于打印版式导出，导出写审计。 */
@@ -191,10 +199,14 @@ class TeachingHttp {
   org.springframework.http.ResponseEntity<String> exportTeacherDaily(
       @RequestParam UUID schoolId,
       @RequestParam String date,
-      @RequestParam(required = false) UUID teacherId) {
+      @RequestParam(required = false) UUID teacherId,
+      @RequestParam(defaultValue = "false") boolean includeActivity,
+      @RequestParam(defaultValue = "false") boolean includeLeave) {
     return org.springframework.http.ResponseEntity.ok()
         .header("Content-Disposition", "attachment; filename=\"teacher-daily.csv\"")
-        .body(queries.exportTeacherDailyCsv(schoolId, date, teacherId));
+        .body(
+            queries.exportTeacherDailyCsv(
+                schoolId, date, teacherId, includeActivity, includeLeave));
   }
 
   @GetMapping(value = "/api/teaching/class-calendar/export", produces = "text/csv; charset=UTF-8")

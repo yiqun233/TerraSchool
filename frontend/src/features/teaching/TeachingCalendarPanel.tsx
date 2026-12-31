@@ -37,17 +37,20 @@ export function period(day: string, span: string) {
 }
 export function TeachingCalendarPanel({
   schoolId,
+  planner = false,
   optimize,
   maintainable,
   onOpen,
 }: {
   schoolId: string;
+  planner?: boolean;
   optimize: boolean;
   maintainable: boolean;
   onOpen: (group: Group, action?: string) => void;
 }) {
   const [day, setDay] = useState(localDay(new Date()));
   const [span, setSpan] = useState("月");
+  const [teamView, setTeamView] = useState("本人负责");
   const [filter, setFilter] = useState("全部");
   const [campus, setCampus] = useState<string>();
   const [keyword, setKeyword] = useState("");
@@ -105,6 +108,11 @@ export function TeachingCalendarPanel({
     { group: Group; campus: string; scheduled: boolean; lessons: Entry[] }
   >();
   for (const e of query.data ?? []) {
+    if (
+      planner &&
+      e.responsibility !== (teamView === "本人负责" ? "SELF" : "TEAM")
+    )
+      continue;
     const g = e.group;
     if (!g?.id) continue;
     const key = e.campusId ?? "none",
@@ -199,6 +207,15 @@ export function TeachingCalendarPanel({
           value={keyword}
           onChange={(e) => setKeyword(e.target.value)}
         />
+        {planner && (
+          <Select
+            aria-label="规划工作范围"
+            style={{ width: 160 }}
+            value={teamView}
+            options={["本人负责", "下属负责"].map((value) => ({ value }))}
+            onChange={setTeamView}
+          />
+        )}
         {optimize && (
           <Select
             aria-label="资源筛选"
@@ -210,21 +227,75 @@ export function TeachingCalendarPanel({
             )}
           />
         )}
-        <Button onClick={() => void query.refetch()}>刷新日历</Button>
-        <Button loading={exporting} onClick={() => void download()}>
-          导出工作日历
+        <Button onClick={() => void query.refetch()}>
+          {planner ? "刷新班级" : "刷新日历"}
         </Button>
+        {!planner && (
+          <Button loading={exporting} onClick={() => void download()}>
+            导出工作日历
+          </Button>
+        )}
       </Space>
       <Typography.Text type="secondary">
         {from} 至 {to} ·{" "}
         {optimize
           ? "仅显示普通班。待开课按期内计划开班的新班统计，第二次按全班有效排课顺序（含草稿），未排课按全时段统计。"
-          : "按计划日期和课次时间排列。"}
-        导出包含所选学校、校区的全部可见班级计划及期间课次，不受关键词和资源筛选限制。
+          : planner
+            ? ""
+            : "按计划日期和课次时间排列。"}
+        {planner
+          ? "按班级责任人及授权下属范围展示。点击班名查看课次和学员。"
+          : "导出包含所选学校、校区的全部可见班级计划及期间课次，不受关键词和资源筛选限制。"}
       </Typography.Text>
       {exportError && <Alert type="error" title={exportError} />}
       {query.isError ? (
         <Alert type="error" title="日历读取失败，请刷新重试" />
+      ) : planner ? (
+        <Table
+          rowKey={(r) => r.group.id!}
+          loading={query.isFetching}
+          dataSource={list}
+          scroll={{ x: 910 }}
+          locale={{ emptyText: "当前范围没有负责的班级" }}
+          columns={[
+            { title: "负责班级", render: (_, r) => open(r.group) },
+            {
+              title: "课程与校区",
+              render: (_, r) => r.group.curriculumName + " · " + r.campus,
+            },
+            {
+              title: "班级状态",
+              render: (_, r) => CLASS_STATUS[r.group.status ?? ""]?.label,
+            },
+            { title: "在班人数", render: (_, r) => r.group.memberCount },
+            {
+              title: "计划开结班",
+              render: (_, r) =>
+                (r.group.beginsOn ?? "未定") +
+                " 至 " +
+                (r.group.endsOn ?? "未定"),
+            },
+            {
+              title: "期间排课",
+              render: (_, r) =>
+                r.scheduled
+                  ? r.lessons.filter((e) => e.status !== "CANCELLED").length +
+                    " 节"
+                  : "未排课",
+            },
+            {
+              title: "待处理",
+              render: (_, r) => {
+                const pending = r.lessons.filter(
+                  (e) => e.status === "DRAFT" || e.status === "PUBLISHED",
+                );
+                return pending.length
+                  ? pending.length + " 节 · 最早 " + pending[0].day
+                  : "—";
+              },
+            },
+          ]}
+        />
       ) : optimize ? (
         <Table
           loading={query.isFetching}

@@ -6,6 +6,7 @@ import { useQuery } from "@tanstack/react-query";
 import {
   Alert,
   Button,
+  Checkbox,
   Input,
   Select,
   Space,
@@ -179,15 +180,30 @@ export function TeacherReportWorkspace({
     },
   });
 
+  const [includeActivity, setActivity] = useState(false);
+  const [includeLeave, setLeave] = useState(false);
   const daily = useQuery({
-    queryKey: ["teacher-report-daily", effectiveSchool, day, teacherId],
+    queryKey: [
+      "teacher-report-daily",
+      effectiveSchool,
+      day,
+      teacherId,
+      includeActivity,
+      includeLeave,
+    ],
     enabled: tab === "daily" && Boolean(effectiveSchool) && Boolean(day),
     queryFn: async ({ signal }): Promise<DailySchedule> => {
       const { data, response } = await api.GET(
         "/api/teaching/reports/teacher-daily",
         {
           params: {
-            query: { schoolId: effectiveSchool!, date: day, teacherId },
+            query: {
+              schoolId: effectiveSchool!,
+              date: day,
+              teacherId,
+              includeActivity,
+              includeLeave,
+            },
           },
           signal,
         },
@@ -212,6 +228,8 @@ export function TeacherReportWorkspace({
         schoolId: effectiveSchool,
         date: day,
       });
+      if (includeActivity) query.set("includeActivity", "true");
+      if (includeLeave) query.set("includeLeave", "true");
       if (teacherId) query.set("teacherId", teacherId);
       const ok = await downloadCsv(
         `/api/teaching/reports/teacher-daily/export?${query.toString()}`,
@@ -267,11 +285,16 @@ export function TeacherReportWorkspace({
   const achievementRows = achievement.data?.teachers ?? [];
   const workloadRows = workload.data?.teachers ?? [];
   const dailyRows = daily.data?.lessons ?? [];
+  function teacherLabel(name?: string, id?: string) {
+    return id && teachers.data?.some((t) => t.name === name && t.id !== id)
+      ? name + " · " + id.slice(-6)
+      : (name ?? "—");
+  }
   const teacherOptions = [
     { value: "", label: "全部教师" },
     ...(teachers.data ?? []).map((item) => ({
       value: item.id!,
-      label: item.name!,
+      label: teacherLabel(item.name, item.id),
     })),
   ];
 
@@ -302,7 +325,7 @@ export function TeacherReportWorkspace({
     {
       title: "教师",
       dataIndex: "teacherName",
-      render: (value?: string) => value ?? "—",
+      render: (value, row) => teacherLabel(value, row.teacherId),
     },
     { title: "课次", dataIndex: "lessons", align: "right" },
     { title: "课时", dataIndex: "hours", align: "right" },
@@ -337,7 +360,7 @@ export function TeacherReportWorkspace({
     {
       title: "教师",
       dataIndex: "teacherName",
-      render: (value?: string) => value ?? "—",
+      render: (value, row) => teacherLabel(value, row.teacherId),
     },
     { title: "课次", dataIndex: "lessons", align: "right" },
     { title: "课时", dataIndex: "hours", align: "right" },
@@ -356,15 +379,17 @@ export function TeacherReportWorkspace({
       title: "时间",
       dataIndex: "startsAt",
       render: (_: unknown, row) =>
-        `${row.startsAt ?? "—"}–${row.endsAt ?? "—"}`,
+        row.startsAt === "全天"
+          ? "全天"
+          : `${row.startsAt ?? "—"}–${row.endsAt ?? "—"}`,
     },
     {
       title: "教师",
       dataIndex: "teacherName",
-      render: (value?: string) => value ?? "—",
+      render: (value, row) => teacherLabel(value, row.teacherId),
     },
     {
-      title: "班级",
+      title: includeActivity || includeLeave ? "班级或事项" : "班级",
       dataIndex: "className",
       render: (value?: string) => value ?? "—",
     },
@@ -377,7 +402,13 @@ export function TeacherReportWorkspace({
       title: "状态",
       dataIndex: "status",
       render: (value?: string) =>
-        value ? (LESSON_STATUS[value] ?? value) : "—",
+        value === "ACTIVITY"
+          ? "已登记"
+          : value === "LEAVE"
+            ? "已批准"
+            : value
+              ? (LESSON_STATUS[value] ?? value)
+              : "—",
     },
     { title: "学员数", dataIndex: "students", align: "right" },
   ];
@@ -401,7 +432,7 @@ export function TeacherReportWorkspace({
     <Page>
       <PageHeader
         title="教师报表"
-        description="按教师看课次、课时、出勤、课消与工作量；只读报表，跨度最多 366 天。"
+        description="已发布课次按排课教师统计，确认后归实际授课教师。排除草稿和取消课次。未关联教师的课次单列且不计入教师人数，跨度最多 366 天。"
         actions={
           <Button
             disabled={!valid}
@@ -454,6 +485,24 @@ export function TeacherReportWorkspace({
                 setDay(event.target.value);
               }}
             />
+            <Checkbox
+              checked={includeActivity}
+              onChange={(e) => {
+                setActivity(e.target.checked);
+                setExported("");
+              }}
+            >
+              包含活动
+            </Checkbox>
+            <Checkbox
+              checked={includeLeave}
+              onChange={(e) => {
+                setLeave(e.target.checked);
+                setExported("");
+              }}
+            >
+              包含休假
+            </Checkbox>
             {canExport ? (
               <Button
                 onClick={() => void exportDaily()}
@@ -514,7 +563,12 @@ export function TeacherReportWorkspace({
                     {achievement.isSuccess && (
                       <StatStrip
                         items={[
-                          { label: "教师数", value: achievementRows.length },
+                          {
+                            label: "教师数",
+                            value: achievementRows.filter(
+                              (row) => row.teacherId,
+                            ).length,
+                          },
                           {
                             label: "课次合计",
                             value: achievementTotals.lessons,
@@ -573,7 +627,11 @@ export function TeacherReportWorkspace({
                     {workload.isSuccess && (
                       <StatStrip
                         items={[
-                          { label: "教师数", value: workloadRows.length },
+                          {
+                            label: "教师数",
+                            value: workloadRows.filter((row) => row.teacherId)
+                              .length,
+                          },
                           { label: "课次合计", value: workloadTotals.lessons },
                           {
                             label: "课时合计",
@@ -629,7 +687,13 @@ export function TeacherReportWorkspace({
                     {daily.isSuccess && (
                       <StatStrip
                         items={[
-                          { label: "课节数", value: dailyRows.length },
+                          {
+                            label: "课节数",
+                            value: dailyRows.filter(
+                              (r) =>
+                                r.status !== "ACTIVITY" && r.status !== "LEAVE",
+                            ).length,
+                          },
                           {
                             label: "教师数",
                             value: daily.data?.teacherCount ?? 0,

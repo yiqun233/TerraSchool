@@ -1282,6 +1282,7 @@ export function TeachingWorkspace({
         onChange={setSection}
         items={[
           { key: "classes", label: "班级与课次" },
+          { key: "planner", label: "教学规划工作台" },
           { key: "calendar", label: "工作日历" },
           { key: "optimize", label: "班级资源优化" },
           { key: "mine", label: "本人课表" },
@@ -1294,25 +1295,29 @@ export function TeachingWorkspace({
           { key: "overview", label: "教务汇总" },
         ]}
       />
-      {current && (section === "calendar" || section === "optimize") && (
-        <TeachingCalendarPanel
-          key={current}
-          schoolId={current}
-          optimize={section === "optimize"}
-          maintainable={!!school?.maintainable}
-          onOpen={(row, action) => {
-            setClassSearch("");
-            setClassId(row.id);
-            setSection("classes");
-            if (action === "merge") setMergeFor(row);
-            if (action === "assign") {
-              setMemberEnrollmentId(undefined);
-              setMemberClassIds(row.id ? [row.id] : []);
-              setAddingMembersOpen(true);
-            }
-          }}
-        />
-      )}
+      {current &&
+        (section === "calendar" ||
+          section === "optimize" ||
+          section === "planner") && (
+          <TeachingCalendarPanel
+            key={current}
+            schoolId={current}
+            planner={section === "planner"}
+            optimize={section === "optimize"}
+            maintainable={!!school?.maintainable}
+            onOpen={(row, action) => {
+              setClassSearch("");
+              setClassId(row.id);
+              setSection("classes");
+              if (action === "merge") setMergeFor(row);
+              if (action === "assign") {
+                setMemberEnrollmentId(undefined);
+                setMemberClassIds(row.id ? [row.id] : []);
+                setAddingMembersOpen(true);
+              }
+            }}
+          />
+        )}
       {section === "optimize" && current && school?.maintainable && (
         <UnassignedEnrollmentsPanel
           key={current}

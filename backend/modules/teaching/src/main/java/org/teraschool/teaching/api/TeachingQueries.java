@@ -269,6 +269,8 @@ public interface TeachingQueries {
   /** 当前账号绑定的教师在明确日期区间内的课表及所授班级。 */
   TeacherWorkbench myWorkbench(String from, String to);
 
+  List<TeacherAchievementRow> myAchievements(String from, String to);
+
   /** 当前账号绑定的教师仅能查看本人实际任教班级的名册与课次。 */
   TeacherClassWorkbench myClass(UUID classId);
 
@@ -352,10 +354,20 @@ public interface TeachingQueries {
       UUID schoolId, String from, String to, UUID teacherId);
 
   /** 某一天的教师安排：逐节课的时间、班级、教室、状态与在班学员数，可按教师筛选。 */
-  TeacherDailySchedule teacherDailySchedule(UUID schoolId, String day, UUID teacherId);
+  default TeacherDailySchedule teacherDailySchedule(UUID schoolId, String day, UUID teacherId) {
+    return teacherDailySchedule(schoolId, day, teacherId, false, false);
+  }
+
+  TeacherDailySchedule teacherDailySchedule(
+      UUID schoolId, String day, UUID teacherId, boolean includeActivity, boolean includeLeave);
 
   /** 每日安排 CSV：UTF-8 BOM、防公式注入、单次最多 5000 行，导出写审计。 */
-  String exportTeacherDailyCsv(UUID schoolId, String day, UUID teacherId);
+  default String exportTeacherDailyCsv(UUID schoolId, String day, UUID teacherId) {
+    return exportTeacherDailyCsv(schoolId, day, teacherId, false, false);
+  }
+
+  String exportTeacherDailyCsv(
+      UUID schoolId, String day, UUID teacherId, boolean includeActivity, boolean includeLeave);
 
   List<ClassView> classes(UUID schoolId);
 
@@ -373,7 +385,8 @@ public interface TeachingQueries {
       String status,
       String clashFlags,
       Integer sequence,
-      boolean scheduled) {}
+      boolean scheduled,
+      String responsibility) {}
 
   List<CalendarEntry> classCalendar(UUID schoolId, String from, String to);
 

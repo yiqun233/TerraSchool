@@ -184,6 +184,11 @@ public class TeachingService implements TeachingQueries, TeachingCommands, Consu
   }
 
   @Override
+  public List<TeacherAchievementRow> myAchievements(String from, String to) {
+    return reporting.myAchievements(from, to);
+  }
+
+  @Override
   public TeacherWorkbench myWorkbench(String fromText, String toText) {
     return reporting.myWorkbench(fromText, toText);
   }
@@ -404,13 +409,25 @@ public class TeachingService implements TeachingQueries, TeachingCommands, Consu
   }
 
   @Override
-  public TeacherDailySchedule teacherDailySchedule(UUID schoolId, String dayText, UUID teacherId) {
-    return reporting.teacherDailySchedule(schoolId, dayText, teacherId);
+  public TeacherDailySchedule teacherDailySchedule(
+      UUID schoolId,
+      String dayText,
+      UUID teacherId,
+      boolean includeActivity,
+      boolean includeLeave) {
+    return reporting.teacherDailySchedule(
+        schoolId, dayText, teacherId, includeActivity, includeLeave);
   }
 
   @Override
-  public String exportTeacherDailyCsv(UUID schoolId, String dayText, UUID teacherId) {
-    return reporting.exportTeacherDailyCsv(schoolId, dayText, teacherId);
+  public String exportTeacherDailyCsv(
+      UUID schoolId,
+      String dayText,
+      UUID teacherId,
+      boolean includeActivity,
+      boolean includeLeave) {
+    return reporting.exportTeacherDailyCsv(
+        schoolId, dayText, teacherId, includeActivity, includeLeave);
   }
 
   @Override
@@ -494,13 +511,15 @@ public class TeachingService implements TeachingQueries, TeachingCommands, Consu
     var curriculumScope = curriculumReadScope(schoolId);
     var args = TeachingCurriculumScope.baseArguments(schoolId);
     var curriculumPredicate = TeachingCurriculumScope.classPredicate(curriculumScope, "c", args);
+    var teams = supervision.teamScopes(scope.readableSchoolIds(), scope.accountId());
+    var team = teams.stream().filter(t -> schoolId.equals(t.schoolId())).findFirst().orElse(null);
+    var reports = new java.util.HashSet<UUID>();
+    if (team != null) {
+      reports.addAll(team.directAccountIds());
+      reports.addAll(team.indirectAccountIds());
+    }
     var supervisionPredicate =
-        TeachingClassScope.predicate(
-            supervision.teamScopes(scope.readableSchoolIds(), scope.accountId()),
-            scope.tenantId(),
-            schoolId,
-            scope.accountId(),
-            args);
+        TeachingClassScope.predicate(teams, scope.tenantId(), schoolId, scope.accountId(), args);
     requireReadable(actors.requireResourceScopeInTransaction("TEACHING"), schoolId);
     args.add(start);
     args.add(end);
@@ -543,7 +562,10 @@ public class TeachingService implements TeachingQueries, TeachingCommands, Consu
                 "CANCELLED".equals(row.get("lesson_status", String.class))
                     ? null
                     : row.get("seq", Integer.class),
-                Boolean.TRUE.equals(row.get("scheduled", Boolean.class))));
+                Boolean.TRUE.equals(row.get("scheduled", Boolean.class)),
+                scope.accountId().equals(row.get("owner_account_id", UUID.class))
+                    ? "SELF"
+                    : reports.contains(row.get("owner_account_id", UUID.class)) ? "TEAM" : null));
   }
 
   @Override

@@ -1190,142 +1190,178 @@ class TeachingReporting {
           var curriculumScope =
               actors.requireCurriculumScopeInTransaction(schoolId, "TEACHER_REPORT_READ", false);
           if (teacherId != null) requireReportTeacher(schoolId, teacherId);
-          var lessonArgs = TeachingCurriculumScope.baseArguments();
-          var lessonFilter =
-              teacherLessonFilter(
-                  schoolId, range.from(), range.to(), teacherId, curriculumScope, lessonArgs);
-          var lessons =
-              sql.fetch(
-                  "select l.teacher_id as teacher_id,"
-                      + "coalesce(max(t.name),max(l.teacher_name),'未指定教师') as teacher_name,"
-                      + "count(distinct l.id) as lesson_count,"
-                      + "coalesce(sum(l.hours),0) as lesson_hours"
-                      + " from teaching.lesson l join teaching.class c on c.id=l.class_id"
-                      + " left join organization.teacher t on t.id=l.teacher_id"
-                      + lessonFilter
-                      + " group by l.teacher_id",
-                  lessonArgs.toArray());
-          var studentArgs = TeachingCurriculumScope.baseArguments();
-          var studentFilter =
-              teacherLessonFilter(
-                  schoolId, range.from(), range.to(), teacherId, curriculumScope, studentArgs);
-          var students =
-              sql.fetch(
-                  "select l.teacher_id as teacher_id,count(distinct ec.enrollment_id) as students"
-                      + " from teaching.lesson l join teaching.class c on c.id=l.class_id"
-                      + " join teaching.enrollment_class ec"
-                      + " on ec.tenant_id=l.tenant_id and ec.class_id=l.class_id and ec.active"
-                      + studentFilter
-                      + " group by l.teacher_id",
-                  studentArgs.toArray());
-          var attendanceArgs = TeachingCurriculumScope.baseArguments();
-          var attendanceFilter =
-              teacherLessonFilter(
-                  schoolId, range.from(), range.to(), teacherId, curriculumScope, attendanceArgs);
-          var attendance =
-              sql.fetch(
-                  "select l.teacher_id as teacher_id,"
-                      + "count(a.enrollment_id) filter (where a.status in ('PRESENT','LATE'))"
-                      + " as present_count,"
-                      + "count(a.enrollment_id) filter"
-                      + " (where a.status in ('PRESENT','LATE','PARTIAL','ABSENT')) as recorded_count"
-                      + " from teaching.effective_attendance a"
-                      + " join teaching.lesson l on l.id=a.lesson_id"
-                      + " join teaching.class c on c.id=l.class_id"
-                      + attendanceFilter
-                      + " group by l.teacher_id",
-                  attendanceArgs.toArray());
-          var consumptionArgs = TeachingCurriculumScope.baseArguments();
-          var consumptionFilter =
-              teacherLessonFilter(
-                  schoolId, range.from(), range.to(), teacherId, curriculumScope, consumptionArgs);
-          var consumption =
-              sql.fetch(
-                  "select l.teacher_id as teacher_id,coalesce(sum(x.amount),0) as amount"
-                      + " from teaching.consumption x"
-                      + " join teaching.lesson l on l.id=x.lesson_id and l.tenant_id=x.tenant_id"
-                      + " join teaching.class c on c.id=l.class_id"
-                      + consumptionFilter
-                      + " group by l.teacher_id",
-                  consumptionArgs.toArray());
-          var activity =
-              sql.fetch(
-                  "select a.teacher_id as teacher_id,"
-                      + "coalesce(max(t.name),'未指定教师') as teacher_name,"
-                      + "coalesce(sum(a.pay_amount),0) as pay"
-                      + " from teaching.teacher_activity a"
-                      + " left join organization.teacher t on t.id=a.teacher_id"
-                      + " where a.school_id=? and a.activity_date between ? and ?"
-                      + " and a.status='RECORDED'"
-                      + " and (cast(? as uuid) is null or a.teacher_id=cast(? as uuid))"
-                      + " group by a.teacher_id",
-                  schoolId,
-                  range.from(),
-                  range.to(),
-                  teacherId,
-                  teacherId);
-          var names = new LinkedHashMap<UUID, String>();
-          var lessonCounts = new HashMap<UUID, Long>();
-          var lessonHours = new HashMap<UUID, BigDecimal>();
-          for (var row : lessons) {
-            var id = row.get("teacher_id", UUID.class);
-            names.putIfAbsent(id, row.get("teacher_name", String.class));
-            lessonCounts.put(id, row.get("lesson_count", Long.class));
-            lessonHours.put(id, row.get("lesson_hours", BigDecimal.class));
-          }
-          var studentCounts = new HashMap<UUID, Long>();
-          for (var row : students)
-            studentCounts.put(row.get("teacher_id", UUID.class), row.get("students", Long.class));
-          var presentCounts = new HashMap<UUID, Long>();
-          var recordedCounts = new HashMap<UUID, Long>();
-          for (var row : attendance) {
-            var id = row.get("teacher_id", UUID.class);
-            presentCounts.put(id, row.get("present_count", Long.class));
-            recordedCounts.put(id, row.get("recorded_count", Long.class));
-          }
-          var consumptionAmounts = new HashMap<UUID, BigDecimal>();
-          for (var row : consumption)
-            consumptionAmounts.put(
-                row.get("teacher_id", UUID.class), row.get("amount", BigDecimal.class));
-          var activityPay = new HashMap<UUID, BigDecimal>();
-          for (var row : activity) {
-            var id = row.get("teacher_id", UUID.class);
-            names.putIfAbsent(id, row.get("teacher_name", String.class));
-            activityPay.put(id, row.get("pay", BigDecimal.class));
-          }
-          var teacherIds = new LinkedHashSet<UUID>(names.keySet());
-          teacherIds.addAll(studentCounts.keySet());
-          teacherIds.addAll(presentCounts.keySet());
-          teacherIds.addAll(consumptionAmounts.keySet());
-          var teachers = new ArrayList<TeacherAchievementRow>();
-          for (var id : teacherIds) {
-            var present = presentCounts.getOrDefault(id, 0L);
-            var recorded = recordedCounts.getOrDefault(id, 0L);
-            teachers.add(
-                new TeacherAchievementRow(
-                    id,
-                    names.getOrDefault(id, "未指定教师"),
-                    lessonCounts.getOrDefault(id, 0L),
-                    lookups.hours(lessonHours.getOrDefault(id, BigDecimal.ZERO)),
-                    studentCounts.getOrDefault(id, 0L),
-                    present,
-                    recorded,
-                    attendanceRate(present, recorded),
-                    lookups.money(consumptionAmounts.getOrDefault(id, BigDecimal.ZERO)),
-                    lookups.money(activityPay.getOrDefault(id, BigDecimal.ZERO))));
-          }
-          teachers.sort(achievementOrder());
-          auditTeacherReport(
-              verified,
-              schoolId,
-              "TEACHER_REPORT_QUERIED",
-              "TEACHER_ACHIEVEMENT",
-              teachers.size(),
-              range.from(),
-              range.to());
-          return new TeacherAchievementReport(
-              range.from().toString(), range.to().toString(), teachers);
+          return achievementRows(verified, schoolId, range, teacherId, curriculumScope);
         });
+  }
+
+  public List<TeacherAchievementRow> myAchievements(String from, String to) {
+    var scope = workbenchActor(actors::requireAction);
+    return tx.execute(
+        scope.tenantId(),
+        () -> {
+          var verified = workbenchActor(actors::requireActionInTransaction);
+          var result = new ArrayList<TeacherAchievementRow>();
+          for (var school : verified.schools()) {
+            var range = teacherReportRange(school, from, to, "本人业绩");
+            var teachers =
+                sql.fetch(
+                    "select t.id from organization.teacher t join organization.employee e on e.tenant_id=t.tenant_id and e.id=t.employee_id where t.school_id=? and t.active and e.account_id=? order by t.id",
+                    school,
+                    verified.accountId());
+            for (var teacher : teachers)
+              result.addAll(
+                  achievementRows(
+                          verified,
+                          school,
+                          range,
+                          teacher.get("id", UUID.class),
+                          workbenchCurriculumScope(school))
+                      .teachers());
+          }
+          return List.copyOf(result);
+        });
+  }
+
+  private TeacherAchievementReport achievementRows(
+      Actor verified,
+      UUID schoolId,
+      TeacherReportRange range,
+      UUID teacherId,
+      EntityIdScope curriculumScope) {
+    var lessonArgs = TeachingCurriculumScope.baseArguments();
+    var lessonFilter =
+        teacherLessonFilter(
+            schoolId, range.from(), range.to(), teacherId, curriculumScope, lessonArgs);
+    var lessons =
+        sql.fetch(
+            "select coalesce(l.actual_teacher_id,l.teacher_id) as teacher_id,"
+                + "case when coalesce(l.actual_teacher_id,l.teacher_id) is null then '未关联教师' else coalesce(max(t.name),max(coalesce(l.actual_teacher_name,l.teacher_name)),'未指定教师') end as teacher_name,"
+                + "count(distinct l.id) as lesson_count,"
+                + "coalesce(sum(l.hours),0) as lesson_hours"
+                + " from teaching.lesson l join teaching.class c on c.id=l.class_id"
+                + " left join organization.teacher t on t.id=coalesce(l.actual_teacher_id,l.teacher_id)"
+                + lessonFilter
+                + " group by coalesce(l.actual_teacher_id,l.teacher_id)",
+            lessonArgs.toArray());
+    var studentArgs = TeachingCurriculumScope.baseArguments();
+    var studentFilter =
+        teacherLessonFilter(
+            schoolId, range.from(), range.to(), teacherId, curriculumScope, studentArgs);
+    var students =
+        sql.fetch(
+            "select coalesce(l.actual_teacher_id,l.teacher_id) as teacher_id,count(distinct ec.enrollment_id) as students"
+                + " from teaching.lesson l join teaching.class c on c.id=l.class_id"
+                + " join teaching.enrollment_class ec"
+                + " on ec.tenant_id=l.tenant_id and ec.class_id=l.class_id and ec.active"
+                + studentFilter
+                + " group by coalesce(l.actual_teacher_id,l.teacher_id)",
+            studentArgs.toArray());
+    var attendanceArgs = TeachingCurriculumScope.baseArguments();
+    var attendanceFilter =
+        teacherLessonFilter(
+            schoolId, range.from(), range.to(), teacherId, curriculumScope, attendanceArgs);
+    var attendance =
+        sql.fetch(
+            "select coalesce(l.actual_teacher_id,l.teacher_id) as teacher_id,"
+                + "count(a.enrollment_id) filter (where a.status in ('PRESENT','LATE'))"
+                + " as present_count,"
+                + "count(a.enrollment_id) filter"
+                + " (where a.status in ('PRESENT','LATE','PARTIAL','ABSENT')) as recorded_count"
+                + " from teaching.effective_attendance a"
+                + " join teaching.lesson l on l.id=a.lesson_id"
+                + " join teaching.class c on c.id=l.class_id"
+                + attendanceFilter
+                + " group by coalesce(l.actual_teacher_id,l.teacher_id)",
+            attendanceArgs.toArray());
+    var consumptionArgs = TeachingCurriculumScope.baseArguments();
+    var consumptionFilter =
+        teacherLessonFilter(
+            schoolId, range.from(), range.to(), teacherId, curriculumScope, consumptionArgs);
+    var consumption =
+        sql.fetch(
+            "select coalesce(l.actual_teacher_id,l.teacher_id) as teacher_id,coalesce(sum(x.amount),0) as amount"
+                + " from teaching.consumption x"
+                + " join teaching.lesson l on l.id=x.lesson_id and l.tenant_id=x.tenant_id"
+                + " join teaching.class c on c.id=l.class_id"
+                + consumptionFilter
+                + " group by coalesce(l.actual_teacher_id,l.teacher_id)",
+            consumptionArgs.toArray());
+    var activity =
+        sql.fetch(
+            "select a.teacher_id as teacher_id,"
+                + "coalesce(max(t.name),'未指定教师') as teacher_name,"
+                + "coalesce(sum(a.pay_amount),0) as pay"
+                + " from teaching.teacher_activity a"
+                + " left join organization.teacher t on t.id=a.teacher_id"
+                + " where a.school_id=? and a.activity_date between ? and ?"
+                + " and a.status='RECORDED'"
+                + " and (cast(? as uuid) is null or a.teacher_id=cast(? as uuid))"
+                + " group by a.teacher_id",
+            schoolId,
+            range.from(),
+            range.to(),
+            teacherId,
+            teacherId);
+    var names = new LinkedHashMap<UUID, String>();
+    var lessonCounts = new HashMap<UUID, Long>();
+    var lessonHours = new HashMap<UUID, BigDecimal>();
+    for (var row : lessons) {
+      var id = row.get("teacher_id", UUID.class);
+      names.putIfAbsent(id, row.get("teacher_name", String.class));
+      lessonCounts.put(id, row.get("lesson_count", Long.class));
+      lessonHours.put(id, row.get("lesson_hours", BigDecimal.class));
+    }
+    var studentCounts = new HashMap<UUID, Long>();
+    for (var row : students)
+      studentCounts.put(row.get("teacher_id", UUID.class), row.get("students", Long.class));
+    var presentCounts = new HashMap<UUID, Long>();
+    var recordedCounts = new HashMap<UUID, Long>();
+    for (var row : attendance) {
+      var id = row.get("teacher_id", UUID.class);
+      presentCounts.put(id, row.get("present_count", Long.class));
+      recordedCounts.put(id, row.get("recorded_count", Long.class));
+    }
+    var consumptionAmounts = new HashMap<UUID, BigDecimal>();
+    for (var row : consumption)
+      consumptionAmounts.put(
+          row.get("teacher_id", UUID.class), row.get("amount", BigDecimal.class));
+    var activityPay = new HashMap<UUID, BigDecimal>();
+    for (var row : activity) {
+      var id = row.get("teacher_id", UUID.class);
+      names.putIfAbsent(id, row.get("teacher_name", String.class));
+      activityPay.put(id, row.get("pay", BigDecimal.class));
+    }
+    var teacherIds = new LinkedHashSet<UUID>(names.keySet());
+    teacherIds.addAll(studentCounts.keySet());
+    teacherIds.addAll(presentCounts.keySet());
+    teacherIds.addAll(consumptionAmounts.keySet());
+    var teachers = new ArrayList<TeacherAchievementRow>();
+    for (var id : teacherIds) {
+      var present = presentCounts.getOrDefault(id, 0L);
+      var recorded = recordedCounts.getOrDefault(id, 0L);
+      teachers.add(
+          new TeacherAchievementRow(
+              id,
+              names.getOrDefault(id, "未指定教师"),
+              lessonCounts.getOrDefault(id, 0L),
+              lookups.hours(lessonHours.getOrDefault(id, BigDecimal.ZERO)),
+              studentCounts.getOrDefault(id, 0L),
+              present,
+              recorded,
+              attendanceRate(present, recorded),
+              lookups.money(consumptionAmounts.getOrDefault(id, BigDecimal.ZERO)),
+              lookups.money(activityPay.getOrDefault(id, BigDecimal.ZERO))));
+    }
+    teachers.sort(achievementOrder());
+    auditTeacherReport(
+        verified,
+        schoolId,
+        "TEACHER_REPORT_QUERIED",
+        "TEACHER_ACHIEVEMENT",
+        teachers.size(),
+        range.from(),
+        range.to());
+    return new TeacherAchievementReport(range.from().toString(), range.to().toString(), teachers);
   }
 
   /**
@@ -1353,14 +1389,14 @@ class TeachingReporting {
                   schoolId, range.from(), range.to(), teacherId, curriculumScope, lessonArgs);
           var lessons =
               sql.fetch(
-                  "select l.teacher_id as teacher_id,"
-                      + "coalesce(max(t.name),max(l.teacher_name),'未指定教师') as teacher_name,"
+                  "select coalesce(l.actual_teacher_id,l.teacher_id) as teacher_id,"
+                      + "case when coalesce(l.actual_teacher_id,l.teacher_id) is null then '未关联教师' else coalesce(max(t.name),max(coalesce(l.actual_teacher_name,l.teacher_name)),'未指定教师') end as teacher_name,"
                       + "count(distinct l.id) as lesson_count,"
                       + "coalesce(sum(l.hours),0) as lesson_hours"
                       + " from teaching.lesson l join teaching.class c on c.id=l.class_id"
-                      + " left join organization.teacher t on t.id=l.teacher_id"
+                      + " left join organization.teacher t on t.id=coalesce(l.actual_teacher_id,l.teacher_id)"
                       + lessonFilter
-                      + " group by l.teacher_id",
+                      + " group by coalesce(l.actual_teacher_id,l.teacher_id)",
                   lessonArgs.toArray());
           var activities =
               sql.fetch(
@@ -1451,7 +1487,12 @@ class TeachingReporting {
   }
 
   /** 某一天的教师安排：逐节课的时间、班级、教室、状态与在班学员数。 */
-  public TeacherDailySchedule teacherDailySchedule(UUID schoolId, String dayText, UUID teacherId) {
+  public TeacherDailySchedule teacherDailySchedule(
+      UUID schoolId,
+      String dayText,
+      UUID teacherId,
+      boolean includeActivity,
+      boolean includeLeave) {
     if (schoolId == null) throw new IllegalArgumentException("需要学校");
     var day = workbenchDate(dayText);
     var scope = actors.requireAction("TEACHER_REPORT_READ");
@@ -1465,9 +1506,12 @@ class TeachingReporting {
           var curriculumScope =
               actors.requireCurriculumScopeInTransaction(schoolId, "TEACHER_REPORT_READ", false);
           if (teacherId != null) requireReportTeacher(schoolId, teacherId);
-          var lessons = teacherDailyLessons(schoolId, day, teacherId, curriculumScope);
+          var lessons =
+              teacherDayRows(
+                  schoolId, day, teacherId, curriculumScope, includeActivity, includeLeave);
           var teacherKeys = new HashSet<UUID>();
-          for (var lesson : lessons) teacherKeys.add(lesson.teacherId());
+          for (var lesson : lessons)
+            if (lesson.teacherId() != null) teacherKeys.add(lesson.teacherId());
           auditTeacherReport(
               verified,
               schoolId,
@@ -1482,7 +1526,12 @@ class TeachingReporting {
   }
 
   /** 每日安排 CSV：UTF-8 BOM、防公式注入、单次最多 5000 行，导出写审计。 */
-  public String exportTeacherDailyCsv(UUID schoolId, String dayText, UUID teacherId) {
+  public String exportTeacherDailyCsv(
+      UUID schoolId,
+      String dayText,
+      UUID teacherId,
+      boolean includeActivity,
+      boolean includeLeave) {
     if (schoolId == null) throw new IllegalArgumentException("需要学校");
     var day = workbenchDate(dayText);
     var scope = actors.requireAction("TEACHER_REPORT_EXPORT");
@@ -1498,7 +1547,9 @@ class TeachingReporting {
                 actors.requireCurriculumScopeInTransaction(
                     schoolId, "TEACHER_REPORT_EXPORT", false);
             if (teacherId != null) requireReportTeacher(schoolId, teacherId);
-            var lessons = teacherDailyLessons(schoolId, day, teacherId, curriculumScope);
+            var lessons =
+                teacherDayRows(
+                    schoolId, day, teacherId, curriculumScope, includeActivity, includeLeave);
             CsvExport.requireComplete(lessons.size());
             var csv = new StringBuilder("\ufeff");
             csv.append("日期,开始时间,结束时间,教师,班级,教室,状态,学员数\r\n");
@@ -1532,21 +1583,67 @@ class TeachingReporting {
     }
   }
 
+  private List<TeacherDailyLesson> teacherDayRows(
+      UUID schoolId,
+      LocalDate day,
+      UUID teacherId,
+      EntityIdScope curriculumScope,
+      boolean includeActivity,
+      boolean includeLeave) {
+    var rows = new ArrayList<>(teacherDailyLessons(schoolId, day, teacherId, curriculumScope));
+    if (!includeActivity && !includeLeave) return rows;
+    // 与工作量报表共享活动、休假范围。仅返回占用时间，不展示休假原因或活动酬劳。
+    var extras =
+        sql.fetch(
+            "select a.id,a.teacher_id,t.name,a.starts_at,a.ends_at,'ACTIVITY' as kind from teaching.teacher_activity a join organization.teacher t on t.id=a.teacher_id and t.tenant_id=a.tenant_id"
+                + " where ? and a.school_id=? and a.activity_date=? and a.status='RECORDED' and (?::uuid is null or a.teacher_id=?::uuid)"
+                + " union all select r.id,r.teacher_id,t.name,r.starts_at,r.ends_at,'LEAVE' as kind from teaching.teacher_leave_request r join organization.teacher t on t.id=r.teacher_id and t.tenant_id=r.tenant_id"
+                + " where ? and r.school_id=? and ? between r.starts_on and r.ends_on and r.status='APPROVED' and (?::uuid is null or r.teacher_id=?::uuid) order by id",
+            includeActivity,
+            schoolId,
+            day,
+            teacherId,
+            teacherId,
+            includeLeave,
+            schoolId,
+            day,
+            teacherId,
+            teacherId);
+    for (var e : extras) {
+      var type = e.get("kind", String.class);
+      var start = e.get("starts_at", LocalTime.class);
+      var end = e.get("ends_at", LocalTime.class);
+      rows.add(
+          new TeacherDailyLesson(
+              e.get("id", UUID.class),
+              e.get("teacher_id", UUID.class),
+              e.get("name", String.class),
+              "LEAVE".equals(type) ? "教师休假" : "教师活动",
+              null,
+              start == null ? "全天" : lookups.time(start),
+              end == null ? "" : lookups.time(end),
+              type,
+              0));
+    }
+    rows.sort(java.util.Comparator.comparing(e -> "全天".equals(e.startsAt()) ? "" : e.startsAt()));
+    return rows;
+  }
+
   private List<TeacherDailyLesson> teacherDailyLessons(
       UUID schoolId, LocalDate day, UUID teacherId, EntityIdScope curriculumScope) {
     var args = TeachingCurriculumScope.baseArguments();
     var filter = teacherDayFilter(schoolId, day, teacherId, curriculumScope, args);
     var rows =
         sql.fetch(
-            "select l.id,l.teacher_id,"
-                + "coalesce(t.name,l.teacher_name,'未指定教师') as teacher_name,"
-                + "c.name as class_name,l.room_id,l.room_name,l.starts_at,l.ends_at,l.status,"
+            "select l.id,coalesce(l.actual_teacher_id,l.teacher_id) as teacher_id,"
+                + "coalesce(t.name,coalesce(l.actual_teacher_name,l.teacher_name),'未指定教师') as teacher_name,"
+                + "c.name as class_name,coalesce(l.actual_room_id,l.room_id) as room_id,coalesce(l.actual_room_name,l.room_name) as room_name,l.starts_at,l.ends_at,l.status,"
                 + "c.school_id,"
                 + "(select count(*) from teaching.enrollment_class ec"
                 + " where ec.tenant_id=l.tenant_id and ec.class_id=l.class_id and ec.active)"
                 + " as students"
                 + " from teaching.lesson l join teaching.class c on c.id=l.class_id"
-                + " left join organization.teacher t on t.id=l.teacher_id"
+                + " left join organization.teacher t on t.id=coalesce(l.actual_teacher_id,l.teacher_id)"
                 + filter
                 + " order by l.starts_at,c.name,l.id",
             args.toArray());
@@ -1601,7 +1698,7 @@ class TeachingReporting {
     args.addAll(curriculumArgs);
     return " where c.school_id=? and l.lesson_date between ? and ?"
         + " and l.status in ('PUBLISHED','CONFIRMED','CLOSED')"
-        + " and (cast(? as uuid) is null or l.teacher_id=cast(? as uuid))"
+        + " and (cast(? as uuid) is null or coalesce(l.actual_teacher_id,l.teacher_id)=cast(? as uuid))"
         + curriculum;
   }
 
@@ -1621,7 +1718,7 @@ class TeachingReporting {
     args.addAll(curriculumArgs);
     return " where c.school_id=? and l.lesson_date=?"
         + " and l.status in ('PUBLISHED','CONFIRMED','CLOSED')"
-        + " and (cast(? as uuid) is null or l.teacher_id=cast(? as uuid))"
+        + " and (cast(? as uuid) is null or coalesce(l.actual_teacher_id,l.teacher_id)=cast(? as uuid))"
         + curriculum;
   }
 

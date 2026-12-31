@@ -1,3 +1,6 @@
+import { useQuery } from "@tanstack/react-query";
+import { api } from "../../shared/http";
+import { useState } from "react";
 import type { StatusTone } from "../../shared/ui/Page";
 import {
   Alert,
@@ -55,6 +58,20 @@ export function TeacherWorkbenchPanel({
   onRefresh: () => void;
   onOpenClass: (classId: string) => void;
 }) {
+  const [show, setShow] = useState(false);
+  const mine = useQuery({
+    queryKey: ["teacher-my-achievements", from, to],
+    enabled: show && !!from && !!to && from <= to,
+    queryFn: async ({ signal }) => {
+      const { data, response } = await api.GET(
+        "/api/teaching/me/achievements",
+        { params: { query: { from, to } }, signal },
+      );
+      if (!response.ok || !data)
+        throw new Error("本人业绩查询失败，请检查日期或权限");
+      return data;
+    },
+  });
   return (
     <Card
       title="教师本人课表与班级工作台"
@@ -76,10 +93,45 @@ export function TeacherWorkbenchPanel({
           onChange={(event) => onToChange(event.target.value)}
           style={{ width: 170 }}
         />
-        <Button onClick={() => void onRefresh()} loading={fetching}>
+        <Button
+          onClick={() => {
+            onRefresh();
+            if (show && from && to && from <= to) void mine.refetch();
+          }}
+          loading={fetching}
+        >
           刷新本人课表
         </Button>
+        <Button onClick={() => setShow(!show)}>
+          {show ? "收起本人业绩" : "查看本人业绩"}
+        </Button>
       </Space>
+      {show &&
+        (mine.isError ? (
+          <Alert type="error" title="本人业绩查询失败，请核对日期和权限" />
+        ) : (
+          <Table
+            size="small"
+            rowKey={(row) => row.teacherId!}
+            pagination={false}
+            loading={mine.isFetching}
+            dataSource={mine.data ?? []}
+            scroll={{ x: 640 }}
+            columns={[
+              { title: "本人业绩", dataIndex: "teacherName" },
+              { title: "课次", dataIndex: "lessons" },
+              { title: "课时", dataIndex: "hours" },
+              { title: "在班报名数", dataIndex: "students" },
+              {
+                title: "出勤率",
+                render: (_, r) =>
+                  r.attendanceRecorded ? r.attendanceRate + "%" : "无考勤",
+              },
+              { title: "课消金额", dataIndex: "consumptionAmount" },
+              { title: "活动酬劳", dataIndex: "activityPay" },
+            ]}
+          />
+        ))}
       {error ? <Alert type="error" title={error.message} showIcon /> : null}
       <Table
         rowKey="id"

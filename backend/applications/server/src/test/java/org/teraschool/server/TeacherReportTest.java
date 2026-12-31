@@ -505,6 +505,81 @@ class TeacherReportTest {
   }
 
   @Test
+  @Order(18)
+  void dailyIncludesOnlyRecordedActivitiesAndApprovedLeaveOnRequest() {
+    var activity =
+        asActor(
+            OPS, () -> reports.teacherDailySchedule(SCHOOL, "2026-03-10", TEACHER_A, true, false));
+    assertThat(activity.lessons())
+        .extracting(TeachingQueries.TeacherDailyLesson::status)
+        .contains("ACTIVITY");
+    assertThat(
+            asActor(
+                OPS,
+                () -> reports.exportTeacherDailyCsv(SCHOOL, "2026-03-17", TEACHER_A, false, true)))
+        .contains("全天", "教师休假");
+    assertThat(
+            asActor(
+                OPS,
+                () -> reports.exportTeacherDailyCsv(SCHOOL, "2026-03-13", TEACHER_A, true, true)))
+        .doesNotContain("教师活动");
+    assertThat(asActor(OPS, () -> reports.exportTeacherDailyCsv(SCHOOL, "2026-03-10", TEACHER_A)))
+        .doesNotContain("教师活动");
+  }
+
+  @Test
+  @Order(19)
+  void unlinkedLessonsStaySeparateWithoutInflatingTeacherCount() throws Exception {
+    update("update teaching.lesson set teacher_id=null where id=?", LESSON_1);
+    try {
+      var day = "2026-03-02";
+      var schedule = asActor(OPS, () -> reports.teacherDailySchedule(SCHOOL, day, null));
+      assertThat(schedule.teacherCount())
+          .isEqualTo(
+              (int)
+                  schedule.lessons().stream()
+                      .map(TeachingQueries.TeacherDailyLesson::teacherId)
+                      .filter(java.util.Objects::nonNull)
+                      .distinct()
+                      .count());
+      assertThat(achievement(null).teachers())
+          .filteredOn(t -> t.teacherId() == null)
+          .singleElement()
+          .satisfies(t -> assertThat(t.teacherName()).isEqualTo("未关联教师"));
+    } finally {
+      update("update teaching.lesson set teacher_id=? where id=?", TEACHER_A, LESSON_1);
+    }
+  }
+
+  @Test
+  @Order(20)
+  void actualTeacherOwnsReportsAndDailySchedule() throws Exception {
+    update(
+        "update teaching.lesson set actual_teacher_id=?,actual_teacher_name='李老师' where id=?",
+        TEACHER_B,
+        LESSON_1);
+    try {
+      var day = "2026-03-02";
+      assertThat(asActor(OPS, () -> reports.teacherDailySchedule(SCHOOL, day, TEACHER_B)).lessons())
+          .extracting(TeachingQueries.TeacherDailyLesson::lessonId)
+          .contains(LESSON_1);
+      assertThat(
+              asActor(OPS, () -> reports.teacherWorkloadReport(SCHOOL, day, day, TEACHER_B))
+                  .teachers())
+          .isNotEmpty();
+      assertThat(
+              asActor(OPS, () -> reports.teacherAchievementReport(SCHOOL, day, day, TEACHER_A))
+                  .teachers())
+          .allMatch(t -> t.lessons() == 0);
+      assertThat(asActor(OPS, () -> reports.myAchievements(FROM, TO))).isEmpty();
+    } finally {
+      update(
+          "update teaching.lesson set actual_teacher_id=null,actual_teacher_name=null where id=?",
+          LESSON_1);
+    }
+  }
+
+  @Test
   @Order(1)
   void achievementAggregatesLessonsHoursStudentsAndAmounts() {
     var report = achievement(null);
