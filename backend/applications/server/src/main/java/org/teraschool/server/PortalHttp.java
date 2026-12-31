@@ -30,15 +30,34 @@ public class PortalHttp {
   private final TeachingQueries teaching;
   private final TeachingCommands teachingCommands;
 
+  private final org.teraschool.teaching.api.Homework homework;
+
   public PortalHttp(
+      org.teraschool.teaching.api.Homework homework,
       PortalStudents students,
       PortalTimetable timetable,
       TeachingQueries teaching,
       TeachingCommands teachingCommands) {
+    this.homework = homework;
     this.students = students;
     this.timetable = timetable;
     this.teaching = teaching;
     this.teachingCommands = teachingCommands;
+  }
+
+  @GetMapping("/api/portal/material")
+  public PortalTimetable.Material material(
+      @RequestParam UUID lessonId, @RequestParam UUID enrollmentId) {
+    return timetable.material(lessonId, enrollmentId);
+  }
+
+  @PostMapping("/api/portal/homework/{id}")
+  @ResponseStatus(org.springframework.http.HttpStatus.NO_CONTENT)
+  public void submit(
+      @PathVariable UUID id,
+      @org.springframework.web.bind.annotation.RequestBody
+          org.teraschool.teaching.api.Homework.SubmitHomework command) {
+    homework.submitOwn(id, command);
   }
 
   @GetMapping("/api/portal/students")

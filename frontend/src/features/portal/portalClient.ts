@@ -15,6 +15,8 @@ export interface PortalStudentRef {
 }
 
 export interface PortalLesson {
+  lessonId?: string;
+  enrollmentId?: string;
   studentId: string;
   studentName: string;
   classId: string;
@@ -57,7 +59,7 @@ const MESSAGES: Record<string, string> = {
   AUTHENTICATION_REQUIRED: "登录已失效，请重新登录。",
 };
 
-async function request<T>(
+export async function request<T>(
   method: "GET" | "POST",
   path: string,
   body?: unknown,

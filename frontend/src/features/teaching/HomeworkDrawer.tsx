@@ -233,7 +233,16 @@ export function HomeworkDrawer({
             dataIndex: "dueAt",
             render: (value: string) => value ?? "不限",
           },
-          { title: "状态", dataIndex: "status" },
+          {
+            title: "状态",
+            dataIndex: "status",
+            render: (value: string) =>
+              value === "PUBLISHED"
+                ? "已发布"
+                : value === "DRAFT"
+                  ? "草稿"
+                  : value,
+          },
           { title: "提交数", dataIndex: "submissions" },
           {
             title: "操作",

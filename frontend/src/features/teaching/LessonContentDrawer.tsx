@@ -153,7 +153,11 @@ export function LessonContentDrawer({
           {
             key: "status",
             label: "当前状态",
-            children: draft ? draft.status : "尚无内容",
+            children: draft
+              ? draft.status === "PUBLISHED"
+                ? "已发布"
+                : "草稿"
+              : "尚无内容",
           },
           {
             key: "version",
@@ -201,7 +205,7 @@ export function LessonContentDrawer({
               发布
             </Button>
             <Typography.Text type="secondary">
-              发布即对学员与家长可见；发布前学员看不到草稿。
+              发布后学员可在本人课表查看，草稿不对学员开放。
             </Typography.Text>
           </Space>
         </Space>
@@ -225,7 +229,16 @@ export function LessonContentDrawer({
               row.status === "DRAFT" ? <Tag>草稿</Tag> : `第 ${value} 版`,
           },
           { title: "标题", dataIndex: "title" },
-          { title: "状态", dataIndex: "status" },
+          {
+            title: "状态",
+            dataIndex: "status",
+            render: (value: string) =>
+              value === "PUBLISHED"
+                ? "已发布"
+                : value === "DRAFT"
+                  ? "草稿"
+                  : value,
+          },
           { title: "发布时间", dataIndex: "publishedAt" },
           {
             title: "操作",

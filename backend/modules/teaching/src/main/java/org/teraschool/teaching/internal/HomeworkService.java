@@ -37,12 +37,16 @@ class HomeworkService implements Homework {
   private final CurrentActor actors;
   private final TeachingLookups lookups;
 
+  private final org.teraschool.archive.api.PortalStudents students;
+
   HomeworkService(
+      org.teraschool.archive.api.PortalStudents students,
       DSLContext sql,
       TenantTransactions tx,
       SchoolAccess schools,
       CurrentActor actors,
       TeachingLookups lookups) {
+    this.students = students;
     this.sql = sql;
     this.tx = tx;
     this.schools = schools;
@@ -158,25 +162,51 @@ class HomeworkService implements Homework {
   }
 
   @Override
+  public void submitOwn(UUID homeworkId, SubmitHomework command) {
+    submitInternal(homeworkId, command, true);
+  }
+
+  @Override
   public SubmissionView submit(UUID homeworkId, SubmitHomework command) {
+    return submitInternal(homeworkId, command, false);
+  }
+
+  private SubmissionView submitInternal(UUID homeworkId, SubmitHomework command, boolean personal) {
     if (command == null || command.requestId() == null || command.enrollmentId() == null)
       throw new IllegalArgumentException("需要请求编号与学员报名");
     var content = text(command.content(), 10000, "提交内容");
     if (content.isEmpty()) throw new IllegalArgumentException("请填写提交内容");
-    var actor = actors.requireAction("HOMEWORK_SUBMIT");
+    var context = actors.sessionContext();
+    if (personal && !"STUDENT".equals(context.accountKind()))
+      throw new AccessDeniedException("仅学员本人可提交");
+    var actor =
+        personal
+            ? new Actor(context.accountId(), context.tenantId(), java.util.Set.of())
+            : actors.requireAction("HOMEWORK_SUBMIT");
     try (var trace = RequestTrace.open(RequestTrace.Source.APPLICATION)) {
       return tx.execute(
           actor.tenantId(),
           () -> {
             schools.lockTenant(actor.tenantId());
-            var verified = actors.requireActionInTransaction("HOMEWORK_SUBMIT");
+            var verified = personal ? null : actors.requireActionInTransaction("HOMEWORK_SUBMIT");
+            if (personal) {
+              var owner =
+                  sql.fetchOne(
+                      "select e.student_id from enrollment.enrollment e join teaching.enrollment_class m on m.enrollment_id=e.id and m.active join teaching.homework h on h.class_id=m.class_id left join teaching.lesson l on l.id=h.lesson_id and l.class_id=h.class_id where e.id=? and e.status='ACTIVE' and h.id=? and h.status='PUBLISHED' and (h.lesson_id is null or l.status in ('PUBLISHED','CONFIRMED','CLOSED')) for share of e,m,h",
+                      command.enrollmentId(),
+                      homeworkId);
+              if (owner == null
+                  || students.visible().stream()
+                      .noneMatch(s -> s.id().equals(owner.get("student_id", UUID.class))))
+                throw new AccessDeniedException("无该作业提交权限");
+            }
             var homework =
                 sql.fetchOne(
                     "select h.id,h.due_at,c.school_id from teaching.homework h"
                         + " join teaching.class c on c.id=h.class_id where h.id=?",
                     homeworkId);
             if (homework == null
-                || !verified.schools().contains(homework.get("school_id", UUID.class)))
+                || !personal && !verified.schools().contains(homework.get("school_id", UUID.class)))
               throw new AccessDeniedException("作业不存在或不可访问");
             var member =
                 sql.fetchOne(

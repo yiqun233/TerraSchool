@@ -2,7 +2,7 @@ import { usePortalStudent } from "./usePortalStudent";
 import { useEffect, useMemo, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import type { ColumnsType } from "antd/es/table";
-import { Alert, Select, Table, Tag } from "antd";
+import { Button, Drawer, Input, Alert, Select, Table, Tag } from "antd";
 import { SessionExpired } from "../../shared/http";
 import {
   LoadingBlock,
@@ -13,6 +13,7 @@ import {
   Toolbar,
 } from "../../shared/ui/Page";
 import {
+  request,
   type PortalLesson,
   lessonStatusLabel,
   portalTimetable,
@@ -50,6 +51,7 @@ export function PortalTimetable({
     if (unauthorized) onUnauthorized();
   }, [unauthorized, onUnauthorized]);
 
+  const [current, setCurrent] = useState<PortalLesson>();
   const columns: ColumnsType<PortalLesson> = [
     { title: "日期", dataIndex: "lessonDate", width: 120 },
     {
@@ -79,8 +81,18 @@ export function PortalTimetable({
       width: 110,
       render: (value: string) => <Tag>{lessonStatusLabel(value)}</Tag>,
     },
+    ...(lessons.data?.some((r) => r.enrollmentId)
+      ? [
+          {
+            title: "学习",
+            render: (_: unknown, row: PortalLesson) =>
+              row.enrollmentId && row.lessonId && row.status !== "CANCELLED" ? (
+                <Button onClick={() => setCurrent(row)}>课堂与作业</Button>
+              ) : null,
+          },
+        ]
+      : []),
   ];
-
   if (students.isPending || lessons.isPending)
     return (
       <Page>
@@ -162,7 +174,9 @@ export function PortalTimetable({
         ) : (
           <Table<PortalLesson>
             rowKey={(row) =>
-              `${row.studentId}-${row.classId}-${row.lessonDate}-${row.startsAt}`
+              row.lessonId
+                ? row.lessonId + "-" + (row.enrollmentId ?? row.studentId)
+                : `${row.studentId}-${row.classId}-${row.lessonDate}-${row.startsAt}`
             }
             size="middle"
             columns={columns}
@@ -172,10 +186,129 @@ export function PortalTimetable({
           />
         )}
       </Panel>
+      {current &&
+        lessons.data?.some(
+          (r) =>
+            r.lessonId === current.lessonId &&
+            r.enrollmentId === current.enrollmentId,
+        ) && <Learning row={current} close={() => setCurrent(undefined)} />}
     </Page>
   );
 }
-
+type Task = {
+  id: string;
+  title: string;
+  requirement: string;
+  dueAt?: string;
+  answer?: string;
+  status?: string;
+  score?: string;
+  comment?: string;
+};
+function Learning({ row, close }: { row: PortalLesson; close: () => void }) {
+  const material = useQuery({
+    queryKey: ["portal-material", row.lessonId, row.enrollmentId],
+    staleTime: 0,
+    gcTime: 0,
+    queryFn: () =>
+      request<{ title?: string; body?: string; tasks: Task[] }>(
+        "GET",
+        "/api/portal/material?lessonId=" +
+          row.lessonId +
+          "&enrollmentId=" +
+          row.enrollmentId,
+      ),
+  });
+  return (
+    <Drawer open title={row.topic || row.className} onClose={close}>
+      {material.isError ? (
+        <Alert type="error" title="无法读取课堂与作业" />
+      ) : material.data ? (
+        <>
+          <h3>{material.data.title || "暂无已发布课堂内容"}</h3>
+          <p style={{ whiteSpace: "pre-wrap" }}>{material.data.body}</p>
+          {material.data.tasks.length === 0
+            ? "暂无作业"
+            : material.data.tasks.map((t) => (
+                <Answer
+                  key={t.id + t.status + t.answer}
+                  task={t}
+                  enrollmentId={row.enrollmentId!}
+                  refresh={() => material.refetch()}
+                />
+              ))}
+        </>
+      ) : (
+        "正在读取…"
+      )}
+    </Drawer>
+  );
+}
+function Answer({
+  task: t,
+  enrollmentId,
+  refresh,
+}: {
+  task: Task;
+  enrollmentId: string;
+  refresh: () => Promise<unknown>;
+}) {
+  const [answer, setAnswer] = useState(t.answer ?? "");
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState("");
+  async function send() {
+    setBusy(true);
+    setError("");
+    try {
+      await request("POST", "/api/portal/homework/" + t.id, {
+        requestId: crypto.randomUUID(),
+        enrollmentId,
+        content: answer.trim(),
+      });
+      await refresh();
+    } catch {
+      setError("提交未确认，请重新打开作业核对状态。");
+    } finally {
+      setBusy(false);
+    }
+  }
+  return (
+    <section>
+      <h3>{t.title}</h3>
+      <p>{t.requirement}</p>
+      {t.dueAt && <p>截止时间 {new Date(t.dueAt).toLocaleString()}</p>}
+      <p>
+        {t.status === "GRADED"
+          ? "已批改 · " + t.score + " 分"
+          : t.status === "RETURNED"
+            ? "已退回，请修改后重交"
+            : t.status === "SUBMITTED"
+              ? "已提交，待批改"
+              : "待提交"}
+      </p>
+      {t.comment && <p>教师评语 · {t.comment}</p>}
+      <Input.TextArea
+        aria-label="作业答案"
+        readOnly={t.status === "GRADED" || busy}
+        rows={4}
+        maxLength={10000}
+        value={answer}
+        onChange={(e) => setAnswer(e.target.value)}
+      />
+      {t.status !== "GRADED" && (
+        <Button
+          type="primary"
+          loading={busy}
+          disabled={!answer.trim()}
+          onClick={() => void send()}
+        >
+          {t.status ? "重新提交" : "提交作业"}
+        </Button>
+      )}
+      {error && <Alert type="error" title={error} />}
+    </section>
+  );
+}
 function isoDate(date: Date) {
   return `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, "0")}-${String(date.getDate()).padStart(2, "0")}`;
 }

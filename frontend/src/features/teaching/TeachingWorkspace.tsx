@@ -203,6 +203,7 @@ export function TeachingWorkspace({
   const [swapFor, setSwapFor] = useState<LessonView | null>(null);
   const [makeupFor, setMakeupFor] = useState<LessonView | null>(null);
   const [guestMakeupFor, setGuestMakeupFor] = useState<LessonView | null>(null);
+
   const [contentFor, setContentFor] = useState<LessonView | null>(null);
   const [homeworkFor, setHomeworkFor] = useState<LessonView | null>(null);
   const [feedbackFor, setFeedbackFor] = useState<LessonView | null>(null);
@@ -1079,6 +1080,25 @@ export function TeachingWorkspace({
               render: (_: unknown, row: TeacherWorkbenchLesson) =>
                 `${row.startsAt}–${row.endsAt}`,
             },
+            {
+              title: "教学记录",
+              render: (_: unknown, row: TeacherWorkbenchLesson) =>
+                row.status !== "CANCELLED" && (
+                  <Space>
+                    {actions?.includes("TEACHING_CONTENT_MAINTAIN") && (
+                      <Button onClick={() => setContentFor(row)}>
+                        课堂内容
+                      </Button>
+                    )}
+                    {actions?.includes("HOMEWORK_MAINTAIN") && (
+                      <Button onClick={() => setHomeworkFor(row)}>作业</Button>
+                    )}
+                    {actions?.includes("FEEDBACK_MAINTAIN") && (
+                      <Button onClick={() => setFeedbackFor(row)}>反馈</Button>
+                    )}
+                  </Space>
+                ),
+            },
             { title: "课题", dataIndex: "topic" },
             { title: "教室", dataIndex: "roomName" },
             {
@@ -1159,6 +1179,38 @@ export function TeachingWorkspace({
       </Modal>
     )
   ) : null;
+  const teachingDrawers = (
+    <>
+      {" "}
+      {contentFor ? (
+        <LessonContentDrawer
+          lesson={contentFor}
+          canMaintain={!!actions?.includes("TEACHING_CONTENT_MAINTAIN")}
+          onClose={() => setContentFor(null)}
+          onError={setError}
+          onUnauthorized={() => void onUnauthorized()}
+        />
+      ) : null}
+      {homeworkFor ? (
+        <HomeworkDrawer
+          lesson={homeworkFor}
+          canMaintain={!!actions?.includes("HOMEWORK_MAINTAIN")}
+          onClose={() => setHomeworkFor(null)}
+          onError={setError}
+          onUnauthorized={() => void onUnauthorized()}
+        />
+      ) : null}
+      {feedbackFor ? (
+        <LessonFeedbackDrawer
+          lesson={feedbackFor}
+          canMaintain={!!actions?.includes("FEEDBACK_MAINTAIN")}
+          onClose={() => setFeedbackFor(null)}
+          onError={setError}
+          onUnauthorized={() => void onUnauthorized()}
+        />
+      ) : null}
+    </>
+  );
   if (!capabilities.data?.canRead && capabilities.data?.canReadMySchedule)
     return (
       <Page>
@@ -1172,6 +1224,7 @@ export function TeachingWorkspace({
           onUnauthorized={onUnauthorized}
         />
         {attendanceEditor}
+        {teachingDrawers}
       </Page>
     );
   if (!capabilities.data?.canRead)
@@ -2418,33 +2471,7 @@ export function TeachingWorkspace({
           />
         </Drawer>
       ) : null}
-      {contentFor ? (
-        <LessonContentDrawer
-          lesson={contentFor}
-          canMaintain={!!school?.maintainable}
-          onClose={() => setContentFor(null)}
-          onError={setError}
-          onUnauthorized={() => void onUnauthorized()}
-        />
-      ) : null}
-      {homeworkFor ? (
-        <HomeworkDrawer
-          lesson={homeworkFor}
-          canMaintain={!!school?.maintainable}
-          onClose={() => setHomeworkFor(null)}
-          onError={setError}
-          onUnauthorized={() => void onUnauthorized()}
-        />
-      ) : null}
-      {feedbackFor ? (
-        <LessonFeedbackDrawer
-          lesson={feedbackFor}
-          canMaintain={!!school?.maintainable}
-          onClose={() => setFeedbackFor(null)}
-          onError={setError}
-          onUnauthorized={() => void onUnauthorized()}
-        />
-      ) : null}
+      {teachingDrawers}
       {scheduling && classId ? (
         <SchedulePlanner
           classId={classId}

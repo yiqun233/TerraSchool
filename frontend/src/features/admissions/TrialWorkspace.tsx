@@ -70,6 +70,14 @@ export function TrialWorkspace({
 }) {
   const { permissions } = useSession();
   const canRead = !!permissions?.grantedActions?.includes("TRIAL_READ");
+  const missingConversionActions = [
+    ["CUSTOMER_MAINTAIN", "客户维护"],
+    ["CUSTOMER_PHONE_READ", "完整电话查看"],
+    ["STUDENT_MAINTAIN", "学员维护"],
+    ["ENROLLMENT_MAINTAIN", "报名维护"],
+  ]
+    .filter(([key]) => !permissions?.grantedActions?.includes(key))
+    .map(([, label]) => label);
   const canMaintain = !!permissions?.grantedActions?.includes("TRIAL_MAINTAIN");
   const schools = useCustomerSchools(onUnauthorized);
   const [schoolId, setSchoolId, globalSchool] = useSchoolId();
@@ -210,7 +218,7 @@ export function TrialWorkspace({
     <Page>
       <PageHeader
         title="试听体验课"
-        description="维护本校试听课程，代客户预约试听并登记到课、缺席或取消；到课后可一键转为正式报名，预约单会标记为已转报名。"
+        description="维护本校试听课程，代客户预约试听并登记到课、缺席或取消；到课后由具备建档和报名权限的客户负责人转报名，预约单会标记为已转报名。"
       />
       {error || bookings.error || courses.error ? (
         <Alert
@@ -458,12 +466,19 @@ export function TrialWorkspace({
                               </Button>
                             </Space>
                           ) : row.status === "ATTENDED" ? (
-                            <Button
-                              size="small"
-                              onClick={() => setConverting(row)}
-                            >
-                              转报名
-                            </Button>
+                            missingConversionActions.length ? (
+                              <span>
+                                转报名需{missingConversionActions.join("、")}
+                                权限
+                              </span>
+                            ) : (
+                              <Button
+                                size="small"
+                                onClick={() => setConverting(row)}
+                              >
+                                转报名
+                              </Button>
+                            )
                           ) : (
                             "-"
                           ),

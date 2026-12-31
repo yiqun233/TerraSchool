@@ -75,6 +75,8 @@ public interface Homework {
   HomeworkView create(CreateHomework command);
 
   /** 学员提交；已批改或已退回的提交拒绝覆盖，退回后的重交走同一方法。 */
+  void submitOwn(UUID homeworkId, SubmitHomework command);
+
   SubmissionView submit(UUID homeworkId, SubmitHomework command);
 
   SubmissionView grade(UUID submissionId, GradeSubmission command);

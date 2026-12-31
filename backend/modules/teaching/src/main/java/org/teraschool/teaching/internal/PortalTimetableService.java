@@ -41,6 +41,50 @@ public class PortalTimetableService implements PortalTimetable {
   }
 
   @Override
+  public Material material(UUID lessonId, UUID enrollmentId) {
+    var context = actors.sessionContext();
+    if (!"STUDENT".equals(context.accountKind())) throw new AccessDeniedException("仅学员本人可查");
+    return tx.execute(
+        context.tenantId(),
+        () -> {
+          var link =
+              sql.fetchOne(
+                  "select e.student_id,l.class_id from teaching.lesson l join teaching.enrollment_class ec on ec.class_id=l.class_id and ec.active join enrollment.enrollment e on e.id=ec.enrollment_id and e.status='ACTIVE' where e.id=? and l.id=? and l.status in ('PUBLISHED','CONFIRMED','CLOSED')",
+                  enrollmentId,
+                  lessonId);
+          if (link == null
+              || students.visible().stream()
+                  .noneMatch(s -> s.id().equals(link.get("student_id", UUID.class))))
+            throw new AccessDeniedException("无此课次权限");
+          var content =
+              sql.fetchOne(
+                  "select title,body from teaching.lesson_content where lesson_id=? and status='PUBLISHED' order by version_no desc limit 1",
+                  lessonId);
+          var tasks =
+              sql.fetch(
+                      "select h.id,h.title,h.requirement,h.due_at,s.content,s.status,s.score,s.comment from teaching.homework h left join teaching.homework_submission s on s.homework_id=h.id and s.enrollment_id=? where h.class_id=? and (h.lesson_id=? or h.lesson_id is null) and h.status='PUBLISHED' order by h.created_at desc",
+                      enrollmentId,
+                      link.get("class_id", UUID.class),
+                      lessonId)
+                  .map(
+                      r ->
+                          new Task(
+                              r.get("id", UUID.class),
+                              r.get("title", String.class),
+                              r.get("requirement", String.class),
+                              r.get("due_at", String.class),
+                              r.get("content", String.class),
+                              r.get("status", String.class),
+                              r.get("score", String.class),
+                              r.get("comment", String.class)));
+          return new Material(
+              content == null ? null : content.get("title", String.class),
+              content == null ? null : content.get("body", String.class),
+              tasks);
+        });
+  }
+
+  @Override
   public List<PortalLesson> lessons(UUID studentId, LocalDate from, LocalDate to) {
     var visible = students.visible();
     if (visible.isEmpty()) return List.of();
@@ -73,7 +117,7 @@ public class PortalTimetableService implements PortalTimetable {
             () ->
                 sql.fetch(
                     "select l.id,l.class_id,c.name as class_name,l.lesson_date,l.starts_at,l.ends_at,"
-                        + "l.topic,l.teacher_name,l.room_name,l.status,e.student_id"
+                        + "e.id as enrollment_id,l.topic,l.teacher_name,l.room_name,l.status,e.student_id"
                         + " from teaching.lesson l"
                         + " join teaching.class c on c.tenant_id=l.tenant_id and c.id=l.class_id"
                         + " join teaching.enrollment_class ec on ec.tenant_id=l.tenant_id"
@@ -100,7 +144,11 @@ public class PortalTimetableService implements PortalTimetable {
                     row.get("topic", String.class),
                     row.get("teacher_name", String.class),
                     row.get("room_name", String.class),
-                    row.get("status", String.class)))
+                    row.get("status", String.class),
+                    row.get("id", UUID.class),
+                    "STUDENT".equals(context.accountKind())
+                        ? row.get("enrollment_id", UUID.class)
+                        : null))
         .toList();
   }
 }

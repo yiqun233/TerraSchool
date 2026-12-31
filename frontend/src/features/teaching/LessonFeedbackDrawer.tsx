@@ -216,7 +216,14 @@ export function LessonFeedbackDrawer({
             dataIndex: "kind",
             render: (value: string) => <Tag>{KIND[value] ?? value}</Tag>,
           },
-          { title: "模板", dataIndex: "template" },
+          {
+            title: "模板",
+            dataIndex: "template",
+            render: (value: string, row: FeedbackView) =>
+              templates.data?.find(
+                (t) => t.kind === row.kind && t.code === value,
+              )?.label ?? value,
+          },
           { title: "内容", dataIndex: "content" },
           {
             title: "课次",

@@ -264,6 +264,45 @@ class PortalTimetableTest {
   }
 
   @Test
+  @Order(1)
+  void onlyStudentCanAccessAndSubmitOwnWork() throws Exception {
+    var student = login(port, STUDENT_A_LOGIN, STUDENT_A_PASSWORD);
+    var guardian = login(port, GUARDIAN_LOGIN, GUARDIAN_PASSWORD);
+    var id = UUID.randomUUID();
+    update(
+        "insert into teaching.homework(id,tenant_id,class_id,lesson_id,title,requirement,status,created_by,request_id) values (?,?,?,?,'甲作业','验算','PUBLISHED',?,?)",
+        id,
+        TENANT,
+        CLASS_A,
+        LESSON_A,
+        ADVISOR,
+        UUID.randomUUID());
+    var path = "/api/portal/material?lessonId=" + LESSON_A + "&enrollmentId=" + ENROLLMENT_A;
+    assertThat(get(port, student, path).body()).contains("甲作业");
+    assertThat(get(port, guardian, path).statusCode()).isEqualTo(403);
+    assertThat(
+            get(port, student, path.replace(LESSON_A.toString(), LESSON_DRAFT.toString()))
+                .statusCode())
+        .isEqualTo(403);
+    var submit = "/api/portal/homework/" + id;
+    var payload =
+        String.format(
+            "{\"requestId\":\"%s\",\"enrollmentId\":\"%s\",\"content\":\"验算完成\"}",
+            UUID.randomUUID(), ENROLLMENT_A);
+    assertThat(post(port, guardian, submit, payload).statusCode()).isEqualTo(403);
+    assertThat(
+            post(
+                    port,
+                    student,
+                    submit,
+                    payload.replace(ENROLLMENT_A.toString(), ENROLLMENT_B.toString()))
+                .statusCode())
+        .isEqualTo(403);
+    assertThat(post(port, student, submit, payload).statusCode()).isEqualTo(204);
+    assertThat(get(port, student, path).body()).contains("验算完成");
+  }
+
+  @Test
   @Order(2)
   void timetableRangeIsValidated() throws Exception {
     var student = login(port, STUDENT_A_LOGIN, STUDENT_A_PASSWORD);

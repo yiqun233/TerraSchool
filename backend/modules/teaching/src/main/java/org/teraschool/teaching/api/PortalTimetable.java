@@ -25,5 +25,21 @@ public interface PortalTimetable {
       String topic,
       String teacherName,
       String roomName,
-      String status) {}
+      String status,
+      UUID lessonId,
+      UUID enrollmentId) {}
+
+  record Material(String title, String body, List<Task> tasks) {}
+
+  record Task(
+      UUID id,
+      String title,
+      String requirement,
+      String dueAt,
+      String answer,
+      String status,
+      String score,
+      String comment) {}
+
+  Material material(UUID lessonId, UUID enrollmentId);
 }
