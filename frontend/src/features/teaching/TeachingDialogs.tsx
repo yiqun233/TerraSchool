@@ -575,6 +575,7 @@ export function AttendanceModal({
   onDone: () => void;
   onError: (message: string) => void;
 }) {
+  const [actualMemo, setActualMemo] = useState("");
   const attendanceReasons = useSchoolDictionaryLabels(
     schoolId,
     "ATTENDANCE_REASON",
@@ -683,7 +684,11 @@ export function AttendanceModal({
           "/api/teaching/lessons/{id}/attendance/preview",
           {
             ...request,
-            body: { expectedVersion: lesson.version, records: attendance },
+            body: {
+              expectedVersion: lesson.version,
+              records: attendance,
+              actualMemo: actualMemo.trim() || undefined,
+            },
           },
         );
         if (!result.response.ok || !result.data) {
@@ -705,7 +710,11 @@ export function AttendanceModal({
           })
         : await api.POST("/api/teaching/lessons/{id}/attendance", {
             ...request,
-            body: { expectedVersion: lesson.version, records: attendance },
+            body: {
+              expectedVersion: lesson.version,
+              records: attendance,
+              actualMemo: actualMemo.trim() || undefined,
+            },
           });
       if (response.status === 409) {
         onError(
@@ -737,6 +746,20 @@ export function AttendanceModal({
       mask={{ closable: !busy }}
       footer={null}
     >
+      {lesson.memo ? (
+        <Typography.Paragraph>计划备注 · {lesson.memo}</Typography.Paragraph>
+      ) : null}
+      {!draftOnly ? (
+        <label>
+          实际备注
+          <Input.TextArea
+            aria-label="实际备注"
+            maxLength={200}
+            value={actualMemo}
+            onChange={(e) => setActualMemo(e.target.value)}
+          />
+        </label>
+      ) : null}
       {lesson.makeupSourceLessonId ? (
         <Typography.Paragraph type="secondary">
           补课默认勾选原课次有补课资格的学员，结算时扣除原课次已收取的课时。

@@ -39,6 +39,17 @@ export function UnassignedEnrollmentsPage({
 }: {
   onUnauthorized: () => void;
 }) {
+  return <UnassignedEnrollmentsPanel onUnauthorized={onUnauthorized} />;
+}
+export function UnassignedEnrollmentsPanel({
+  onUnauthorized,
+  embeddedSchool,
+  onAssign,
+}: {
+  embeddedSchool?: string;
+  onAssign?: (classId: string, enrollmentId: string) => void;
+  onUnauthorized: () => void;
+}) {
   const [schoolId, setSchoolId, globalSchool] = useSchoolId();
   const [from, setFrom] = useState("");
   const [to, setTo] = useState("");
@@ -63,7 +74,7 @@ export function UnassignedEnrollmentsPage({
   });
 
   const schools = capabilities.data?.schools ?? [];
-  const effectiveSchool = schoolId ?? schools[0]?.id;
+  const effectiveSchool = embeddedSchool ?? schoolId ?? schools[0]?.id;
 
   const reversed = Boolean(from && to && from > to);
   const result = useQuery({
@@ -189,12 +200,25 @@ export function UnassignedEnrollmentsPage({
         ) : (
           <Space size={4} wrap>
             {(row.suggestedClasses ?? []).map((item) => (
-              <Tag key={item.classId} color="blue">
-                {item.className}
-                {item.remainingCapacity == null
-                  ? ""
-                  : `（余 ${item.remainingCapacity}）`}
-              </Tag>
+              <Space key={item.classId}>
+                <Tag color="blue">
+                  {item.className}
+                  {item.remainingCapacity == null
+                    ? ""
+                    : `（余 ${item.remainingCapacity}）`}
+                </Tag>
+                {onAssign &&
+                  row.enrollmentId &&
+                  item.classId &&
+                  item.remainingCapacity !== 0 && (
+                    <Button
+                      size="small"
+                      onClick={() => onAssign(item.classId!, row.enrollmentId!)}
+                    >
+                      安排进班
+                    </Button>
+                  )}
+              </Space>
             ))}
           </Space>
         ),
@@ -217,7 +241,7 @@ export function UnassignedEnrollmentsPage({
         }
       />
       <Toolbar>
-        {!globalSchool && (
+        {!embeddedSchool && !globalSchool && (
           <Select
             aria-label="归属学校"
             style={{ width: 200 }}

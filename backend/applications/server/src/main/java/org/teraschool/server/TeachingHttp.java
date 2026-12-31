@@ -197,6 +197,24 @@ class TeachingHttp {
         .body(queries.exportTeacherDailyCsv(schoolId, date, teacherId));
   }
 
+  @GetMapping(value = "/api/teaching/class-calendar/export", produces = "text/csv; charset=UTF-8")
+  org.springframework.http.ResponseEntity<String> exportCalendar(
+      @RequestParam UUID schoolId,
+      @RequestParam String from,
+      @RequestParam String to,
+      @RequestParam(required = false) UUID campusId,
+      @RequestParam(defaultValue = "false") boolean noCampus) {
+    return org.springframework.http.ResponseEntity.ok()
+        .header("Content-Disposition", "attachment; filename=calendar.csv")
+        .body(queries.exportCalendarCsv(schoolId, from, to, campusId, noCampus));
+  }
+
+  @GetMapping("/api/teaching/class-calendar")
+  List<TeachingQueries.CalendarEntry> classCalendar(
+      @RequestParam UUID schoolId, @RequestParam String from, @RequestParam String to) {
+    return queries.classCalendar(schoolId, from, to);
+  }
+
   @GetMapping("/api/teaching/classes")
   List<ClassView> classes(@RequestParam UUID schoolId) {
     return queries.classes(schoolId);

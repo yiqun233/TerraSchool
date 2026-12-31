@@ -31,6 +31,7 @@ public record LessonView(
     String actualTeacherName,
     String actualRoomName,
     String memo,
+    String actualMemo,
     /** 保存时记录的非阻断冲突码（分号分隔，如 TEACHER_DISTANCE_CLASH）；null 表示无冲突。DEC-030。 */
     String clashFlags,
     boolean cancellationSettlementPending,

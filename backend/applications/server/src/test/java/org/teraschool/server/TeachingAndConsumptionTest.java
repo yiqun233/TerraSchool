@@ -638,7 +638,20 @@ class TeachingAndConsumptionTest {
               commands.confirmAttendance(
                   released.id(),
                   new ConfirmAttendance(
-                      released.version(), List.of(new AttendanceInput(member, "PRESENT"))));
+                      released.version(),
+                      List.of(new AttendanceInput(member, "PRESENT")),
+                      null,
+                      null,
+                      " 补课实到 "));
+          assertThat(attended.actualMemo()).isEqualTo("补课实到");
+          assertThat(queries.classCalendar(SCHOOL, released.lessonDate(), released.lessonDate()))
+              .filteredOn(e -> released.id().equals(e.lessonId()))
+              .singleElement()
+              .satisfies(
+                  e -> {
+                    assertThat(e.scheduled()).isTrue();
+                    assertThat(e.status()).isEqualTo("CONFIRMED");
+                  });
           commands.closeLesson(attended.id(), new LessonVersion(attended.version()));
           assertThat(queries.reconciliation(member).consumedHours()).isEqualTo("1.00");
           assertThat(queries.lessons(classView.id()))

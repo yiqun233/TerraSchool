@@ -10,7 +10,18 @@ import java.util.UUID;
  * 排课值仍用于冲突检测与课表展示，实际值用于课时结算与教师业绩口径。
  */
 public record ConfirmAttendance(
-    Long expectedVersion, List<AttendanceInput> records, UUID actualTeacherId, UUID actualRoomId) {
+    Long expectedVersion,
+    List<AttendanceInput> records,
+    UUID actualTeacherId,
+    UUID actualRoomId,
+    String actualMemo) {
+  public ConfirmAttendance(
+      Long expectedVersion,
+      List<AttendanceInput> records,
+      UUID actualTeacherId,
+      UUID actualRoomId) {
+    this(expectedVersion, records, actualTeacherId, actualRoomId, null);
+  }
 
   public ConfirmAttendance(Long expectedVersion, List<AttendanceInput> records) {
     this(expectedVersion, records, null, null);

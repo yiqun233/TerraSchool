@@ -426,6 +426,127 @@ public class TeachingService implements TeachingQueries, TeachingCommands, Consu
   }
 
   @Override
+  public List<CalendarEntry> classCalendar(UUID schoolId, String from, String to) {
+    var scope = actors.requireResourceScope("TEACHING");
+    requireReadable(scope, schoolId);
+    return tx.execute(scope.tenantId(), () -> calendarRows(scope, schoolId, from, to));
+  }
+
+  @Override
+  public String exportCalendarCsv(
+      UUID schoolId, String from, String to, UUID campusId, boolean noCampus) {
+    try (var trace = RequestTrace.open(RequestTrace.Source.APPLICATION)) {
+      var scope = actors.requireResourceScope("TEACHING");
+      requireReadable(scope, schoolId);
+      return tx.execute(
+          scope.tenantId(),
+          () -> {
+            if (!actors.requireActionInTransaction("LESSONS_EXPORT").schools().contains(schoolId))
+              throw new AccessDeniedException("无本校导出权限");
+            var rows =
+                calendarRows(scope, schoolId, from, to).stream()
+                    .filter(
+                        e ->
+                            noCampus
+                                ? e.campusId() == null
+                                : campusId == null || campusId.equals(e.campusId()))
+                    .toList();
+            org.teraschool.platform.api.CsvExport.requireComplete(rows.size());
+            var csv =
+                new StringBuilder("校区,班级,课程,班级状态,计划开班,计划结班,在班人数,容量,已排课,日期,开始,结束,课题,教师,教室,课次状态")
+                    .append(NEWLINE);
+            for (var e : rows) {
+              var g = e.group();
+              csv.append(
+                      String.join(
+                          ",",
+                          cell(e.campusName()),
+                          cell(g.name()),
+                          cell(g.curriculumName()),
+                          cell(g.status()),
+                          cell(g.beginsOn()),
+                          cell(g.endsOn()),
+                          Integer.toString(g.memberCount()),
+                          g.capacity() == null ? "" : g.capacity().toString(),
+                          e.scheduled() ? "是" : "否",
+                          cell(e.day()),
+                          cell(e.startsAt()),
+                          cell(e.endsAt()),
+                          cell(e.topic()),
+                          cell(e.teacher()),
+                          cell(e.room()),
+                          cell(e.status())))
+                  .append(NEWLINE);
+            }
+            auditLessonsExport(scope, schoolId, rows.size());
+            return csv.toString();
+          });
+    }
+  }
+
+  private List<CalendarEntry> calendarRows(
+      ResourceScope scope, UUID schoolId, String from, String to) {
+    var start = businessDate(from, "开始日期");
+    var end = businessDate(to, "结束日期");
+    if (end.isBefore(start) || end.isAfter(start.plusDays(30)))
+      throw new IllegalArgumentException("工作日历范围应为 1 至 31 天");
+    var schoolName = schools.require(schoolId).name();
+    var curriculumScope = curriculumReadScope(schoolId);
+    var args = TeachingCurriculumScope.baseArguments(schoolId);
+    var curriculumPredicate = TeachingCurriculumScope.classPredicate(curriculumScope, "c", args);
+    var supervisionPredicate =
+        TeachingClassScope.predicate(
+            supervision.teamScopes(scope.readableSchoolIds(), scope.accountId()),
+            scope.tenantId(),
+            schoolId,
+            scope.accountId(),
+            args);
+    requireReadable(actors.requireResourceScopeInTransaction("TEACHING"), schoolId);
+    args.add(start);
+    args.add(end);
+    var rows =
+        sql.fetch(
+            "with visible as (select c.*,cur.name as curriculum_name,u.name as campus_name,"
+                + "(select count(*) from teaching.enrollment_class m where m.class_id=c.id and m.active) as member_count"
+                + " from teaching.class c join product.curriculum cur on cur.id=c.curriculum_id"
+                + " left join organization.unit u on u.id=c.campus_id and u.tenant_id=c.tenant_id where c.school_id=?"
+                + curriculumPredicate
+                + supervisionPredicate
+                + "), ranked as (select l.class_id,l.id as lesson_id,l.lesson_date,l.starts_at,l.ends_at,l.topic,l.teacher_name,l.room_id,l.room_name,l.status as lesson_status,l.clash_flags,"
+                + "count(*) filter(where l.status<>'CANCELLED') over(partition by l.class_id order by l.lesson_date,l.starts_at,l.id) as seq"
+                + " from teaching.lesson l join visible v on v.id=l.class_id)"
+                + " select v.*,r.*,exists(select 1 from teaching.lesson t where t.class_id=v.id and t.status<>'CANCELLED') as scheduled"
+                + " from visible v left join ranked r on r.class_id=v.id and r.lesson_date between ? and ? order by v.name,v.id,r.lesson_date,r.starts_at,r.lesson_id",
+            args.toArray());
+    var visibleRooms =
+        roomAccess.visibleRoomIds(schoolId, rows.map(row -> row.get("room_id", UUID.class)));
+    boolean unlinkedNamesVisible = roomAccess.visibleUnlinkedName(schoolId);
+    return rows.map(
+        row ->
+            new CalendarEntry(
+                classView(row, schoolName),
+                row.get("campus_name", String.class),
+                row.get("campus_id", UUID.class),
+                row.get("lesson_id", UUID.class),
+                row.get("lesson_date", String.class),
+                row.get("starts_at", String.class),
+                row.get("ends_at", String.class),
+                row.get("topic", String.class),
+                row.get("teacher_name", String.class),
+                visibleRoomName(
+                    row.get("room_id", UUID.class),
+                    row.get("room_name", String.class),
+                    visibleRooms,
+                    unlinkedNamesVisible),
+                row.get("lesson_status", String.class),
+                row.get("clash_flags", String.class),
+                "CANCELLED".equals(row.get("lesson_status", String.class))
+                    ? null
+                    : row.get("seq", Integer.class),
+                Boolean.TRUE.equals(row.get("scheduled", Boolean.class))));
+  }
+
+  @Override
   public List<ClassView> classes(UUID schoolId) {
     var scope = actors.requireResourceScope("TEACHING");
     requireReadable(scope, schoolId);
@@ -732,7 +853,7 @@ public class TeachingService implements TeachingQueries, TeachingCommands, Consu
               sql.fetch(
                   "select l.id,l.class_id,l.lesson_date,l.starts_at,l.ends_at,l.teacher_name,"
                       + "l.room_name,l.topic,l.hours,l.status,l.version,l.teacher_id,l.room_id,l.closed_at,l.clash_flags,"
-                      + "l.actual_teacher_id,l.actual_room_id,l.actual_teacher_name,l.actual_room_name,l.memo,"
+                      + "l.actual_teacher_id,l.actual_room_id,l.actual_teacher_name,l.actual_room_name,l.memo,l.actual_memo,"
                       + "(select count(*) from teaching.attendance a where a.lesson_id=l.id)"
                       + " as attendance_count from teaching.lesson l where l.class_id=?"
                       + " order by l.lesson_date, l.starts_at, l.id limit 200",
@@ -6736,18 +6857,23 @@ public class TeachingService implements TeachingQueries, TeachingCommands, Consu
                 attendanceSource(entry.getValue()),
                 record.accountId());
           }
+          var actualMemo = command.actualMemo() == null ? null : command.actualMemo().strip();
+          if (actualMemo != null && actualMemo.length() > 200)
+            throw new IllegalArgumentException("实际备注不能超过200字");
+          if ("".equals(actualMemo)) actualMemo = null;
           int updated =
               sql.execute(
                   "update teaching.lesson set status='CONFIRMED',confirmed_at=CURRENT_TIMESTAMP,"
                       + "actual_teacher_id=coalesce(cast(? as uuid),teacher_id),"
                       + "actual_teacher_name=coalesce(cast(? as varchar),teacher_name),"
                       + "actual_room_id=coalesce(cast(? as uuid),room_id),"
-                      + "actual_room_name=coalesce(cast(? as varchar),room_name),"
+                      + "actual_room_name=coalesce(cast(? as varchar),room_name),actual_memo=?,"
                       + "version=version+1 where id=? and version=? and status='PUBLISHED'",
                   actualTeacher == null ? null : actualTeacher.id(),
                   actualTeacher == null ? null : actualTeacher.name(),
                   actualRoom == null ? null : actualRoom.id(),
                   actualRoom == null ? null : actualRoom.name(),
+                  actualMemo,
                   id,
                   command.expectedVersion());
           if (updated != 1) throw new TeachingConflict("VERSION_CONFLICT");
@@ -7391,7 +7517,7 @@ public class TeachingService implements TeachingQueries, TeachingCommands, Consu
         sql.fetchOne(
             "select l.id,l.class_id,l.curriculum_id,l.lesson_date,l.starts_at,l.ends_at,l.teacher_name,l.room_name,"
                 + "l.topic,l.hours,l.status,l.version,l.teacher_id,l.room_id,l.closed_at,l.clash_flags,"
-                + "l.actual_teacher_id,l.actual_room_id,l.actual_teacher_name,l.actual_room_name,l.memo,"
+                + "l.actual_teacher_id,l.actual_room_id,l.actual_teacher_name,l.actual_room_name,l.memo,l.actual_memo,"
                 + "(select count(*) from teaching.attendance a where a.lesson_id=l.id) as attendance_count"
                 + " from teaching.lesson l where l.id=?",
             id);
@@ -7439,7 +7565,7 @@ public class TeachingService implements TeachingQueries, TeachingCommands, Consu
         sql.fetchOne(
             "select l.id,l.class_id,l.lesson_date,l.starts_at,l.ends_at,l.teacher_name,l.room_name,"
                 + "l.topic,l.hours,l.status,l.version,l.teacher_id,l.room_id,l.curriculum_id,l.closed_at,l.exception_rule_id,l.clash_flags,"
-                + "l.actual_teacher_id,l.actual_room_id,l.actual_teacher_name,l.actual_room_name,l.memo,"
+                + "l.actual_teacher_id,l.actual_room_id,l.actual_teacher_name,l.actual_room_name,l.memo,l.actual_memo,"
                 + "(select count(*) from teaching.attendance a where a.lesson_id=l.id) as attendance_count"
                 + " from teaching.lesson l where l.id=? for update",
             id);
@@ -7609,6 +7735,13 @@ public class TeachingService implements TeachingQueries, TeachingCommands, Consu
             var args = TeachingCurriculumScope.baseArguments(schoolId, start, end);
             var curriculumPredicate =
                 TeachingCurriculumScope.classPredicate(curriculumReadScope(schoolId), "c", args);
+            var supervisionPredicate =
+                TeachingClassScope.predicate(
+                    supervision.teamScopes(scope.readableSchoolIds(), scope.accountId()),
+                    scope.tenantId(),
+                    schoolId,
+                    scope.accountId(),
+                    args);
             var rowsLimit = 5001;
             args.add(rowsLimit);
             var rows =
@@ -7620,6 +7753,7 @@ public class TeachingService implements TeachingQueries, TeachingCommands, Consu
                         + " left join teaching.class cl on cl.id=l.class_id"
                         + " where c.school_id=? and l.lesson_date between ? and ?"
                         + curriculumPredicate
+                        + supervisionPredicate
                         + " order by l.lesson_date, l.starts_at limit ?",
                     args.toArray());
             org.teraschool.platform.api.CsvExport.requireComplete(rows.size());
@@ -7790,6 +7924,7 @@ public class TeachingService implements TeachingQueries, TeachingCommands, Consu
         view.actualTeacherName(),
         actualRoomVisible ? view.actualRoomName() : null,
         view.memo(),
+        view.actualMemo(),
         view.clashFlags(),
         view.cancellationSettlementPending(),
         view.makeupAvailable(),

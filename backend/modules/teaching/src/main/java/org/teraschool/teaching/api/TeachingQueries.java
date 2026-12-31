@@ -359,6 +359,24 @@ public interface TeachingQueries {
 
   List<ClassView> classes(UUID schoolId);
 
+  record CalendarEntry(
+      ClassView group,
+      String campusName,
+      UUID campusId,
+      UUID lessonId,
+      String day,
+      String startsAt,
+      String endsAt,
+      String topic,
+      String teacher,
+      String room,
+      String status,
+      String clashFlags,
+      Integer sequence,
+      boolean scheduled) {}
+
+  List<CalendarEntry> classCalendar(UUID schoolId, String from, String to);
+
   /** 班级开设的课程及各自课时/价格；主课程来自 teaching.class.curriculum_id。 */
   List<ClassCurriculumView> classCurricula(UUID classId);
 
@@ -422,6 +440,8 @@ public interface TeachingQueries {
   List<LessonView> lessons(UUID classId);
 
   /** 课次 CSV 导出（学校 + 日期范围），导出写审计。 */
+  String exportCalendarCsv(UUID schoolId, String from, String to, UUID campusId, boolean noCampus);
+
   String exportLessonsCsv(UUID schoolId, String from, String to);
 
   List<AttendanceView> attendance(UUID lessonId);

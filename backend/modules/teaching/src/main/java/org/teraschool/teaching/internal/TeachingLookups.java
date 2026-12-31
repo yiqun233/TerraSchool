@@ -163,6 +163,7 @@ class TeachingLookups {
         row.get("actual_teacher_name", String.class),
         row.get("actual_room_name", String.class),
         row.get("memo", String.class),
+        row.get("actual_memo", String.class),
         row.get("clash_flags", String.class),
         pending,
         makeupAvailable,

@@ -290,6 +290,7 @@ function LessonResourceDialog({
   const [editDate, setEditDate] = useState<string>();
   const [editStartsAt, setEditStartsAt] = useState<string>();
   const [editEndsAt, setEditEndsAt] = useState<string>();
+  const [actualMemo, setActualMemo] = useState("");
   const [memo, setMemo] = useState<string>();
   const [saving, setSaving] = useState(false);
   const [deleting, setDeleting] = useState(false);
@@ -469,6 +470,7 @@ function LessonResourceDialog({
     setEditEndsAt(lesson.endsAt ?? undefined);
     setActualTeacherId(lesson.actualTeacherId ?? lesson.teacherId ?? undefined);
     setActualRoomId(lesson.actualRoomId ?? lesson.roomId ?? undefined);
+    setActualMemo(lesson.actualMemo ?? "");
     setMemo(lesson.memo ?? "");
   }, [lesson]);
 
@@ -544,25 +546,31 @@ function LessonResourceDialog({
           if (!response.ok) throw new Error(failure(failed, "保存备注失败"));
           version += 1;
         }
-        const { response, error: failed } = await api.POST(
-          "/api/teaching/lessons/{id}/resources",
-          {
-            headers: await csrfHeaders(),
-            params: { path: { id: lesson.id! } },
-            body: {
-              requestId: newRequestId(),
-              expectedVersion: version,
-              curriculumId: effectiveCurriculum,
-              teacherId: teacherId ?? lesson.teacherId,
-              roomId: roomId ?? lesson.roomId,
+        if (
+          (teacherId && teacherId !== lesson.teacherId) ||
+          (roomId && roomId !== lesson.roomId) ||
+          (curriculumId && curriculumId !== primaryCurriculum)
+        ) {
+          const { response, error: failed } = await api.POST(
+            "/api/teaching/lessons/{id}/resources",
+            {
+              headers: await csrfHeaders(),
+              params: { path: { id: lesson.id! } },
+              body: {
+                requestId: newRequestId(),
+                expectedVersion: version,
+                curriculumId: effectiveCurriculum,
+                teacherId: teacherId ?? lesson.teacherId,
+                roomId: roomId ?? lesson.roomId,
+              },
             },
-          },
-        );
-        if (response.status === 401) {
-          onUnauthorized();
-          return;
+          );
+          if (response.status === 401) {
+            onUnauthorized();
+            return;
+          }
+          if (!response.ok) throw new Error(failure(failed, "保存失败"));
         }
-        if (!response.ok) throw new Error(failure(failed, "保存失败"));
       }
       onSaved();
       onClose();
@@ -658,6 +666,7 @@ function LessonResourceDialog({
           params: { path: { id: lesson.id } },
           body: {
             expectedVersion: lesson.version,
+            actualMemo: actualMemo.trim() || undefined,
             actualTeacherId: actualTeacherId ?? undefined,
             actualRoomId: actualRoomId ?? undefined,
             records: roster.map((item) => ({
@@ -951,8 +960,9 @@ function LessonResourceDialog({
           ) : null}
         </div>
         <div>
-          <Typography.Text type="secondary">备注</Typography.Text>
+          <Typography.Text type="secondary">计划备注</Typography.Text>
           <Input.TextArea
+            aria-label="计划备注"
             value={memo}
             onChange={(event) => setMemo(event.target.value)}
             placeholder="给老师与教务看的交接备注，最多 200 字"
@@ -960,6 +970,22 @@ function LessonResourceDialog({
             autoSize={{ minRows: 2, maxRows: 4 }}
             disabled={locked}
           />
+        </div>
+        <div>
+          {lesson?.status === "PUBLISHED" || locked ? (
+            <>
+              <Typography.Text type="secondary">
+                实际备注（仅确认上课时提交）
+              </Typography.Text>
+              <Input.TextArea
+                aria-label="实际备注"
+                value={actualMemo}
+                onChange={(e) => setActualMemo(e.target.value)}
+                maxLength={200}
+                disabled={locked}
+              />
+            </>
+          ) : null}
         </div>
         <div>
           <Typography.Text type="secondary">调课</Typography.Text>

@@ -44,6 +44,8 @@ import {
 } from "../../shared/ui/Page";
 import { PersistentCsvExportButton } from "../shared/PersistentCsvExportButton";
 import { SCHEDULABLE_CLASS_STATUS } from "./teachingTypes";
+import { UnassignedEnrollmentsPanel } from "./UnassignedEnrollmentsPage";
+import { TeachingCalendarPanel } from "./TeachingCalendarPanel";
 import { SchedulePlanner } from "./SchedulePlanner";
 import { BatchSchedulePlanner } from "./BatchSchedulePlanner";
 import { SchedulingSettings } from "./SchedulingSettings";
@@ -311,6 +313,7 @@ export function TeachingWorkspace({
     queryKey: ["teaching-lessons", classId],
     enabled: !!classId,
     queryFn: async ({ signal }) => {
+      if (!classId) return [];
       const { data, response } = await api.GET("/api/teaching/lessons", {
         params: { query: { classId: classId! } },
         signal,
@@ -896,6 +899,7 @@ export function TeachingWorkspace({
       setMemberEnrollmentId(undefined);
       setMemberClassIds([]);
       await Promise.all([
+        queryClient.invalidateQueries({ queryKey: ["unassigned-enrollments"] }),
         queryClient.invalidateQueries({ queryKey: ["teaching-members"] }),
         queryClient.invalidateQueries({ queryKey: ["teaching-classes"] }),
       ]);
@@ -1278,6 +1282,8 @@ export function TeachingWorkspace({
         onChange={setSection}
         items={[
           { key: "classes", label: "班级与课次" },
+          { key: "calendar", label: "工作日历" },
+          { key: "optimize", label: "班级资源优化" },
           { key: "mine", label: "本人课表" },
           { key: "resources", label: "资源日程" },
           { key: "attendance", label: "考勤统计" },
@@ -1288,6 +1294,44 @@ export function TeachingWorkspace({
           { key: "overview", label: "教务汇总" },
         ]}
       />
+      {current && (section === "calendar" || section === "optimize") && (
+        <TeachingCalendarPanel
+          key={current}
+          schoolId={current}
+          optimize={section === "optimize"}
+          maintainable={!!school?.maintainable}
+          onOpen={(row, action) => {
+            setClassSearch("");
+            setClassId(row.id);
+            setSection("classes");
+            if (action === "merge") setMergeFor(row);
+            if (action === "assign") {
+              setMemberEnrollmentId(undefined);
+              setMemberClassIds(row.id ? [row.id] : []);
+              setAddingMembersOpen(true);
+            }
+          }}
+        />
+      )}
+      {section === "optimize" && current && school?.maintainable && (
+        <UnassignedEnrollmentsPanel
+          key={current}
+          embeddedSchool={current}
+          onUnauthorized={onUnauthorized}
+          onAssign={(id, enrollment) => {
+            const target = classes.data?.find((item) => item.id === id);
+            if (!target || target.classType === "ONE_ON_ONE") {
+              setError("请在对应班级中核对班型和分班权限");
+              return;
+            }
+            setError("");
+            setClassId(id);
+            setMemberEnrollmentId(enrollment);
+            setMemberClassIds([id]);
+            setAddingMembersOpen(true);
+          }}
+        />
+      )}
       {section === "classes" && (
         <>
           <Card
@@ -1623,7 +1667,21 @@ export function TeachingWorkspace({
                                 render: (_: unknown, row: LessonView) =>
                                   `${row.startsAt}–${row.endsAt}`,
                               },
-                              { title: "课题", dataIndex: "topic" },
+                              {
+                                title: "课题与备注",
+                                render: (
+                                  _,
+                                  row: components["schemas"]["LessonView"],
+                                ) => (
+                                  <div>
+                                    {row.topic}
+                                    {row.memo && <div>计划 · {row.memo}</div>}
+                                    {row.actualMemo && (
+                                      <div>实际 · {row.actualMemo}</div>
+                                    )}
+                                  </div>
+                                ),
+                              },
                               { title: "课时", dataIndex: "hours" },
                               {
                                 title: "状态",
