@@ -141,6 +141,7 @@ class TeachingDigestService implements TeachingDigestOperations {
       return tx.execute(
           tenantId,
           () -> {
+            schools.lockTenant(tenantId);
             var schoolIds = schools.allSchoolIds();
             var total = 0;
             var lessons = 0;
@@ -179,8 +180,8 @@ class TeachingDigestService implements TeachingDigestOperations {
                 + "coalesce(c.name,'') as class_name,l.teacher_id,e.account_id"
                 + " from teaching.lesson l"
                 + " join teaching.class c on c.tenant_id=l.tenant_id and c.id=l.class_id"
-                + " left join organization.teacher t on t.tenant_id=l.tenant_id and t.id=l.teacher_id"
-                + " left join organization.employee e on e.tenant_id=t.tenant_id and e.id=t.employee_id"
+                + " left join organization.teacher t on t.tenant_id=l.tenant_id and t.id=l.teacher_id and t.active"
+                + " left join organization.employee e on e.tenant_id=t.tenant_id and e.id=t.employee_id and e.active"
                 + " where l.tenant_id=? and c.school_id=? and l.lesson_date=?"
                 + " and l.status in ('PUBLISHED','CONFIRMED','CLOSED')"
                 + " order by l.starts_at,l.id",
@@ -194,30 +195,39 @@ class TeachingDigestService implements TeachingDigestOperations {
     var advisors =
         "TEACHER".equals(recipients) ? Set.<UUID>of() : advisorAccounts(tenantId, schoolId);
     var eventKey = eventKey(schoolId, day);
+    if ("ADVISOR".equals(recipients)) teacherAccounts.clear();
     var sent = 0;
     if (!lessons.isEmpty() && !(teacherAccounts.isEmpty() && advisors.isEmpty())) {
       var title = "今日课表（" + day + "）";
-      var body = body(lessons);
-      publisher.publishSystem(
-          new BusinessNotice(
-              tenantId,
-              schoolId,
-              null,
-              "TEACHER_DAILY_DIGEST",
-              READ,
-              eventKey,
-              title,
-              body,
-              "SCHOOL",
-              schoolId,
-              "/timetable?schoolId=" + schoolId + "&date=" + day,
-              null,
-              List.of(),
-              List.of(),
-              List.copyOf(teacherAccounts),
-              List.copyOf(recipients(teacherAccounts, advisors)),
-              List.of(),
-              java.util.Map.of("date", day.toString(), "count", String.valueOf(lessons.size()))));
+      for (var recipient : recipients(teacherAccounts, advisors)) {
+        var personal =
+            lessons.stream()
+                .filter(r -> recipient.equals(r.get("account_id", UUID.class)))
+                .toList();
+        boolean teacher = teacherAccounts.contains(recipient);
+        var body = teacher ? body(personal) : "今日有排课，请登录教务工作台查看授权范围内的课表。";
+        publisher.publishSystem(
+            new BusinessNotice(
+                tenantId,
+                schoolId,
+                null,
+                "TEACHER_DAILY_DIGEST",
+                READ,
+                eventKey,
+                title,
+                body,
+                "SCHOOL",
+                schoolId,
+                "/timetable?schoolId=" + schoolId + "&date=" + day,
+                null,
+                List.of(),
+                List.of(),
+                teacher ? List.of(recipient) : List.of(),
+                List.of(recipient),
+                List.of(),
+                java.util.Map.of(
+                    "date", day.toString(), "count", String.valueOf(personal.size()))));
+      }
       var row =
           sql.fetchOne(
               "select count(*) as n from teaching.notification where tenant_id=? and event_key=?",

@@ -326,6 +326,10 @@ class TeachingNotices implements BusinessNotificationPublisher {
                 candidates.merge(accountId, todoRoles.contains(roleId), Boolean::logicalOr);
               });
     var selfReadRecipients = new LinkedHashSet<>(notice.selfReadRecipients());
+    if ("TEACHER_DAILY_DIGEST".equals(notice.kind())) {
+      candidates.keySet().retainAll(notice.accountRecipients());
+      related.clear();
+    }
     candidates
         .keySet()
         .removeIf(

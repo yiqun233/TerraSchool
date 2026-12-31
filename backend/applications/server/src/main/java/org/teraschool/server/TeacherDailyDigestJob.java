@@ -18,7 +18,7 @@ import org.teraschool.teaching.api.TeachingDigestOperations;
 @Component
 class TeacherDailyDigestJob {
   private static final Logger log = LoggerFactory.getLogger(TeacherDailyDigestJob.class);
-  private static final ZoneId BUSINESS_ZONE = ZoneId.of("Asia/Shanghai");
+  private final ZoneId businessZone;
   private final JdbcTemplate identity;
   private final TeachingDigestOperations digest;
 
@@ -30,6 +30,8 @@ class TeacherDailyDigestJob {
       TeachingDigestOperations digest,
       Environment environment) {
     identity = new JdbcTemplate(identityDataSource);
+    businessZone =
+        ZoneId.of(environment.getProperty("teraschool.teaching.business-zone", "Asia/Shanghai"));
     this.digest = digest;
     enabled =
         environment.getProperty("teraschool.teaching.daily-digest.enabled", Boolean.class, true);
@@ -37,7 +39,7 @@ class TeacherDailyDigestJob {
 
   void scheduledSweep() {
     if (!enabled) return;
-    String day = LocalDate.now(BUSINESS_ZONE).toString();
+    String day = LocalDate.now(businessZone).toString();
     List<UUID> tenants =
         identity.query(
             "select id from identity.tenant where active order by id",

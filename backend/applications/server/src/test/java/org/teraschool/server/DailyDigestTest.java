@@ -19,6 +19,7 @@ import org.springframework.security.core.context.SecurityContextHolder;
 import org.springframework.security.crypto.factory.PasswordEncoderFactories;
 import org.springframework.test.context.DynamicPropertyRegistry;
 import org.springframework.test.context.DynamicPropertySource;
+import org.teraschool.teaching.api.SchoolSupport;
 import org.teraschool.teaching.api.TeachingDigestOperations;
 import org.teraschool.teaching.api.TeachingDigestOperations.*;
 
@@ -29,7 +30,25 @@ import org.teraschool.teaching.api.TeachingDigestOperations.*;
  * 当日有课的教师，顾问按校配置纳入，事件键带学校与业务日期保证同一账号同一天只收到一次。
  */
 @SpringBootTest(webEnvironment = SpringBootTest.WebEnvironment.RANDOM_PORT)
+@org.junit.jupiter.api.TestMethodOrder(org.junit.jupiter.api.MethodOrderer.OrderAnnotation.class)
 class DailyDigestTest {
+  // 定时扫描覆盖整个租户，在手动推送和默认配置用例后执行。
+  @Test
+  @org.junit.jupiter.api.Order(Integer.MAX_VALUE)
+  void scheduledSweepSkipsTeachersInAdvisorOnlyMode() throws Exception {
+    asActor(
+        OPS,
+        () ->
+            digest.save(
+                new SaveDailyDigestSetting(
+                    DISABLED_SCHOOL, true, "00:00", "ADVISOR", UUID.randomUUID())));
+    digest.dispatchDue(TENANT, TODAY.toString());
+    assertThat(asActor(OPS, () -> digest.setting(DISABLED_SCHOOL)).lastDigestDay().toString())
+        .isEqualTo(TODAY.toString());
+    assertThat(notificationsOf(ACCOUNT_C, DISABLED_SCHOOL)).isEmpty();
+    assertThat(digest.dispatchDue(TENANT, TODAY.toString()).notifications()).isZero();
+  }
+
   static final ZoneId ZONE = ZoneId.of("Asia/Shanghai");
   static final LocalDate TODAY = LocalDate.now(ZONE);
   static final UUID TENANT = UUID.randomUUID(),
@@ -47,6 +66,39 @@ class DailyDigestTest {
       ACCOUNT_C = UUID.randomUUID();
 
   @Autowired TeachingDigestOperations digest;
+  @Autowired SchoolSupport support;
+
+  @Test
+  void schoolSupportChecksSchoolAndAssignee() {
+    var id = UUID.randomUUID();
+    asActor(
+        ACCOUNT_A,
+        () -> {
+          support.change(new SchoolSupport.Change(ACTIVE_SCHOOL, id, null, "CREATE", null, "课表疑问"));
+          return true;
+        });
+    assertThat(asActor(ACCOUNT_A, () -> support.board(ACTIVE_SCHOOL)).tickets()).hasSize(1);
+    assertThatThrownBy(() -> asActor(ACCOUNT_B, () -> support.board(ACTIVE_SCHOOL)))
+        .isInstanceOf(org.springframework.security.access.AccessDeniedException.class);
+    assertThatThrownBy(
+            () ->
+                asActor(
+                    ACCOUNT_A,
+                    () -> {
+                      support.change(
+                          new SchoolSupport.Change(
+                              ACTIVE_SCHOOL, id, 0L, "ASSIGN", ACCOUNT_A, "指派"));
+                      return true;
+                    }))
+        .isInstanceOf(org.springframework.security.access.AccessDeniedException.class);
+  }
+
+  @Test
+  void smsChecksAccess() {
+    assertThat(asActor(OPS, () -> support.sms(ACTIVE_SCHOOL, null))).isEmpty();
+    assertThatThrownBy(() -> asActor(ACCOUNT_A, () -> support.sms(ACTIVE_SCHOOL, null)))
+        .isInstanceOf(org.springframework.security.access.AccessDeniedException.class);
+  }
 
   @DynamicPropertySource
   static void config(DynamicPropertyRegistry r) {
@@ -101,6 +153,7 @@ class DailyDigestTest {
           permission[0],
           permission[1],
           permission[2]);
+    seedTeacherWithLessons(UUID.randomUUID(), null, ACTIVE_SCHOOL, "其他班", 1);
     seedTeacherWithLessons(TEACHER_A, ACCOUNT_A, ACTIVE_SCHOOL, "日课表A班", 2);
     seedTeacherWithLessons(TEACHER_B, ACCOUNT_B, IDEMPOTENT_SCHOOL, "日课表B班", 1);
     seedTeacherWithLessons(TEACHER_C, ACCOUNT_C, DISABLED_SCHOOL, "日课表C班", 1);
@@ -207,7 +260,7 @@ class DailyDigestTest {
     var first = asActor(OPS, () -> digest.run(ACTIVE_SCHOOL, UUID.randomUUID()));
     assertThat(first.disabled()).isFalse();
     assertThat(first.schools()).isEqualTo(1);
-    assertThat(first.lessons()).isEqualTo(2);
+    assertThat(first.lessons()).isEqualTo(3);
     assertThat(first.notifications()).isEqualTo(1);
 
     var received = notificationsOf(ACCOUNT_A, ACTIVE_SCHOOL);
@@ -215,6 +268,7 @@ class DailyDigestTest {
     assertThat(received.get(0))
         .contains("今日课表（" + TODAY + "）")
         .contains("日课表A班第1课")
+        .doesNotContain("其他班")
         .contains("/timetable?schoolId=" + ACTIVE_SCHOOL);
 
     // 同一天重复触发：不再投递，库里仍只有一条。

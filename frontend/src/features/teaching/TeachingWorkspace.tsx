@@ -48,6 +48,7 @@ import { UnassignedEnrollmentsPanel } from "./UnassignedEnrollmentsPage";
 import { TeachingCalendarPanel } from "./TeachingCalendarPanel";
 import { SchedulePlanner } from "./SchedulePlanner";
 import { BatchSchedulePlanner } from "./BatchSchedulePlanner";
+import { Support } from "./Support";
 import { SchedulingSettings } from "./SchedulingSettings";
 import {
   AttendanceModal,
@@ -1214,7 +1215,7 @@ export function TeachingWorkspace({
   if (!capabilities.data?.canRead && capabilities.data?.canReadMySchedule)
     return (
       <Page>
-        <PageHeader title="我的课表" />
+        <PageHeader title="我的课表" actions={<Support />} />
         {error && !addingMembersOpen ? (
           <Alert title={error} type="error" showIcon />
         ) : null}
@@ -1264,6 +1265,10 @@ export function TeachingWorkspace({
             ) : null}
             {capabilities.data?.canRead && current && school ? (
               <>
+                <Support key={current} schoolId={current} />
+                {school.maintainable && (
+                  <Support key={current + "sms"} schoolId={current} sms />
+                )}
                 <Button onClick={() => setSettingsOpen(true)}>排课设置</Button>
                 <Button onClick={() => setAttendanceOpen(true)}>
                   教师考勤
