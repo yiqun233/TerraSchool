@@ -5,6 +5,7 @@ import org.jooq.DSLContext;
 import org.springframework.security.access.AccessDeniedException;
 import org.springframework.stereotype.Service;
 import org.teraschool.identity.api.*;
+import org.teraschool.organization.api.PersonnelDirectory;
 import org.teraschool.organization.api.SchoolAccess;
 import org.teraschool.platform.api.TenantTransactions;
 import org.teraschool.teaching.api.*;
@@ -13,6 +14,7 @@ import org.teraschool.teaching.api.*;
 class SchoolSupportService implements SchoolSupport {
   private final CurrentActor actors;
   private final SchoolAccess schools;
+  private final PersonnelDirectory personnel;
   private final AuthorizationEligibility auth;
   private final TenantTransactions tx;
   private final DSLContext sql;
@@ -21,12 +23,14 @@ class SchoolSupportService implements SchoolSupport {
   SchoolSupportService(
       CurrentActor actors,
       SchoolAccess schools,
+      PersonnelDirectory personnel,
       AuthorizationEligibility auth,
       TenantTransactions tx,
       DSLContext sql,
       TeachingClock clock) {
     this.actors = actors;
     this.schools = schools;
+    this.personnel = personnel;
     this.auth = auth;
     this.tx = tx;
     this.sql = sql;
@@ -61,14 +65,12 @@ class SchoolSupportService implements SchoolSupport {
     return new AccessDeniedException("无此学校或工单权限");
   }
 
-  private List<Person> handlers(UUID school) {
-    return sql
-        .fetch(
-            "select distinct e.account_id,e.name from organization.employee e join identity.account a on a.id=e.account_id and a.active where e.active and e.school_id=? order by e.name",
-            school)
-        .stream()
-        .filter(r -> manage(r.get("account_id", UUID.class), school))
-        .map(r -> new Person(r.get("account_id", UUID.class), r.get("name", String.class)))
+  private List<Person> handlers(UUID school, List<PersonnelDirectory.Employee> employees) {
+    return employees.stream()
+        .filter(PersonnelDirectory.Employee::active)
+        .filter(e -> manage(e.accountId(), school))
+        .map(e -> new Person(e.accountId(), e.name()))
+        .distinct()
         .toList();
   }
 
@@ -79,16 +81,19 @@ class SchoolSupportService implements SchoolSupport {
         () -> {
           var me = check(school).accountId();
           var manager = manage(me, school);
+          var employees = personnel.linkedEmployees(school);
+          var names = new HashMap<UUID, String>();
+          employees.forEach(e -> names.put(e.accountId(), e.name()));
           var rows =
               sql.fetch(
-                  "select t.id,t.author_id,t.assignee_id,t.state,t.version,coalesce(e.name,'校内用户') as author from teaching.help_ticket t left join organization.employee e on e.account_id=t.author_id and e.school_id=t.school_id where t.school_id=? and (t.author_id=? or ?) order by t.updated_at desc,t.id",
+                  "select t.id,t.author_id,t.assignee_id,t.state,t.version from teaching.help_ticket t where t.school_id=? and (t.author_id=? or ?) order by t.updated_at desc,t.id",
                   school,
                   me,
                   manager);
           var history = new HashMap<UUID, List<Event>>();
           for (var r :
               sql.fetch(
-                  "select h.ticket_id,e.name as actor,a.name as handler,h.state,h.note,h.created_at from teaching.help_event h join teaching.help_ticket t on t.id=h.ticket_id left join organization.employee e on e.account_id=h.actor_id and e.school_id=t.school_id left join organization.employee a on a.account_id=h.assignee_id and a.school_id=t.school_id where t.school_id=? and (t.author_id=? or ?) order by h.version",
+                  "select h.ticket_id,h.actor_id,h.assignee_id,h.state,h.note,h.created_at from teaching.help_event h join teaching.help_ticket t on t.id=h.ticket_id where t.school_id=? and (t.author_id=? or ?) order by h.version",
                   school,
                   me,
                   manager)) {
@@ -96,8 +101,8 @@ class SchoolSupportService implements SchoolSupport {
                 .computeIfAbsent(r.get("ticket_id", UUID.class), k -> new ArrayList<>())
                 .add(
                     new Event(
-                        r.get("actor", String.class),
-                        r.get("handler", String.class),
+                        names.get(r.get("actor_id", UUID.class)),
+                        names.get(r.get("assignee_id", UUID.class)),
                         r.get("state", String.class),
                         r.get("note", String.class),
                         r.get("created_at", java.time.OffsetDateTime.class)
@@ -105,12 +110,12 @@ class SchoolSupportService implements SchoolSupport {
                             .toString()));
           }
           return new Board(
-              manager ? handlers(school) : List.of(),
+              manager ? handlers(school, employees) : List.of(),
               rows.map(
                   r ->
                       new Ticket(
                           r.get("id", UUID.class),
-                          r.get("author", String.class),
+                          names.getOrDefault(r.get("author_id", UUID.class), "校内用户"),
                           me.equals(r.get("author_id", UUID.class)),
                           me.equals(r.get("assignee_id", UUID.class)),
                           r.get("state", String.class),
@@ -158,8 +163,8 @@ class SchoolSupportService implements SchoolSupport {
               case "ASSIGN" -> {
                 if (!manage(me, school)
                     || !Set.of("OPEN", "ASSIGNED").contains(old)
-                    || handlers(school).stream().noneMatch(h -> h.id().equals(cmd.handler())))
-                  throw denied();
+                    || handlers(school, personnel.linkedEmployees(school)).stream()
+                        .noneMatch(h -> h.id().equals(cmd.handler()))) throw denied();
                 handler = cmd.handler();
                 state = "ASSIGNED";
               }
@@ -218,14 +223,15 @@ class SchoolSupportService implements SchoolSupport {
           var batch = UUID.randomUUID();
           var rows =
               sql.fetch(
-                  "select r.id,l.teacher_id,t.name,r.old_lesson_date,r.old_starts_at,r.new_lesson_date,r.new_starts_at,r.new_ends_at,s.state from teaching.lesson_reschedule r join teaching.lesson l on l.id=r.lesson_id join teaching.class c on c.id=l.class_id left join organization.teacher t on t.id=l.teacher_id and t.active left join teaching.reschedule_sms s on s.change_id=r.id and s.teacher_id=l.teacher_id where c.school_id=? and r.created_at>=?::timestamptz and r.created_at<?::timestamptz and l.status='PUBLISHED' and l.lesson_date=r.new_lesson_date and l.starts_at=r.new_starts_at and l.ends_at=r.new_ends_at and not exists(select 1 from teaching.lesson_reschedule newer where newer.lesson_id=r.lesson_id and (newer.created_at,newer.id)>(r.created_at,r.id)) order by r.created_at desc",
+                  "select r.id,l.teacher_id,r.old_lesson_date,r.old_starts_at,r.new_lesson_date,r.new_starts_at,r.new_ends_at,s.state from teaching.lesson_reschedule r join teaching.lesson l on l.id=r.lesson_id join teaching.class c on c.id=l.class_id left join teaching.reschedule_sms s on s.change_id=r.id and s.teacher_id=l.teacher_id where c.school_id=? and r.created_at>=?::timestamptz and r.created_at<?::timestamptz and l.status='PUBLISHED' and l.lesson_date=r.new_lesson_date and l.starts_at=r.new_starts_at and l.ends_at=r.new_ends_at and not exists(select 1 from teaching.lesson_reschedule newer where newer.lesson_id=r.lesson_id and (newer.created_at,newer.id)>(r.created_at,r.id)) order by r.created_at desc",
                   school,
                   start,
                   end);
+          var teachers = personnel.activeTeacherNames(rows.getValues("teacher_id", UUID.class));
           var result = new ArrayList<SmsItem>();
           for (var r : rows) {
             var id = r.get("id", UUID.class);
-            var name = r.get("name", String.class);
+            var name = teachers.get(r.get("teacher_id", UUID.class));
             var after =
                 r.get("new_lesson_date", java.time.LocalDate.class)
                     .atTime(r.get("new_starts_at", java.time.LocalTime.class));

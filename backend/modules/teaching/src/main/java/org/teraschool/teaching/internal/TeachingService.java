@@ -15,6 +15,8 @@ import org.jooq.Record;
 import org.springframework.security.access.AccessDeniedException;
 import org.springframework.stereotype.Service;
 import org.teraschool.approval.api.ApprovalGate;
+import org.teraschool.archive.api.PortalRecipients;
+import org.teraschool.archive.api.PortalRecipients.ReminderBinding;
 import org.teraschool.archive.api.StudentAccess;
 import org.teraschool.enrollment.api.AdmissionGate.Checkpoint;
 import org.teraschool.enrollment.api.EnrollmentAccess;
@@ -62,6 +64,7 @@ public class TeachingService implements TeachingQueries, TeachingCommands, Consu
   private final CurriculumAccess curricula;
   private final ClassModelAccess classModels;
   private final StudentAccess students;
+  private final PortalRecipients portalRecipients;
   private final ApprovalGate approvals;
   private final PeriodGate periods;
   private final PriceAccess prices;
@@ -91,6 +94,7 @@ public class TeachingService implements TeachingQueries, TeachingCommands, Consu
       CurriculumAccess curricula,
       ClassModelAccess classModels,
       StudentAccess students,
+      PortalRecipients portalRecipients,
       ApprovalGate approvals,
       PeriodGate periods,
       PriceAccess prices,
@@ -118,6 +122,7 @@ public class TeachingService implements TeachingQueries, TeachingCommands, Consu
     this.curricula = curricula;
     this.classModels = classModels;
     this.students = students;
+    this.portalRecipients = portalRecipients;
     this.approvals = approvals;
     this.periods = periods;
     this.prices = prices;
@@ -4595,16 +4600,23 @@ public class TeachingService implements TeachingQueries, TeachingCommands, Consu
       " from teaching.notification n left join teaching.lesson_reminder lr"
           + " on n.kind='LESSON_REMINDER' and lr.tenant_id=n.tenant_id and lr.school_id=n.school_id"
           + " and lr.event_key=n.event_key and lr.recipient_account_id=n.recipient_account_id"
-          + " where (n.kind<>'LESSON_REMINDER' or exists (select 1 from archive.student st"
-          + " where st.tenant_id=n.tenant_id and st.id=lr.student_id and st.school_id=n.school_id"
-          + " and st.status='ACTIVE' and st.merged_into_id is null and ("
-          + " (lr.target_kind='STUDENT' and exists (select 1 from archive.student_account sa"
-          + " where sa.tenant_id=n.tenant_id and sa.student_id=st.id and sa.status='ACTIVE'"
-          + " and sa.account_id=n.recipient_account_id))"
-          + " or (lr.target_kind='GUARDIAN' and exists (select 1 from archive.guardian g"
-          + " join archive.guardian_student gs on gs.tenant_id=g.tenant_id and gs.guardian_id=g.id"
-          + " where g.tenant_id=n.tenant_id and g.id=lr.guardian_id and g.account_id=n.recipient_account_id"
-          + " and g.status='ACTIVE' and gs.student_id=st.id and gs.unbound_at is null)))))";
+          + " where (n.kind<>'LESSON_REMINDER' or (n.recipient_account_id=? and exists ("
+          + " select 1 from unnest(?::uuid[],?::uuid[],?::uuid[]) b(school_id,student_id,guardian_id)"
+          + " where b.school_id=n.school_id and b.student_id=lr.student_id and ("
+          + " (lr.target_kind='STUDENT' and b.guardian_id is null)"
+          + " or (lr.target_kind='GUARDIAN' and b.guardian_id=lr.guardian_id)))))";
+
+  // 三列按相同顺序展开，不允许同一账号不同学员的监护关系互相匹配。
+  private Object[] noticeArgs(UUID tenantId, UUID accountId, Object... tail) {
+    var bindings = portalRecipients.reminderBindings(tenantId, accountId);
+    var args = new Object[4 + tail.length];
+    args[0] = accountId;
+    args[1] = bindings.stream().map(ReminderBinding::schoolId).toArray(UUID[]::new);
+    args[2] = bindings.stream().map(ReminderBinding::studentId).toArray(UUID[]::new);
+    args[3] = bindings.stream().map(ReminderBinding::guardianId).toArray(UUID[]::new);
+    System.arraycopy(tail, 0, args, 4, tail.length);
+    return args;
+  }
 
   @Override
   public List<NotificationView> notifications(UUID schoolId, boolean unreadOnly) {
@@ -4646,10 +4658,13 @@ public class TeachingService implements TeachingQueries, TeachingCommands, Consu
                       + " and n.school_id=any(cast(? as uuid[]))))"
                       + (unreadOnly ? " and n.read_at is null" : "")
                       + " order by n.created_at desc,n.id desc limit 100",
-                  schoolId,
-                  schoolId,
-                  actor.accountId(),
-                  (Object) authorizedLegacySchools.toArray(UUID[]::new));
+                  noticeArgs(
+                      session.tenantId(),
+                      actor.accountId(),
+                      schoolId,
+                      schoolId,
+                      actor.accountId(),
+                      authorizedLegacySchools.toArray(UUID[]::new)));
           return rows.stream()
               .map(
                   r ->
@@ -4677,7 +4692,8 @@ public class TeachingService implements TeachingQueries, TeachingCommands, Consu
           var actor = actors.requireIdentityInTransaction();
           var notice =
               sql.fetchOne(
-                  "select n.school_id,n.recipient_account_id" + NOTICE_SOURCE + " and n.id=?", id);
+                  "select n.school_id,n.recipient_account_id" + NOTICE_SOURCE + " and n.id=?",
+                  noticeArgs(session.tenantId(), actor.accountId(), id));
           if (notice == null) throw new TeachingConflict("NOTIFICATION_NOT_FOUND");
           var recipient = notice.get("recipient_account_id", UUID.class);
           if (recipient == null) {

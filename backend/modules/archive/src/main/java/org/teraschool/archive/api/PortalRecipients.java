@@ -10,6 +10,11 @@ import java.util.UUID;
  * <p>只读绑定关系，不做功能授权：调用方须在自己的事务里保证租户一致，并只对配置了提醒的学员使用。没有 绑定有效账号的学员或家长不会出现在结果里。
  */
 public interface PortalRecipients {
+  /** 仅供租户事务内按当前收件账号校验提醒。本人绑定的 guardianId 为空。 */
+  record ReminderBinding(UUID schoolId, UUID studentId, UUID guardianId) {}
+
+  java.util.List<ReminderBinding> reminderBindings(UUID tenantId, UUID accountId);
+
   /** 学员当前有效的门户账号；同一学员最多一条。 */
   record StudentAccount(UUID studentId, UUID accountId, String login) {}
 

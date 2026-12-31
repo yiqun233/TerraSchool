@@ -77,7 +77,13 @@ class DailyDigestTest {
           support.change(new SchoolSupport.Change(ACTIVE_SCHOOL, id, null, "CREATE", null, "课表疑问"));
           return true;
         });
-    assertThat(asActor(ACCOUNT_A, () -> support.board(ACTIVE_SCHOOL)).tickets()).hasSize(1);
+    var board = asActor(ACCOUNT_A, () -> support.board(ACTIVE_SCHOOL));
+    assertThat(board.tickets()).hasSize(1);
+    assertThat(board.tickets().getFirst().author()).isEqualTo("日课表A班老师");
+    assertThat(board.tickets().getFirst().events().getFirst().actor()).isEqualTo("日课表A班老师");
+    assertThat(board.handlers()).isEmpty();
+    assertThat(asActor(OPS, () -> support.board(ACTIVE_SCHOOL)).handlers())
+        .containsExactly(new SchoolSupport.Person(OPS, "本校教务"));
     assertThatThrownBy(() -> asActor(ACCOUNT_B, () -> support.board(ACTIVE_SCHOOL)))
         .isInstanceOf(org.springframework.security.access.AccessDeniedException.class);
     assertThatThrownBy(
@@ -94,8 +100,18 @@ class DailyDigestTest {
   }
 
   @Test
-  void smsChecksAccess() {
+  void smsChecksAccess() throws Exception {
     assertThat(asActor(OPS, () -> support.sms(ACTIVE_SCHOOL, null))).isEmpty();
+    update(
+        "insert into teaching.lesson_reschedule(tenant_id,lesson_id,actor_id,request_id,"
+            + "old_lesson_date,old_starts_at,old_ends_at,new_lesson_date,new_starts_at,new_ends_at,reason)"
+            + " select tenant_id,id,?,uuidv7(),lesson_date-1,starts_at,ends_at,lesson_date,starts_at,ends_at,'校验教师名'"
+            + " from teaching.lesson where teacher_id=?",
+        OPS,
+        TEACHER_A);
+    assertThat(asActor(OPS, () -> support.sms(ACTIVE_SCHOOL, null)))
+        .extracting(SchoolSupport.SmsItem::teacher)
+        .containsExactly("日课表A班老师", "日课表A班老师");
     assertThatThrownBy(() -> asActor(ACCOUNT_A, () -> support.sms(ACTIVE_SCHOOL, null)))
         .isInstanceOf(org.springframework.security.access.AccessDeniedException.class);
   }
@@ -140,6 +156,7 @@ class DailyDigestTest {
     for (var permission :
         List.of(
             new Object[] {OPS, ACTIVE_SCHOOL, "TEACHING_MAINTAIN"},
+            new Object[] {OPS, ACTIVE_SCHOOL, "TEACHING_READ"},
             new Object[] {OPS, IDEMPOTENT_SCHOOL, "TEACHING_MAINTAIN"},
             new Object[] {OPS, DISABLED_SCHOOL, "TEACHING_MAINTAIN"},
             new Object[] {OPS, DEFAULT_SCHOOL, "TEACHING_MAINTAIN"},
@@ -154,6 +171,13 @@ class DailyDigestTest {
           permission[1],
           permission[2]);
     seedTeacherWithLessons(UUID.randomUUID(), null, ACTIVE_SCHOOL, "其他班", 1);
+    update(
+        "insert into organization.employee(id,tenant_id,school_id,name,account_id) values (?,?,?,?,?)",
+        UUID.randomUUID(),
+        TENANT,
+        ACTIVE_SCHOOL,
+        "本校教务",
+        OPS);
     seedTeacherWithLessons(TEACHER_A, ACCOUNT_A, ACTIVE_SCHOOL, "日课表A班", 2);
     seedTeacherWithLessons(TEACHER_B, ACCOUNT_B, IDEMPOTENT_SCHOOL, "日课表B班", 1);
     seedTeacherWithLessons(TEACHER_C, ACCOUNT_C, DISABLED_SCHOOL, "日课表C班", 1);

@@ -24,6 +24,36 @@ public class PortalRecipientDirectory implements PortalRecipients {
   }
 
   @Override
+  public List<ReminderBinding> reminderBindings(UUID tenantId, UUID accountId) {
+    return sql.fetch(
+            """
+        select s.school_id,s.id as student_id,b.guardian_id
+        from archive.student s
+        join (
+          select sa.tenant_id,sa.student_id,null::uuid as guardian_id
+          from archive.student_account sa
+          where sa.tenant_id=? and sa.account_id=? and sa.status='ACTIVE'
+          union all
+          select g.tenant_id,gs.student_id,g.id
+          from archive.guardian g
+          join archive.guardian_student gs on gs.tenant_id=g.tenant_id and gs.guardian_id=g.id
+          where g.tenant_id=? and g.account_id=? and g.status='ACTIVE' and gs.unbound_at is null
+        ) b on b.tenant_id=s.tenant_id and b.student_id=s.id
+        where s.status='ACTIVE' and s.merged_into_id is null
+        """,
+            tenantId,
+            accountId,
+            tenantId,
+            accountId)
+        .map(
+            r ->
+                new ReminderBinding(
+                    r.get("school_id", UUID.class),
+                    r.get("student_id", UUID.class),
+                    r.get("guardian_id", UUID.class)));
+  }
+
+  @Override
   public List<StudentAccount> studentAccounts(UUID tenantId, Collection<UUID> studentIds) {
     if (studentIds == null || studentIds.isEmpty()) return List.of();
     return sql
