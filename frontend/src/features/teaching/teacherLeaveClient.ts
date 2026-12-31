@@ -155,6 +155,7 @@ const PROBLEM_TEXT: Record<string, string> = {
   TEACHER_LEAVE_NOT_PENDING: "这条休假已经处理过，不能再审批或撤销。",
   TEACHER_LEAVE_NOT_FOUND: "找不到这条休假申请，请刷新后重试。",
   TEACHER_ACTIVITY_TYPE_INVALID: "活动类型不正确，请重新选择。",
+  TEACHER_ACTIVITY_LESSON_CONFLICT: "该教师在此时段已有课次，请先核对课表。",
   TEACHER_ACTIVITY_OCCUPIED: "该时段已有不可用时间，请调整时间后再登记。",
   TEACHER_ACTIVITY_NOT_FOUND: "找不到这条活动，请刷新后重试。",
   ACCESS_DENIED: "当前账号没有该学校的教务维护权限。",

@@ -647,6 +647,18 @@ class TeacherLeaveService implements TeacherLeaveOperations {
                 throw new TeachingConflict("IDEMPOTENCY_MISMATCH");
               return activityView(activityRow(replayed.get("id", UUID.class)));
             }
+            // 已有授课事实不能被活动覆盖；草稿、已发布课次遵守学校教师不可用策略。
+            if (sql.fetchOne(
+                    "select l.id from teaching.occupied_lesson l"
+                        + " left join teaching.schedule_policy p on p.school_id=?"
+                        + " where l.teacher_id=? and l.lesson_date=? and l.starts_at<? and l.ends_at>?"
+                        + " and (l.status in ('CONFIRMED','CLOSED') or coalesce(p.block_teacher_unavailable,true)) limit 1",
+                    command.schoolId(),
+                    command.teacherId(),
+                    activityDate,
+                    endsAt,
+                    startsAt)
+                != null) throw new TeachingConflict("TEACHER_ACTIVITY_LESSON_CONFLICT");
             requireOccupancyFree(
                 command.teacherId(), activityDate, startsAt, endsAt, "TEACHER_ACTIVITY_OCCUPIED");
             var blockId =

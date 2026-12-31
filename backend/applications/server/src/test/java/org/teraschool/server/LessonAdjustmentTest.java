@@ -482,12 +482,14 @@ class LessonAdjustmentTest {
   }
 
   @Test
-  void swapSchemesRankAndScore() {
+  void swapSchemesRankAndScore() throws Exception {
     var day = BASE.plusDays(4);
     var classA = newClass(SCHOOL, CURRICULUM, CAMPUS_A, BASE, BASE.plusDays(30));
     var first = newLesson(classA, day, "09:00", "10:00", TEACHER, ROOM);
     var classB = newClass(SCHOOL, CURRICULUM, CAMPUS_A, BASE, BASE.plusDays(30));
-    newLesson(classB, day, "11:00", "12:00", TEACHER2, ROOM);
+    var second = newLesson(classB, day, "11:00", "11:45", TEACHER2, ROOM);
+    publish(first);
+    publish(second);
     var plans =
         asActor(
             OPS,
@@ -498,6 +500,7 @@ class LessonAdjustmentTest {
     assertThat(plans.size()).isLessThanOrEqualTo(20);
     for (int i = 0; i < plans.size(); i++) {
       var plan = plans.get(i);
+      assertThat(plan.moves().getLast().lessonId()).isEqualTo(first);
       assertThat(plan.rank()).isEqualTo(i + 1);
       assertThat(plan.stepCount()).isEqualTo(plan.moves().size());
       assertThat(plan.failures()).isNotNull();
@@ -506,6 +509,57 @@ class LessonAdjustmentTest {
     assertThat(plans).anyMatch(plan -> plan.stepCount() >= 2);
     var chained = plans.stream().filter(plan -> plan.stepCount() >= 2).findFirst().orElseThrow();
     assertThat(chained.failures()).isNotEmpty();
+    var steps = chained.moves();
+    var before = lessonVersion(second);
+    var other = steps.getFirst();
+    assertThat(other.lessonId()).isEqualTo(second);
+    assertThat(
+            java.time.Duration.between(
+                    java.time.LocalTime.parse(other.newStartsAt()),
+                    java.time.LocalTime.parse(other.newEndsAt()))
+                .toMinutes())
+        .isEqualTo(45);
+    assertThatThrownBy(
+            () ->
+                asActor(
+                    OPS,
+                    () ->
+                        teaching.executeSwapScheme(
+                            first,
+                            new ExecuteSwapScheme(UUID.randomUUID(), "缺少源课", List.of(other)))))
+        .isInstanceOf(TeachingConflict.class)
+        .hasMessage("SWAP_SCHEME_INVALID");
+    var root = steps.getLast();
+    var stale =
+        new SwapSchemePlan.Move(
+            first,
+            root.className(),
+            null,
+            day.minusDays(1).toString(),
+            root.startsAt(),
+            root.endsAt(),
+            root.newLessonDate(),
+            root.newStartsAt(),
+            root.newEndsAt());
+    assertThatThrownBy(
+            () ->
+                asActor(
+                    OPS,
+                    () ->
+                        teaching.executeSwapScheme(
+                            first,
+                            new ExecuteSwapScheme(
+                                UUID.randomUUID(), "末步过期", List.of(other, stale)))))
+        .isInstanceOf(TeachingConflict.class)
+        .hasMessage("VERSION_CONFLICT");
+    assertThat(lessonVersion(second)).isEqualTo(before);
+    assertThat(rows("select id from teaching.lesson_reschedule where lesson_id=?", second))
+        .isEmpty();
+    var command = new ExecuteSwapScheme(UUID.randomUUID(), "链式调课", steps);
+    assertThat(asActor(OPS, () -> teaching.executeSwapScheme(first, command)))
+        .containsExactly(second, first);
+    asActor(OPS, () -> teaching.executeSwapScheme(first, command));
+    assertThat(lessonVersion(second)).isEqualTo(before + 1);
   }
 
   @Test

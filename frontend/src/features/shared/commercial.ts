@@ -75,6 +75,7 @@ const problems: Record<string, string> = {
     "原课次已无可安排的补课名额，请核对已排补课和换课记录。",
   MAKEUP_DATE_MUST_FOLLOW_SOURCE: "补课日期必须晚于原课日期。",
   TEACHER_CLASH: "教师在该时段已有课次，请调整时间。",
+  SWAP_SCHEME_INVALID: "调课方案无效，请重新搜索后再执行。",
   ROOM_BOOKED: "该教室在此时段已预订，请调整时间或先撤销预订。",
   TEACHER_UNAVAILABLE: "教师在该时段不可用，请核对休假和活动安排。",
   ROOM_UNAVAILABLE: "该教室在此时段不可用。",

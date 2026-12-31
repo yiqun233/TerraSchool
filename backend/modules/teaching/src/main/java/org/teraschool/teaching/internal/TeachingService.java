@@ -5483,17 +5483,21 @@ public class TeachingService implements TeachingQueries, TeachingCommands, Consu
                     end)) {
               closures.add(row.get("closed_on", LocalDate.class));
             }
+            var movable = new HashSet<UUID>();
             var state = new ArrayList<LessonSlot>();
             for (var row :
                 sql.fetch(
                     "select l.id,l.class_id,c.name as class_name,l.teacher_id,l.room_id,"
-                        + "l.lesson_date,l.starts_at,l.ends_at,c.campus_id"
+                        + "l.lesson_date,l.starts_at,l.ends_at,c.campus_id, (l.status='PUBLISHED' and not c.schedule_locked"
+                        + " and not exists(select 1 from teaching.attendance a where a.lesson_id=l.id)"
+                        + " and not exists(select 1 from teaching.consumption x where x.lesson_id=l.id)) as movable"
                         + " from teaching.occupied_lesson l join teaching.class c on c.id=l.class_id"
                         + " where c.school_id=? and (l.id=? or l.lesson_date between ? and ?)",
                     schoolId,
                     lessonId,
                     start,
                     end)) {
+              if (row.get("movable", Boolean.class)) movable.add(row.get("id", UUID.class));
               state.add(
                   new LessonSlot(
                       row.get("id", UUID.class),
@@ -5521,7 +5525,7 @@ public class TeachingService implements TeachingQueries, TeachingCommands, Consu
                     LocalDate.now(),
                     closures,
                     gap,
-                    duration,
+                    movable,
                     id ->
                         checksByClass.computeIfAbsent(
                             id, key -> schedulingConstraints.load(key, start, end)),
@@ -5623,7 +5627,7 @@ public class TeachingService implements TeachingQueries, TeachingCommands, Consu
     private final LocalDate today;
     private final Set<LocalDate> closures;
     private final int gap;
-    private final int duration;
+    private final Set<UUID> movable;
     private final java.util.function.Function<UUID, SchedulingConstraints.Context> checksForClass;
     private final long deadline;
     private final List<Found> found = new ArrayList<>();
@@ -5637,7 +5641,7 @@ public class TeachingService implements TeachingQueries, TeachingCommands, Consu
         LocalDate today,
         Set<LocalDate> closures,
         int gap,
-        int duration,
+        Set<UUID> movable,
         java.util.function.Function<UUID, SchedulingConstraints.Context> checksForClass,
         long deadline) {
       this.base = base;
@@ -5647,7 +5651,7 @@ public class TeachingService implements TeachingQueries, TeachingCommands, Consu
       this.today = today;
       this.closures = closures;
       this.gap = gap;
-      this.duration = duration;
+      this.movable = movable;
       this.checksForClass = checksForClass;
       this.deadline = deadline;
     }
@@ -5655,7 +5659,7 @@ public class TeachingService implements TeachingQueries, TeachingCommands, Consu
     List<Found> run(LessonSlot root) {
       var visited = new HashSet<UUID>();
       visited.add(root.lessonId());
-      collect(root, 1, base, visited, List.of());
+      collect(root, 1, base, visited, List.of(), List.of());
       found.sort(
           (left, right) -> {
             var a = left.chain();
@@ -5674,88 +5678,49 @@ public class TeachingService implements TeachingQueries, TeachingCommands, Consu
         int depth,
         List<LessonSlot> state,
         Set<UUID> visited,
+        List<LessonSlot> parents,
         List<String> notes) {
       requireTime();
-      if (found.size() >= 200 || depth > 5) return;
-      for (var candidate : targets(lesson)) {
+      for (var placed : targets(lesson)) {
         requireTime();
         if (found.size() >= 200) return;
-        var placed =
-            new LessonSlot(
-                lesson.lessonId(),
-                lesson.classId(),
-                lesson.className(),
-                lesson.teacherId(),
-                lesson.roomId(),
-                candidate.date(),
-                candidate.start(),
-                candidate.end(),
-                lesson.campusId());
         if (placed.date().equals(lesson.date()) && placed.start().equals(lesson.start())) continue;
         var blockers = blockers(placed, state);
+        var chain = new ArrayList<>(parents);
+        chain.addFirst(placed);
         if (blockers.isEmpty()) {
-          emit(List.of(placed), notes);
+          // 仅返回含源课次的完整方案，执行时先移动挡住目标的课次。
+          emit(chain, notes);
           continue;
         }
-        if (depth >= 5) continue;
-        for (var blocker : blockers) {
-          if (found.size() >= 200) return;
-          if (!visited.add(blocker.slot().lessonId())) continue;
-          var stepNote =
-              "第"
-                  + depth
-                  + "步："
-                  + placed.className()
-                  + " "
-                  + placed.date()
-                  + " "
-                  + placed.start().format(CLOCK)
-                  + " 与 "
-                  + blocker.slot().className()
-                  + " "
-                  + blocker.slot().start().format(CLOCK)
-                  + " 冲突（"
-                  + slotConflictLabel(blocker.code())
-                  + "）";
-          var carried = new ArrayList<>(notes);
-          carried.add(stepNote);
-          var before = found.size();
-          collect(blocker.slot(), depth + 1, state, visited, absorbed(carried));
-          var pending = new ArrayList<>(found.subList(before, found.size()));
-          if (!pending.isEmpty()) {
-            var after = apply(state, pending);
-            if (blockers(placed, after).isEmpty()) {
-              for (var sub : pending) {
-                var chain = new ArrayList<>(sub.chain());
-                chain.add(placed);
-                var planNotes = new ArrayList<>(sub.notes());
-                if (!planNotes.contains(stepNote)) planNotes.add(stepNote);
-                emit(chain, planNotes);
-              }
-              found.subList(before, before + pending.size()).clear();
-            }
-          }
-          visited.remove(blocker.slot().lessonId());
-        }
+        if (depth >= 5 || blockers.size() != 1) continue;
+        var blocker = blockers.getFirst();
+        var id = blocker.slot().lessonId();
+        if (!movable.contains(id) || !visited.add(id)) continue;
+        // 每条分支单独预占父步骤的新位置，不能把互斥的候选方案叠加到同一张课表。
+        var next = new ArrayList<>(state);
+        next.removeIf(item -> item.lessonId().equals(lesson.lessonId()));
+        next.add(placed);
+        var reasons = new ArrayList<>(notes);
+        reasons.add(
+            "第"
+                + depth
+                + "步："
+                + placed.className()
+                + " "
+                + placed.date()
+                + " "
+                + placed.start().format(CLOCK)
+                + " 与 "
+                + blocker.slot().className()
+                + " "
+                + blocker.slot().start().format(CLOCK)
+                + " 冲突（"
+                + slotConflictLabel(blocker.code())
+                + "）");
+        collect(blocker.slot(), depth + 1, next, visited, chain, reasons);
+        visited.remove(id);
       }
-    }
-
-    /** 传递说明时保序去重，避免同一步原因在链上重复。 */
-    private static List<String> absorbed(List<String> notes) {
-      var out = new ArrayList<String>();
-      for (var note : notes) if (!out.contains(note)) out.add(note);
-      return List.copyOf(out);
-    }
-
-    private List<LessonSlot> apply(List<LessonSlot> state, List<Found> chains) {
-      var next = new ArrayList<>(state);
-      for (var chain : chains) {
-        for (var move : chain.chain()) {
-          next.removeIf(item -> item.lessonId().equals(move.lessonId()));
-          next.add(move);
-        }
-      }
-      return next;
     }
 
     private void emit(List<LessonSlot> chain, List<String> notes) {
@@ -5789,6 +5754,7 @@ public class TeachingService implements TeachingQueries, TeachingCommands, Consu
 
     private List<LessonSlot> targets(LessonSlot lesson) {
       var out = new ArrayList<LessonSlot>();
+      var duration = java.time.Duration.between(lesson.start(), lesson.end()).toMinutes();
       var period = checksForClass.apply(lesson.classId()).period();
       for (var date : dates()) {
         if (date.isBefore(today) || closures.contains(date) || !period.contains(date)) continue;
@@ -5883,6 +5849,9 @@ public class TeachingService implements TeachingQueries, TeachingCommands, Consu
       if (reason.isEmpty() || reason.length() > 200)
         throw new IllegalArgumentException("调课原因必填且不能超过 200 字");
       var actor = actors.requireAction("TEACHING_MAINTAIN");
+      if (!lessonId.equals(command.moves().getLast().lessonId())
+          || command.moves().stream().map(SwapSchemePlan.Move::lessonId).distinct().count()
+              != command.moves().size()) throw new TeachingConflict("SWAP_SCHEME_INVALID");
       var digestBuilder = new StringBuilder("SWAP-SCHEME");
       for (var move : command.moves()) {
         digestBuilder
@@ -5891,7 +5860,15 @@ public class TeachingService implements TeachingQueries, TeachingCommands, Consu
             .append('@')
             .append(move.newLessonDate())
             .append('T')
-            .append(move.newStartsAt());
+            .append(move.newStartsAt())
+            .append('/')
+            .append(move.newEndsAt())
+            .append('/')
+            .append(move.lessonDate())
+            .append('/')
+            .append(move.startsAt())
+            .append('/')
+            .append(move.endsAt());
       }
       var digest = fingerprint(digestBuilder.toString(), reason);
       return tx.execute(
@@ -5937,6 +5914,15 @@ public class TeachingService implements TeachingQueries, TeachingCommands, Consu
               var date = businessDate(move.newLessonDate(), "目标日期");
               var startsAt = time(move.newStartsAt(), "目标开始时间");
               var endsAt = time(move.newEndsAt(), "目标结束时间");
+              var oldStart = row.get("starts_at", LocalTime.class);
+              var oldEnd = row.get("ends_at", LocalTime.class);
+              if (!row.get("lesson_date", LocalDate.class).toString().equals(move.lessonDate())
+                  || !oldStart.equals(time(move.startsAt(), "原开始时间"))
+                  || !oldEnd.equals(time(move.endsAt(), "原结束时间")))
+                throw new TeachingConflict("VERSION_CONFLICT");
+              if (!java.time.Duration.between(oldStart, oldEnd)
+                  .equals(java.time.Duration.between(startsAt, endsAt)))
+                throw new TeachingConflict("SWAP_SCHEME_INVALID");
               int updated =
                   sql.execute(
                       "update teaching.lesson set lesson_date=?,starts_at=?,ends_at=?,version=version+1"
